@@ -126,7 +126,9 @@ public machine lex_unit_reusing(
         },
         _ -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let result: LexResult = fill_tokens(source, first_token_offset(source), tokens, 0u64, 0u64);
+            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
+            let pair_kind: @[u8; 4096] = @|prefixes|::PAIR_KIND;
+            let result: LexResult = fill_tokens(source, first_token_offset(source), tokens, 0u64, 0u64, @run_tables, pair_kind);
             finish_lexing(tokens, result)
         }
     }
@@ -139,7 +141,9 @@ public machine lex_unit_reusing(
         position: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
-        ends: u64
+        ends: u64,
+        run_tables: @|scan|::RunEndsTables,
+        pair_kind: @[u8; 4096]
     ) -> LexResult
         requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
@@ -147,15 +151,15 @@ public machine lex_unit_reusing(
         transition {
             source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS -> {
                 let bits: u64 = match ends == 0u64 {
-                    true -> |scan|::run_ends(source, position),
+                    true -> |scan|::run_ends_with_tables(source, position, run_tables),
                     false -> ends
                 };
                 transition bits == 0u64 {
-                    true -> slow(source, position, tokens, index, 0u64),
-                    false -> window(source, position, position, tokens, index, bits)
+                    true -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind),
+                    false -> window(source, position, position, tokens, index, bits, run_tables, pair_kind)
                 }
             },
-            position < source.length -> slow(source, position, tokens, index, ends),
+            position < source.length -> slow(source, position, tokens, index, ends, run_tables, pair_kind),
             _ -> {
                 tokens.token_len = index;
                 LexResult { status: OK, span_start: 0u64, span_end: position }
@@ -174,17 +178,19 @@ public machine lex_unit_reusing(
         position: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
-        ends: u64
+        ends: u64,
+        run_tables: @|scan|::RunEndsTables,
+        pair_kind: @[u8; 4096]
     ) -> LexResult
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 128u64, origin + 63u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         transition {
-            index >= |tokens_ir|::COMPACT_MAX_TOKENS -> slow(source, position, tokens, index, 0u64),
+            index >= |tokens_ir|::COMPACT_MAX_TOKENS -> slow(source, position, tokens, index, 0u64, run_tables, pair_kind),
             _ -> {
                 let next: u64 = origin + ((|int_ops|::trailing_zeros_u64(ends) +% 1u64) % 64u64);
                 let word: u64 = |bytes|::load_u64_le(source, position);
-                let direct: u8 = |prefixes|::PAIR_KIND[word & 4095u64];
+                let direct: u8 = pair_kind[word & 4095u64];
                 transition direct >= |prefixes|::CHECK_KEYWORD {
                     true -> {
                         transition direct == |prefixes|::CHECK_KEYWORD {
@@ -197,19 +203,19 @@ public machine lex_unit_reusing(
                                     _ -> |tokens_ir|::KIND_IDENTIFIER
                                 };
                                 transition code == |tokens_ir|::TAG_INVALID {
-                                    true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64)),
+                                    true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64), run_tables, pair_kind),
                                     false -> {
                                         tokens.kinds[index] = code;
                                         tokens.starts[index] = position as u32;
                                         let rest: u64 = ends & (ends -% 1u64);
                                         transition rest != 0u64 {
-                                            true -> window(source, origin, next, tokens, index + 1u64, rest),
-                                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64)
+                                            true -> window(source, origin, next, tokens, index + 1u64, rest, run_tables, pair_kind),
+                                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64, run_tables, pair_kind)
                                         }
                                     }
                                 }
                             },
-                            false -> window_special(source, origin, position, next, word, tokens, index, ends)
+                            false -> window_special(source, origin, position, next, word, tokens, index, ends, run_tables, pair_kind)
                         }
                     },
                     false -> {
@@ -217,8 +223,8 @@ public machine lex_unit_reusing(
                         tokens.starts[index] = position as u32;
                         let rest: u64 = ends & (ends -% 1u64);
                         transition rest != 0u64 {
-                            true -> window(source, origin, next, tokens, index + 1u64, rest),
-                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64)
+                            true -> window(source, origin, next, tokens, index + 1u64, rest, run_tables, pair_kind),
+                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64, run_tables, pair_kind)
                         }
                     }
                 }
@@ -228,7 +234,7 @@ public machine lex_unit_reusing(
 
     // Handle decimal/suffixed integers, common 2-byte operators, disambiguated
     // 1-byte punctuation, and // line comments inside the active 64-byte window
-    // without bailing to `slow()` or shifting/recomputing `run_ends`.
+    // without bailing to `slow(, run_tables, pair_kind)` or shifting/recomputing `run_ends`.
     machine window_special(
         source: @[u8],
         origin: u64,
@@ -237,7 +243,9 @@ public machine lex_unit_reusing(
         word: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
-        ends: u64
+        ends: u64,
+        run_tables: @|scan|::RunEndsTables,
+        pair_kind: @[u8; 4096]
     ) -> LexResult
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 128u64, origin + 63u64 <= source.length - 8u64, position <= source.length - 8u64, next <= source.length - 8u64, index < |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
@@ -254,14 +262,14 @@ public machine lex_unit_reusing(
                     false -> |tokens_ir|::TAG_INVALID
                 };
                 transition num_code == |tokens_ir|::TAG_INVALID {
-                    true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64)),
+                    true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64), run_tables, pair_kind),
                     false -> {
                         tokens.kinds[index] = num_code;
                         tokens.starts[index] = position as u32;
                         let rest: u64 = ends & (ends -% 1u64);
                         transition rest != 0u64 {
-                            true -> window(source, origin, next, tokens, index + 1u64, rest),
-                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64)
+                            true -> window(source, origin, next, tokens, index + 1u64, rest, run_tables, pair_kind),
+                            false -> fill_tokens(source, next, tokens, index + 1u64, 0u64, run_tables, pair_kind)
                         }
                     }
                 }
@@ -271,7 +279,7 @@ public machine lex_unit_reusing(
                 let line_stop: u64 = |scan|::find_nl_simd(source, position + 2u64, source.length);
                 tokens.kinds[index] = |tokens_ir|::KIND_COMMENT_LINE;
                 tokens.starts[index] = position as u32;
-                fill_tokens(source, line_stop, tokens, index + 1u64, 0u64)
+                fill_tokens(source, line_stop, tokens, index + 1u64, 0u64, run_tables, pair_kind)
             },
             _ -> {
                 let pair_code: u8 = window_pair_kind(pair_le);
@@ -286,21 +294,21 @@ public machine lex_unit_reusing(
                         };
                         let after_pos: u64 = position + 2u64;
                         transition after_second != 0u64 && after_pos <= source.length - 8u64 {
-                            true -> window(source, origin, after_pos, tokens, index + 1u64, after_second),
-                            false -> fill_tokens(source, after_pos, tokens, index + 1u64, 0u64)
+                            true -> window(source, origin, after_pos, tokens, index + 1u64, after_second, run_tables, pair_kind),
+                            false -> fill_tokens(source, after_pos, tokens, index + 1u64, 0u64, run_tables, pair_kind)
                         }
                     },
                     false -> {
                         let single_code: u8 = window_single_kind(first_byte, second_byte);
                         transition single_code == |tokens_ir|::TAG_INVALID {
-                            true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64)),
+                            true -> slow(source, position, tokens, index, ends >>((position -% origin) % 64u64), run_tables, pair_kind),
                             false -> {
                                 tokens.kinds[index] = single_code;
                                 tokens.starts[index] = position as u32;
                                 let rest: u64 = ends & (ends -% 1u64);
                                 transition rest != 0u64 {
-                                    true -> window(source, origin, next, tokens, index + 1u64, rest),
-                                    false -> fill_tokens(source, next, tokens, index + 1u64, 0u64)
+                                    true -> window(source, origin, next, tokens, index + 1u64, rest, run_tables, pair_kind),
+                                    false -> fill_tokens(source, next, tokens, index + 1u64, 0u64, run_tables, pair_kind)
                                 }
                             }
                         }
@@ -317,13 +325,15 @@ public machine lex_unit_reusing(
         position: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream,
         index: u64,
-        ends: u64
+        ends: u64,
+        run_tables: @|scan|::RunEndsTables,
+        pair_kind: @[u8; 4096]
     ) -> LexResult
         requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         let mask: u64 = match ends == 0u64 && source.length - position >= 64u64 {
-            true -> |scan|::run_ends(source, position),
+            true -> |scan|::run_ends_with_tables(source, position, run_tables),
             false -> ends
         };
         let first: u8 = source[position];
@@ -361,7 +371,7 @@ public machine lex_unit_reusing(
                 };
                 tokens.kinds[index] = code;
                 tokens.starts[index] = position as u32;
-                fill_tokens(source, next, tokens, index + 1u64, mask >> width)
+                fill_tokens(source, next, tokens, index + 1u64, mask >> width, run_tables, pair_kind)
             },
             false -> {
                 // These operators have no longer spelling. All other
@@ -386,7 +396,7 @@ public machine lex_unit_reusing(
                     true -> {
                         tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + punctuation_kind;
                         tokens.starts[index] = position as u32;
-                        fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64)
+                        fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64, run_tables, pair_kind)
                     },
                     false -> {
                         tokens.token_len = index;
@@ -400,7 +410,7 @@ public machine lex_unit_reusing(
                                     true -> mask >>(after - position),
                                     false -> 0u64
                                 };
-                                fill_tokens(source, after, tokens, count, rest)
+                                fill_tokens(source, after, tokens, count, rest, run_tables, pair_kind)
                             },
                             _ -> LexResult {
                                     status: OUTSIDE_LEXICAL_PROFILE,

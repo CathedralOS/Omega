@@ -693,3 +693,35 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     // Keep fixture parameters referenced cleanly.
     require_true(ts.count == 0u64 && kinds.length == 512u64 && starts.length == 512u64 && lens.length == 512u64);
 }
+
+// Positive/negative boundary twins for AArch64 NEON fixed-64 stride `count_fast_run`,
+// `run_ends_with_tables` parity, identifiers spanning byte 63..64, >64B identifiers,
+// and lane-63 `possible_first` (`::` vs `= `) boundaries.
+machine simd_lexer_neon_fixed64_and_run_ends_twins(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap {
+    let s_split: [u8; 108] = "fn compute_value(alpha: usize, beta: usize) { let val_u64 = long_identifier_crossing_64_boundary + beta; }  ";
+    let s_long_id: [u8; 198] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ; ";
+    let s_edge_colon: [u8; 149] = "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x a::b + c == d; y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y ";
+    let s_edge_eq: [u8; 148] = "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x a= b + c; z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z z ";
+
+    require_true(assert_all_four_agree(@s_split[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_long_id[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_edge_colon[..], ts, kinds, starts, lens));
+    require_true(assert_all_four_agree(@s_edge_eq[..], ts, kinds, starts, lens));
+
+    transition |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        true -> {
+            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
+            require_true(|scan|::run_ends(@s_split[..], 0u64) == |scan|::run_ends_with_tables(@s_split[..], 0u64, @run_tables));
+            require_true(|scan|::run_ends(@s_edge_colon[..], 0u64) == |scan|::run_ends_with_tables(@s_edge_colon[..], 0u64, @run_tables));
+            require_true(|scan|::run_ends(@s_edge_eq[..], 0u64) == |scan|::run_ends_with_tables(@s_edge_eq[..], 0u64, @run_tables));
+        },
+        _ -> require_true(false)
+    }
+}

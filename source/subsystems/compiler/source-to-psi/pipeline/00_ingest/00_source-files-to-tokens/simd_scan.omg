@@ -12,7 +12,6 @@ use {hardware}/simd/simd.omg;
 use {hardware}/simd/mask.omg;
 use {hardware}/simd/u8x16.omg;
 use {hardware}/simd/u16x8.omg;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_simd_masks}/simd_masks.omg;
 use {stage00_bitmask_index}/bitmask_index.omg;
 
@@ -110,6 +109,72 @@ const V_STAR_BYTES: [u8; 16] = [
     42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8, 42u8
 ];
 
+const BIT_WEIGHTS_BYTES: [u8; 16] = [
+    1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8, 1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8
+];
+
+const PAIR_ORDER_BYTES: [u8; 16] = [
+    0u8, 2u8, 4u8, 6u8, 8u8, 10u8, 12u8, 14u8, 1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8
+];
+
+// Four-vector 64-byte NEON movemask from pre-weighted byte lanes (each lane 0
+// or bit weight 1..128). Packs 64 lane bits into one u64 via 7 single-reg `tbl`
+// + `zip` + `add` + `low_u64` (`fmov x, d`) with zero `addp` and zero stack spills.
+machine movemask64_weighted_neon(
+    w0: @|simd|::Lanes<u8, 16>,
+    w1: @|simd|::Lanes<u8, 16>,
+    w2: @|simd|::Lanes<u8, 16>,
+    w3: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let p01: |simd|::Lanes<u8, 16> = pair_sums(w0, w1, order);
+    let p23: |simd|::Lanes<u8, 16> = pair_sums(w2, w3, order);
+    let q0123: |simd|::Lanes<u8, 16> = pair_sums(@p01, @p23, order);
+    let grouped: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@q0123, order);
+    let odd: |simd|::Lanes<u8, 16> = |u8x16|::zip_hi_u64(@grouped, @grouped);
+    let packed: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@grouped, @odd);
+    |u8x16|::low_u64(@packed)
+}
+
+machine movemask64_from_masks_neon(
+    m0: @|mask|::Mask<u8, 16>,
+    m1: @|mask|::Mask<u8, 16>,
+    m2: @|mask|::Mask<u8, 16>,
+    m3: @|mask|::Mask<u8, 16>,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let l0: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m0.lanes };
+    let l1: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m1.lanes };
+    let l2: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m2.lanes };
+    let l3: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m3.lanes };
+    let w0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l0, weights);
+    let w1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l1, weights);
+    let w2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l2, weights);
+    let w3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@l3, weights);
+    movemask64_weighted_neon(@w0, @w1, @w2, @w3, order)
+}
+
+machine test_nonzero_mask64_neon(
+    c0: @|simd|::Lanes<u8, 16>,
+    c1: @|simd|::Lanes<u8, 16>,
+    c2: @|simd|::Lanes<u8, 16>,
+    c3: @|simd|::Lanes<u8, 16>,
+    bits: @|simd|::Lanes<u8, 16>,
+    zero: @|simd|::Lanes<u8, 16>,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let m0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c0, bits), zero);
+    let m1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c1, bits), zero);
+    let m2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c2, bits), zero);
+    let m3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(c3, bits), zero);
+    ~movemask64_from_masks_neon(@m0, @m1, @m2, @m3, weights, order)
+}
+
 data ChunkMasks16 [copy] {
     ws: u64;
     ident_cont: u64;
@@ -184,21 +249,57 @@ machine weighted_classes(
 // bytes are single candidates until the scanner checks their kind.
 // The last lane is unresolved and is handled by the ordinary scanner.
 
+public data RunEndsTables [copy] {
+    lo1: |simd|::Lanes<u8, 16>;
+    hi1: |simd|::Lanes<u8, 16>;
+    mask0f: |simd|::Lanes<u8, 16>;
+    zero: |simd|::Lanes<u8, 16>;
+    v_ws: |simd|::Lanes<u8, 16>;
+    weights: |simd|::Lanes<u8, 16>;
+    order: |simd|::Lanes<u8, 16>;
+    all_ones: |simd|::Lanes<u8, 16>;
+}
+
+public machine run_ends_tables(
+) -> RunEndsTables {
+    RunEndsTables {
+        lo1: |u8x16|::load(@C1_FAST_LO_BYTES),
+        hi1: |u8x16|::load(@C1_FAST_HI_BYTES),
+        mask0f: |u8x16|::splat(15u8),
+        zero: |u8x16|::splat(0u8),
+        v_ws: |u8x16|::splat(3u8),
+        weights: |u8x16|::load(@BIT_WEIGHTS_BYTES),
+        order: |u8x16|::load(@PAIR_ORDER_BYTES),
+        all_ones: |u8x16|::splat(255u8)
+    }
+}
+
+public machine run_ends_with_tables(
+    src: @[u8],
+    pos: u64,
+    tables: @RunEndsTables
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    transition {
+        |arm|::cpu_supports(|arm|::Feature::Neon) -> run_ends_neon_with_tables(src, pos, tables),
+        _ -> run_ends_x86(src, pos)
+    }
+}
+
 public machine run_ends(
     src: @[u8],
     pos: u64
 ) -> u64
-    requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon) || |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    requires src.length >= 64u64 && pos <= src.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
     transition {
-        |x86|::cpu_supports(|x86|::Feature::Ssse3) -> run_ends_x86(src, pos),
-        |arm|::cpu_supports(|arm|::Feature::Neon) -> run_ends_neon(src, pos),
-        _ -> 0u64
+        |arm|::cpu_supports(|arm|::Feature::Neon) -> {
+            let tables: RunEndsTables = run_ends_tables();
+            run_ends_neon_with_tables(src, pos, @tables)
+        },
+        _ -> run_ends_x86(src, pos)
     }
 }
 
-// Fast x86-64 SSSE3/AVX2 64-byte run-end bitmask: hoists all 5 constants once
-// into XMM registers and uses `RUN_ENDS_LO/HI` (disjoint ws/ident bits) so
-// `ident_cont` requires zero extra `vpand` or `xor 0xffff` per 16-byte lane.
 machine run_ends_x86(
     src: @[u8],
     pos: u64
@@ -256,91 +357,98 @@ machine run_ends_x86(
     (continued ^ 9223372036854775807u64) & 9223372036854775807u64
 }
 
-machine run_ends_neon(
+// Single-movemask NEON run-end scanner using De Morgan's law:
+// `run_end[i] = (not_ws[i] | not_ws[i+1]) & (not_id[i] | not_id[i+1])`.
+// Eliminates the second 64-bit movemask and all `cmp_ne` inversions.
+machine run_ends_neon_with_tables(
     src: @[u8],
-    pos: u64
+    pos: u64,
+    tables: @RunEndsTables
 ) -> u64
     requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon) {
-    // Keep the four lookups together. Out-of-line vector calls spill
-    // the nibble tables and intermediate masks on AArch64.
-    let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
-    let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
-    let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
+    let lo1: |simd|::Lanes<u8, 16> = tables.lo1;
+    let hi1: |simd|::Lanes<u8, 16> = tables.hi1;
+    let mask0f: |simd|::Lanes<u8, 16> = tables.mask0f;
+    let zero: |simd|::Lanes<u8, 16> = tables.zero;
+    let v_ws: |simd|::Lanes<u8, 16> = tables.v_ws;
+
     let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 0u64);
-    let a_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v0.values[..], 0u64);
-    let a_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@a_v16);
-    let a_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@a_hi_shifted16);
-    let a_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v0, @mask0f);
-    let a_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@a_hi_raw, @mask0f);
-    let a_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @a_lo);
-    let a_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @a_hi);
-    let a: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@a_t1_lo, @a_t1_hi);
+    let v0_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v0.values[..], 0u64)));
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v0, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v0_hr, @mask0f))
+    );
 
     let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
-    let b_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v1.values[..], 0u64);
-    let b_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@b_v16);
-    let b_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@b_hi_shifted16);
-    let b_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v1, @mask0f);
-    let b_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@b_hi_raw, @mask0f);
-    let b_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @b_lo);
-    let b_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @b_hi);
-    let b: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@b_t1_lo, @b_t1_hi);
+    let v1_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v1.values[..], 0u64)));
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v1, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v1_hr, @mask0f))
+    );
 
     let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
-    let c_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v2.values[..], 0u64);
-    let c_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@c_v16);
-    let c_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@c_hi_shifted16);
-    let c_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v2, @mask0f);
-    let c_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@c_hi_raw, @mask0f);
-    let c_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @c_lo);
-    let c_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @c_hi);
-    let c: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@c_t1_lo, @c_t1_hi);
+    let v2_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v2.values[..], 0u64)));
+    let c: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v2, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v2_hr, @mask0f))
+    );
 
     let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
-    let d_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v3.values[..], 0u64);
-    let d_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@d_v16);
-    let d_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@d_hi_shifted16);
-    let d_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v3, @mask0f);
-    let d_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@d_hi_raw, @mask0f);
-    let d_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @d_lo);
-    let d_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @d_hi);
-    let d: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@d_t1_lo, @d_t1_hi);
+    let v3_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v3.values[..], 0u64)));
+    let d: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo1, @|u8x16|::bit_and(@v3, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi1, @|u8x16|::bit_and(@v3_hr, @mask0f))
+    );
 
-    // Each group of eight input lanes contributes one output byte.
-    let weights: |simd|::Lanes<u8, 16> = |simd|::Lanes {
-        values: [
-            1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8, 1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8
-        ]
+    let nw0: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and(@a, @v_ws), @zero).lanes
     };
-    let order: |simd|::Lanes<u8, 16> = |simd|::Lanes {
-        values: [
-            0u8, 2u8, 4u8, 6u8, 8u8, 10u8, 12u8, 14u8, 1u8, 3u8, 5u8, 7u8, 9u8, 11u8, 13u8, 15u8
-        ]
+    let nw1: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and(@b, @v_ws), @zero).lanes
     };
-    let spaces: |simd|::Lanes<u8, 16> = |u8x16|::splat(3u8);
-    let letters: |simd|::Lanes<u8, 16> = |u8x16|::splat(60u8);
-    let ws_x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @spaces, @weights);
-    let ws_y: |simd|::Lanes<u8, 16> = weighted_classes(@b, @spaces, @weights);
-    let ws_lo: |simd|::Lanes<u8, 16> = pair_sums(@ws_x, @ws_y, @order);
-    let ws_z: |simd|::Lanes<u8, 16> = weighted_classes(@c, @spaces, @weights);
-    let ws_w: |simd|::Lanes<u8, 16> = weighted_classes(@d, @spaces, @weights);
-    let ws_hi: |simd|::Lanes<u8, 16> = pair_sums(@ws_z, @ws_w, @order);
-    let ws_groups: |simd|::Lanes<u8, 16> = pair_sums(@ws_lo, @ws_hi, @order);
-    let ws_sums: |simd|::Lanes<u8, 16> = pair_sums(@ws_groups, @ws_groups, @order);
-    let ws: u64 = |bytes|::load_u64_le(@ws_sums.values[..], 0u64);
+    let nw2: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and(@c, @v_ws), @zero).lanes
+    };
+    let nw3: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and(@d, @v_ws), @zero).lanes
+    };
 
-    let id_x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @letters, @weights);
-    let id_y: |simd|::Lanes<u8, 16> = weighted_classes(@b, @letters, @weights);
-    let id_lo: |simd|::Lanes<u8, 16> = pair_sums(@id_x, @id_y, @order);
-    let id_z: |simd|::Lanes<u8, 16> = weighted_classes(@c, @letters, @weights);
-    let id_w: |simd|::Lanes<u8, 16> = weighted_classes(@d, @letters, @weights);
-    let id_hi: |simd|::Lanes<u8, 16> = pair_sums(@id_z, @id_w, @order);
-    let id_groups: |simd|::Lanes<u8, 16> = pair_sums(@id_lo, @id_hi, @order);
-    let id_sums: |simd|::Lanes<u8, 16> = pair_sums(@id_groups, @id_groups, @order);
-    let id: u64 = |bytes|::load_u64_le(@id_sums.values[..], 0u64);
+    let ni0: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and_not(@v_ws, @a), @zero).lanes
+    };
+    let ni1: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and_not(@v_ws, @b), @zero).lanes
+    };
+    let ni2: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and_not(@v_ws, @c), @zero).lanes
+    };
+    let ni3: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: |u8x16|::cmp_eq(@|u8x16|::bit_and_not(@v_ws, @d), @zero).lanes
+    };
 
-    let continued: u64 = (ws & (ws >> 1u64)) | (id & (id >> 1u64));
-    (continued ^ 9223372036854775807u64) & 9223372036854775807u64
+    let e0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::bit_or(@nw0, @|u8x16|::ext::<1u64>(@nw0, @nw1)),
+        @|u8x16|::bit_or(@ni0, @|u8x16|::ext::<1u64>(@ni0, @ni1))
+    );
+    let e1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::bit_or(@nw1, @|u8x16|::ext::<1u64>(@nw1, @nw2)),
+        @|u8x16|::bit_or(@ni1, @|u8x16|::ext::<1u64>(@ni1, @ni2))
+    );
+    let e2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::bit_or(@nw2, @|u8x16|::ext::<1u64>(@nw2, @nw3)),
+        @|u8x16|::bit_or(@ni2, @|u8x16|::ext::<1u64>(@ni2, @ni3))
+    );
+    let e3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::bit_or(@nw3, @|u8x16|::ext::<1u64>(@nw3, @tables.all_ones)),
+        @|u8x16|::bit_or(@ni3, @|u8x16|::ext::<1u64>(@ni3, @tables.all_ones))
+    );
+
+    let weights: |simd|::Lanes<u8, 16> = tables.weights;
+    let w0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@e0, @weights);
+    let w1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@e1, @weights);
+    let w2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@e2, @weights);
+    let w3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@e3, @weights);
+    movemask64_weighted_neon(@w0, @w1, @w2, @w3, @tables.order) & 9223372036854775807u64
 }
 
 public machine classify_chunk64(
@@ -460,6 +568,704 @@ machine always_complex64_from_slice(
 // 17-movemask zero-call 64-byte SIMD token counter for `cursor_drain_count`.
 // Collapses `always_complex == 0` into a single `vpminub` reduction over `(c1 | c2)`
 // while keeping `possible_first` inline so real Omega code never recomputes `c2`.
+data NeonFastTables [copy] {
+    lo1: |simd|::Lanes<u8, 16>;
+    hi1: |simd|::Lanes<u8, 16>;
+    lo2: |simd|::Lanes<u8, 16>;
+    hi2: |simd|::Lanes<u8, 16>;
+    mask0f: |simd|::Lanes<u8, 16>;
+    zero: |simd|::Lanes<u8, 16>;
+    v_ws: |simd|::Lanes<u8, 16>;
+    v_dig: |simd|::Lanes<u8, 16>;
+    v_pf: |simd|::Lanes<u8, 16>;
+    weights: |simd|::Lanes<u8, 16>;
+    order: |simd|::Lanes<u8, 16>;
+    all_ones: |simd|::Lanes<u8, 16>;
+}
+
+machine neon_fast_tables(
+) -> NeonFastTables {
+    NeonFastTables {
+        lo1: |u8x16|::load(@C1_FAST_LO_BYTES),
+        hi1: |u8x16|::load(@C1_FAST_HI_BYTES),
+        lo2: |u8x16|::load(@C2_FAST_LO_BYTES),
+        hi2: |u8x16|::load(@C2_FAST_HI_BYTES),
+        mask0f: |u8x16|::splat(15u8),
+        zero: |u8x16|::splat(0u8),
+        v_ws: |u8x16|::splat(3u8),
+        v_dig: |u8x16|::splat(128u8),
+        v_pf: |u8x16|::splat(224u8),
+        weights: |u8x16|::load(@BIT_WEIGHTS_BYTES),
+        order: |u8x16|::load(@PAIR_ORDER_BYTES),
+        all_ones: |u8x16|::splat(255u8)
+    }
+}
+
+machine exponent_mask64_neon(
+    src: @[u8],
+    pos: u64,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>
+) -> u64
+    requires src.length >= 72u64 && pos <= src.length - 72u64, |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let v32: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let v101: |simd|::Lanes<u8, 16> = |u8x16|::splat(101u8);
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+    let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+    let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+    let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+    let m0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v0, @v32), @v101);
+    let m1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v1, @v32), @v101);
+    let m2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v2, @v32), @v101);
+    let m3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v3, @v32), @v101);
+    movemask64_from_masks_neon(@m0, @m1, @m2, @m3, weights, order)
+}
+
+machine operator_masks64_neon(
+    src: @[u8],
+    pos: u64,
+    digits: u64,
+    weights: @|simd|::Lanes<u8, 16>,
+    order: @|simd|::Lanes<u8, 16>,
+    zero: @|simd|::Lanes<u8, 16>
+) -> OperatorMasks
+    requires src.length >= 72u64 && pos <= src.length - 72u64, |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+    let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+    let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+    let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+    let v4: |simd|::Lanes<u8, 16> = |simd|::Lanes {
+        values: [
+            src[pos + 64u64],
+            src[pos + 65u64],
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ]
+    };
+
+    let nibble: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
+    let row_mask: |simd|::Lanes<u8, 16> = |u8x16|::splat(240u8);
+    let row_low_val: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let row_high_val: |simd|::Lanes<u8, 16> = |u8x16|::splat(48u8);
+    let pipe_byte: |simd|::Lanes<u8, 16> = |u8x16|::splat(124u8);
+    let first_low: |simd|::Lanes<u8, 16> = |u8x16|::load(@OP_FIRST_LOW);
+    let first_high: |simd|::Lanes<u8, 16> = |u8x16|::load(@OP_FIRST_HIGH);
+    let second_low: |simd|::Lanes<u8, 16> = |u8x16|::load(@OP_SECOND_LOW);
+    let second_high: |simd|::Lanes<u8, 16> = |u8x16|::load(@OP_SECOND_HIGH);
+    let first_pipe: |simd|::Lanes<u8, 16> = |u8x16|::splat(128u8);
+    let second_pipe: |simd|::Lanes<u8, 16> = |u8x16|::splat(130u8);
+
+    let f0: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v0,
+        @first_low,
+        @first_high,
+        @first_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let f1: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v1,
+        @first_low,
+        @first_high,
+        @first_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let f2: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v2,
+        @first_low,
+        @first_high,
+        @first_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let f3: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v3,
+        @first_low,
+        @first_high,
+        @first_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+
+    let sb0: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v0,
+        @second_low,
+        @second_high,
+        @second_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let sb1: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v1,
+        @second_low,
+        @second_high,
+        @second_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let sb2: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v2,
+        @second_low,
+        @second_high,
+        @second_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let sb3: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v3,
+        @second_low,
+        @second_high,
+        @second_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+    let sb4: |simd|::Lanes<u8, 16> = operator_classes_hoisted(
+        @v4,
+        @second_low,
+        @second_high,
+        @second_pipe,
+        @nibble,
+        @row_mask,
+        @row_low_val,
+        @row_high_val,
+        @pipe_byte,
+        zero
+    );
+
+    let pc0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@f0, @|u8x16|::ext::<1u64>(@sb0, @sb1));
+    let pc1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@f1, @|u8x16|::ext::<1u64>(@sb1, @sb2));
+    let pc2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@f2, @|u8x16|::ext::<1u64>(@sb2, @sb3));
+    let pc3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@f3, @|u8x16|::ext::<1u64>(@sb3, @sb4));
+    let pz0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@pc0, zero);
+    let pz1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@pc1, zero);
+    let pz2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@pc2, zero);
+    let pz3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@pc3, zero);
+    let pairs: u64 = ~movemask64_from_masks_neon(@pz0, @pz1, @pz2, @pz3, weights, order);
+
+    let th0: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(@sb0, @sb1);
+    let th1: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(@sb1, @sb2);
+    let th2: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(@sb2, @sb3);
+    let th3: |simd|::Lanes<u8, 16> = |u8x16|::ext::<2u64>(@sb3, @sb4);
+    let v_rng: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let v_shf: |simd|::Lanes<u8, 16> = |u8x16|::splat(8u8);
+    let v_eqc: |simd|::Lanes<u8, 16> = |u8x16|::splat(1u8);
+    let v_pol: |simd|::Lanes<u8, 16> = |u8x16|::splat(2u8);
+    let t0: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc0, @v_rng), @v_rng), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th0, @v_eqc), @v_eqc)),
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc0, @v_shf), @v_shf), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th0, @v_pol), @v_pol))
+    );
+    let t1: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc1, @v_rng), @v_rng), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th1, @v_eqc), @v_eqc)),
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc1, @v_shf), @v_shf), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th1, @v_pol), @v_pol))
+    );
+    let t2: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc2, @v_rng), @v_rng), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th2, @v_eqc), @v_eqc)),
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc2, @v_shf), @v_shf), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th2, @v_pol), @v_pol))
+    );
+    let t3: |mask|::Mask<u8, 16> = |mask|::or_u8x16(
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc3, @v_rng), @v_rng), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th3, @v_eqc), @v_eqc)),
+        @|mask|::and_u8x16(@|u8x16|::cmp_eq(@|u8x16|::bit_and(@pc3, @v_shf), @v_shf), @|u8x16|::cmp_eq(@|u8x16|::bit_and(@th3, @v_pol), @v_pol))
+    );
+    let triples: u64 = movemask64_from_masks_neon(@t0, @t1, @t2, @t3, weights, order);
+
+    let next0: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(@v0, @v1);
+    let next1: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(@v1, @v2);
+    let next2: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(@v2, @v3);
+    let next3: |simd|::Lanes<u8, 16> = |u8x16|::ext::<1u64>(@v3, @v4);
+
+    let v_slash: |simd|::Lanes<u8, 16> = |u8x16|::splat(47u8);
+    let v_star: |simd|::Lanes<u8, 16> = |u8x16|::splat(42u8);
+    let cm0: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v0, @v_slash),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@next0, @v_slash), @|u8x16|::cmp_eq(@next0, @v_star))
+    );
+    let cm1: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v1, @v_slash),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@next1, @v_slash), @|u8x16|::cmp_eq(@next1, @v_star))
+    );
+    let cm2: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v2, @v_slash),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@next2, @v_slash), @|u8x16|::cmp_eq(@next2, @v_star))
+    );
+    let cm3: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v3, @v_slash),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@next3, @v_slash), @|u8x16|::cmp_eq(@next3, @v_star))
+    );
+    let comments: u64 = movemask64_from_masks_neon(@cm0, @cm1, @cm2, @cm3, weights, order);
+
+    let v_dot: |simd|::Lanes<u8, 16> = |u8x16|::splat(46u8);
+    let after: u8 = src[pos + 64u64];
+    let carry: u64 = match after >= 48u8 && after <= 57u8 {
+        true -> 1u64 <<% 63u64,
+        _ -> 0u64
+    };
+    let next_digits: u64 = (digits >> 1u64) | carry;
+    let d0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v0, @v_dot);
+    let d1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v1, @v_dot);
+    let d2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v2, @v_dot);
+    let d3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@v3, @v_dot);
+    let leading_float: u64 = movemask64_from_masks_neon(@d0, @d1, @d2, @d3, weights, order) & next_digits;
+
+    let v_b: |simd|::Lanes<u8, 16> = |u8x16|::splat(98u8);
+    let v_o: |simd|::Lanes<u8, 16> = |u8x16|::splat(111u8);
+    let fn0: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next0, @row_low_val);
+    let fn1: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next1, @row_low_val);
+    let fn2: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next2, @row_low_val);
+    let fn3: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next3, @row_low_val);
+    let sr0: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v0, @row_high_val),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@fn0, @v_b), @|u8x16|::cmp_eq(@fn0, @v_o))
+    );
+    let sr1: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v1, @row_high_val),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@fn1, @v_b), @|u8x16|::cmp_eq(@fn1, @v_o))
+    );
+    let sr2: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v2, @row_high_val),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@fn2, @v_b), @|u8x16|::cmp_eq(@fn2, @v_o))
+    );
+    let sr3: |mask|::Mask<u8, 16> = |mask|::and_u8x16(
+        @|u8x16|::cmp_eq(@v3, @row_high_val),
+        @|mask|::or_u8x16(@|u8x16|::cmp_eq(@fn3, @v_b), @|u8x16|::cmp_eq(@fn3, @v_o))
+    );
+    let short_radix: u64 = movemask64_from_masks_neon(@sr0, @sr1, @sr2, @sr3, weights, order);
+
+    let v101: |simd|::Lanes<u8, 16> = |u8x16|::splat(101u8);
+    let ex0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v0, @row_low_val), @v101);
+    let ex1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v1, @row_low_val), @v101);
+    let ex2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v2, @row_low_val), @v101);
+    let ex3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_or(@v3, @row_low_val), @v101);
+    let exponents: u64 = movemask64_from_masks_neon(@ex0, @ex1, @ex2, @ex3, weights, order);
+
+    OperatorMasks {
+        pairs: pairs,
+        triples: triples,
+        comments: comments,
+        leading_float: leading_float,
+        short_radix: short_radix,
+        exponents: exponents
+    }
+}
+
+data DirtyCountStep [copy] {
+    next_pos: u64;
+    chunk_count: u64;
+    done: u64;
+    is_radix: u64;
+}
+
+// Skip any trailing identifier-continuation bytes when exiting fixed-64 stride
+// with `prev_ident == 1` so the caller always resumes on a token boundary.
+machine skip_ident_cont_tail(
+    src: @[u8],
+    pos: u64,
+    end: u64
+) -> u64
+    requires pos <= end && end <= src.length
+    ensures result >= pos && result <= end
+    terminates by end - pos {
+    transition pos < end {
+        false -> pos,
+        true -> {
+            let b: u8 = src[pos];
+            let is_id: bool8 = (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+            transition is_id {
+                true -> skip_ident_cont_tail(src, pos + 1u64, end),
+                false -> pos
+            }
+        }
+    }
+}
+
+// Cold NEON dirty-chunk finisher for `count_fast_run_neon`: receives the
+// already-computed scalar masks (`not_ws_or_id`, `ws`, `digits`, `possible_first`)
+// and `prev_ident` (0 or 1) in GPRs so dirty chunks never re-classify `c1`/`c2`
+// and the hot loop keeps zero NEON registers live across the cold call.
+machine step_dirty_count_neon(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    not_ws_or_id: u64,
+    ws: u64,
+    digits: u64,
+    possible_first: u64,
+    has_complex: u64,
+    prev_ident: u64,
+    tables: @NeonFastTables
+) -> DirtyCountStep
+    requires end >= 72u64 && pos <= end - 72u64 && end <= src.length && prev_ident <= 1u64, |arm|::cpu_supports(|arm|::Feature::Neon)
+    ensures result.next_pos <= end {
+    let ident_cont: u64 = (~ws) & (~not_ws_or_id);
+    let id_starts: u64 = ident_cont & (~((ident_cont <<% 1u64) | prev_ident));
+    let digit_starts: u64 = id_starts & digits;
+    let edge: u64 = 1u64 <<% 63u64;
+    let next_punct_or_digit: u64 = ((not_ws_or_id | digits) >> 1u64) | edge;
+    let next_ident_nondigit: u64 = ((ident_cont & (~digits)) >> 1u64) | edge;
+    let candidates: u64 = (possible_first & next_punct_or_digit) | (digits & next_ident_nondigit);
+
+    let always_complex: u64 = match has_complex != 0u64 {
+        true -> always_complex64_neon(src, pos, not_ws_or_id, tables),
+        false -> 0u64
+    };
+    let ops: OperatorMasks = match candidates != 0u64 {
+        true -> operator_masks64_neon(src, pos, digits, @tables.weights, @tables.order, @tables.zero),
+        false ->
+            OperatorMasks {
+                pairs: 0u64,
+                triples: 0u64,
+                comments: 0u64,
+                leading_float: 0u64,
+                short_radix: 0u64,
+                exponents: match digit_starts != 0u64 {
+                    true -> exponent_mask64_neon(src, pos, @tables.weights, @tables.order),
+                    false -> 0u64
+                }
+            }
+    };
+    let starts0: u64 = id_starts | not_ws_or_id;
+    let continuations: u64 = (ops.pairs <<% 1u64) | (ops.triples <<% 2u64);
+    let starts: u64 = starts0 & (~continuations);
+    let overlaps: u64 = ops.pairs & ((ops.pairs >> 1u64) | (ops.triples & (ops.pairs >> 2u64)));
+    let crosses: u64 = (ops.pairs & (1u64 <<% 63u64)) | (ops.triples & (1u64 <<% 62u64));
+    let bad_digits: u64 = match digit_starts != 0u64 && (possible_first | ops.exponents) != 0u64 {
+        true -> scan_bad_digits_at(src, pos, ident_cont, ops.exponents, digit_starts, 0u64),
+        false -> 0u64
+    };
+    let bad: u64 = starts & (always_complex | overlaps | crosses | ops.comments | ops.leading_float | bad_digits);
+    let first_bad_bit: u64 = bad & (0u64 -% bad);
+    let active: u64 = ((first_bad_bit -% 1u64) | first_bad_bit) & 9223372036854775807u64;
+    let radix: u64 = digit_starts & ops.short_radix & active;
+    transition {
+        radix != 0u64 -> {
+            let safe_pos: u64 = match prev_ident != 0u64 {
+                true -> skip_ident_cont_tail(src, pos, end),
+                false -> pos
+            };
+            DirtyCountStep {
+                next_pos: safe_pos,
+                chunk_count: 0u64,
+                done: 1u64,
+                is_radix: 1u64
+            }
+        },
+        starts == 0u64 -> DirtyCountStep {
+                next_pos: (pos + 72u64) - 8u64,
+                chunk_count: 0u64,
+                done: 2u64,
+                is_radix: 0u64
+            },
+        bad == 0u64 && ((possible_first | ident_cont) & edge) == 0u64 ->
+            DirtyCountStep {
+                next_pos: (pos + 72u64) - 8u64,
+                chunk_count: popcount_u64(starts),
+                done: 0u64,
+                is_radix: 0u64
+            },
+        _ -> {
+            let last_bit: u64 = 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64);
+            let first_bad: u64 = match bad != 0u64 {
+                true -> |int_ops|::trailing_zeros_u64(bad) % 64u64,
+                false -> 64u64
+            };
+            transition first_bad >= last_bit && last_bit > 0u64 {
+                true -> {
+                    let prefix_mask: u64 = (1u64 <<% last_bit) -% 1u64;
+                    let chunk_count: u64 = popcount_u64(starts & prefix_mask);
+                    let next_pos: u64 = (pos + 72u64) - (72u64 - last_bit);
+                    match next_pos > pos && next_pos <= end {
+                        true -> DirtyCountStep {
+                                next_pos: next_pos,
+                                chunk_count: chunk_count,
+                                done: 0u64,
+                                is_radix: 0u64
+                            },
+                        false -> DirtyCountStep {
+                                next_pos: pos,
+                                chunk_count: chunk_count,
+                                done: 1u64,
+                                is_radix: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    let stop_bit: u64 = match first_bad < last_bit {
+                        true -> first_bad,
+                        false -> last_bit
+                    };
+                    let prefix_mask: u64 = match stop_bit > 0u64 {
+                        true -> (1u64 <<% stop_bit) -% 1u64,
+                        false -> 0u64
+                    };
+                    let chunk_count: u64 = popcount_u64(starts & prefix_mask);
+                    let stop_pos: u64 = (pos + 72u64) - (72u64 - stop_bit);
+                    let safe_pos: u64 = match stop_bit == 0u64 && prev_ident != 0u64 {
+                        true -> skip_ident_cont_tail(src, stop_pos, end),
+                        false -> stop_pos
+                    };
+                    DirtyCountStep {
+                        next_pos: safe_pos,
+                        chunk_count: chunk_count,
+                        done: 1u64,
+                        is_radix: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine always_complex64_neon(
+    src: @[u8],
+    pos: u64,
+    not_ws_or_id: u64,
+    tables: @NeonFastTables
+) -> u64
+    requires src.length >= 72u64 && pos <= src.length - 72u64, |arm|::cpu_supports(|arm|::Feature::Neon) {
+    let lo2: |simd|::Lanes<u8, 16> = tables.lo2;
+    let hi2: |simd|::Lanes<u8, 16> = tables.hi2;
+    let mask0f: |simd|::Lanes<u8, 16> = tables.mask0f;
+    let zero: |simd|::Lanes<u8, 16> = tables.zero;
+
+    let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+    let v0_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v0.values[..], 0u64)));
+    let c2_0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo2, @|u8x16|::bit_and(@v0, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi2, @|u8x16|::bit_and(@v0_hr, @mask0f))
+    );
+
+    let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+    let v1_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v1.values[..], 0u64)));
+    let c2_1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo2, @|u8x16|::bit_and(@v1, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi2, @|u8x16|::bit_and(@v1_hr, @mask0f))
+    );
+
+    let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+    let v2_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v2.values[..], 0u64)));
+    let c2_2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo2, @|u8x16|::bit_and(@v2, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi2, @|u8x16|::bit_and(@v2_hr, @mask0f))
+    );
+
+    let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+    let v3_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v3.values[..], 0u64)));
+    let c2_3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(
+        @|u8x16|::shuffle_bytes(@lo2, @|u8x16|::bit_and(@v3, @mask0f)),
+        @|u8x16|::shuffle_bytes(@hi2, @|u8x16|::bit_and(@v3_hr, @mask0f))
+    );
+
+    let np0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c2_0, @zero);
+    let np1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c2_1, @zero);
+    let np2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c2_2, @zero);
+    let np3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c2_3, @zero);
+    let not_punct: u64 = movemask64_from_masks_neon(@np0, @np1, @np2, @np3, @tables.weights, @tables.order);
+    not_ws_or_id & not_punct
+}
+
+// Fixed-64-byte stride, zero-call, zero-spill NEON fast-run counter for AArch64.
+// Advancing `pos` by a constant `+64` on clean chunks breaks the 50-cycle
+// `pos -> starts -> clz -> next_pos` loop-carried dependency chain so Apple
+// Silicon's OoO engine overlaps 4-6 chunks in parallel across all NEON pipes.
+machine count_fast_run_neon(
+    src: @[u8],
+    start: u64,
+    end: u64,
+    out_added: @mutable u64,
+    out_is_radix: @mutable bool8
+) -> u64
+    requires start <= end && end <= src.length, |arm|::cpu_supports(|arm|::Feature::Neon)
+    ensures result <= end {
+    let tables: NeonFastTables = neon_fast_tables();
+    step_neon(src, start, end, 0u64, 0u64, @tables, out_added, out_is_radix)
+
+    machine step_neon(
+        src: @[u8],
+        pos: u64,
+        end: u64,
+        added: u64,
+        prev_ident: u64,
+        tables: @NeonFastTables,
+        out_added: @mutable u64,
+        out_is_radix: @mutable bool8
+    ) -> u64
+        requires pos <= end && end <= src.length && prev_ident <= 1u64, |arm|::cpu_supports(|arm|::Feature::Neon)
+        ensures result <= end
+        terminates by end - pos {
+        transition end >= 72u64 && pos <= end - 72u64 {
+            false -> {
+                $out_added = added;
+                $out_is_radix = false;
+                match prev_ident != 0u64 {
+                    true -> skip_ident_cont_tail(src, pos, end),
+                    false -> pos
+                }
+            },
+            true -> {
+                let lo1: |simd|::Lanes<u8, 16> = tables.lo1;
+                let hi1: |simd|::Lanes<u8, 16> = tables.hi1;
+                let lo2: |simd|::Lanes<u8, 16> = tables.lo2;
+                let hi2: |simd|::Lanes<u8, 16> = tables.hi2;
+                let mask0f: |simd|::Lanes<u8, 16> = tables.mask0f;
+                let zero: |simd|::Lanes<u8, 16> = tables.zero;
+                let weights: |simd|::Lanes<u8, 16> = tables.weights;
+                let order: |simd|::Lanes<u8, 16> = tables.order;
+
+                let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos);
+                let v0_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v0.values[..], 0u64)));
+                let lo_0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v0, @mask0f);
+                let hi_0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v0_hr, @mask0f);
+                let c1_0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo1, @lo_0), @|u8x16|::shuffle_bytes(@hi1, @hi_0));
+                let c2_0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo2, @lo_0), @|u8x16|::shuffle_bytes(@hi2, @hi_0));
+
+                let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
+                let v1_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v1.values[..], 0u64)));
+                let lo_1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v1, @mask0f);
+                let hi_1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v1_hr, @mask0f);
+                let c1_1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo1, @lo_1), @|u8x16|::shuffle_bytes(@hi1, @hi_1));
+                let c2_1: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo2, @lo_1), @|u8x16|::shuffle_bytes(@hi2, @hi_1));
+
+                let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
+                let v2_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v2.values[..], 0u64)));
+                let lo_2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v2, @mask0f);
+                let hi_2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v2_hr, @mask0f);
+                let c1_2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo1, @lo_2), @|u8x16|::shuffle_bytes(@hi1, @hi_2));
+                let c2_2: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo2, @lo_2), @|u8x16|::shuffle_bytes(@hi2, @hi_2));
+
+                let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
+                let v3_hr: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@|u16x8|::shift_right::<4u64>(@|u16x8|::from_le_bytes(@v3.values[..], 0u64)));
+                let lo_3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v3, @mask0f);
+                let hi_3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v3_hr, @mask0f);
+                let c1_3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo1, @lo_3), @|u8x16|::shuffle_bytes(@hi1, @hi_3));
+                let c2_3: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|u8x16|::shuffle_bytes(@lo2, @lo_3), @|u8x16|::shuffle_bytes(@hi2, @hi_3));
+
+                let nwi0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c1_0, @zero);
+                let nwi1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c1_1, @zero);
+                let nwi2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c1_2, @zero);
+                let nwi3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@c1_3, @zero);
+                let not_ws_or_id: u64 = movemask64_from_masks_neon(@nwi0, @nwi1, @nwi2, @nwi3, @weights, @order);
+
+                let ws: u64 = test_nonzero_mask64_neon(@c1_0, @c1_1, @c1_2, @c1_3, @tables.v_ws, @zero, @weights, @order);
+
+                let v_dig: |simd|::Lanes<u8, 16> = tables.v_dig;
+                let dm0: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@c1_0, @v_dig), @v_dig);
+                let dm1: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@c1_1, @v_dig), @v_dig);
+                let dm2: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@c1_2, @v_dig), @v_dig);
+                let dm3: |mask|::Mask<u8, 16> = |u8x16|::cmp_eq(@|u8x16|::bit_and(@c1_3, @v_dig), @v_dig);
+                let digits: u64 = movemask64_from_masks_neon(@dm0, @dm1, @dm2, @dm3, @weights, @order);
+
+                let possible_first: u64 = test_nonzero_mask64_neon(@c2_0, @c2_1, @c2_2, @c2_3, @tables.v_pf, @zero, @weights, @order);
+
+                let kmin: |simd|::Lanes<u8, 16> = |u8x16|::min(
+                    @|u8x16|::min(@|u8x16|::bit_or(@c1_0, @c2_0), @|u8x16|::bit_or(@c1_1, @c2_1)),
+                    @|u8x16|::min(@|u8x16|::bit_or(@c1_2, @c2_2), @|u8x16|::bit_or(@c1_3, @c2_3))
+                );
+                let has_complex: u64 = match |u8x16|::reduce_min(@kmin) == 0u8 {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+
+                let ident_cont: u64 = (~ws) & (~not_ws_or_id);
+                let id_starts: u64 = ident_cont & (~((ident_cont <<% 1u64) | prev_ident));
+                let digit_starts: u64 = id_starts & digits;
+                let fast_cands: u64 = possible_first & ((not_ws_or_id | digits) >> 1u64);
+                let edge_pf: u64 = possible_first & (1u64 <<% 63u64);
+
+                transition (has_complex | digit_starts | fast_cands | edge_pf) == 0u64 {
+                    true -> {
+                        // Fixed +64 stride: zero `clz`, zero `prefix_mask`, breaks loop-carried
+                        // `pos` latency so Apple M4 overlaps multiple 64B chunks in flight!
+                        let starts: u64 = id_starts | not_ws_or_id;
+                        let chunk_count: u64 = popcount_u64(starts);
+                        let next_prev_ident: u64 = ident_cont >> 63u64;
+                        step_neon(src, (pos + 72u64) - 8u64, end, added +% chunk_count, next_prev_ident, tables, out_added, out_is_radix)
+                    },
+                    false -> {
+                        transition (has_complex | digit_starts | fast_cands) == 0u64 {
+                            true -> {
+                                // Only lane 63 is `possible_first`: count bits 0..62 and advance
+                                // by +63 so lane 63 is re-scanned as lane 0 of the next chunk.
+                                let starts: u64 = id_starts | not_ws_or_id;
+                                let chunk_count: u64 = popcount_u64(starts & 9223372036854775807u64);
+                                step_neon(src, (pos + 72u64) - 9u64, end, added +% chunk_count, 0u64, tables, out_added, out_is_radix)
+                            },
+                            false -> {
+                                let res: DirtyCountStep = step_dirty_count_neon(
+                                    src,
+                                    pos,
+                                    end,
+                                    not_ws_or_id,
+                                    ws,
+                                    digits,
+                                    possible_first,
+                                    has_complex,
+                                    prev_ident,
+                                    tables
+                                );
+                                transition {
+                                    res.done == 0u64 && res.next_pos > pos && res.next_pos <= end ->
+                                        step_neon(src, res.next_pos, end, added +% res.chunk_count, 0u64, tables, out_added, out_is_radix),
+                                    res.done == 2u64 && res.next_pos > pos && res.next_pos <= end ->
+                                        step_neon(src, res.next_pos, end, added +% res.chunk_count, ident_cont >> 63u64, tables, out_added, out_is_radix),
+                                    _ -> {
+                                        $out_added = added +% res.chunk_count;
+                                        $out_is_radix = res.is_radix != 0u64;
+                                        res.next_pos
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine count_fast_run(
     src: @[u8],
     start: u64,
@@ -469,7 +1275,10 @@ public machine count_fast_run(
 ) -> u64
     requires start <= end && end <= src.length, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
     ensures result <= end {
-    step(src, start, end, 0u64, out_added, out_is_radix)
+    transition |arm|::cpu_supports(|arm|::Feature::Neon) {
+        true -> count_fast_run_neon(src, start, end, out_added, out_is_radix),
+        false -> step(src, start, end, 0u64, out_added, out_is_radix)
+    }
 
     machine step(
         src: @[u8],
