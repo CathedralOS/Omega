@@ -28,6 +28,7 @@ machine require_true(
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies SignaturePrefixTests::run
     crashes? Trap {
+    mutable normal_params: [|lv|::NormalParameter; 128];
     mutable level_visits: [|lv|::LevelVisit; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
@@ -150,7 +151,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(r1.status == |spe|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
@@ -177,7 +179,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(r2.status == |spe|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 2u64 && prefix_cache.decls_checked == 2u64 && prefix_cache.decls_skipped == 1u64);
@@ -204,7 +207,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(r3.status == |spe|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.node_len == 3u64 && prefix_cache.decls_checked == 3u64 && prefix_cache.decls_skipped == 3u64);
@@ -232,7 +236,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(shorter.status == |spe|::PROOF_EVIDENCE_OK);
     let again: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
@@ -256,7 +261,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(again.status == |spe|::PROOF_EVIDENCE_OK);
     require_true(prefix_cache.decls_checked == 3 && prefix_cache.decls_skipped == 7 && prefix_cache.records_verified == 5);
@@ -283,7 +289,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(r4.status != |spe|::PROOF_EVIDENCE_OK && r4.failed_stage == |spe|::STAGE_SIGNATURE && r4.failed_index == 1u64);
     require_true(prefix_cache.node_len == 3 && prefix_cache.records_verified == 5 && prefix_cache.decls_checked == 3);
@@ -312,7 +319,8 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536,
-        @mutable level_visits[..]
+        @mutable level_visits[..],
+        @mutable normal_params[..]
     );
     require_true(uncached.status == |spe|::PROOF_EVIDENCE_OK && tiny.decls_checked == 3 && tiny.node_len == 0);
 }
