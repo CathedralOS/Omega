@@ -857,17 +857,19 @@ machine OmegaScalarCompiler::collect_preserved_outcome(@mutable self, source: @[
             _ -> {}
         }
     }
-    // Observations and immutable snapshots are statement facts only.
+    // Statically immutable call observations (immutable byte-slice no-nul checks
+    // and read-only calls over immutable inputs) and immutable boolean snapshots
+    // survive both statement boundaries and impure guard/expression effects.
     machine observation() {
-        transition (effect_expr == -1) && ((self.no_nul_input(state, expression) >= 0) ||
-            ((truth == 1) && (self.stable_predicate(state, expression) == 1))) {
+        transition (self.no_nul_input(state, expression) >= 0) ||
+            ((truth == 1) && (self.stable_predicate(state, expression) == 1)) {
             true -> retain(self.operand_fact_count)
             _ -> {}
         }
     }
     machine snapshot() {
         let origin: i32 = self.immutable_value_source(expression);
-        transition (effect_expr == -1) && (origin != expression) && (self.cell_types[294912 + origin] == 1) {
+        transition (origin != expression) && (self.cell_types[294912 + origin] == 1) {
             true -> unfold(origin)
             _ -> {}
         }
