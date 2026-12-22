@@ -130,6 +130,8 @@ pub(crate) type BorrowedHypotheses<'a> = Hypotheses<&'a Proposition>;
 /// and shared across parallel worker threads via [`KnowledgeIndexPool`].
 pub(crate) struct SharedKnowledgeIndex {
     row_ids: Vec<KnowledgeId>,
+    row_facts: Vec<terminal_check_tables::FactId>,
+    row_has_symbolic_app: Vec<bool>,
     row_points: Vec<ProgramPoint>,
     row_is_axiom: Vec<bool>,
     // Decoding is required for symbolic-application detection. Keep that
@@ -252,11 +254,21 @@ impl Drop for KnowledgeIndexGuard<'_> {
 
 impl SharedKnowledgeIndex {
     pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
+        Self::new_reusing(None, graph, tables)
+    }
+
+    pub(crate) fn new_reusing(
+        mut previous: Option<Self>,
+        graph: &Graph,
+        tables: &MachineTables,
+    ) -> Checked<Self> {
         #[cfg(feature = "publication-profile")]
         let _sample = crate::reports::profile::KNOWLEDGE.start(tables.knowledge.len());
         let block_count = graph.block_count();
         let row_count = tables.knowledge.len();
         let mut row_ids = Vec::with_capacity(row_count);
+        let mut row_facts = Vec::with_capacity(row_count);
+        let mut row_has_symbolic_app = Vec::with_capacity(row_count);
         let mut row_points = Vec::with_capacity(row_count);
         let mut row_is_axiom = Vec::with_capacity(row_count);
         let mut propositions = Vec::with_capacity(row_count);
@@ -280,6 +292,7 @@ impl SharedKnowledgeIndex {
         for (row_pos, (row, knowledge_row)) in tables.knowledge.iter().enumerate() {
             let row_idx = u32::try_from(row_pos).unwrap_or(u32::MAX);
             row_ids.push(row);
+            row_facts.push(knowledge_row.proposition);
             row_points.push(knowledge_row.available_from);
             let inputs = tables
                 .propositions
@@ -295,7 +308,28 @@ impl SharedKnowledgeIndex {
             if inputs.is_none() {
                 bad_rows.push((row, knowledge_row.available_from));
             }
-            let proposition = tables.propositions.get(knowledge_row.proposition);
+            let reused = previous.as_mut().and_then(|prev| {
+                if row_pos < prev.row_facts.len()
+                    && prev.row_facts[row_pos] == knowledge_row.proposition
+                {
+                    let prop = prev.propositions[row_pos].take();
+                    let sym = prev.row_has_symbolic_app[row_pos];
+                    Some((prop, sym))
+                } else {
+                    None
+                }
+            });
+            let (proposition, has_symbolic_app) = match reused {
+                Some((prop, sym)) => (prop, sym),
+                None => {
+                    let prop = tables.propositions.get(knowledge_row.proposition);
+                    let sym = prop
+                        .as_ref()
+                        .is_some_and(proposition_has_symbolic_application);
+                    (prop, sym)
+                }
+            };
+            row_has_symbolic_app.push(has_symbolic_app);
             let (is_axiom, defined) = definition(
                 tables,
                 knowledge_row,
@@ -335,9 +369,6 @@ impl SharedKnowledgeIndex {
             row_locations.push(location);
             let start = flat_raw_vals.len() as u32;
             if let Some((values, raw_complete)) = inputs {
-                let has_symbolic_app = proposition
-                    .as_ref()
-                    .is_some_and(proposition_has_symbolic_application);
                 let complete = raw_complete && !has_symbolic_app;
                 if !complete {
                     has_incomplete_rows = true;
@@ -619,6 +650,8 @@ impl SharedKnowledgeIndex {
 
         Ok(Self {
             row_ids,
+            row_facts,
+            row_has_symbolic_app,
             row_points,
             row_is_axiom,
             propositions,
@@ -845,6 +878,18 @@ impl KnowledgeIndex {
     pub(crate) fn new(graph: &Graph, tables: &MachineTables) -> Checked<Self> {
         Ok(Self::from_shared(std::sync::Arc::new(
             SharedKnowledgeIndex::new(graph, tables)?,
+        )))
+    }
+
+    pub(crate) fn rebuild_reusing(
+        previous: Option<Self>,
+        graph: &Graph,
+        tables: &MachineTables,
+    ) -> Checked<Self> {
+        let reused_shared =
+            previous.and_then(|index| std::sync::Arc::try_unwrap(index.shared).ok());
+        Ok(Self::from_shared(std::sync::Arc::new(
+            SharedKnowledgeIndex::new_reusing(reused_shared, graph, tables)?,
         )))
     }
 

@@ -20,9 +20,7 @@ use semantic_vocabulary::{
     AdmissionSiteId, EvidenceIdentity, ObligationId, Proposition, PropositionContext,
 };
 
-use crate::{
-    PrimitiveJudgment, ProofEvidenceAcceptance, accept_proof_evidence_with_machine_parameters,
-};
+use crate::{PrimitiveJudgment, ProofEvidenceAcceptance};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthorizedAdmission {
@@ -62,6 +60,32 @@ pub struct AcceptedFact {
     pub route: AcceptedFactRoute,
 }
 
+pub fn verify_proof_evidence_borrowed(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: &[Proposition],
+    semantic_axioms: &[Proposition],
+    proof_evidence: ProofEvidenceEnvelope<&crate::ProofNode>,
+) -> Result<AcceptedFactRoute, EvidenceError> {
+    context
+        .validate(goal)
+        .map_err(EvidenceError::MalformedProposition)?;
+    let acceptance = crate::proof::accept_proof_evidence_validated(
+        context,
+        goal,
+        assumptions,
+        semantic_axioms,
+        &[],
+        proof_evidence.proof,
+    )
+    .map_err(EvidenceError::ProofEvidence)?;
+    Ok(AcceptedFactRoute::ProofEvidenceDerived {
+        identity: proof_evidence.identity,
+        proof_system_marker: proof_evidence.proof_system_marker,
+        acceptance,
+    })
+}
+
 pub fn verify_obligation(
     context: &PropositionContext,
     obligation: &Obligation,
@@ -97,7 +121,7 @@ pub fn verify_obligation_with_machine_parameters(
             AcceptedFactRoute::KernelDerived(judgment)
         }
         EvidenceRoute::ProofEvidenceDerived(proof_evidence) => {
-            let acceptance = accept_proof_evidence_with_machine_parameters(
+            let acceptance = crate::proof::accept_proof_evidence_validated(
                 context,
                 &obligation.proposition,
                 assumptions,

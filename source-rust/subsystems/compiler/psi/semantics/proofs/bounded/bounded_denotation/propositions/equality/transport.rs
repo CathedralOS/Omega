@@ -1435,9 +1435,28 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        if !truth_prem {
-            let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
-                np,
+        let already_matched = if truth_prem {
+            self.identity_parts(ng)
+                .is_some_and(|(_, l, r)| self.arena.structurally_equal(l, r))
+        } else {
+            self.arena.structurally_equal(np, ng)
+        };
+        if !already_matched {
+            if !truth_prem {
+                let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
+                    np,
+                    &mut rem,
+                    &mut scratch_seen,
+                    &mut scratch_replacements,
+                )?
+                else {
+                    return Ok(None);
+                };
+                np = norm_p;
+                fwd.extend(norm_fwd);
+            }
+            let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
+                ng,
                 &mut rem,
                 &mut scratch_seen,
                 &mut scratch_replacements,
@@ -1445,20 +1464,9 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            np = norm_p;
-            fwd.extend(norm_fwd);
+            ng = norm_g;
+            bwd.extend(norm_bwd);
         }
-        let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
-            ng,
-            &mut rem,
-            &mut scratch_seen,
-            &mut scratch_replacements,
-        )?
-        else {
-            return Ok(None);
-        };
-        ng = norm_g;
-        bwd.extend(norm_bwd);
         if truth_prem
             && eq_nodes
                 .iter()

@@ -4,7 +4,7 @@ use super::knowledge_index::{
     KnowledgeIndex, NarrowedKnowledge, search_proof_evidence, search_proof_evidence_with_witnesses,
 };
 use super::substitution::{CollectionContractBindings, at_call_actuals, substitute_goal};
-use super::verification::{Hypotheses, verify_compacted, verify_indexed};
+use super::verification::{Hypotheses, verify_compacted, verify_compacted_only, verify_indexed};
 use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::calls::call_contracts;
@@ -840,6 +840,29 @@ pub(crate) fn decide_indexed_with_arrivals(
             ArrivalDisposition::ReturnOnce => ArrivalOutcome::Evidence(evidence),
         }
     };
+    let verify_and_finish = |goal: Proposition,
+                             selected: Hypotheses<&Proposition>,
+                             proof: ProofEvidenceEnvelope|
+     -> Checked<ArrivalOutcome> {
+        let outcome = if let ArrivalDisposition::VerifyOnly { cache } = disposition {
+            let (used_assumptions, used_axioms) =
+                verify_compacted_only(context, id, obligation, &goal, selected, proof)?;
+            if cache && let Some(entry) = verified_arrivals.get(slot) {
+                let mut cell = entry.lock().expect("verified arrival");
+                *cell = Some(VerifiedArrivalEvidence {
+                    used_assumptions,
+                    used_axioms,
+                    proof: ArrivalProof::Verified(goal),
+                });
+            }
+            ArrivalOutcome::Verified
+        } else {
+            let (evidence, used_assumptions, used_axioms) =
+                verify_compacted(context, id, obligation, goal, selected, proof)?;
+            finish(evidence, used_assumptions, used_axioms)
+        };
+        Ok(outcome)
+    };
     let concerns = Construct::Obligation(obligation);
     let available = knowledge.narrowed_or_full(graph, tables, id, concerns, point, &goal)?;
     let hypotheses = match &available {
@@ -872,9 +895,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 assumptions,
                 ..original
             };
-            let (evidence, used_assumptions, used_axioms) =
-                verify_compacted(context, id, obligation, goal, selected, proof)?;
-            return Ok(finish(evidence, used_assumptions, used_axioms));
+            return verify_and_finish(goal, selected, proof);
         }
     }
     match available {
@@ -895,9 +916,7 @@ pub(crate) fn decide_indexed_with_arrivals(
             );
             activity.record_continuation_work(&mut narrowed_activity);
             if let Ok(proof_evidence) = narrowed_result {
-                let (evidence, used_assumptions, used_axioms) =
-                    verify_compacted(context, id, obligation, goal, narrowed, proof_evidence)?;
-                return Ok(finish(evidence, used_assumptions, used_axioms));
+                return verify_and_finish(goal, narrowed, proof_evidence);
             }
             // Every row excluded by `narrowed_or_full` is variable-disjoint from
             // `goal` and `narrowed` when the machine has no incomplete rows.
@@ -962,9 +981,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 counterexamples,
                 diagnose,
             )?;
-            let (evidence, used_assumptions, used_axioms) =
-                verify_compacted(context, id, obligation, goal, full, proof_evidence)?;
-            Ok(finish(evidence, used_assumptions, used_axioms))
+            verify_and_finish(goal, full, proof_evidence)
         }
         NarrowedKnowledge::All(hypotheses) => {
             let proof_evidence = search_proof_evidence(
@@ -980,9 +997,7 @@ pub(crate) fn decide_indexed_with_arrivals(
                 counterexamples,
                 diagnose,
             )?;
-            let (evidence, used_assumptions, used_axioms) =
-                verify_compacted(context, id, obligation, goal, hypotheses, proof_evidence)?;
-            Ok(finish(evidence, used_assumptions, used_axioms))
+            verify_and_finish(goal, hypotheses, proof_evidence)
         }
     }
 }

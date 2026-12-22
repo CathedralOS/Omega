@@ -148,8 +148,10 @@ pub(super) fn check_node(
     semantic_axioms: &[Proposition],
     machine_parameter_values: &[ValueId],
     proof: &ProofNode,
+    root_validated: bool,
     acceptance: &mut AcceptanceBuilder,
 ) -> Result<(), ProofError> {
+    let root_ptr = proof as *const ProofNode as usize;
     // Leaf proofs have no children and never open a local scope, so we check
     // them directly without allocating the traversal stack or memoization set.
     if is_leaf_rule(&proof.rule) {
@@ -157,7 +159,7 @@ pub(super) fn check_node(
             ambient: ambient_assumptions,
             local: &[],
         };
-        if !assumptions.cites_validated_premise(proof, semantic_axioms) {
+        if !root_validated && !assumptions.cites_validated_premise(proof, semantic_axioms) {
             context
                 .validate(&proof.conclusion)
                 .map_err(ProofError::MalformedProposition)?;
@@ -199,7 +201,9 @@ pub(super) fn check_node(
                     ambient: ambient_assumptions,
                     local: &local_assumptions,
                 };
-                if !assumptions.cites_validated_premise(proof, semantic_axioms) {
+                if !(root_validated && ptr == root_ptr)
+                    && !assumptions.cites_validated_premise(proof, semantic_axioms)
+                {
                     context
                         .validate(&proof.conclusion)
                         .map_err(ProofError::MalformedProposition)?;
@@ -628,6 +632,7 @@ mod flat_scope_ptr_set_tests {
             &semantic_axioms,
             &parameters,
             &first_branch,
+            false,
             &mut acceptance,
         )
         .expect("correlated forbidden roots using local assumption verifies in its own scope");
@@ -650,6 +655,7 @@ mod flat_scope_ptr_set_tests {
                 &semantic_axioms,
                 &parameters,
                 &combined_proof,
+                false,
                 &mut combined_acceptance,
             )
             .is_err(),

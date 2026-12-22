@@ -104,17 +104,19 @@ pub(crate) fn check_with_formed<T: Send, Output>(
     if !jobs.is_sorted_by_key(|job| job.0) {
         jobs.sort_unstable_by_key(|job| job.0);
     }
-    jobs.par_iter_mut().for_each(|((_, id), tables, slot)| {
-        if id.get() > first_failure.load(Ordering::Relaxed) {
-            return;
-        }
-        let mut local = activity.independent_scope();
-        let verdict = check(*id, tables, slot.formed.take(), &mut local);
-        if verdict.is_err() {
-            first_failure.fetch_min(id.get(), Ordering::Relaxed);
-        }
-        slot.completed = Some((verdict, local));
-    });
+    jobs.par_iter_mut()
+        .with_max_len(1)
+        .for_each(|((_, id), tables, slot)| {
+            if id.get() > first_failure.load(Ordering::Relaxed) {
+                return;
+            }
+            let mut local = activity.independent_scope();
+            let verdict = check(*id, tables, slot.formed.take(), &mut local);
+            if verdict.is_err() {
+                first_failure.fetch_min(id.get(), Ordering::Relaxed);
+            }
+            slot.completed = Some((verdict, local));
+        });
     drop(jobs);
     // Later jobs can finish before cancellation. Count all their searches
     // even after the lowest failing identity has fixed the refusal.

@@ -66,6 +66,85 @@ impl<'a> Prover<'a> {
         }
     }
 
+    /// Zero-search O(1)-per-leaf proof check for a disjunction arm: matches
+    /// exact facts, flipped equalities, reflexive/closed/carrier leaves, and
+    /// conjunctions/disjunctions built from them without triggering linear
+    /// arithmetic, transport, or contradiction search.
+    fn direct_disjunct_proof(&mut self, part: &Proposition) -> Option<ProofNode> {
+        if let Some(index) = self.exact_fact(part) {
+            return Some(self.facts[index].proof(&self.facts));
+        }
+        if let Some(proof) = self.direct_leaf_proof(part) {
+            return Some(proof);
+        }
+        match part {
+            Proposition::Equal(left, right) => {
+                if left == right {
+                    return Some(primitive(
+                        part.clone(),
+                        PrimitiveJudgment::ReflexiveEquality,
+                    ));
+                }
+                if let Some(index) =
+                    self.exact_facts
+                        .find_reversed_equal(&self.facts, left, right, self.activity)
+                    && let Ok(flipped) = flip(self.facts[index].proof(&self.facts))
+                {
+                    return Some(flipped);
+                }
+                None
+            }
+            Proposition::Conjunction(conjuncts) => {
+                let mut proofs = Vec::with_capacity(conjuncts.len());
+                for conjunct in conjuncts {
+                    proofs.push(Arc::new(self.direct_disjunct_proof(conjunct)?));
+                }
+                Some(node(
+                    part.clone(),
+                    ProofRule::ConjunctionIntroduction(proofs),
+                ))
+            }
+            Proposition::Disjunction(subparts) => {
+                for (index, subpart) in subparts.iter().enumerate() {
+                    if let Some(disjunct) = self.direct_disjunct_proof(subpart) {
+                        return Some(node(
+                            part.clone(),
+                            ProofRule::DisjunctionIntroduction {
+                                disjunct: Arc::new(disjunct),
+                                index,
+                            },
+                        ));
+                    }
+                }
+                None
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IntegerMathLessThan(..)
+            | Proposition::IntegerMathLessOrEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => None,
+        }
+    }
+
     fn scalar_carrier_bound(&self, goal: &Proposition) -> Option<ProofNode> {
         if !may_be_integer_carrier_bound(goal) {
             return None;
@@ -591,6 +670,23 @@ impl<'a> Prover<'a> {
                 ))
             }
             Proposition::Disjunction(parts) => {
+                // Fast O(1) direct-match pre-pass: an arrival edge proving a wide
+                // join disjunction typically matches its own arm directly by exact
+                // facts and reflexive/closed leaves without running full search
+                // (linear arithmetic, antisymmetry, transport) on earlier arms.
+                if parts.len() >= 2 {
+                    for (index, part) in parts.iter().enumerate() {
+                        if let Some(disjunct) = self.direct_disjunct_proof(part) {
+                            return Ok(node(
+                                goal.clone(),
+                                ProofRule::DisjunctionIntroduction {
+                                    disjunct: Arc::new(disjunct),
+                                    index,
+                                },
+                            ));
+                        }
+                    }
+                }
                 // Try direct introduction for every alternative before
                 // splitting the premises for the whole disjunction.
                 let case_split = std::mem::replace(&mut self.case_split, false);

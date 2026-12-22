@@ -1891,6 +1891,11 @@ impl<'a> Prover<'a> {
         };
         let mut lower = narrower(self.bound_literal(value, Direction::Lower), minimum);
         let mut upper = narrower(self.bound_literal(value, Direction::Upper), maximum);
+        if integer.compare(lower.unwrap_or(minimum), upper.unwrap_or(maximum))
+            == Some(Ordering::Equal)
+        {
+            return (lower, upper);
+        }
         // A bound that holds only by cases is no bound of the value's own:
         // under `c == true` with `c` the join of `20 <= v && v <= 60`, the
         // limits are inside a disjunctive fact. Each literal such a fact

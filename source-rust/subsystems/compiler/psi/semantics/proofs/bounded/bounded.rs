@@ -52,6 +52,7 @@ pub use admission::{
     AcceptedFact, AcceptedFactRoute, AdmissionEvidence, AdmissionKind, AuthorizedAdmission,
     EvidenceError, EvidenceRoute, Obligation, ObligationClass, ProofEvidenceEnvelope,
     ProofSystemMarker, verify_obligation, verify_obligation_with_machine_parameters,
+    verify_proof_evidence_borrowed,
 };
 pub use bounded_denotation::{
     BoundedDenotation, BoundedDenotationError, BoundedImplicationType, BoundedTheorem,

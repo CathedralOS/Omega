@@ -421,7 +421,6 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
     );
     let elaborated = (|| {
         elab.initialize(goal)?;
-        let term = elab.node(proof)?;
         if proof.conclusion != *goal {
             return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::ProofEvidenceConclusionMismatch(crate::StatementMismatch::between(
@@ -430,7 +429,10 @@ pub(crate) fn verify_bounded_proof_evidence_receipt_only(
                 )),
             ));
         }
-        Ok(term)
+        elab.root_goal_proof_addr = proof as *const ProofNode as usize;
+        let term = elab.node(proof);
+        elab.root_goal_proof_addr = 0;
+        term
     })();
     let (denotation, scratch, expected) = elab.into_reusable_parts();
     verifier.denotation = Some(denotation);
