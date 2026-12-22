@@ -2696,6 +2696,33 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     tlen = cv_bad_term.next_term_len;
     llen = cv_bad_term.next_level_len;
 
+    let cv_bad_expected: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @good_decls[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
+        0u32,
+        @good_ctx[..],
+        r_z0.handle,
+        r_z0.handle,
+        |tw|::budget_default(),
+        @mutable signature_ctx[..],
+        @mutable signature_frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536,
+        @mutable level_visits[..],
+        @mutable normal_params[..]
+    );
+    require_true(cv_bad_expected.status == |tc|::TYPE_ERR_NOT_A_SORT && cv_bad_expected.failed_stage == |evidence|::STAGE_TERM);
+    tlen = cv_bad_expected.next_term_len;
+    llen = cv_bad_expected.next_level_len;
+
     let bad_ctx: [u32; 1] = [r_z0.handle];
     let cv_bad_ctx: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
         @mutable terms[..],
