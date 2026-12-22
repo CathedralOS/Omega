@@ -80,8 +80,7 @@ public machine plan(
                                 tokens,
                                 (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
                                 @mutable workspace.effect_nodes[..machine_count],
-                                @mutable table,
-                                0
+                                @mutable table
                             );
                             |rw_analysis|::run_effect_fixpoint(@mutable workspace.effect_nodes[..machine_count], @workspace.call_edges[..edge_count]);
                             let nodes: @[|rw_analysis|::MachineEffectNode] = @workspace.effect_nodes[..machine_count];
