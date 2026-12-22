@@ -33,7 +33,7 @@ data SynchronousChoice [copy] {
 }
 
 data Surface {
-    synchronous: [SynchronousChoice; 512];
+    synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
     needs_agreement: bool8;
     names: [|wire|::ByteSpan; 256];
     methods: [|logical|::CandidateRow; 512];
@@ -461,7 +461,8 @@ machine collect(
                     let slot: u64 = |scope|::boundary_index(@tables.boundary_machines[..counts.boundary_machine_count], row.boundary, 0);
                     let body: u64 = |catalog|::retained_machine_index(@tables.machines[..counts.machine_count], row.candidate);
                     transition {
-                        slot >= counts.boundary_machine_count || slot >= tables.boundary_machines.length || slot >= bodies.length || slot >= 512 -> failed,
+                        slot >= counts.boundary_machine_count || slot >= tables.boundary_machines.length || slot >= bodies.length || slot >= surface.synchronous.length ->
+                            failed,
                         body >= counts.machine_count || body >= tables.machines.length -> failed,
                         !belongs(bytes, names, counts, tables, tables.boundary_machines[slot], schema_row, @surface.names[..used]) ->
                             collect(bytes, names, counts, tables, choice, schema_row, key, surface, bodies, rows, i + 1, count),

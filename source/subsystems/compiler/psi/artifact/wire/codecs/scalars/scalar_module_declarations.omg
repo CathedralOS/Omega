@@ -803,7 +803,7 @@ machine visit(
         terminates by selected.limit - index {
         let word: u64 = index / 64;
         transition {
-            index == selected.limit -> true,
+            index >= selected.limit -> true,
             index >= descriptors.length || word >= selected.words.length -> false,
             (selected.words[word] & (1u64 << (index % 64))) != 0 && (descriptors[index].descriptor_id != index + 1 || !enqueue(selection, descriptors[index].machine_id, count)) ->
                 false,
@@ -1302,23 +1302,31 @@ machine link_calls(
     }
 }
 
+// Rows keep ascending machine IDs, also after closure selection. An
+// unordered roster can only miss, which every caller refuses.
 public machine machine_index(
     graph: @ScalarGraph,
     id: u64
 ) -> u64 {
-    lookup(graph, id, 0)
+    transition graph.count > graph.rows.length {
+        true -> graph.count,
+        false -> lookup(graph, id, 0, graph.count)
+    }
 
     machine lookup(
         graph: @ScalarGraph,
         id: u64,
-        index: u64
+        first: u64,
+        span: u64
     ) -> u64
-        requires index <= graph.rows.length
-        terminates by graph.rows.length - index {
+        terminates by span {
+        let half: u64 = span / 2;
+        let middle: u64 = first +| half;
         transition {
-            index >= graph.count || index >= graph.rows.length || graph.rows[index].decl.machine > id -> graph.count,
-            graph.rows[index].decl.machine == id -> index,
-            _ -> lookup(graph, id, index + 1)
+            span == 0 || middle >= graph.rows.length -> graph.count,
+            graph.rows[middle].decl.machine == id -> middle,
+            graph.rows[middle].decl.machine > id -> lookup(graph, id, first, half),
+            _ -> lookup(graph, id, middle + 1, span - half - 1)
         }
     }
 }

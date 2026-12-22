@@ -35,7 +35,7 @@ public machine admitted(
             let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
             mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
             let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);
-            mutable seen: [bool8; 512];
+            mutable seen: [bool8; |catalog|::MAX_MACHINES];
             machine_slot < machines && machine_slot < tables.machines.length && tables.machines[machine_slot].contract.has_declaration && signatures_present(
                 semantic,
                 @mutable ids,

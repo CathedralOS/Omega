@@ -126,7 +126,11 @@ machine emit_array_elements(
     let slot: u64 = workspace.input.struct_id_count;
     transition {
         count == 0 -> true,
-        first >= program.arg_count as u64 || first >= program.args.length || slot >= workspace.input.struct_ids.length -> false,
+        first >= program.arg_count as u64 || first >= program.args.length -> false,
+        slot >= workspace.input.struct_ids.length -> {
+            workspace.input.exhausted = true;
+            false
+        },
         _ -> {
             let source: u64 = program.args[first] as u64;
             let value: u64 = match {

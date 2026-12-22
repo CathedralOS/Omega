@@ -9,6 +9,8 @@ use {stage07_publication_build_companions}/locator_shapes.omg as s7_shapes;
 use {stage07_publication_provider_supply}/supply_resolution.omg as s7_pps_res;
 use {stage07_source_selections}/source_publication.omg as s7_ss;
 use checked_program_to_psi.omg as stage07;
+use publish_canonical_psiart.omg as publisher;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 
 public trait CheckedProgramToPsiTests {
     machine run()
@@ -25,6 +27,21 @@ machine require_ok(
             crash Trap;
         }
     }
+}
+
+// The caller must learn whether to supply a machine or to split a program
+// that exceeds the publication tables.
+public machine test_stage07_separates_capacity_from_invalid_programs()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    let limit: u64 = |codec|::CANONICAL_MAX_MACHINES;
+    require_ok(|publisher|::program_size_status(0) == |publisher|::CANONICAL_PUB_EMPTY);
+    require_ok(|publisher|::program_size_status(1) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|publisher|::program_size_status(limit) == |publisher|::CANONICAL_PUB_OK);
+    require_ok(|publisher|::program_size_status(limit + 1) == |publisher|::CANONICAL_PUB_CAPACITY);
+    require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, true) == |publisher|::CANONICAL_PUB_CAPACITY);
+    require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_INVALID_OPERAND, false) == |publisher|::CANONICAL_PUB_INVALID_OPERAND);
+    require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP, true) == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
 public machine test_stage07_publication_envelope()

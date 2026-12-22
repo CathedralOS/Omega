@@ -74,11 +74,13 @@ public const CANONICAL_MAX_ARGS: u64 = 1048576u64;
 public const CANONICAL_MAX_NAMES: u64 = 786432u64;
 const CANONICAL_MAX_TYPE_NAME_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = |prefix|::MAX_DECODE_IDENTITIES;
-public const CANONICAL_MAX_ID_TEXT: u64 = 524288u64;
+// Each machine contributes several full source identities.
+public const CANONICAL_MAX_ID_TEXT: u64 = 2097152u64;
 // The compiler artifact needs up to 128 MiB for semantic records alone.
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 134217728u64;
-public const CANONICAL_MAX_META_BYTES: u64 = 32768u64;
-public const CANONICAL_MAX_PUB_BYTES: u64 = 196608u64;
+// A full module records every machine's name and its first caller.
+public const CANONICAL_MAX_META_BYTES: u64 = 131072u64;
+public const CANONICAL_MAX_PUB_BYTES: u64 = CANONICAL_MAX_META_BYTES + CANONICAL_MAX_EVIDENCE_BYTES;
 // Publication includes metadata and evidence. Reserve a page for the
 // envelope and optimization record beyond both variable sections.
 public const CANONICAL_MAX_ARTIFACT_BYTES: u64 = CANONICAL_MAX_SEMANTIC_BYTES + CANONICAL_MAX_PUB_BYTES + 4096u64;
@@ -665,6 +667,9 @@ public data CanonicalPublishInput {
     interfaces: |interfaces|::ProgramInterfaces;
     blocks: |scalar|::ScalarBlocks;
     entry: |prefix|::CallableEntry;
+    // A push found its table full. The program may be valid, so its
+    // refusal reports capacity instead of a malformed operand.
+    exhausted: bool8;
     machine_count: u64;
     machines: [PublishedMachineSpec; CANONICAL_MAX_MACHINES];
     param_count: u64;
@@ -921,6 +926,7 @@ public machine guarded_crash_sites(
 public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
+    input.exhausted = false;
     input.entry = |prefix|::CallableEntry::None;
     |recursive_calls|::reset(@mutable input.recursion);
     |policies|::clear(@mutable input.interfaces.calling);
@@ -998,6 +1004,23 @@ machine clear_digest(
     }
 }
 
+// Ask before reserving a row, and record a full table. A malformed row
+// is refused elsewhere and leaves this flag alone.
+public machine has_room(
+    input: @mutable CanonicalPublishInput,
+    used: u64,
+    capacity: u64
+) -> bool8
+    ensures !result || used < capacity {
+    transition used < capacity {
+        true -> true,
+        false -> {
+            input.exhausted = true;
+            false
+        }
+    }
+}
+
 public machine push_name_bytes(
     input: @mutable CanonicalPublishInput,
     text: @[u8]
@@ -1009,7 +1032,10 @@ public machine push_name_bytes(
             input.name_len = start + text.length;
             start
         },
-        _ -> CANONICAL_MAX_NAMES
+        _ -> {
+            input.exhausted = true;
+            CANONICAL_MAX_NAMES
+        }
     }
 }
 
@@ -1476,7 +1502,10 @@ public machine push_boundary_scalar_param(
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        _ -> false
+        _ -> {
+            _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
+            false
+        }
     }
 }
 
@@ -1492,7 +1521,10 @@ public machine push_boundary_scalar_spec_param(
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
-        _ -> false
+        _ -> {
+            _ = has_room(input, sidx, CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS);
+            false
+        }
     }
 }
 
@@ -2350,7 +2382,7 @@ public machine push_parameter_order(
 ) -> bool8 {
     let at: u64 = input.machine_param_order_count;
     transition at < input.machine_param_order.length {
-        false -> false,
+        false -> has_room(input, at, input.machine_param_order.length),
         true -> {
             input.machine_param_order[at] = match structural {
                 true -> |contract|::PARAM_KIND_STRUCTURAL,
@@ -2375,6 +2407,7 @@ public machine push_parameter_place(
     transition {
         storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
         input.structural_types[slot].id != storage -> 0,
+        !has_room(input, at, input.structural_params.length) || !has_room(input, place, input.structural_places.length) -> 0,
         first > at || at >= input.structural_params.length || place >= input.structural_places.length -> 0,
         _ -> {
             let position: u32 = (at -| first) as u32;
@@ -2412,6 +2445,7 @@ public machine push_block_place(
 ) -> u64 {
     let place: u64 = input.structural_place_count;
     transition {
+        !has_room(input, place, input.structural_places.length) -> 0,
         block_id == 0 || block_id > |scalar|::MAX_BLOCKS || place >= input.structural_places.length -> 0,
         _ -> {
             input.structural_places[place] = PublishedStructuralPlace {
@@ -2436,7 +2470,10 @@ public machine push_result_place(
 ) -> u64 {
     let place: u64 = input.structural_place_count;
     transition place < input.structural_places.length {
-        false -> 0,
+        false -> {
+            input.exhausted = true;
+            0
+        },
         true -> {
             input.structural_places[place] = PublishedStructuralPlace {
                 place_id: place + 1,
@@ -2456,6 +2493,7 @@ public machine push_structural_return(
 ) -> bool8 {
     let at: u64 = input.block_ext_count;
     transition {
+        !has_room(input, at, input.block_exts.length) -> false,
         block_slot_index >= |scalar|::MAX_BLOCKS || place == 0 || edge == 0 || at >= input.block_exts.length -> false,
         _ -> {
             input.block_exts[at] = PublishedBlockExt {
@@ -2486,6 +2524,7 @@ public machine push_residual(
         field_id == 0 || field_id > input.structural_field_count || field_id > input.structural_fields.length -> false,
         input.structural_fields[field_id - 1].id != field_id -> false,
         moved.seg_count == 0 || moved.seg_count > 2 || prefix >= first || prefix >= input.path_segs.length -> false,
+        !has_room(input, at, input.cleanup_actions.length) || !has_room(input, leaf, input.path_segs.length) -> false,
         at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length -> false,
         _ -> {
             // A residual differs from the moved field only at the leaf.
@@ -2524,6 +2563,7 @@ public machine push_projected_move(
     let key: u64 = storage -| 1;
     transition {
         producer == 0 || source == 0 || storage == 0 || key >= input.structural_type_count || key >= input.structural_types.length -> 0,
+        !has_room(input, at, input.struct_args.length) -> 0,
         at >= input.struct_args.length || first > input.path_seg_count || input.path_seg_count > CANONICAL_MAX_PATH_SEGS -> 0,
         input.path_seg_count -| first > 16 -> 0,
         _ -> {
@@ -2867,6 +2907,7 @@ public machine push_structural_call(
     transition {
         storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
         input.structural_types[slot].id != storage -> 0,
+        !has_room(input, item, input.ops.length) -> 0,
         producer == 0 || callee == 0 || item >= input.ops.length -> 0,
         input.arg_count < first_scalar || input.arg_count > input.args.length -> 0,
         input.struct_arg_count < first_struct || first_struct > CANONICAL_MAX_STRUCT_ARGS || count > CANONICAL_MAX_DECL_MIXED_PARAMS -> 0,
@@ -3042,7 +3083,10 @@ machine push_structural_home(
     let item: u64 = input.struct_op_count;
     let op: u64 = input.op_count;
     transition place < input.structural_places.length && result < input.struct_op_results.length && item < input.struct_ops.length && op < input.ops.length {
-        false -> 0,
+        false -> {
+            input.exhausted = true;
+            0
+        },
         true -> {
             input.structural_places[place] = PublishedStructuralPlace {
                 place_id: place + 1,
@@ -3158,6 +3202,7 @@ public machine push_collection_view_projected(
     let first: u64 = input.struct_arg_count;
     let item: u64 = input.struct_op_count;
     transition {
+        !has_room(input, first, input.struct_args.length) || !has_room(input, item, input.struct_ops.length) -> 0,
         producer == 0 || source == 0 || first >= input.struct_args.length || item >= input.struct_ops.length -> 0,
         seg_count > 0u32 && ((first_seg as u64) > input.path_seg_count || (seg_count as u64) > input.path_seg_count - (first_seg as u64)) -> 0,
         array == 0 || array > input.structural_type_count || array > input.structural_types.length -> 0,
@@ -3215,6 +3260,7 @@ machine push_structural_unit(
     let op: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     transition {
+        !has_room(input, op, input.ops.length) || !has_room(input, item, input.struct_ops.length) -> false,
         producer == 0 || place == 0 || op >= input.ops.length || item >= input.struct_ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
@@ -3264,8 +3310,14 @@ public machine push_byte_literal(
     transition {
         producer == 0 || storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
         input.structural_types[at].id != storage || !shared_byte_view(input.structural_types[at]) -> 0,
-        slot >= input.structural_places.length || op >= input.ops.length || item >= input.struct_ops.length -> 0,
-        bytes.length > CANONICAL_MAX_NAMES || offset > CANONICAL_MAX_NAMES || bytes.length > CANONICAL_MAX_NAMES - offset -> 0,
+        slot >= input.structural_places.length || op >= input.ops.length || item >= input.struct_ops.length -> {
+            input.exhausted = true;
+            0
+        },
+        bytes.length > CANONICAL_MAX_NAMES || offset > CANONICAL_MAX_NAMES || bytes.length > CANONICAL_MAX_NAMES - offset -> {
+            input.exhausted = true;
+            0
+        },
         _ -> {
             _ = push_name_bytes(input, bytes);
             input.structural_places[slot] = PublishedStructuralPlace {
@@ -3358,7 +3410,10 @@ public machine push_primitive_read(
     let target: u64 = input.op_count;
     transition {
         source == 0 || !primitive_carrier(input, storage, result.scalar_type) -> false,
-        index >= input.struct_ops.length || target >= input.ops.length -> false,
+        index >= input.struct_ops.length || target >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.struct_ops[index] = PublishedStructOp {
                 op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ,
@@ -3408,7 +3463,11 @@ public machine push_referent_read(
 ) -> bool8 {
     let slot: u64 = input.path_seg_count;
     transition {
-        slot >= input.path_segs.length || source == 0 || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> false,
+        source == 0 -> false,
+        slot >= input.path_segs.length || input.struct_op_count >= input.struct_ops.length || input.op_count >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.path_segs[slot] = PublishedPathSeg { tag: |places|::SEG_REFERENT, .. };
             input.path_seg_count = slot + 1;
@@ -3435,7 +3494,11 @@ machine push_projected_read(
         indexed_field && (end - first < 2 || input.path_segs[end - 1].tag != |places|::SEG_FIELD || !has_fixed_index(@input.path_segs[..], first, end - 1)) ->
             false,
         !referent && !indexed_field && !valid_index(input.path_segs[end - 1]) -> false,
-        source == 0 || item >= input.struct_ops.length || op >= input.ops.length -> false,
+        source == 0 -> false,
+        item >= input.struct_ops.length || op >= input.ops.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,

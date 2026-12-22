@@ -49,6 +49,30 @@ public const CANONICAL_PUB_BUFFER_TOO_SMALL: u8 = 11u8;
 
 public const CANONICAL_PUB_INVALID_ENTRY: u8 = 12u8;
 
+// An empty program and one that exceeds the publication tables need
+// different repairs, so never report one as the other.
+public machine program_size_status(
+    machine_count: u64
+) -> u8 {
+    transition {
+        machine_count == 0 -> CANONICAL_PUB_EMPTY,
+        machine_count <= |canonical_publish|::CANONICAL_MAX_MACHINES && machine_count <= |lowered_ir|::MAX_LOWERED_MACHINES -> CANONICAL_PUB_OK,
+        _ -> CANONICAL_PUB_CAPACITY
+    }
+}
+
+// Emitters report a missing place or operand after a table fills up.
+// Keep every other status, which already names its own cause.
+public machine refusal_status(
+    status: u8,
+    exhausted: bool8
+) -> u8 {
+    transition exhausted && status == CANONICAL_PUB_INVALID_OPERAND {
+        true -> CANONICAL_PUB_CAPACITY,
+        false -> status
+    }
+}
+
 const MIN_PSIART_OUTPUT_BYTES: u64 = 64u64;
 const VOCABULARY_MARKER_V4: u16 = 143u16;
 
@@ -796,8 +820,9 @@ machine publish_selected(
                         true -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0u64, 0u64),
                         false -> {
                             let machine_count: u64 = program.machine_count as u64;
-                            transition machine_count == 0u64 || machine_count > |canonical_publish|::CANONICAL_MAX_MACHINES || machine_count > |lowered_ir|::MAX_LOWERED_MACHINES {
-                                true -> failed_custody_result(CANONICAL_PUB_EMPTY, 0u64, 0u64),
+                            let size: u8 = program_size_status(machine_count);
+                            transition size != CANONICAL_PUB_OK {
+                                true -> failed_custody_result(size, 0u64, 0u64),
                                 false -> {
                                     transition output.length < MIN_PSIART_OUTPUT_BYTES {
                                         true -> failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count),
@@ -824,12 +849,13 @@ machine publish_selected(
                                             };
                                             let boundary_count: u64 = workspace.input.boundary_machine_count;
                                             transition {
-                                                translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
+                                                translate_error != CANONICAL_PUB_OK ->
+                                                    failed_custody_result(refusal_status(translate_error, workspace.input.exhausted), 0, 0),
                                                 boundary_count > workspace.boundaries.applications.length -> failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
                                                 !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
-                                                    failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
+                                                    failed_custody_result(refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted), 0, 0),
                                                 !|provider_candidates|::publish(program, resolved, typed, numbering, @workspace.boundaries.applications[..], custody.selection_target_id, custody.package_key, @mutable workspace.providers, @mutable workspace.input) ->
-                                                    failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
+                                                    failed_custody_result(refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted), 0, 0),
                                                 !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) ->
                                                     failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
                                                 purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) ->

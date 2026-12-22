@@ -173,7 +173,11 @@ public machine append_path(
     let at: u64 = input.path_seg_count;
     transition {
         remaining == 0 || (remaining == 1 && omit_leaf) -> true,
-        remaining > path.segments.length || at >= input.path_segs.length -> false,
+        remaining > path.segments.length -> false,
+        at >= input.path_segs.length -> {
+            input.exhausted = true;
+            false
+        },
         _ -> {
             input.path_segs[at] = path.segments[remaining - 1];
             input.path_seg_count = at + 1;

@@ -86,7 +86,7 @@ public machine append(
                 rows.formals in Formals::Parameters && |callbacks|::signature(typed, ty) != 0 ->
                     append(typed, program, values, carriers, places, moves, input, rows, index + 1),
                 !|types|::accepts_call_argument(typed, ty, program.insts[slot].type_id) -> false,
-                declare && order >= input.boundary_param_order.length -> false,
+                declare && (!|codec|::has_room(input, order, input.boundary_param_order.length) || order >= input.boundary_param_order.length) -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
                 !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < moves.length && (moves[slot] as u64) == source +| 1, input) ->
                     false,
@@ -116,7 +116,8 @@ machine scalar_argument(
 ) -> bool8 {
     let at: u64 = input.arg_count;
     transition {
-        value == 0 || at >= input.args.length -> false,
+        value == 0 -> false,
+        !|codec|::has_room(input, at, input.args.length) || at >= input.args.length -> false,
         // Boundary formals have a public type even when passed as SSA scalars.
         declare && |codec|::scalar_storage_type(input, carrier, false, 0) == 0 -> false,
         declare && !|codec|::push_boundary_scalar_param(input, carrier) -> false,
@@ -163,6 +164,7 @@ machine structural_argument(
         place.id == 0 || access == 0 -> false,
         place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
             false,
+        !|codec|::has_room(input, at, input.struct_args.length) || (declare && !|codec|::has_room(input, param, input.boundary_struct_params.length)) -> false,
         at >= input.struct_args.length || at -| rows.first_struct >= |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> false,
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {
@@ -217,9 +219,10 @@ public machine finish(
     let unit: bool8 = result.id == 0;
     let boundary: bool8 = rows.formals in Formals::Requirement;
     transition {
+        !|codec|::has_room(input, target, input.ops.length) -> Emitted { .. },
         id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
         rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
-        (boundary || count != 0) && index >= input.struct_ops.length -> Emitted { .. },
+        (boundary || count != 0) && (!|codec|::has_room(input, index, input.struct_ops.length) || index >= input.struct_ops.length) -> Emitted { .. },
         storage_id != 0 -> {
             let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct, boundary);
             Emitted { ok: place != 0, place: place }
@@ -532,7 +535,10 @@ machine bind_requirements_inner(
             },
             row >= input.struct_ops.length -> false,
             row >= input.struct_op_count || input.struct_ops[row].count_b != 0 -> false,
-            first > input.struct_ids.length || count > input.struct_ids.length - first -> false,
+            first > input.struct_ids.length || count > input.struct_ids.length - first -> {
+                input.exhausted = true;
+                false
+            },
             _ -> {
                 input.struct_ops[row].first_b = first as u32;
                 input.struct_ops[row].count_b = count as u32;

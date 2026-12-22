@@ -19,6 +19,7 @@ use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_publication_records}/published_entry.omg as publication;
 use inspection/selected_providers.omg;
 use inspection/callable_inputs.omg as callbacks;
+use inspection/call_components.omg as components;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use subslice_evidence.omg as slices;
@@ -286,7 +287,7 @@ machine close_scalar(
             scratch.summary.entry = module.entry;
             scratch.summary.contract = contract;
             scratch.summary.count = scratch.graph.count;
-            mutable reach: Reachability = Reachability { .. };
+            mutable links: CallLinks = CallLinks { .. };
             transition {
                 // A missing root is itself a non-neutral row. Preserve the
                 // precise refusal without handing out a program to a driver.
@@ -295,14 +296,14 @@ machine close_scalar(
                     InspectionStatus::UnsupportedShape,
                 !match native_admission { true -> |report|::matches_execution_calls_with_exits(bytes, module, @scratch.tables, scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(bytes, module, @scratch.tables, scratch.graph.boundary_call_count) } ->
                     InspectionStatus::UnsupportedShape,
-                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, @scratch.tables.qualifications, @scratch.tables.callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariants[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable links.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
-                !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable reach.formals[..]) ->
+                !|callbacks|::resolve(@scratch.graph, @scratch.summary, parameters, operations, arguments, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], @mutable links.formals[..]) ->
                     InspectionStatus::UnsupportedShape,
-                !call_rows(@scratch.graph, @scratch.summary, @mutable reach, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
+                !call_rows(@scratch.graph, @scratch.summary, @mutable links, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable links, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
-                !|inputs|::resolve_loans(@reach.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
-                !classify_cycles(@reach, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
+                !|inputs|::resolve_loans(@links.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
+                !|components|::publish_groups(@mutable links.components, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
                 _ -> InspectionStatus::Program
             }
         }
@@ -583,7 +584,7 @@ public machine validate_attached_publication(
 machine linked(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    reach: @mutable Reachability,
+    links: @mutable CallLinks,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
@@ -599,10 +600,10 @@ machine linked(
             let row: MachineSummary = summary.machines[machine_index];
             transition (row.body.requirements.count == 0 || !matches_entry(summary.entry, row.id)) && row.first_operation <= ops.length && row.body.operation_count <= ops.length - row.first_operation
                     && row.first_parameter <= params.length && row.body.parameter_count <= params.length - row.first_parameter && (row.body.tail_count == 0
-                    || linked_heads(graph, reach, summary, params, machine_index, row.body.block_count)) && check_calls(
+                    || linked_heads(graph, links, summary, params, machine_index, row.body.block_count)) && check_calls(
                     bytes,
                     graph,
-                    reach,
+                    links,
                     summary,
                     params,
                     @params[row.first_parameter..row.first_parameter + row.body.parameter_count],
@@ -613,7 +614,7 @@ machine linked(
                     0,
                     0
                 ) {
-                true -> linked(bytes, graph, reach, summary, params, ops, arguments, machine_index + 1),
+                true -> linked(bytes, graph, links, summary, params, ops, arguments, machine_index + 1),
                 _ -> false
             }
         }
@@ -625,7 +626,7 @@ machine linked(
 // head to the member after decoding even forward declarations.
 machine linked_heads(
     graph: @|scope|::ScalarGraph,
-    reach: @Reachability,
+    links: @CallLinks,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     owner: u64,
@@ -642,12 +643,13 @@ machine linked_heads(
                 base >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - base -> false,
                 _ -> {
                     let slot: u64 = base + remaining - 1;
-                    let id: u64 = reach.heads[slot];
+                    let id: u64 = links.heads[slot];
                     let index: u64 = |scope|::machine_index(graph, id);
                     transition {
-                        id == 0 -> linked_heads(graph, reach, summary, params, owner, remaining - 1),
+                        id == 0 -> linked_heads(graph, links, summary, params, owner, remaining - 1),
                         index >= summary.count || index >= graph.rows.length || index >= summary.machines.length -> false,
-                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !reaches_machine(@reach.rows[index], owner) -> false,
+                        graph.rows[index].decl.may_block || graph.rows[index].decl.envelope_terminates || !|components|::calls_back(@links.components, owner, index) ->
+                            false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[index];
                             let first: u64 = callee.first_parameter;
@@ -659,7 +661,7 @@ machine linked_heads(
                                 !|scalar|::same_qualified_type(caller.body.result.scalar_type, callee.body.result.scalar_type) -> false,
                                 !|scalar|::signature_matches(@summary.blocks, summary.blocks.rows[slot], @params[first..], callee.body.parameter_count, 0) ->
                                     false,
-                                _ -> linked_heads(graph, reach, summary, params, owner, remaining - 1)
+                                _ -> linked_heads(graph, links, summary, params, owner, remaining - 1)
                             }
                         }
                     }
@@ -674,7 +676,7 @@ machine linked_heads(
 machine check_calls(
     bytes: @[u8],
     graph: @|scope|::ScalarGraph,
-    reach: @mutable Reachability,
+    links: @mutable CallLinks,
     summary: @ScalarProgram,
     params: @[|scalar|::ScalarValue],
     caller_params: @[|scalar|::ScalarValue],
@@ -722,11 +724,11 @@ machine check_calls(
                     caller_ops[operation_index]
                 ) {
                 false -> false,
-                true -> check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal)
+                true -> check_calls(bytes, graph, links, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal)
             }
         },
         caller_ops[operation_index].kind == |scalar|::SELECT_MACHINE ->
-            check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal),
+            check_calls(bytes, graph, links, summary, params, caller_params, caller_ops, arguments, caller, origins, operation_index + 1, ordinal),
         !|scalar|::direct_call(caller_ops[operation_index].kind) && caller_ops[operation_index].kind != |scalar|::CALL_MACHINE -> false,
         _ -> {
             let runtime: bool8 = caller_ops[operation_index].kind == |scalar|::CALL_MACHINE;
@@ -749,7 +751,7 @@ machine check_calls(
                 !runtime && !(op.external in |scalar|::ExternalCall::None) -> {
                     caller_ops[operation_index].preserves_inputs = false;
                     caller_ops[operation_index].result_interval = |ranges|::full_range(op.result.scalar_type);
-                    check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, resolved, operation_index + 1, ordinal +| 1)
+                    check_calls(bytes, graph, links, summary, params, caller_params, caller_ops, arguments, caller, resolved, operation_index + 1, ordinal +| 1)
                 },
                 _ -> {
                     let target: u64 = |scope|::machine_index(graph, op.callee);
@@ -757,7 +759,7 @@ machine check_calls(
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
                             let callee: MachineSummary = summary.machines[target];
-                            let recursive: bool8 = reaches_machine(@reach.rows[target], source);
+                            let recursive: bool8 = |components|::calls_back(@links.components, source, target);
                             let row: |scope|::GraphMachine = graph.rows[source];
                             let site: u64 = row.first_call +| ordinal;
                             let covered: bool8 = !runtime && ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
@@ -780,7 +782,7 @@ machine check_calls(
                                     op.record_arguments,
                                     callee.body.origins
                                 ) && |inputs|::link_loans(
-                                    @mutable reach.loans,
+                                    @mutable links.loans,
                                     @summary.blocks.records,
                                     caller.body.layout.parameters.span,
                                     op.record_arguments,
@@ -806,7 +808,7 @@ machine check_calls(
                                     check_calls(
                                         bytes,
                                         graph,
-                                        reach,
+                                        links,
                                         summary,
                                         params,
                                         caller_params,
@@ -898,31 +900,19 @@ machine link_result(
     }
 }
 
-// A direct call is recursive exactly when its target can reach the caller.
-// A DFS back edge alone would miss the other calls in the same cycle.
-data CallTargets [copy] {
-    words: [u64; |catalog|::MACHINE_WORDS];
-}
-
-data Reachability {
+data CallLinks {
     loans: |inputs|::LoanLinks;
     heads: [u64; |scalar|::MAX_BLOCKS];
-    rows: [CallTargets; |catalog|::MAX_MACHINES];
+    // The last caller, one-based, to fold blocks of each machine.
+    folded_by: [u64; |catalog|::MAX_MACHINES];
     formals: [|callbacks|::Formal; |catalog|::MAX_MACHINES];
-}
-
-machine reaches_machine(
-    row: @CallTargets,
-    target: u64
-) -> bool8 {
-    let word: u64 = target / 64u64;
-    word < row.words.length && (row.words[word] & (1u64 <<% target)) != 0
+    components: |components|::CallComponents;
 }
 
 machine call_rows(
     graph: @|scope|::ScalarGraph,
     summary: @ScalarProgram,
-    reach: @mutable Reachability,
+    links: @mutable CallLinks,
     ops: @mutable [|scalar|::ScalarOperation],
     descriptors: @[|callables|::MachineDescriptorRow],
     index: u64
@@ -930,7 +920,7 @@ machine call_rows(
     requires index <= |catalog|::MAX_MACHINES
     terminates by |catalog|::MAX_MACHINES - index {
     transition {
-        index == graph.count -> close_paths(reach, graph.count, 0),
+        index == graph.count -> |components|::find(@mutable links.components, graph, summary, @links.heads[..], @ops[..]),
         index >= |catalog|::MAX_MACHINES || index >= summary.machines.length -> false,
         _ -> {
             let row: |scope|::GraphMachine = graph.rows[index];
@@ -938,23 +928,25 @@ machine call_rows(
             let first: u64 = summary.machines[index].first_operation;
             transition first <= ops.length && body.operation_count <= ops.length - first && (body.tail_count == 0 || folded(
                     graph,
-                    @reach.heads[..],
-                    @mutable reach.rows[index],
+                    @links.heads[..],
+                    @mutable links.folded_by[..],
+                    index + 1,
                     body.first_block,
                     body.block_count
-                )) && calls(graph, @mutable reach.rows[index], reach.formals[index], @row, @mutable ops[first..first + body.operation_count], descriptors, 0, 0) {
-                true -> call_rows(graph, summary, reach, ops, descriptors, index + 1),
+                )) && calls(graph, links.formals[index], @row, @mutable ops[first..first + body.operation_count], descriptors, 0, 0) {
+                true -> call_rows(graph, summary, links, ops, descriptors, index + 1),
                 _ -> false
             }
         }
     }
 
-    // Build the folded part first. Two distinct heads for one member
-    // would give its parameters conflicting bindings in this frame.
+    // Two distinct heads for one member would give its parameters
+    // conflicting bindings in this frame.
     machine folded(
         graph: @|scope|::ScalarGraph,
         heads: @[u64],
-        targets: @mutable CallTargets,
+        folded_by: @mutable [u64],
+        caller: u64,
         base: u64,
         remaining: u64
     ) -> bool8
@@ -962,31 +954,18 @@ machine call_rows(
         transition {
             remaining == 0 -> true,
             base >= heads.length -> false,
-            heads[base] == 0 -> folded(graph, heads, targets, base + 1, remaining - 1),
+            heads[base] == 0 -> folded(graph, heads, folded_by, caller, base + 1, remaining - 1),
             _ -> {
                 let target: u64 = |scope|::machine_index(graph, heads[base]);
                 transition {
-                    target >= graph.count || target >= |catalog|::MAX_MACHINES || reaches_machine(targets, target) -> false,
-                    !add_target(targets, target) -> false,
+                    target >= graph.count || target >= folded_by.length -> false,
+                    folded_by[target] == caller -> false,
                     _ -> {
-                        folded(graph, heads, targets, base + 1, remaining - 1)
+                        folded_by[target] = caller;
+                        folded(graph, heads, folded_by, caller, base + 1, remaining - 1)
                     }
                 }
             }
-        }
-    }
-
-    machine add_target(
-        targets: @mutable CallTargets,
-        target: u64
-    ) -> bool8 {
-        let word: u64 = target / 64u64;
-        transition word < targets.words.length {
-            true -> {
-                targets.words[word] = targets.words[word] | (1u64 <<% target);
-                true
-            },
-            false -> false
         }
     }
 
@@ -995,7 +974,6 @@ machine call_rows(
     // Retain its opcode until check_calls has checked recursive progress.
     machine calls(
         graph: @|scope|::ScalarGraph,
-        targets: @mutable CallTargets,
         formal: |callbacks|::Formal,
         row: @|scope|::GraphMachine,
         ops: @mutable [|scalar|::ScalarOperation],
@@ -1008,7 +986,7 @@ machine call_rows(
         transition {
             index >= ops.length -> ordinal == row.call_count,
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
-                calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal),
+                calls(graph, formal, row, ops, descriptors, index + 1, ordinal),
             _ -> {
                 let runtime: bool8 = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
@@ -1018,7 +996,7 @@ machine call_rows(
                                 graph.sites[site].external,
                                 ops[index].external
                             ) && (!graph.sites[site].may_block || row.decl.may_block) {
-                            true -> calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal +| 1),
+                            true -> calls(graph, formal, row, ops, descriptors, index + 1, ordinal +| 1),
                             false -> false
                         }
                     },
@@ -1039,12 +1017,10 @@ machine call_rows(
                             !runtime && (ordinal >= row.call_count || site >= graph.sites.length || graph.sites[site].callee != callee) -> false,
                             graph.rows[target].decl.may_block && (runtime || !row.decl.may_block) -> false,
                             !runtime && site < graph.sites.length && graph.sites[site].may_block != graph.rows[target].decl.may_block -> false,
-                            !add_target(targets, target) -> false,
                             _ -> {
                                 ops[index].callee = callee;
                                 calls(
                                     graph,
-                                    targets,
                                     formal,
                                     row,
                                     ops,
@@ -1060,66 +1036,6 @@ machine call_rows(
                     }
                 }
             }
-        }
-    }
-}
-
-machine merge_targets(
-    targets: @mutable CallTargets,
-    via: @CallTargets,
-    word: u64
-)
-    requires word <= |catalog|::MACHINE_WORDS
-    terminates by |catalog|::MACHINE_WORDS - word {
-    transition word < |catalog|::MACHINE_WORDS {
-        true -> {
-            targets.words[word] = targets.words[word] | via.words[word];
-            merge_targets(targets, via, word + 1)
-        },
-        false -> {}
-    }
-}
-
-// Warshall's algorithm. After pivot k each row contains all paths whose
-// intermediate vertices are in 0..=k. No implicit zero-length paths.
-machine close_paths(
-    reach: @mutable Reachability,
-    count: u64,
-    pivot: u64
-) -> bool8
-    requires pivot <= |catalog|::MAX_MACHINES
-    terminates by |catalog|::MAX_MACHINES - pivot {
-    transition {
-        pivot == count -> true,
-        pivot >= |catalog|::MAX_MACHINES || count > |catalog|::MAX_MACHINES -> false,
-        _ -> {
-            let via: CallTargets = reach.rows[pivot];
-            extend(reach, count, pivot, via, 0);
-            close_paths(reach, count, pivot + 1)
-        }
-    }
-
-    machine extend(
-        reach: @mutable Reachability,
-        count: u64,
-        pivot: u64,
-        via: CallTargets,
-        index: u64
-    )
-        requires index <= |catalog|::MAX_MACHINES, count <= |catalog|::MAX_MACHINES
-        terminates by |catalog|::MAX_MACHINES - index {
-        transition index < count {
-            true -> {
-                let row: CallTargets = reach.rows[index];
-                match reaches_machine(@row, pivot) {
-                    true -> {
-                        merge_targets(@mutable reach.rows[index], @via, 0);
-                    },
-                    _ -> {}
-                };
-                extend(reach, count, pivot, via, index + 1)
-            },
-            _ -> {}
         }
     }
 }
@@ -1189,42 +1105,6 @@ machine matching_parameters(
                     false,
                 _ -> matching_parameters(bytes, contracts, invoked, types, identities, values, count, parameter_index + 1)
             }
-        }
-    }
-}
-
-// The smallest mutually reachable slot names a checked recursive group.
-// Reserve zero for machines outside cycles. Only publish after linking
-// has checked the return and termination obligations of recursive calls.
-machine cycle_root(
-    reach: @Reachability,
-    member: u64,
-    candidate: u64
-) -> u64
-    requires candidate <= member && member < reach.rows.length
-    terminates by member - candidate {
-    transition {
-        candidate == member || (reaches_machine(@reach.rows[member], candidate) && reaches_machine(@reach.rows[candidate], member)) -> candidate + 1,
-        _ -> cycle_root(reach, member, candidate + 1)
-    }
-}
-
-machine classify_cycles(
-    reach: @Reachability,
-    program: @mutable ScalarProgram,
-    index: u64
-) -> bool8
-    requires index <= program.machines.length
-    terminates by program.machines.length - index {
-    transition {
-        index == program.count -> true,
-        index >= program.machines.length || index >= reach.rows.length -> false,
-        _ -> {
-            program.machines[index].recursive_group = match reaches_machine(@reach.rows[index], index) {
-                true -> cycle_root(reach, index, 0),
-                false -> 0
-            };
-            classify_cycles(reach, program, index + 1)
         }
     }
 }
