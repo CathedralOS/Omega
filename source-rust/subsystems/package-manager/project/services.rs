@@ -480,6 +480,30 @@ impl SourceHost<'_, '_> {
                     precompute_ok = false;
                     break;
                 };
+                if handoff_purpose == DependencyPurpose::Product
+                    && handoff_target == self.profile
+                    && settled
+                        .inputs()
+                        .required_dependency_source_instances()
+                        .is_empty()
+                    && let Ok(build_inputs) = self.handoffs().select_dependency_inputs(
+                        &settled,
+                        DependencyPurpose::Build,
+                        self.profile,
+                    )
+                    && let Ok(build_digest) =
+                        super::bundled_store::compilation_inputs_digest(&build_inputs)
+                    && let Ok(build_handoff) = product.build_handoff_for_sibling_purpose(
+                        self.profile,
+                        &build_inputs,
+                        &handoff,
+                    )
+                {
+                    stored_handoffs.push((
+                        (DependencyPurpose::Build, self.profile, build_digest),
+                        build_handoff,
+                    ));
+                }
                 stored_handoffs.push(((handoff_purpose, handoff_target, digest), handoff));
             }
             if precompute_ok {

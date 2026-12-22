@@ -215,8 +215,10 @@ impl SourceHost<'_, '_> {
         for (source, _) in &self.observed {
             record_seen(source, &mut seen_roots);
         }
-        for (source, _) in &self.pre_executed {
-            record_seen(source, &mut seen_roots);
+        for (source, stage) in &self.pre_executed {
+            if stage.is_some() {
+                record_seen(source, &mut seen_roots);
+            }
         }
 
         let enqueue_requests =
@@ -496,7 +498,18 @@ impl SourceHost<'_, '_> {
                                 preparations: Vec::new(),
                                 pre_executed: true,
                             };
-                            self.pre_executed.push((child, executed));
+                            match super::search_sorted_by(&self.pre_executed, |(existing, _)| {
+                                existing.cmp_source(&child)
+                            }) {
+                                Ok(slot) => self.pre_executed[slot] = (child, Some(executed)),
+                                Err(slot) => {
+                                    if slot == self.pre_executed.len() {
+                                        self.pre_executed.push((child, Some(executed)));
+                                    } else {
+                                        self.pre_executed.insert(slot, (child, Some(executed)));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -571,7 +584,18 @@ impl SourceHost<'_, '_> {
                     preparations: Vec::new(),
                     pre_executed: true,
                 };
-                self.pre_executed.push((child, executed));
+                match super::search_sorted_by(&self.pre_executed, |(existing, _)| {
+                    existing.cmp_source(&child)
+                }) {
+                    Ok(slot) => self.pre_executed[slot] = (child, Some(executed)),
+                    Err(slot) => {
+                        if slot == self.pre_executed.len() {
+                            self.pre_executed.push((child, Some(executed)));
+                        } else {
+                            self.pre_executed.insert(slot, (child, Some(executed)));
+                        }
+                    }
+                }
             }
             wave = next_wave;
         }

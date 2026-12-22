@@ -22,6 +22,7 @@ impl BuildPreludeSymbols {
             side_table: &mut program.side_table,
             pending_expressions: Vec::new(),
             member_types: None,
+            parallel_overlay: None,
             recursion_depth: 0,
             current_item: None,
         };
@@ -71,6 +72,7 @@ impl BuildPreludeSymbols {
             side_table: &mut side_table,
             pending_expressions: Vec::new(),
             member_types: None,
+            parallel_overlay: None,
             recursion_depth: 0,
             current_item: None,
         };

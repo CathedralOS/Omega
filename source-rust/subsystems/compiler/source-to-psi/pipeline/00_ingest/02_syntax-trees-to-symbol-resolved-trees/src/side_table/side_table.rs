@@ -44,12 +44,48 @@ use syntax_trees::types::TypeReferenceHandle;
 
 /// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
 /// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
+/// Sparse per-chunk dense-slot writes collected during parallel Pass-2 body resolution.
+pub(super) struct ParallelBodyOverlay<'a> {
+    pub(super) base_side_table: &'a ResolvedSideTable,
+    pub(super) expr_writes: Vec<(u32, u32)>,
+    pub(super) type_writes: Vec<(u32, u32)>,
+    pub(super) local_writes: Vec<(u32, u32)>,
+    pub(super) body_expr_start: usize,
+    pub(super) body_type_start: usize,
+}
+
+impl<'a> ParallelBodyOverlay<'a> {
+    #[inline]
+    pub(super) fn new(base_side_table: &'a ResolvedSideTable) -> Self {
+        Self {
+            base_side_table,
+            expr_writes: Vec::new(),
+            type_writes: Vec::new(),
+            local_writes: Vec::new(),
+            body_expr_start: 0,
+            body_type_start: 0,
+        }
+    }
+
+    #[inline]
+    pub(super) fn begin_body(&mut self) {
+        self.body_expr_start = self.expr_writes.len();
+        self.body_type_start = self.type_writes.len();
+    }
+
+    #[inline]
+    pub(super) fn into_writes(self) -> (Vec<(u32, u32)>, Vec<(u32, u32)>, Vec<(u32, u32)>) {
+        (self.expr_writes, self.type_writes, self.local_writes)
+    }
+}
+
 pub(super) struct ResolveSink<'a> {
-    dense_index: &'a DenseSyntaxIndex,
+    pub(super) dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
-    member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
-    pending_expressions: Vec<(ExpressionHandle, u16)>, // Shared stack for nested operator chains.
-    recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
+    pub(super) member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
+    pub(super) parallel_overlay: Option<ParallelBodyOverlay<'a>>, // Present only on parallel Pass-2 body chunks.
+    pub(super) pending_expressions: Vec<(ExpressionHandle, u16)>, // Shared stack for nested operator chains.
+    pub(super) recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
     pub(super) current_item: Option<ItemHandle>, // Enclosing declaration item for resolution diagnostics.
 }
 
@@ -88,12 +124,32 @@ impl ResolveSink<'_> {
         expression: ExpressionHandle,
         symbol: SymbolId,
     ) -> bool {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.expression_slot(expression) else {
+                return false;
+            };
+            overlay.expr_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_expression_symbol(self.dense_index, expression, symbol)
     }
 
     #[inline]
     pub(super) fn expression_symbol(&self, expression: ExpressionHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &self.parallel_overlay {
+            let slot = self.dense_index.expression_slot(expression)?;
+            return overlay.expr_writes[overlay.body_expr_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw))
+                .or_else(|| {
+                    overlay
+                        .base_side_table
+                        .expression_symbol(self.dense_index, expression)
+                });
+        }
         self.side_table
             .expression_symbol(self.dense_index, expression)
     }
@@ -107,12 +163,32 @@ impl ResolveSink<'_> {
         if let Some(pending) = &mut self.member_types {
             pending.push(symbol);
         }
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.type_reference_slot(type_reference) else {
+                return false;
+            };
+            overlay.type_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_type_symbol(self.dense_index, type_reference, symbol)
     }
 
     #[inline]
     pub(super) fn type_symbol(&self, type_reference: TypeReferenceHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &self.parallel_overlay {
+            let slot = self.dense_index.type_reference_slot(type_reference)?;
+            return overlay.type_writes[overlay.body_type_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw))
+                .or_else(|| {
+                    overlay
+                        .base_side_table
+                        .type_symbol(self.dense_index, type_reference)
+                });
+        }
         self.side_table
             .type_symbol(self.dense_index, type_reference)
     }
@@ -134,6 +210,13 @@ impl ResolveSink<'_> {
         statement: StatementHandle,
         symbol: SymbolId,
     ) -> bool {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            let Some(slot) = self.dense_index.statement_slot(statement) else {
+                return false;
+            };
+            overlay.local_writes.push((slot, symbol.raw()));
+            return true;
+        }
         self.side_table
             .bind_local_symbol(self.dense_index, statement, symbol)
     }
@@ -527,6 +610,7 @@ fn resolve(
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
+            parallel_overlay: None,
             pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,

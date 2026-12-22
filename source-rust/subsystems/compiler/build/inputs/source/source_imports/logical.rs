@@ -80,6 +80,66 @@ impl LogicalSourceDiscovery for Vec<RegisteredPackageRoot> {
                 .iter()
                 .any(|owner| owner.root == root && owner.contains_build_file(source)),
         };
+        // Fast path: answer membership and operator-family paths directly from
+        // the shared base inventory record without cloning every unit's `PathBuf`
+        // into `owner.logical_inventory`. Operator-candidate parses already live
+        // in the shared `CompilationSources` table.
+        if let Some(shared) = shared
+            && let Some(owner) = match owner_index {
+                Some(index) => self.get(index),
+                None => self.iter().find(|owner| owner.root == root),
+            }
+            && owner.logical_inventory.is_none()
+        {
+            let combined_excluded = build_combined_excluded(excluded_paths, &owner.build_files);
+            if let Ok(Some((mount_root, tree))) =
+                filesystem.exclusive_captured_mount_excluding(root, &combined_excluded)
+            {
+                let fast_answer = {
+                    let entries = shared.read().unwrap_or_else(|error| error.into_inner());
+                    let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                    entries[start..]
+                        .iter()
+                        .take_while(|entry| entry.root == root)
+                        .find(|entry| {
+                            entry.mount_root == mount_root
+                                && (Arc::ptr_eq(&entry.tree, &tree) || entry.tree == tree)
+                        })
+                        .and_then(|entry| {
+                            if !can_filter_base_inventory(
+                                root,
+                                &entry.boundaries,
+                                &combined_excluded,
+                            ) {
+                                return None;
+                            }
+                            let contains = !excluded_by(&combined_excluded, source)
+                                && lookup_sorted_by(&entry.by_path, |&unit| {
+                                    entry.units[unit as usize].path.as_path().cmp(source)
+                                })
+                                .is_some();
+                            if !selected_build && !contains {
+                                return Some(None);
+                            }
+                            if entry.operator_family_indices.is_empty() {
+                                return Some(Some(Vec::new()));
+                            }
+                            let paths = entry
+                                .operator_family_indices
+                                .iter()
+                                .filter_map(|&unit_index| {
+                                    let path = &entry.units[unit_index as usize].path;
+                                    (!excluded_by(&combined_excluded, path)).then(|| path.clone())
+                                })
+                                .collect();
+                            Some(Some(paths))
+                        })
+                };
+                if let Some(result) = fast_answer {
+                    return Ok(result);
+                }
+            }
+        }
         let inventory = owner_inventory_at(
             self,
             owner_index,
@@ -228,6 +288,12 @@ fn owner_inventory_at<'a>(
                 if shared_units.len() == base_parsed.units.len() {
                     let boundaries_arc: Arc<[PathBuf]> = Arc::from(base_boundaries);
                     let by_path_arc: Arc<[u32]> = Arc::from(base_parsed.by_path.as_slice());
+                    let operator_family_indices: Arc<[u32]> = shared_units
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, unit)| unit.declares_operator_family)
+                        .map(|(index, _)| index as u32)
+                        .collect();
                     {
                         let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
                         let start = entries.partition_point(|entry| entry.root.as_path() < root);
@@ -248,6 +314,7 @@ fn owner_inventory_at<'a>(
                                     boundaries: Arc::clone(&boundaries_arc),
                                     units: Arc::clone(&shared_units),
                                     by_path: Arc::clone(&by_path_arc),
+                                    operator_family_indices,
                                 },
                             );
                         }
@@ -275,6 +342,22 @@ fn owner_inventory_at<'a>(
         .logical_inventory
         .as_ref()
         .expect("owner inventory was retained"))
+}
+
+fn build_combined_excluded(excluded_paths: &[PathBuf], build_files: &[PathBuf]) -> Vec<PathBuf> {
+    if excluded_paths.is_empty() && build_files.is_empty() {
+        return Vec::new();
+    }
+    let mut combined = Vec::with_capacity(excluded_paths.len() + build_files.len());
+    combined.extend(excluded_paths.iter().cloned());
+    combined.extend(build_files.iter().cloned());
+    if combined.len() > 1 {
+        if !combined.is_sorted() {
+            combined.sort();
+        }
+        combined.dedup_by(|path, previous| path.starts_with(previous));
+    }
+    combined
 }
 
 /// Sorted, disjoint subtrees occupy contiguous ranges in component order.
@@ -1268,5 +1351,110 @@ public machine plain() {}"#
             r#"data Box { field: i32 }
 public machine run() { let text = "machine +"; }"#
         ));
+    }
+
+    #[test]
+    fn operator_family_sources_fast_path_matches_full_inventory() {
+        let root = capture_root();
+        let excluded = vec![root.join("child")];
+
+        // Case A: package without operator families -> no retained syntax, fast path answers
+        // membership and empty operator list without cloning `LogicalSourceInventory`.
+        let plain_fs = captured(&[
+            (
+                "unit.omg",
+                "public machine helper(value: i32) -> i32 { value }",
+            ),
+            (
+                "child/sub.omg",
+                "public machine * mul(left: i32, right: i32) -> i32 { left }",
+            ),
+        ]);
+        let plain_shared = crate::source_assembly::SharedLogicalInventories::default();
+        let mut prime_owners = Vec::new();
+        let _ = owner_inventory(
+            &mut prime_owners,
+            &root,
+            &plain_fs,
+            &excluded,
+            Some(&plain_shared),
+            &mut CompilationSources::default(),
+        )
+        .unwrap();
+        let mut fast_owners = prime_owners.clone();
+        fast_owners[0].logical_inventory = None;
+
+        let fast_paths = fast_owners
+            .operator_family_sources_for_owner(
+                Some(0),
+                &root,
+                &root.join("unit.omg"),
+                &plain_fs,
+                &excluded,
+                Some(&plain_shared),
+                &mut CompilationSources::default(),
+            )
+            .unwrap();
+        assert_eq!(fast_paths, Some(Vec::new()));
+        assert!(
+            fast_owners[0].logical_inventory.is_none(),
+            "fast path must not materialize a cloned per-owner LogicalSourceInventory when no retained syntax exists"
+        );
+        let outside = fast_owners
+            .operator_family_sources_for_owner(
+                Some(0),
+                &root,
+                &root.join("child/sub.omg"),
+                &plain_fs,
+                &excluded,
+                Some(&plain_shared),
+                &mut CompilationSources::default(),
+            )
+            .unwrap();
+        assert_eq!(outside, None);
+
+        // Case B: package declaring an operator family -> returns exact operator file path.
+        let ops_fs = captured(&[
+            (
+                "unit.omg",
+                "public machine helper(value: i32) -> i32 { value }",
+            ),
+            (
+                "ops.omg",
+                "public machine + add(left: i32, right: i32) -> i32 { left }",
+            ),
+            (
+                "child/sub.omg",
+                "public machine * mul(left: i32, right: i32) -> i32 { left }",
+            ),
+        ]);
+        let ops_shared = crate::source_assembly::SharedLogicalInventories::default();
+        let mut ops_owners = Vec::new();
+        let _ = owner_inventory(
+            &mut ops_owners,
+            &root,
+            &ops_fs,
+            &excluded,
+            Some(&ops_shared),
+            &mut CompilationSources::default(),
+        )
+        .unwrap();
+        ops_owners[0].logical_inventory = None;
+        let ops_paths = ops_owners
+            .operator_family_sources_for_owner(
+                Some(0),
+                &root,
+                &root.join("unit.omg"),
+                &ops_fs,
+                &excluded,
+                Some(&ops_shared),
+                &mut CompilationSources::default(),
+            )
+            .unwrap();
+        assert_eq!(ops_paths, Some(vec![root.join("ops.omg")]));
+        assert!(
+            ops_owners[0].logical_inventory.is_none(),
+            "fast path must also serve operator-bearing shared inventories without cloning LogicalSourceInventory"
+        );
     }
 }

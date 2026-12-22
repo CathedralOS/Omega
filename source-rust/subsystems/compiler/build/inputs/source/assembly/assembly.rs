@@ -88,6 +88,7 @@ pub(crate) struct SharedLogicalInventoryRecord {
     pub(crate) boundaries: Arc<[PathBuf]>, // Discovered `build.omg` subpackage boundaries in the base capture.
     pub(crate) units: Arc<[SharedLogicalInventoryUnit]>,
     pub(crate) by_path: Arc<[u32]>,
+    pub(crate) operator_family_indices: Arc<[u32]>, // Indices into `units` where `declares_operator_family` is true.
 }
 
 pub(crate) type SharedLogicalInventories =
