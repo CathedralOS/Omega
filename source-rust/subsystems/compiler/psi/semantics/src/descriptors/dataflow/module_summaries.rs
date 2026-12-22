@@ -57,6 +57,8 @@ struct SummaryTables {
     prepared_flows: Vec<OnceLock<Arc<FlatIdMap<DescriptorPosition, DescriptorFlowStep>>>>,
     retained_states: Vec<OnceLock<(usize, Arc<super::engine::PreparedStates>)>>,
     remaining_state_positions: std::sync::atomic::AtomicUsize,
+    // 0 = unknown, 1 = transitively typed-memory safe, 2 = reaches untyped/unknown/unresolved write.
+    typed_storage_status: Vec<std::sync::atomic::AtomicU8>,
 }
 
 impl Drop for SummaryTables {
@@ -159,6 +161,9 @@ impl<'m> ModuleSummaries<'m> {
         let validated_graphs = machines.iter().map(|_| OnceLock::new()).collect();
         let precise_write_frames = machines.iter().map(|_| OnceLock::new()).collect();
         let prepared_flows = machines.iter().map(|_| OnceLock::new()).collect();
+        let typed_storage_status = (0..machines.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect();
         let retained_states = if machines.len() <= RETAINED_STATE_MACHINE_LIMIT {
             machines.iter().map(|_| OnceLock::new()).collect()
         } else {
@@ -184,6 +189,7 @@ impl<'m> ModuleSummaries<'m> {
                 prepared_flows,
                 retained_states,
                 remaining_state_positions,
+                typed_storage_status,
             },
         }
     }
@@ -217,6 +223,9 @@ impl<'m> ModuleSummaries<'m> {
         mutated_slots: &[usize],
     ) -> Self {
         if !mutated_slots.is_empty() {
+            for slot in &mut carried.tables.typed_storage_status {
+                *slot.get_mut() = 0;
+            }
             let mut invalidated = vec![false; carried.machines.len()];
             let mut any_invalidated = false;
             for &slot in mutated_slots {
@@ -438,6 +447,33 @@ impl<'m> ModuleSummaries<'m> {
     /// Returns a shared prepared flow for `machine` when this table serves a
     /// `ModuleAnalyses` row family (where every analysis shares identical
     /// package-site bindings).
+    /// Shared transitive typed-memory check result for `machine` in a
+    /// `ModuleAnalyses` row family (where every reachable `Machine` callee is
+    /// present in every closure reaching `machine`).
+    pub(crate) fn typed_storage_status(&self, machine: MachineId) -> Option<bool> {
+        self.family?;
+        if !self.dynamic.is_empty() {
+            return None;
+        }
+        let rank = self.rank(machine)?;
+        match self.tables.typed_storage_status[rank].load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn record_typed_storage_status(&self, machine: MachineId, typed_ok: bool) {
+        if self.family.is_none() || !self.dynamic.is_empty() {
+            return;
+        }
+        if let Some(rank) = self.rank(machine) {
+            let encoded = if typed_ok { 1 } else { 2 };
+            self.tables.typed_storage_status[rank]
+                .store(encoded, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub(crate) fn retained_states(
         &self,
         machine: MachineId,

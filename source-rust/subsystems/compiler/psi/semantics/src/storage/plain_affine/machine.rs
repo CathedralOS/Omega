@@ -104,9 +104,13 @@ pub struct MachineAffine<'s> {
     /// Pre-indexed structural type declarations shared from `ModuleAnalyses`,
     /// or built lazily on first walk when constructed standalone.
     pub(super) type_index: MachineTypeIndex<'s>,
-    /// The call fences and type permissions of the bundle, shared by every
-    /// walk over its module.
-    pub(super) shared: Option<(&'s fences::CallFences<'s>, &'s TypePermissions)>,
+    /// The call fences, type permissions, and shared claim catalogue of the
+    /// bundle, shared by every walk over its module.
+    pub(super) shared: Option<(
+        &'s fences::CallFences<'s>,
+        &'s TypePermissions,
+        &'s std::sync::OnceLock<Result<claims::SharedClaimCatalogue, Error>>,
+    )>,
     /// Used only without `shared`.
     pub(super) fences: Option<fences::CallFences<'s>>,
 }
@@ -151,7 +155,11 @@ impl<'s> MachineAffine<'s> {
             nominal_calls: analyses.nominal_calls,
             graph: std::cell::OnceCell::new(),
             type_index: MachineTypeIndex::Borrowed(analyses.types()),
-            shared: Some((&analyses.fences, &analyses.type_permissions)),
+            shared: Some((
+                &analyses.fences,
+                &analyses.type_permissions,
+                &analyses.claim_catalogue,
+            )),
             fences: None,
         })
     }
@@ -164,7 +172,7 @@ impl<'s> MachineAffine<'s> {
     /// otherwise this walk's own.
     pub(super) fn fences(&self) -> &fences::CallFences<'s> {
         match self.shared {
-            Some((fences, _)) => fences,
+            Some((fences, _, _)) => fences,
             None => self
                 .fences
                 .as_ref()
@@ -177,8 +185,23 @@ impl<'s> MachineAffine<'s> {
     pub(super) fn type_permissions(&self) -> Result<(), Error> {
         let types = &self.module.types.structural_types;
         match self.shared {
-            Some((_, permissions)) => checked_type_permissions(permissions, types),
+            Some((_, permissions, _)) => checked_type_permissions(permissions, types),
             None => validate_type_permissions(types),
+        }
+    }
+
+    /// Module-wide claim catalogue initialized at most once per `ModuleAnalyses`.
+    pub(super) fn claim_catalogue(
+        &self,
+    ) -> Result<Option<&'s claims::SharedClaimCatalogue>, Error> {
+        let Some((_, _, slot)) = self.shared else {
+            return Ok(None);
+        };
+        match slot
+            .get_or_init(|| claims::SharedClaimCatalogue::new(&self.module.types.structural_types))
+        {
+            Ok(catalogue) => Ok(Some(catalogue)),
+            Err(error) => Err(error.clone()),
         }
     }
 

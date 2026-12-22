@@ -109,7 +109,17 @@ pub(super) fn walk(
     if machine.blocks.is_empty() {
         let claims = claim_mode
             .map(|mode| {
-                let (flow, _) = claims::Flow::new_indexed(machine, type_index, mode, stable_field)?;
+                let shared_catalogue = match walks {
+                    Some(walks) => walks.claim_catalogue()?,
+                    None => None,
+                };
+                let (flow, _) = claims::Flow::new_indexed_with_shared(
+                    machine,
+                    type_index,
+                    shared_catalogue,
+                    mode,
+                    stable_field,
+                )?;
                 flow.finish(machine)
             })
             .transpose()?;
@@ -636,7 +646,17 @@ pub(super) fn walk(
         .collect::<Result<Vec<_>, _>>()?;
     let (claim_flow, initial_claims) = match claim_mode {
         Some(mode) => {
-            let (flow, state) = claims::Flow::new_indexed(machine, type_index, mode, stable_field)?;
+            let shared_catalogue = match walks {
+                Some(walks) => walks.claim_catalogue()?,
+                None => None,
+            };
+            let (flow, state) = claims::Flow::new_indexed_with_shared(
+                machine,
+                type_index,
+                shared_catalogue,
+                mode,
+                stable_field,
+            )?;
             (Some(flow), state)
         }
         None => (None, claims::ClaimsState::default()),

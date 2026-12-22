@@ -718,6 +718,90 @@ struct TypeClaims {
     structural_type: StructuralTypeId,
     paths: Option<Vec<Vec<Path>>>,
 }
+/// Lifetime-free module-wide claim type roster and lazily populated per-type
+/// claim path tables, built once per `ModuleAnalyses` and shared across all
+/// machines in parallel (and across `ReusableModuleAnalyses` epochs).
+pub(crate) struct SharedClaimCatalogue {
+    sorted_entries: Box<[(StructuralTypeId, usize)]>, // Strictly sorted `(id, declaration_index)` aligned with `paths_by_slot`.
+    paths_by_slot: Box<[std::sync::OnceLock<Result<Box<[Vec<Path>]>, Error>>]>,
+    roster: crate::owned_structure::ClaimRoster,
+}
+
+impl SharedClaimCatalogue {
+    pub(crate) fn new(types: &[StructuralTypeDeclaration]) -> Result<Self, Error> {
+        let mut sorted_entries: Vec<(StructuralTypeId, usize)> = types
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.id, index))
+            .collect();
+        if sorted_entries.len() > 1 && !sorted_entries.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        {
+            if !sorted_entries.is_sorted_by_key(|&(id, _)| id) {
+                sorted_entries.sort_unstable_by_key(|&(id, _)| id);
+            }
+            if sorted_entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(Error::malformed(
+                    "claim catalogue repeats a structural type",
+                ));
+            }
+        }
+        let paths_by_slot = (0..sorted_entries.len())
+            .map(|_| std::sync::OnceLock::new())
+            .collect();
+        let roster =
+            crate::owned_structure::ClaimRoster::prepare(types).map_err(Error::malformed)?;
+        Ok(Self {
+            sorted_entries: sorted_entries.into_boxed_slice(),
+            paths_by_slot,
+            roster,
+        })
+    }
+
+    fn declaration<'types>(
+        &self,
+        declarations: &'types [StructuralTypeDeclaration],
+        identity: StructuralTypeId,
+    ) -> Option<&'types StructuralTypeDeclaration> {
+        let position = self
+            .sorted_entries
+            .binary_search_by_key(&identity, |&(id, _)| id)
+            .ok()?;
+        declarations.get(self.sorted_entries[position].1)
+    }
+
+    fn paths(
+        &self,
+        declarations: &[StructuralTypeDeclaration],
+        root: StructuralTypeId,
+    ) -> Result<&[Vec<Path>], Error> {
+        let position = self
+            .sorted_entries
+            .binary_search_by_key(&root, |&(id, _)| id)
+            .map_err(|_| Error::malformed("claim catalogue names an absent structural type"))?;
+        match self.paths_by_slot[position].get_or_init(|| {
+            let lookup = |identity| self.declaration(declarations, identity);
+            let claim_types = crate::owned_structure::ClaimTypes::prepared(&lookup, &self.roster);
+            crate::owned_structure::claim_catalogue(&claim_types, root, usize::MAX)
+                .map(Vec::into_boxed_slice)
+                .map_err(Error::malformed)
+        }) {
+            Ok(paths) => Ok(paths.as_ref()),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    fn zero_establishes_linear_claim(
+        &self,
+        declarations: &[StructuralTypeDeclaration],
+        root: StructuralTypeId,
+    ) -> Result<bool, Error> {
+        let lookup = |identity| self.declaration(declarations, identity);
+        let claim_types = crate::owned_structure::ClaimTypes::prepared(&lookup, &self.roster);
+        crate::owned_structure::zero_establishes_linear_claim(&claim_types, root)
+            .map_err(Error::malformed)
+    }
+}
+
 struct Catalogues<'types> {
     rows: Vec<TypeClaims>,
     types: crate::owned_structure::ClaimTypes<'types>,
@@ -766,6 +850,39 @@ impl<'types> Catalogues<'types> {
             );
         }
         Ok(paths.as_deref().expect("queried claim catalogue retained"))
+    }
+}
+
+enum CatalogueLedger<'shared, 'types> {
+    Shared {
+        shared: &'shared SharedClaimCatalogue,
+        declarations: &'types [StructuralTypeDeclaration],
+    },
+    Owned(Catalogues<'types>),
+}
+
+impl<'shared, 'types> CatalogueLedger<'shared, 'types> {
+    fn paths(&mut self, root: StructuralTypeId) -> Result<&[Vec<Path>], Error> {
+        match self {
+            Self::Shared {
+                shared,
+                declarations,
+            } => shared.paths(declarations, root),
+            Self::Owned(owned) => owned.paths(root),
+        }
+    }
+
+    fn zero_establishes_linear_claim(&self, root: StructuralTypeId) -> Result<bool, Error> {
+        match self {
+            Self::Shared {
+                shared,
+                declarations,
+            } => shared.zero_establishes_linear_claim(declarations, root),
+            Self::Owned(owned) => {
+                crate::owned_structure::zero_establishes_linear_claim(&owned.types, root)
+                    .map_err(Error::malformed)
+            }
+        }
     }
 }
 /// The storage an access names: itself, or for a path through a reference,
@@ -855,8 +972,8 @@ pub fn publish_contract_claims(
     contract: &mut MachineContract,
     types: &[StructuralTypeDeclaration],
 ) -> Result<(), Error> {
-    let mut cache = Catalogues::new(types)?;
-    publish_claims(contract, &mut cache)
+    let mut catalogue = CatalogueLedger::Owned(Catalogues::new(types)?);
+    publish_claims(contract, &mut catalogue)
 }
 
 /// A stored machine publishes the same owned parameter and result paths as
@@ -868,16 +985,16 @@ pub fn publish_callable_claims(
     if contracts.is_empty() {
         return Ok(());
     }
-    let mut cache = Catalogues::new(types)?;
+    let mut catalogue = CatalogueLedger::Owned(Catalogues::new(types)?);
     for contract in contracts {
-        publish_claims(&mut contract.proof, &mut cache)?;
+        publish_claims(&mut contract.proof, &mut catalogue)?;
         let mut entries = Vec::new();
         for (index, parameter) in contract.structural_parameters.iter().enumerate() {
             if parameter.access == StructuralAccess::Owned {
                 let argument_index = u32::try_from(index).map_err(|_| {
                     Error::malformed("callable structural argument index overflows")
                 })?;
-                for path in cache.paths(parameter.structural_type)? {
+                for path in catalogue.paths(parameter.structural_type)? {
                     entries.push(terminal_psi::TerminalDynamicClaimPath {
                         root: argument_index,
                         path: path.clone(),
@@ -887,21 +1004,24 @@ pub fn publish_callable_claims(
         }
         contract.entry_claim_paths = entries;
         contract.result_claim_paths = match contract.result.structural() {
-            Some(carrier) => cache.paths(carrier)?.to_vec(),
+            Some(carrier) => catalogue.paths(carrier)?.to_vec(),
             None => Vec::new(),
         };
     }
     Ok(())
 }
 
-fn publish_claims(contract: &mut MachineContract, cache: &mut Catalogues<'_>) -> Result<(), Error> {
+fn publish_claims(
+    contract: &mut MachineContract,
+    catalogue: &mut CatalogueLedger<'_, '_>,
+) -> Result<(), Error> {
     let mut next = 1;
     let mut entries = Vec::new();
     for formal in &contract.structural_parameters {
         if formal.access != StructuralAccess::Owned {
             continue;
         }
-        for path in cache.paths(formal.structural_type)? {
+        for path in catalogue.paths(formal.structural_type)? {
             entries.push(EntryClaim {
                 claim: fresh(&mut next)?,
                 input: formal.place,
@@ -919,7 +1039,7 @@ fn publish_claims(contract: &mut MachineContract, cache: &mut Catalogues<'_>) ->
 fn prepare_loan_completions(
     machine: &TerminalMachine,
     types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
-    cache: &mut Catalogues<'_>,
+    catalogue: &mut CatalogueLedger<'_, '_>,
     mode: Mode,
     next: &mut u64,
     published: &[&terminal_psi::LoanCompletion],
@@ -946,7 +1066,7 @@ fn prepare_loan_completions(
             else {
                 continue;
             };
-            let children = cache.paths(subject.id)?;
+            let children = catalogue.paths(subject.id)?;
             if children.is_empty() {
                 continue;
             }
@@ -1041,11 +1161,11 @@ pub(super) enum FieldCustody<'a> {
     },
 }
 
-pub(super) struct Flow<'types> {
+pub(super) struct Flow<'shared, 'types> {
     // Reused across operations and blocks, outside the cloned frontier.
     pub(super) resident_claim_words: Box<[u64]>,
     mode: Mode,
-    catalogues: Catalogues<'types>,
+    catalogues: CatalogueLedger<'shared, 'types>,
     fresh_results: Vec<OperationClaims>,
     /// Publication: fresh names for each runtime-indexed stable store, by
     /// path relative to its array field.
@@ -1141,7 +1261,7 @@ impl SeenClaimIds {
     }
 }
 
-impl<'types> Flow<'types> {
+impl<'shared, 'types> Flow<'shared, 'types> {
     /// Whether this walk checks claim rows the machine already publishes.
     pub(super) fn verifies(&self) -> bool {
         self.mode == Mode::Verify
@@ -1155,19 +1275,26 @@ impl<'types> Flow<'types> {
         stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
         let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
-        Self::new_indexed(machine, &index, mode, stable_field)
+        Self::new_indexed_with_shared(machine, &index, None, mode, stable_field)
     }
 
-    pub fn new_indexed(
+    pub(crate) fn new_indexed_with_shared(
         machine: &TerminalMachine,
         types: &crate::descriptor_lifetimes::StructuralTypeIndex<'types>,
+        shared_catalogue: Option<&'shared SharedClaimCatalogue>,
         mode: Mode,
         stable_field: impl Fn(&Op) -> Option<(Kind, Option<StructuralTypeId>)>,
     ) -> Result<(Self, ClaimsState), Error> {
         let mut contract = machine.contract.clone();
-        let mut cache = Catalogues::new(types.types())?;
+        let mut catalogue = match shared_catalogue {
+            Some(shared) => CatalogueLedger::Shared {
+                shared,
+                declarations: types.types(),
+            },
+            None => CatalogueLedger::Owned(Catalogues::new(types.types())?),
+        };
         if mode == Mode::Publish {
-            publish_claims(&mut contract, &mut cache)?;
+            publish_claims(&mut contract, &mut catalogue)?;
         }
         let mut assigned = SeenClaimIds::default();
         let mut next = 1;
@@ -1194,7 +1321,7 @@ impl<'types> Flow<'types> {
                 })
                 .collect::<Vec<_>>();
             let expected = if formal.access == StructuralAccess::Owned {
-                cache.paths(formal.structural_type)?
+                catalogue.paths(formal.structural_type)?
             } else {
                 &[]
             };
@@ -1215,7 +1342,7 @@ impl<'types> Flow<'types> {
         for block in &machine.blocks {
             for formal in &block.structural_parameters {
                 let expected = if formal.access == StructuralAccess::Owned {
-                    cache.paths(formal.structural_type)?
+                    catalogue.paths(formal.structural_type)?
                 } else {
                     &[]
                 };
@@ -1261,7 +1388,7 @@ impl<'types> Flow<'types> {
             let Some(result) = operation.result.as_structural() else {
                 continue;
             };
-            let expected = cache.paths(result.structural_type)?;
+            let expected = catalogue.paths(result.structural_type)?;
             let rows = if mode == Mode::Publish {
                 expected
                     .iter()
@@ -1322,7 +1449,7 @@ impl<'types> Flow<'types> {
                 else {
                     continue;
                 };
-                let rows = cache
+                let rows = catalogue
                     .paths(field)?
                     .iter()
                     .map(|path| {
@@ -1345,8 +1472,14 @@ impl<'types> Flow<'types> {
                 ));
             }
         }
-        let loan_completions =
-            prepare_loan_completions(machine, types, &mut cache, mode, &mut next, &call_published)?;
+        let loan_completions = prepare_loan_completions(
+            machine,
+            types,
+            &mut catalogue,
+            mode,
+            &mut next,
+            &call_published,
+        )?;
         if mode == Mode::Verify && !loan_completions.is_empty() {
             // A handback creates caller-local names, even when the callee
             // restores the same tag. Transport operations reuse names and
@@ -1497,7 +1630,7 @@ impl<'types> Flow<'types> {
             Self {
                 resident_claim_words: Box::default(),
                 mode,
-                catalogues: cache,
+                catalogues: catalogue,
                 fresh_results,
                 indexed_reserved,
                 indexed_published,
@@ -2345,11 +2478,9 @@ impl<'types> Flow<'types> {
                 }
                 Op::EstablishZeroedStructural { .. } => {
                     if let Some(result) = operation.result.as_structural()
-                        && crate::owned_structure::zero_establishes_linear_claim(
-                            &self.catalogues.types,
-                            result.structural_type,
-                        )
-                        .map_err(Error::malformed)?
+                        && self
+                            .catalogues
+                            .zero_establishes_linear_claim(result.structural_type)?
                     {
                         return Err(Error::Violation {
                             detail: "implicit zero-filled storage establishes no linear claim",

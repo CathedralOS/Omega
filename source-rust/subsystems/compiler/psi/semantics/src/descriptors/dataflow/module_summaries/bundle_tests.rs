@@ -412,3 +412,46 @@ fn reference_ends_publish_callee_summaries_and_reuse_prepared_flows_across_worke
     );
     assert!(!neg_par.holds_summary(m_caller));
 }
+
+#[test]
+fn typed_storage_status_shares_and_clears_on_mutation() {
+    let module = module();
+    let bundle = ModuleAnalyses::new(&module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let top = bundle.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let analysis = bundle.analysis(kind, &top);
+    let shared = analysis
+        .dataflow
+        .shared
+        .expect("borrowed-storage analysis shares ModuleSummaries");
+    assert_eq!(shared.typed_storage_status(id(MIDDLE)), None);
+    shared.record_typed_storage_status(id(MIDDLE), true);
+    assert_eq!(shared.typed_storage_status(id(MIDDLE)), Some(true));
+    shared.record_typed_storage_status(id(LEAF), false);
+    assert_eq!(shared.typed_storage_status(id(LEAF)), Some(false));
+
+    // Unmutated rebind preserves recorded typed-storage status.
+    let reusable = bundle.into_reusable();
+    let kept = ModuleAnalyses::from_reusable(&module, reusable, &[]).unwrap();
+    let kept_top = kept.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let kept_shared = kept.analysis(kind, &kept_top).dataflow.shared.unwrap();
+    assert_eq!(kept_shared.typed_storage_status(id(MIDDLE)), Some(true));
+    assert_eq!(kept_shared.typed_storage_status(id(LEAF)), Some(false));
+
+    // Any mutated machine slot clears all typed-storage status entries so transitive results recompute.
+    let leaf_slot = module
+        .machines
+        .iter()
+        .position(|machine| machine.id == id(LEAF))
+        .unwrap();
+    let cleared =
+        ModuleAnalyses::from_reusable(&module, kept.into_reusable(), &[leaf_slot]).unwrap();
+    let cleared_top = cleared.descriptor_closure(kind, [id(TOP)]).unwrap();
+    let cleared_shared = cleared
+        .analysis(kind, &cleared_top)
+        .dataflow
+        .shared
+        .unwrap();
+    assert_eq!(cleared_shared.typed_storage_status(id(MIDDLE)), None);
+    assert_eq!(cleared_shared.typed_storage_status(id(LEAF)), None);
+}

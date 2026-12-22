@@ -515,6 +515,7 @@ impl TypeFlagTable {
         }
     }
 
+    #[cfg(test)]
     fn collect_sorted_true_ids(
         self,
         mut predicate: impl FnMut(StructuralTypeId) -> bool,
@@ -660,9 +661,7 @@ impl Storage {
     pub(crate) fn new(dataflow: &DescriptorDataflow<'_>, machine: &DescriptorMachine) -> Self {
         let mut roots = Vec::with_capacity(machine.places.len());
         let local_roots = std::cell::LazyCell::new(|| owned_local_roots(machine));
-        let mut ordinary_types = TypeFlagTable::default();
-        let mut case_types = TypeFlagTable::default();
-        let mut active = Vec::new();
+        let mut copyable_case_types: Vec<StructuralTypeId> = Vec::new();
         for row in &machine.places {
             let Some(structural_type) = machine.place_types.get(&row.place) else {
                 continue;
@@ -673,38 +672,27 @@ impl Storage {
                 DescriptorDefinition::Local => local_roots.binary_search(&row.place).is_ok(),
                 DescriptorDefinition::Literal => true,
             };
-            let ordinary = match ordinary_types.get(*structural_type) {
-                Some(result) => result,
-                None => {
-                    active.clear();
-                    let result = ordinary_type(dataflow, *structural_type, &mut active);
-                    ordinary_types.insert_if_absent(*structural_type, result);
-                    result
-                }
-            };
+            let ordinary = dataflow.type_index.is_ordinary_type(*structural_type);
             if owned {
                 roots.push((row.place, ordinary));
             }
             if !ordinary {
                 continue;
             }
-            active.clear();
-            contains_case_in_table(
-                &*dataflow.type_index,
-                *structural_type,
-                &mut case_types,
-                &mut active,
-            );
+            let subtypes = dataflow.type_index.copyable_case_subtypes(*structural_type);
+            if !subtypes.is_empty() {
+                copyable_case_types.extend_from_slice(subtypes);
+            }
         }
         if roots.len() > 1 && !roots.is_sorted_by_key(|(place, _)| *place) {
             roots.sort_unstable_by_key(|(place, _)| *place);
         }
-        let copyable_case_types = case_types.collect_sorted_true_ids(|identity| {
-            dataflow
-                .type_index
-                .find(identity)
-                .is_some_and(|row| row.is_copyable())
-        });
+        if copyable_case_types.len() > 1 {
+            if !copyable_case_types.is_sorted() {
+                copyable_case_types.sort_unstable();
+            }
+            copyable_case_types.dedup();
+        }
         Self {
             roots,
             typed_callees: Self::typed_callees(dataflow, machine),
@@ -771,34 +759,78 @@ impl Storage {
             callees.sort_unstable();
             callees.dedup();
         }
+        let shared = dataflow.shared;
         let mut pending = Vec::new();
         let mut seen = SeenMachineSet::default();
+        let mut visited_ids = Vec::new();
         callees.retain(|&callee| {
+            if let Some(shared) = shared
+                && let Some(status) = shared.typed_storage_status(callee)
+            {
+                return status;
+            }
             pending.clear();
             seen.clear();
+            visited_ids.clear();
             pending.push(callee);
+            let mut is_typed_ok = true;
             while let Some(next) = pending.pop() {
                 if !seen.insert_unique(next) {
                     continue;
                 }
+                if let Some(shared) = shared
+                    && let Some(status) = shared.typed_storage_status(next)
+                {
+                    if status {
+                        continue;
+                    }
+                    is_typed_ok = false;
+                    break;
+                }
+                if shared.is_some() {
+                    visited_ids.push(next);
+                }
                 let Some(body) = dataflow.machine(next) else {
-                    return false;
+                    is_typed_ok = false;
+                    break;
                 };
                 if !body.private_storage.typed_memory || !body.unresolved_contents_writes.is_empty()
                 {
-                    return false;
+                    is_typed_ok = false;
+                    break;
                 }
                 for calls in body.calls.values() {
-                    let Some(calls) = calls else { return false };
+                    let Some(calls) = calls else {
+                        is_typed_ok = false;
+                        break;
+                    };
                     for call in calls {
                         let DescriptorInvocationTarget::Machine(target) = call.target else {
-                            return false;
+                            is_typed_ok = false;
+                            break;
                         };
                         pending.push(target);
                     }
+                    if !is_typed_ok {
+                        break;
+                    }
+                }
+                if !is_typed_ok {
+                    break;
                 }
             }
-            true
+            if let Some(shared) = shared {
+                if is_typed_ok {
+                    // Every node reachable from a transitively typed-safe callee is
+                    // itself transitively typed-safe.
+                    for visited in &visited_ids {
+                        shared.record_typed_storage_status(*visited, true);
+                    }
+                } else {
+                    shared.record_typed_storage_status(callee, false);
+                }
+            }
+            is_typed_ok
         });
         callees
     }
@@ -993,36 +1025,6 @@ pub(crate) fn contains_case<'a>(
         &mut TypeFlagTable::default(),
         &mut Vec::new(),
     )
-}
-
-fn ordinary_type(
-    dataflow: &DescriptorDataflow<'_>,
-    structural_type: StructuralTypeId,
-    active: &mut Vec<StructuralTypeId>,
-) -> bool {
-    if !plain_owned_shape_indexed(&dataflow.type_index, structural_type)
-        || active.contains(&structural_type)
-    {
-        return false;
-    }
-    let Some(declaration) = dataflow.type_index.find(structural_type) else {
-        return false;
-    };
-    active.push(structural_type);
-    let ordinary = match &declaration.shape {
-        StructuralTypeShape::FixedArray { element, .. } => {
-            ordinary_type(dataflow, *element, active)
-        }
-        shape => {
-            !shape.is_access_record()
-                && shape
-                    .fields()
-                    .filter_map(|field| field.field_type.as_structural())
-                    .all(|child| ordinary_type(dataflow, child, active))
-        }
-    };
-    active.pop();
-    ordinary
 }
 
 /// A store to a payload field can change its contents while preserving
@@ -1234,5 +1236,115 @@ mod tests {
         copies.retain(|_| false);
         assert!(copies.is_empty());
         assert_eq!(copies.groups, 0);
+    }
+
+    #[test]
+    fn structural_type_index_ordinary_and_copyable_case_subtypes_match_semantics() {
+        use terminal_psi::{
+            StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex,
+        };
+        let copyable_sum_id = StructuralTypeId::new(10).unwrap();
+        let non_copyable_sum_id = StructuralTypeId::new(11).unwrap();
+        let wrapper_id = StructuralTypeId::new(12).unwrap();
+        let plain_id = StructuralTypeId::new(13).unwrap();
+        let cyclic_id = StructuralTypeId::new(14).unwrap();
+        let field_1 = semantic_vocabulary::StructuralFieldId::new(1).unwrap();
+        let field_2 = semantic_vocabulary::StructuralFieldId::new(2).unwrap();
+        let case_1 = semantic_vocabulary::StructuralCaseId::new(1).unwrap();
+
+        let make_decl = |id, multiplicity, shape| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape,
+        };
+        let make_field = |id, structural_type| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32),
+            relevance: language_core::BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Structural(structural_type),
+            storage: None,
+        };
+        let sum_shape = || StructuralTypeShape::Sum {
+            cases: vec![StructuralCaseDeclaration {
+                declaration_identity: Default::default(),
+                id: case_1,
+                identity: TerminalIdentityIndex(1),
+                fields: Vec::new(),
+            }],
+        };
+
+        let declarations = vec![
+            make_decl(
+                copyable_sum_id,
+                StructuralMultiplicity::Unrestricted,
+                sum_shape(),
+            ),
+            make_decl(
+                non_copyable_sum_id,
+                StructuralMultiplicity::Affine,
+                sum_shape(),
+            ),
+            make_decl(
+                wrapper_id,
+                StructuralMultiplicity::Affine,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        make_field(field_1, copyable_sum_id),
+                        make_field(field_2, non_copyable_sum_id),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                plain_id,
+                StructuralMultiplicity::Unrestricted,
+                StructuralTypeShape::Record {
+                    fields: Vec::new(),
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_decl(
+                cyclic_id,
+                StructuralMultiplicity::Unrestricted,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(field_1, cyclic_id)],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&declarations);
+
+        assert!(index.is_ordinary_type(plain_id));
+        assert!(index.is_ordinary_type(copyable_sum_id));
+        assert!(index.is_ordinary_type(wrapper_id));
+        assert!(!index.is_ordinary_type(cyclic_id));
+
+        assert!(!index.contains_sum_case(plain_id));
+        assert!(index.contains_sum_case(copyable_sum_id));
+        assert!(index.contains_sum_case(non_copyable_sum_id));
+        assert!(index.contains_sum_case(wrapper_id));
+        assert!(!index.contains_sum_case(cyclic_id));
+
+        assert_eq!(index.copyable_case_subtypes(plain_id), &[]);
+        assert_eq!(
+            index.copyable_case_subtypes(copyable_sum_id),
+            &[copyable_sum_id]
+        );
+        assert_eq!(index.copyable_case_subtypes(non_copyable_sum_id), &[]);
+        assert_eq!(index.copyable_case_subtypes(wrapper_id), &[copyable_sum_id]);
     }
 }
