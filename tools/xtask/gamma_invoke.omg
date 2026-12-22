@@ -12,7 +12,7 @@ use platform.omg as host_platform;
 use string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/stderr.omg;
 use {system}/console_process/console_process.omg;
@@ -947,17 +947,17 @@ public machine run_cli(
                     || output_arg_position >= arguments.count {
                 true -> print_usage(),
                 false -> {
-                    let list_raw_text_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_1: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_1: @[u8] = @list_raw_text_1[0..|bytes|::min_u64(arguments.text.length, list_raw_text_1.length)];
                     let list_item_span_1: |slist|::StringSpanRange = |slist|::list_span(arguments, evaluator_arg_position, list_full_text_1.length);
                     let list_item_view_1: @[u8] = @list_full_text_1[list_item_span_1.start..list_item_span_1.end];
                     let evaluator: @[u8] = list_item_view_1;
-                    let list_raw_text_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_2: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_2: @[u8] = @list_raw_text_2[0..|bytes|::min_u64(arguments.text.length, list_raw_text_2.length)];
                     let list_item_span_2: |slist|::StringSpanRange = |slist|::list_span(arguments, source_arg_position, list_full_text_2.length);
                     let list_item_view_2: @[u8] = @list_full_text_2[list_item_span_2.start..list_item_span_2.end];
                     let source: @[u8] = list_item_view_2;
-                    let list_raw_text_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_3: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_3: @[u8] = @list_raw_text_3[0..|bytes|::min_u64(arguments.text.length, list_raw_text_3.length)];
                     let list_item_span_3: |slist|::StringSpanRange = |slist|::list_span(arguments, output_arg_position, list_full_text_3.length);
                     let list_item_view_3: @[u8] = @list_full_text_3[list_item_span_3.start..list_item_span_3.end];
@@ -967,7 +967,7 @@ public machine run_cli(
                         false ->
                             match has_input && input_arg_position < arguments.count {
                                 true -> {
-                                    let list_raw_text_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                    let list_raw_text_4: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                     let list_full_text_4: @[u8] = @list_raw_text_4[0..|bytes|::min_u64(arguments.text.length, list_raw_text_4.length)];
                                     let list_item_span_4: |slist|::StringSpanRange = |slist|::list_span(arguments, input_arg_position, list_full_text_4.length);
                                     let list_item_view_4: @[u8] = @list_full_text_4[list_item_span_4.start..list_item_span_4.end];
@@ -1005,7 +1005,7 @@ public machine run_cli(
         transition index < arguments.count {
             false -> true,
             true -> {
-                let list_raw_text_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                let list_raw_text_5: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_5: @[u8] = @list_raw_text_5[0..|bytes|::min_u64(arguments.text.length, list_raw_text_5.length)];
                 let list_item_span_5: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_5.length);
                 let list_item_view_5: @[u8] = @list_full_text_5[list_item_span_5.start..list_item_span_5.end];
@@ -1018,7 +1018,7 @@ public machine run_cli(
                         false
                     },
                     true -> {
-                        let list_raw_text_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_6: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_6: @[u8] = @list_raw_text_6[0..|bytes|::min_u64(arguments.text.length, list_raw_text_6.length)];
                         let list_item_span_6: |slist|::StringSpanRange = |slist|::list_span(arguments, value_index, list_full_text_6.length);
                         let list_item_view_6: @[u8] = @list_full_text_6[list_item_span_6.start..list_item_span_6.end];
@@ -1165,7 +1165,7 @@ public machine run_cli(
                             |bytes|::BufferCreateOutcome::Ok { buffer as input_buffer } ->
                                 match input_path.length == 0 {
                                     true -> {
-                                        let raw_src: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_source.run);
+                                        let raw_src: @[u8] = |pages|::as_slice::<u8>(@loaded_source.run);
                                         let source_slice: @[u8] = @raw_src[0..|bytes|::min_u64(loaded_source.length, raw_src.length)];
                                         let empty_slice: @[u8] = "";
                                         let inner_status: i32 = blocks? execute_framed(evaluator, source_slice, empty_slice, output_path, timeout_duration);
@@ -1181,9 +1181,9 @@ public machine run_cli(
                                             |fs_helpers|::BytesReadOutcome::Failed { buffer as bytes_buffer } ->
                                                 fail_release("gamma-invoke: failed to read input", move bytes_buffer, 1),
                                             |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_input } -> {
-                                                let raw_src: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_source.run);
+                                                let raw_src: @[u8] = |pages|::as_slice::<u8>(@loaded_source.run);
                                                 let source_slice: @[u8] = @raw_src[0..|bytes|::min_u64(loaded_source.length, raw_src.length)];
-                                                let raw_in: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_input.run);
+                                                let raw_in: @[u8] = |pages|::as_slice::<u8>(@loaded_input.run);
                                                 let input_slice: @[u8] = @raw_in[0..|bytes|::min_u64(loaded_input.length, raw_in.length)];
                                                 let inner_status: i32 = blocks? execute_framed(
                                                     evaluator,
@@ -1233,7 +1233,7 @@ public machine run_cli(
                                 1
                             },
                             FrameOutcome::Ok { request as framed_req } -> {
-                                let raw_req: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@framed_req.run);
+                                let raw_req: @[u8] = |pages|::as_slice::<u8>(@framed_req.run);
                                 let req_slice: @[u8] = @raw_req[0..|bytes|::min_u64(framed_req.length, raw_req.length)];
                                 let execution_status: i32 = match |bytes|::buffer_allocate(65536) {
                                     |bytes|::BufferCreateOutcome::Failed -> 1,
@@ -1248,7 +1248,7 @@ public machine run_cli(
                                                 1
                                             },
                                             EvaluatorRunOutcome::Completed { exit_code, output as captured } -> {
-                                                let raw_cap: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured.run);
+                                                let raw_cap: @[u8] = |pages|::as_slice::<u8>(@captured.run);
                                                 let captured_slice: @[u8] = @raw_cap[0..|bytes|::min_u64(captured.length, raw_cap.length)];
                                                 let publish_code: i32 = match exit_code != 0 && captured_slice.length == 0 {
                                                     true -> exit_code,

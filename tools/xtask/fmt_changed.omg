@@ -8,7 +8,7 @@ use platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/stderr.omg;
 use {system}/time/time_host.omg;
@@ -110,7 +110,7 @@ public machine range_list_get(
     index: u64
 ) -> LineRange
     reaches none {
-    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.bytes.run);
+    let raw: @[u8] = |pages|::as_slice::<u8>(@list.bytes.run);
     let safe_len: u64 = |bytes|::min_u64(list.bytes.length, raw.length);
     let byte_off: u64 = index *| 16u64;
     transition raw.length >= 16u64 {
@@ -435,7 +435,7 @@ public machine report_rustfmt_diff(
                     false
                 },
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_orig } -> {
-                    let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_orig.run);
+                    let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@loaded_orig.run);
                     let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(loaded_orig.length, slice_raw_bytes_1.length)];
                     let unchanged: bool8 = |bytes|::slice_equal(slice_bytes_1, formatted_output);
                     |bytes|::buffer_release(move loaded_orig);
@@ -516,13 +516,13 @@ public machine report_rustfmt_diff(
                                 match code == 1u32 {
                                     false -> {
                                         |stderr|::ErrorConsole::write("fmt: ");
-                                        let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_err.run);
+                                        let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@captured_err.run);
                                         let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(captured_err.length, slice_raw_bytes_2.length)];
                                         |stderr|::ErrorConsole::write_line(slice_bytes_2);
                                         false
                                     },
                                     true -> {
-                                        let slice_raw_bytes_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_out.run);
+                                        let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@captured_out.run);
                                         let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(captured_out.length, slice_raw_bytes_3.length)];
                                         emit_intersected_hunks(slice_bytes_3, file_path, ranges)
                                     }
@@ -722,7 +722,7 @@ public machine resolve_omega_binary(
         transition |bytes|::path_join_to_buffer(move mutable_buffer, repository_root, rel_exe, is_win) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> fallback_omega(move failed),
             |bytes|::BufferAppendOutcome::Ok { buffer as candidate } -> {
-                let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate.run);
+                let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
                 let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(candidate.length, slice_raw_bytes_4.length)];
                 match blocks? |fs_helpers|::query_metadata_path(slice_bytes_4) {
                     |fs_helpers|::MetadataQueryResult::Ok { metadata as _ } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move candidate },
@@ -773,7 +773,7 @@ public machine git_merge_base(
                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_ancestor }
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_spec } -> {
-                            let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_spec.run);
+                            let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@ready_spec.run);
                             let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(ready_spec.length, slice_raw_bytes_5.length)];
                             let rev_args: [@[u8]; 4] = ["rev-parse", "--verify", "--end-of-options", slice_bytes_5];
                             let commit_out: |fs_helpers|::CanonicalPathOutcome = blocks? run_git_capture(repository_root, @rev_args[..], move out_ancestor);
@@ -782,7 +782,7 @@ public machine git_merge_base(
                                 |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } ->
                                     |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
                                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as commit_buffer } -> {
-                                    let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@commit_buffer.run);
+                                    let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@commit_buffer.run);
                                     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(commit_buffer.length, slice_raw_bytes_6.length)];
                                     let span_src_3: @[u8] = slice_bytes_6;
                                     let span_bounds_3: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_3);

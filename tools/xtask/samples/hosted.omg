@@ -9,7 +9,7 @@ use native_report.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
 use {system}/filesystem/filesystem.omg;
@@ -169,9 +169,9 @@ public machine compare_hosted_verdicts_detailed(
         right: @HostedVerdict
     ) -> bool8
         reaches none {
-        let left_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@left.status_label.run);
+        let left_full: @[u8] = |pages|::as_slice::<u8>(@left.status_label.run);
         let left_used: u64 = |page_arena|::minimum_u64(left.status_label.used_bytes, left_full.length);
-        let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right.status_label.run);
+        let right_full: @[u8] = |pages|::as_slice::<u8>(@right.status_label.run);
         let right_used: u64 = |page_arena|::minimum_u64(right.status_label.used_bytes, right_full.length);
         |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
     }
@@ -181,9 +181,9 @@ public machine compare_hosted_verdicts_detailed(
         right: @|page_arena|::PageArena
     ) -> bool8
         reaches none {
-        let left_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@left.run);
+        let left_full: @[u8] = |pages|::as_slice::<u8>(@left.run);
         let left_used: u64 = |page_arena|::minimum_u64(left.used_bytes, left_full.length);
-        let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right.run);
+        let right_full: @[u8] = |pages|::as_slice::<u8>(@right.run);
         let right_used: u64 = |page_arena|::minimum_u64(right.used_bytes, right_full.length);
         |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
     }
@@ -284,7 +284,7 @@ public machine build_hosted_compiler(
                     HostedBuildOutcome::Failed
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as hosted_directory } -> {
-                    let hosted_directory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@hosted_directory.run);
+                    let hosted_directory_full: @[u8] = |pages|::as_slice::<u8>(@hosted_directory.run);
                     let hosted_directory_used: u64 = |page_arena|::minimum_u64(hosted_directory.used_bytes, hosted_directory_full.length);
                     let hosted_directory_slice: @[u8] = @hosted_directory_full[0..hosted_directory_used];
                     match blocks? |host_io|::ensure_dir_all(hosted_directory_slice) {
@@ -389,7 +389,7 @@ public machine build_hosted_compiler(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let hosted_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@owned_hosted_directory.run);
+        let hosted_full: @[u8] = |pages|::as_slice::<u8>(@owned_hosted_directory.run);
         let hosted_used: u64 = |page_arena|::minimum_u64(owned_hosted_directory.used_bytes, hosted_full.length);
         let hosted_directory: @[u8] = @hosted_full[0..hosted_used];
         let build_output_outcome: |page_arena|::ArenaOpenOutcome = join_child_arena(hosted_directory, "build");
@@ -493,7 +493,7 @@ public machine build_hosted_compiler(
                                         |page_arena|::TextListOutcome::Failed { list: move ready_environment }
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as pair_arena } -> {
-                                        let pair_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@pair_arena.run);
+                                        let pair_full: @[u8] = |pages|::as_slice::<u8>(@pair_arena.run);
                                         let pair_used: u64 = |page_arena|::minimum_u64(pair_arena.used_bytes, pair_full.length);
                                         let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(
                                             move ready_environment,
@@ -538,7 +538,7 @@ public machine build_hosted_compiler(
                                     |page_arena|::TextListOutcome::Failed { list: move environment_list }
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as pair_arena } -> {
-                                    let pair_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@pair_arena.run);
+                                    let pair_full: @[u8] = |pages|::as_slice::<u8>(@pair_arena.run);
                                     let pair_used: u64 = |page_arena|::minimum_u64(pair_arena.used_bytes, pair_full.length);
                                     let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move environment_list, @pair_full[0..pair_used]);
                                     |page_arena|::arena_close(move pair_arena);
@@ -568,11 +568,11 @@ public machine build_hosted_compiler(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let build_output_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_output.run);
+        let build_output_full: @[u8] = |pages|::as_slice::<u8>(@build_output.run);
         let build_output_used: u64 = |page_arena|::minimum_u64(build_output.used_bytes, build_output_full.length);
-        let report_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_path.run);
+        let report_path_full: @[u8] = |pages|::as_slice::<u8>(@report_path.run);
         let report_path_used: u64 = |page_arena|::minimum_u64(report_path.used_bytes, report_path_full.length);
-        let entry_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@entry_path.run);
+        let entry_path_full: @[u8] = |pages|::as_slice::<u8>(@entry_path.run);
         let entry_path_used: u64 = |page_arena|::minimum_u64(entry_path.used_bytes, entry_path_full.length);
         let arguments_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
         let environment_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
@@ -691,7 +691,7 @@ public machine build_hosted_compiler(
                         false
                     },
                     |host_io|::FileReadOutcome::Ready { arena as cli_bytes } -> {
-                        let cli_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@cli_bytes.run);
+                        let cli_full: @[u8] = |pages|::as_slice::<u8>(@cli_bytes.run);
                         let cli_used: u64 = |page_arena|::minimum_u64(cli_bytes.used_bytes, cli_full.length);
                         let matched: bool8 = verify_sha256_hex_match(@cli_full[0..cli_used], expected_sha256_hex);
                         |page_arena|::arena_close(move cli_bytes);
@@ -738,7 +738,7 @@ public machine build_hosted_compiler(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let report_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_path.run);
+        let report_path_full: @[u8] = |pages|::as_slice::<u8>(@report_path.run);
         let report_path_used: u64 = |page_arena|::minimum_u64(report_path.used_bytes, report_path_full.length);
         let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@report_path_full[0..report_path_used]);
         |page_arena|::arena_close(move report_path);
@@ -750,7 +750,7 @@ public machine build_hosted_compiler(
                 HostedBuildOutcome::Failed
             },
             |host_io|::FileReadOutcome::Ready { arena as report_bytes } -> {
-                let report_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_bytes.run);
+                let report_full: @[u8] = |pages|::as_slice::<u8>(@report_bytes.run);
                 let report_used: u64 = |page_arena|::minimum_u64(report_bytes.used_bytes, report_full.length);
                 let publication_outcome: |native_report|::NativePublicationOutcome = |native_report|::parse_native_publication(@report_full[0..report_used]);
                 |page_arena|::arena_close(move report_bytes);
@@ -785,9 +785,9 @@ public machine build_hosted_compiler(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let build_output_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_output.run);
+        let build_output_full: @[u8] = |pages|::as_slice::<u8>(@build_output.run);
         let build_output_used: u64 = |page_arena|::minimum_u64(build_output.used_bytes, build_output_full.length);
-        let executable_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@publication.executable.run);
+        let executable_full: @[u8] = |pages|::as_slice::<u8>(@publication.executable.run);
         let executable_used: u64 = |page_arena|::minimum_u64(publication.executable.used_bytes, executable_full.length);
         let executable_slice: @[u8] = @executable_full[0..executable_used];
         let candidate_outcome: |page_arena|::ArenaOpenOutcome = match is_rooted_or_windows_drive_path(executable_slice) {
@@ -836,7 +836,7 @@ public machine build_hosted_compiler(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let candidate_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@candidate_arena.run);
+        let candidate_full: @[u8] = |pages|::as_slice::<u8>(@candidate_arena.run);
         let candidate_used: u64 = |page_arena|::minimum_u64(candidate_arena.used_bytes, candidate_full.length);
         let canonical_executable_outcome: |page_arena|::ArenaOpenOutcome = blocks? |host_io|::canonicalize_exact(@candidate_full[0..candidate_used]);
         |page_arena|::arena_close(move candidate_arena);
@@ -847,10 +847,10 @@ public machine build_hosted_compiler(
                 HostedBuildOutcome::Failed
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as executable_arena } -> {
-                let executable_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@executable_arena.run);
+                let executable_full: @[u8] = |pages|::as_slice::<u8>(@executable_arena.run);
                 let executable_used: u64 = |page_arena|::minimum_u64(executable_arena.used_bytes, executable_full.length);
                 let executable_slice: @[u8] = @executable_full[0..executable_used];
-                let build_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@canonical_build.run);
+                let build_full: @[u8] = |pages|::as_slice::<u8>(@canonical_build.run);
                 let build_used: u64 = |page_arena|::minimum_u64(canonical_build.used_bytes, build_full.length);
                 let inside_build: bool8 = |host_io|::path_is_inside_directory(executable_slice, @build_full[0..build_used]);
                 let is_file: bool8 = blocks? |host_io|::path_is_file(executable_slice);
@@ -870,7 +870,7 @@ public machine build_hosted_compiler(
                                 HostedBuildOutcome::Failed
                             },
                             |host_io|::FileReadOutcome::Ready { arena as executable_bytes } -> {
-                                let executable_bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@executable_bytes.run);
+                                let executable_bytes_full: @[u8] = |pages|::as_slice::<u8>(@executable_bytes.run);
                                 let executable_bytes_used: u64 = |page_arena|::minimum_u64(executable_bytes.used_bytes, executable_bytes_full.length);
                                 let digest_outcome: |page_arena|::ArenaOpenOutcome = |cache|::sha256_bytes_streaming_hex(@executable_bytes_full[0..executable_bytes_used]);
                                 |page_arena|::arena_close(move executable_bytes);
@@ -881,9 +881,9 @@ public machine build_hosted_compiler(
                                         HostedBuildOutcome::Failed
                                     },
                                     |page_arena|::ArenaOpenOutcome::Ready { arena as digest_arena } -> {
-                                        let digest_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@digest_arena.run);
+                                        let digest_full: @[u8] = |pages|::as_slice::<u8>(@digest_arena.run);
                                         let digest_used: u64 = |page_arena|::minimum_u64(digest_arena.used_bytes, digest_full.length);
-                                        let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@compiler_json_path.run);
+                                        let json_full: @[u8] = |pages|::as_slice::<u8>(@compiler_json_path.run);
                                         let json_used: u64 = |page_arena|::minimum_u64(compiler_json_path.used_bytes, json_full.length);
                                         let receipt_written: bool8 = blocks? write_compiler_receipt(
                                             repo_root,
@@ -938,9 +938,9 @@ public machine build_hosted_compiler(
                         false
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as tracked_arena } -> {
-                        let tree_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@tree_arena.run);
+                        let tree_full: @[u8] = |pages|::as_slice::<u8>(@tree_arena.run);
                         let tree_used: u64 = |page_arena|::minimum_u64(tree_arena.used_bytes, tree_full.length);
-                        let tracked_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@tracked_arena.run);
+                        let tracked_full: @[u8] = |pages|::as_slice::<u8>(@tracked_arena.run);
                         let tracked_used: u64 = |page_arena|::minimum_u64(tracked_arena.used_bytes, tracked_full.length);
                         let is_dirty: bool8 = tracked_used > 0u64;
                         let dirty_outcome: |page_arena|::ArenaOpenOutcome = match is_dirty {
@@ -950,7 +950,7 @@ public machine build_hosted_compiler(
                         let wrote: bool8 = match dirty_outcome {
                             |page_arena|::ArenaOpenOutcome::Failed -> false,
                             |page_arena|::ArenaOpenOutcome::Ready { arena as dirty_arena } -> {
-                                let dirty_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@dirty_arena.run);
+                                let dirty_full: @[u8] = |pages|::as_slice::<u8>(@dirty_arena.run);
                                 let dirty_used: u64 = |page_arena|::minimum_u64(dirty_arena.used_bytes, dirty_full.length);
                                 let formatted: |page_arena|::ArenaOpenOutcome = format_compiler_receipt_json(
                                     executable_path,
@@ -966,7 +966,7 @@ public machine build_hosted_compiler(
                                 match formatted {
                                     |page_arena|::ArenaOpenOutcome::Failed -> false,
                                     |page_arena|::ArenaOpenOutcome::Ready { arena as ready_receipt } -> {
-                                        let receipt_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_receipt.run);
+                                        let receipt_full: @[u8] = |pages|::as_slice::<u8>(@ready_receipt.run);
                                         let receipt_used: u64 = |page_arena|::minimum_u64(ready_receipt.used_bytes, receipt_full.length);
                                         let write_ok: bool8 = blocks? |host_io|::write_file_exact(receipt_path, @receipt_full[0..receipt_used]);
                                         |page_arena|::arena_close(move ready_receipt);
@@ -1035,7 +1035,7 @@ public machine build_hosted_compiler(
                                                 |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound }
                                             },
                                             |page_arena|::ArenaOpenOutcome::Ready { arena as git_arena } -> {
-                                                let git_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@git_arena.run);
+                                                let git_full: @[u8] = |pages|::as_slice::<u8>(@git_arena.run);
                                                 let git_used: u64 = |page_arena|::minimum_u64(git_arena.used_bytes, git_full.length);
                                                 let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                                                     @git_full[0..git_used],
@@ -1074,7 +1074,7 @@ public machine build_hosted_compiler(
                 match capture {
                     |process_runner|::CommandCapture::Failed { kind as _unused_process_error } -> |page_arena|::ArenaOpenOutcome::Failed,
                     |process_runner|::CommandCapture::Completed { result } -> {
-                        let stdout_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stdout_arena.run);
+                        let stdout_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
                         let stdout_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, stdout_full.length);
                         let stdout_slice: @[u8] = @stdout_full[0..stdout_used];
                         let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(stdout_slice);
@@ -1107,7 +1107,7 @@ public machine build_hosted_compiler(
                 match status_capture {
                     |process_runner|::CommandCapture::Failed { kind as _unused_process_error } -> |page_arena|::ArenaOpenOutcome::Failed,
                     |process_runner|::CommandCapture::Completed { result } -> {
-                        let stdout_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stdout_arena.run);
+                        let stdout_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
                         let stdout_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, stdout_full.length);
                         let outcome: |page_arena|::ArenaOpenOutcome = blocks? run_dirty_frame_stack(repo_root, @stdout_full[0..stdout_used]);
                         |page_arena|::arena_close(move result.stdout_arena);
@@ -1209,7 +1209,7 @@ public machine build_hosted_compiler(
                                                     |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound }
                                                 },
                                                 |page_arena|::ArenaOpenOutcome::Ready { arena as git_arena } -> {
-                                                    let git_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@git_arena.run);
+                                                    let git_full: @[u8] = |pages|::as_slice::<u8>(@git_arena.run);
                                                     let git_used: u64 = |page_arena|::minimum_u64(git_arena.used_bytes, git_full.length);
                                                     let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                                                         @git_full[0..git_used],
@@ -1253,7 +1253,7 @@ public machine build_hosted_compiler(
                 },
                 false -> {
                     let frame_base: u64 = (record_count - 1u64) * 48u64;
-                    let records_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@frame_records.run);
+                    let records_slice: @[u8] = |pages|::as_slice::<u8>(@frame_records.run);
                     let repo_start: u64 = read_u64_le_bounded(records_slice, frame_base);
                     let repo_end: u64 = read_u64_le_bounded(records_slice, frame_base + 8u64);
                     let porcelain_start: u64 = read_u64_le_bounded(records_slice, frame_base + 16u64);
@@ -1306,7 +1306,7 @@ public machine build_hosted_compiler(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let manifest_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@manifest.run);
+            let manifest_full: @[u8] = |pages|::as_slice::<u8>(@manifest.run);
             let manifest_used: u64 = |page_arena|::minimum_u64(manifest.used_bytes, manifest_full.length);
             let slice_start: u64 = |page_arena|::minimum_u64(manifest_start, manifest_used);
             let hex_outcome: |page_arena|::ArenaOpenOutcome = |cache|::sha256_bytes_streaming_hex(@manifest_full[slice_start..manifest_used]);
@@ -1332,7 +1332,7 @@ public machine build_hosted_compiler(
                             let popped_payload: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_payload, repo_start);
                             let popped_records: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_records, frame_base);
                             let popped_manifest: bool8 = |page_arena|::arena_set_used_bytes(@mutable next_manifest, slice_start);
-                            let hex_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@hex_arena.run);
+                            let hex_full: @[u8] = |pages|::as_slice::<u8>(@hex_arena.run);
                             let hex_used: u64 = |page_arena|::minimum_u64(hex_arena.used_bytes, hex_full.length);
                             match popped_payload && popped_records && popped_manifest {
                                 false -> {
@@ -1415,7 +1415,7 @@ public machine build_hosted_compiler(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@payload_arena.run);
+            let payload_full: @[u8] = |pages|::as_slice::<u8>(@payload_arena.run);
             let safe_repo_end: u64 = |page_arena|::minimum_u64(repo_end, payload_full.length);
             let safe_repo_start: u64 = |page_arena|::minimum_u64(repo_start, safe_repo_end);
             let safe_porcelain_end: u64 = |page_arena|::minimum_u64(porcelain_end, payload_full.length);
@@ -1476,10 +1476,10 @@ public machine build_hosted_compiler(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            let repo_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@repo_copy_arena.run);
+            let repo_full: @[u8] = |pages|::as_slice::<u8>(@repo_copy_arena.run);
             let repo_used: u64 = |page_arena|::minimum_u64(repo_copy_arena.used_bytes, repo_full.length);
             let target_repo: @[u8] = @repo_full[0..repo_used];
-            let entry_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@entry_copy_arena.run);
+            let entry_full: @[u8] = |pages|::as_slice::<u8>(@entry_copy_arena.run);
             let entry_used: u64 = |page_arena|::minimum_u64(entry_copy_arena.used_bytes, entry_full.length);
             let entry: @[u8] = @entry_full[0..entry_used];
             transition entry.length == 0u64 {
@@ -1546,7 +1546,7 @@ public machine build_hosted_compiler(
                     DirtyStepOutcome::Failed
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as full_path } -> {
-                    let path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@full_path.run);
+                    let path_full: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     let path_used: u64 = |page_arena|::minimum_u64(full_path.used_bytes, path_full.length);
                     let path_slice: @[u8] = @path_full[0..path_used];
                     let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(path_slice);
@@ -1749,7 +1749,7 @@ public machine build_hosted_compiler(
             value: u64
         )
             reaches none {
-            let writable: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable records_arena.run);
+            let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable records_arena.run);
             match writable.length >= 8u64 && offset <= writable.length - 8u64 && offset <= 18446744073709551607u64 {
                 false -> {},
                 true -> {
@@ -1803,7 +1803,7 @@ public machine build_hosted_compiler(
             transition blocks? |host_io|::read_file_exact(path_slice) {
                 |host_io|::FileReadOutcome::Failed { kind as _unused_read_error } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest },
                 |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
-                    let file_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+                    let file_full: @[u8] = |pages|::as_slice::<u8>(@file_arena.run);
                     let file_used: u64 = |page_arena|::minimum_u64(file_arena.used_bytes, file_full.length);
                     mutable digest_bytes: [u8; 32];
                     let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@file_full[0..file_used], @mutable digest_bytes);
@@ -1849,7 +1849,7 @@ public machine build_hosted_compiler(
             crashes? Trap
             crashes? Abort {
             mutable target_arena: |page_arena|::PageArena = move link_arena;
-            let writable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable target_arena.run);
+            let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable target_arena.run);
             let bound: u64 = |page_arena|::minimum_u64(capacity, writable_slice.length);
             let io_result: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
                 path_slice as + |filesystem_host|::Path,
@@ -1888,7 +1888,7 @@ public machine build_hosted_compiler(
                                     |page_arena|::ArenaGrowOutcome::Failed { arena: move manifest }
                                 },
                                 true -> {
-                                    let target_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@target_arena.run);
+                                    let target_full: @[u8] = |pages|::as_slice::<u8>(@target_arena.run);
                                     let target_used: u64 = |page_arena|::minimum_u64(target_arena.used_bytes, target_full.length);
                                     mutable link_digest_bytes: [u8; 32];
                                     let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@target_full[0..target_used], @mutable link_digest_bytes);
@@ -1942,7 +1942,7 @@ public machine build_hosted_compiler(
                                     DirtyStepOutcome::Failed
                                 },
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as revision_arena } -> {
-                                    let revision_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@revision_arena.run);
+                                    let revision_full: @[u8] = |pages|::as_slice::<u8>(@revision_arena.run);
                                     let revision_used: u64 = |page_arena|::minimum_u64(revision_arena.used_bytes, revision_full.length);
                                     mutable revision_digest: [u8; 32];
                                     let hashed: bool8 = |cache|::sha256_bytes_streaming_32(@revision_full[0..revision_used], @mutable revision_digest);
@@ -1981,7 +1981,7 @@ public machine build_hosted_compiler(
                                                                     DirtyStepOutcome::Failed
                                                                 },
                                                                 |process_runner|::CommandCapture::Completed { result as child_result } -> {
-                                                                    let child_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@child_result.stdout_arena.run);
+                                                                    let child_full: @[u8] = |pages|::as_slice::<u8>(@child_result.stdout_arena.run);
                                                                     let child_used: u64 = |page_arena|::minimum_u64(
                                                                         child_result.stdout_arena.used_bytes,
                                                                         child_full.length

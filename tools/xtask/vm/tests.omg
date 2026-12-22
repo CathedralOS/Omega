@@ -4,7 +4,7 @@ use vm.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -206,7 +206,7 @@ public machine test_vm_report_log_and_complexity_parsers()
             let rendered_ok: bool8 = match |protocol|::render_report_text("omega-linux", @summary, 0u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as rendered } -> {
-                    let rendered_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@rendered.run);
+                    let rendered_slice: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
                     let used: u64 = |page_arena|::minimum_u64(rendered.used_bytes, rendered_slice.length);
                     let text_slice: @[u8] = @rendered_slice[0..used];
                     let has_expected: bool8 = |byte_text|::contains_bytes(text_slice, "refused") && |byte_text|::contains_bytes(text_slice, "omega-linux busy");
@@ -256,7 +256,7 @@ public machine test_vm_report_log_and_complexity_parsers()
             false
         },
         |protocol|::StatusRenderOutcome::Ready { rendered } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@rendered.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
             let used: u64 = |page_arena|::minimum_u64(rendered.used_bytes, full.length);
             let slice: @[u8] = @full[0..used];
             let list_lines_matched: bool8 = |byte_text|::contains_bytes(slice, "omega-linux: heavy lock held by owner 4242") && |byte_text|::contains_bytes(
@@ -415,7 +415,7 @@ public machine test_vm_fetch_unpack_and_scripts()
     let complexity_ok: bool8 = match |orchestrate|::build_complexity_job_script("1111", "2222", "refs/pull/14757/head", "linux_x86_64", 250000u64, 90u64, "") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
             let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
             let slice: @[u8] = @full[0..used];
             let valid: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && !|byte_text|::contains_bytes(slice, "\r") && |byte_text|::contains_bytes(
@@ -449,7 +449,7 @@ public machine test_vm_fetch_unpack_and_scripts()
                     let valid: bool8 = match |orchestrate|::build_status_refresh_job_script("0123456789abcdef", @options, "") {
                         |page_arena|::ArenaOpenOutcome::Failed -> false,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                            let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
                             let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
                             let slice: @[u8] = @full[0..used];
                             let worktree_script_matched: bool8 = |byte_text|::contains_bytes(slice, "prepare_worktree orchestrator") && |byte_text|::contains_bytes(
@@ -512,7 +512,7 @@ public machine test_vm_fetch_unpack_and_scripts()
                             let script_ok: bool8 = match |orchestrate|::build_bench_refresh_job_script("0123456789abcdef", @options) {
                                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
                                     let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
                                     let slice: @[u8] = @full[0..used];
                                     let bench_script_matched: bool8 = |byte_text|::contains_bytes(
@@ -535,7 +535,7 @@ public machine test_vm_fetch_unpack_and_scripts()
     let start_ok: bool8 = match |vm|::build_remote_start_script("sample-job", "echo hi\n") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
             let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
             let slice: @[u8] = @full[0..used];
             let valid: bool8 = |byte_text|::contains_bytes(slice, "\"$HOME/omega-agent/bin/vm-heavy\" \"$label\"") && |byte_text|::contains_bytes(
@@ -554,7 +554,7 @@ public machine test_vm_fetch_unpack_and_scripts()
     let normalize_lf_ok: bool8 = match |vm|::normalize_job_lf_alloc("echo one\r\necho a\rb") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as normalized } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@normalized.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@normalized.run);
             let used: u64 = |page_arena|::minimum_u64(normalized.used_bytes, full.length);
             let slice: @[u8] = @full[0..used];
             let valid: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && |byte_text|::bytes_equal(slice, "#!/bin/sh\necho one\necho a\rb\n");
@@ -586,7 +586,7 @@ public machine test_vm_fetch_unpack_and_scripts()
                     match body_open {
                         |page_arena|::ArenaOpenOutcome::Failed -> false,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as body } -> {
-                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@body.run);
+                            let full: @[u8] = |pages|::as_slice::<u8>(@body.run);
                             let used: u64 = |page_arena|::minimum_u64(body.used_bytes, full.length);
                             let slice: @[u8] = @full[0..used];
                             let body_matched: bool8 = |byte_text|::starts_with(slice, "#!/bin/sh\n") && |byte_text|::contains_bytes(
@@ -804,7 +804,7 @@ public machine test_vm_cli_validation_and_orchestration_help()
                             let script_ok: bool8 = match |orchestrate|::build_qualify_job_script("0123456789abcdef", @options) {
                                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
                                     let used: u64 = |page_arena|::minimum_u64(script.used_bytes, full.length);
                                     let slice: @[u8] = @full[0..used];
                                     let has_wasm: bool8 = |byte_text|::contains_bytes(
@@ -1086,7 +1086,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
         arena: @|page_arena|::PageArena
     ) -> @[u8]
         reaches none {
-        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+        let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
         let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
         @full[0..used]
     }
@@ -1299,7 +1299,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
     let prelude_matched: bool8 = match |protocol|::remote_workspace_prelude("") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@prelude_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@prelude_arena.run);
             let used: u64 = |page_arena|::minimum_u64(prelude_arena.used_bytes, full.length);
             let slice: @[u8] = @full[0..used];
             let matched: bool8 = |byte_text|::contains_bytes(slice, "$HOME/Omega") && |byte_text|::contains_bytes(
@@ -1315,14 +1315,14 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
     let remote_scripts_matched: bool8 = match |vm|::build_remote_status_script("") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as status_list_arena } -> {
-            let list_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@status_list_arena.run);
+            let list_full: @[u8] = |pages|::as_slice::<u8>(@status_list_arena.run);
             let list_slice: @[u8] = @list_full[0..|page_arena|::minimum_u64(status_list_arena.used_bytes, list_full.length)];
             let list_ok: bool8 = |byte_text|::contains_bytes(list_slice, "for d in \"$jobs\"/*/") && !|byte_text|::contains_bytes(list_slice, "~/");
             |page_arena|::arena_close(move status_list_arena);
             let single_ok: bool8 = match |vm|::build_remote_status_script("sample-job") {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as single_arena } -> {
-                    let single_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@single_arena.run);
+                    let single_full: @[u8] = |pages|::as_slice::<u8>(@single_arena.run);
                     let single_slice: @[u8] = @single_full[0..|page_arena|::minimum_u64(single_arena.used_bytes, single_full.length)];
                     let matched: bool8 = |byte_text|::contains_bytes(single_slice, "report \"$dir\" full") && !|byte_text|::contains_bytes(single_slice, "~/");
                     |page_arena|::arena_close(move single_arena);
@@ -1332,7 +1332,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
             let wait_ok: bool8 = match |vm|::build_remote_wait_quiet_script("sample-job") {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as wait_arena } -> {
-                    let wait_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@wait_arena.run);
+                    let wait_full: @[u8] = |pages|::as_slice::<u8>(@wait_arena.run);
                     let wait_slice: @[u8] = @wait_full[0..|page_arena|::minimum_u64(wait_arena.used_bytes, wait_full.length)];
                     let matched: bool8 = |byte_text|::contains_bytes(wait_slice, "$HOME/omega-agent/jobs") && |byte_text|::contains_bytes(
                         wait_slice,
@@ -1345,7 +1345,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
             let follow_ok: bool8 = match |vm|::build_remote_follow_script("sample-job", 5u64, false) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as follow_arena } -> {
-                    let follow_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@follow_arena.run);
+                    let follow_full: @[u8] = |pages|::as_slice::<u8>(@follow_arena.run);
                     let follow_slice: @[u8] = @follow_full[0..|page_arena|::minimum_u64(follow_arena.used_bytes, follow_full.length)];
                     let matched: bool8 = |byte_text|::contains_bytes(follow_slice, "tail -n 5") && !|byte_text|::contains_bytes(follow_slice, "~/");
                     |page_arena|::arena_close(move follow_arena);
@@ -1355,7 +1355,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
             let fetch_ok: bool8 = match |vm|::build_remote_fetch_script("sample-job", "artifacts/out.json") {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as fetch_arena } -> {
-                    let fetch_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fetch_arena.run);
+                    let fetch_full: @[u8] = |pages|::as_slice::<u8>(@fetch_arena.run);
                     let fetch_slice: @[u8] = @fetch_full[0..|page_arena|::minimum_u64(fetch_arena.used_bytes, fetch_full.length)];
                     let matched: bool8 = |byte_text|::contains_bytes(fetch_slice, "TYPE file") && |byte_text|::contains_bytes(fetch_slice, "TYPE dir");
                     |page_arena|::arena_close(move fetch_arena);
@@ -1441,7 +1441,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
                             let last_sample_kept: bool8 = match |orchestrate|::build_qualify_job_script("0123456789abcdef", @options) {
                                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                                 |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
-                                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@script.run);
+                                    let full: @[u8] = |pages|::as_slice::<u8>(@script.run);
                                     let slice: @[u8] = @full[0..|page_arena|::minimum_u64(script.used_bytes, full.length)];
                                     let matched: bool8 = |byte_text|::contains_bytes(slice, "samples/b.omg") && !|byte_text|::contains_bytes(
                                         slice,
@@ -1476,7 +1476,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
                     match parsed {
                         |orchestrate|::ComplexityParseOutcome::OutOfMemory -> false,
                         |orchestrate|::ComplexityParseOutcome::Error { message } -> {
-                            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@message.run);
+                            let full: @[u8] = |pages|::as_slice::<u8>(@message.run);
                             let slice: @[u8] = @full[0..|page_arena|::minimum_u64(message.used_bytes, full.length)];
                             let matched: bool8 = |byte_text|::contains_bytes(slice, "unknown option `--budget`") && |byte_text|::contains_bytes(
                                 slice,
@@ -1503,7 +1503,7 @@ public machine test_vm_remote_scripts_flag_precedence_and_dry_unpack()
             match parsed {
                 |orchestrate|::RefreshParseOutcome::OutOfMemory -> false,
                 |orchestrate|::RefreshParseOutcome::Error { message } -> {
-                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@message.run);
+                    let full: @[u8] = |pages|::as_slice::<u8>(@message.run);
                     let slice: @[u8] = @full[0..|page_arena|::minimum_u64(message.used_bytes, full.length)];
                     let matched: bool8 = |byte_text|::contains_bytes(slice, "--host is required") && |byte_text|::contains_bytes(
                         slice,

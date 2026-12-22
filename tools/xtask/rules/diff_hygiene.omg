@@ -8,7 +8,7 @@ use bootstrap_subset.omg as subset;
 use dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg as clock_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
@@ -729,7 +729,7 @@ public machine test_module_line_ranges(
         |byte_helpers|::BufferCreateOutcome::Failed -> move out_ranges,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
             let masked_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(text, move mask_storage);
-            let masked_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@masked_storage.run);
+            let masked_view: @[u8] = |pages|::as_slice::<u8>(@masked_storage.run);
             let next_ranges: |dyn|::U64List = collect_ranges(
                 @masked_view[0..|byte_helpers|::min_u64(masked_storage.length, masked_view.length)],
                 0,
@@ -889,7 +889,7 @@ public machine diff_hygiene_violations(
         transition scan_position < statuses.length && scan_position < paths.count {
             false -> move map,
             true -> {
-                let paths_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
+                let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                 let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
                 let path: @[u8] = @paths_text_view[path_span.start..path_span.end_offset];
                 let next_map: |dyn|::StringMap = match statuses[scan_position] == 68 && |byte_helpers|::ends_with(path, ".py") {
@@ -923,7 +923,7 @@ public machine diff_hygiene_violations(
                 let next_v: |dyn|::StringList = match statuses[scan_position] == 65 {
                     false -> move violations,
                     true -> {
-                        let paths_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
+                        let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                         let added_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
                         check_one_added(@paths_text_view[added_span.start..added_span.end_offset], deleted_py, move violations)
                     }
@@ -1029,7 +1029,7 @@ public machine measurement_violations(
         transition scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
-                let paths_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
+                let paths_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                 let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, scan_position, paths_text_view.length);
                 let path: @[u8] = @paths_text_view[path_span.start..path_span.end_offset];
                 let next_v: |dyn|::StringList = match statuses[scan_position] == 65 && |byte_helpers|::starts_with(path, measurements_root()) {
@@ -1084,7 +1084,7 @@ public machine measurement_violations(
                                 return_empty_fail(move violations)
                             },
                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                                let spec_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@mut_spec.run);
+                                let spec_view: @[u8] = |pages|::as_slice::<u8>(@mut_spec.run);
                                 let safe_spec_length: u64 = |byte_helpers|::min_u64(mut_spec.length, spec_view.length);
                                 let args: [@[u8]; 2] = ["show", @spec_view[0..safe_spec_length]];
                                 let call_outcome: |dyn|::UnlimitedCommandResult = blocks? |dyn|::run_git_unlimited(
@@ -1096,7 +1096,7 @@ public machine measurement_violations(
                                 |byte_helpers|::buffer_release(move mut_spec);
                                 match call_outcome.succeeded {
                                     false -> {
-                                        let error_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@call_outcome.stderr.run);
+                                        let error_view: @[u8] = |pages|::as_slice::<u8>(@call_outcome.stderr.run);
                                         let safe_err_length: u64 = |byte_helpers|::min_u64(call_outcome.stderr.length, error_view.length);
                                         let error_text: @[u8] = @error_view[0..safe_err_length];
                                         let next_v: |dyn|::StringList = match error_text.length > 0 {
@@ -1107,7 +1107,7 @@ public machine measurement_violations(
                                         return_ok_list(move next_v)
                                     },
                                     true -> {
-                                        let out_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@call_outcome.stdout.run);
+                                        let out_view: @[u8] = |pages|::as_slice::<u8>(@call_outcome.stdout.run);
                                         let safe_out_length: u64 = |byte_helpers|::min_u64(call_outcome.stdout.length, out_view.length);
                                         let line_count: u64 = count_lines(@out_view[0..safe_out_length], 0, 0);
                                         |dyn|::release_unlimited_command_result(move call_outcome);
@@ -1470,7 +1470,7 @@ public machine diff_anticheat_violations(
                                                         let added: @[u8] = @source_bytes[1..source_bytes.length];
                                                         let line_no: u64 = current_line;
                                                         let next_line: u64 = current_line +| 1;
-                                                        let file_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@current_file.run);
+                                                        let file_view: @[u8] = |pages|::as_slice::<u8>(@current_file.run);
                                                         let file_slice: @[u8] = @file_view[0..|byte_helpers|::min_u64(current_file.length, file_view.length)];
                                                         match has_file && |byte_helpers|::ends_with(file_slice, ".rs") {
                                                             false ->
@@ -1551,7 +1551,7 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
                 let clean_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(added, move mask_storage);
-                let clean_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@clean_storage.run);
+                let clean_view: @[u8] = |pages|::as_slice::<u8>(@clean_storage.run);
                 let clean: @[u8] = @clean_view[0..|byte_helpers|::min_u64(clean_storage.length, clean_view.length)];
                 let call_outcome: CheckAddedOutcome = blocks? scan_attributes_on_line(
                     has_root,
@@ -1806,7 +1806,7 @@ public machine diff_anticheat_violations(
                 },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as normalized_buffer } -> {
                 let cleaned_storage: |byte_helpers|::DynamicBytes = strip_all_ascii_ws(payload_view, move normalized_buffer);
-                let cleaned_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@cleaned_storage.run);
+                let cleaned_view: @[u8] = |pages|::as_slice::<u8>(@cleaned_storage.run);
                 let attr: @[u8] = @cleaned_view[0..|byte_helpers|::min_u64(cleaned_storage.length, cleaned_view.length)];
                 let call_outcome: CheckAddedOutcome = match |byte_helpers|::slice_equal(attr, "ignore") || |byte_helpers|::starts_with(attr, "ignore=") {
                     true -> {
@@ -2088,7 +2088,7 @@ public machine diff_anticheat_violations(
                                         move all_ranges
                                     },
                                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                                        let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
+                                        let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                         let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(
                                             @joined_view[0..safe_joined_length],
@@ -2101,7 +2101,7 @@ public machine diff_anticheat_violations(
                                                 move all_ranges
                                             },
                                             |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                                let ready_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ready.run);
+                                                let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                                 let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
                                                 let next_ranges: |dyn|::U64List = test_module_line_ranges(@ready_view[0..safe_ready_length], move all_ranges);
                                                 |byte_helpers|::buffer_release(move ready);

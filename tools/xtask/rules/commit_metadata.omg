@@ -5,7 +5,7 @@
 use bytes_core.omg as byte_helpers;
 use dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
 const SUBJECT_LIMIT: u64 = 85;
@@ -307,8 +307,8 @@ public machine subject_violations(
                 move buffer
             },
             |dyn|::SortedIndicesOutcome::Ok { indices as sorted } -> {
-                let allowed_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@allowed.text.run);
-                let allowed_entries: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@allowed.entries.run);
+                let allowed_text: @[u8] = |pages|::as_slice::<u8>(@allowed.text.run);
+                let allowed_entries: @[u8] = |pages|::as_slice::<u8>(@allowed.entries.run);
                 let call_outcome: |byte_helpers|::DynamicBytes = join_loop(allowed, allowed_text, allowed_entries, @sorted, 0, move buffer);
                 |dyn|::u64_list_release(move sorted);
                 move call_outcome
@@ -766,7 +766,7 @@ public machine spec_violations(
                         move violations
                     },
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                        let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
+                        let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                         let exists: bool8 = blocks? |dyn|::is_regular_file_checked(@joined_view[0..safe_joined_length]);
                         |byte_helpers|::buffer_release(move joined);

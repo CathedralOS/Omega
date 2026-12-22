@@ -9,7 +9,7 @@ use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/cpu_topology/cpu_topology.omg as topology;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 public machine parse_slice_quota_from_text(
     groups_text: @[u8],
@@ -373,7 +373,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_cgroup } -> {
-                        let cgroup_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_cgroup.run);
+                        let cgroup_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_cgroup.run);
                         let cgroup_slice: @[u8] = @cgroup_bytes[0..|bytes|::min_u64(loaded_cgroup.length, cgroup_bytes.length)];
                         let slice_span: |bytes|::ByteSpan = extract_omega_slice_span(cgroup_slice);
                         let result: |host_ceiling|::HostCeilingObservation = match slice_span.start < slice_span.end {
@@ -448,11 +448,11 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             let result: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(256u64) {
                 |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
                 |bytes|::BufferCreateOutcome::Ok { buffer as cpu_max_buffer } -> {
-                    let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                    let path_bytes: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                     let path_slice: @[u8] = @path_bytes[0..|bytes|::min_u64(ready_path.length, path_bytes.length)];
                     match blocks? |fs_helpers|::read_entire_file_exact(path_slice, move cpu_max_buffer) {
                         |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_max } -> {
-                            let max_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_max.run);
+                            let max_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_max.run);
                             let max_slice: @[u8] = @max_bytes[0..|bytes|::min_u64(loaded_max.length, max_bytes.length)];
                             let trim_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(max_slice);
                             let trimmed_max: @[u8] = @max_slice[trim_bounds.start..trim_bounds.end];
@@ -512,7 +512,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             |bytes|::BufferCreateOutcome::Ok { buffer as status_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/status", move status_buffer) {
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                        let status_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                        let status_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                         let status_slice: @[u8] = @status_bytes[0..|bytes|::min_u64(loaded.length, status_bytes.length)];
                         let parsed_affinity: |host_ceiling|::OptionalCount = parse_proc_status_cpus_allowed(status_slice);
                         |bytes|::buffer_release(move loaded);
@@ -537,7 +537,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             |bytes|::BufferCreateOutcome::Ok { buffer as stat_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/stat", move stat_buffer) {
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                        let stat_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                        let stat_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                         let stat_slice: @[u8] = @stat_bytes[0..|bytes|::min_u64(loaded.length, stat_bytes.length)];
                         let parsed_nice: OptionalNice = parse_proc_stat_nice_optional(stat_slice);
                         |bytes|::buffer_release(move loaded);

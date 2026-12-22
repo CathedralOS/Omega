@@ -14,7 +14,7 @@ use rejection.omg;
 use samples.omg;
 use summary.omg;
 use wasm.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait SampleGateTests {
@@ -2151,7 +2151,7 @@ machine verify_wasm_trap_and_cache_keys(
                     false
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as key_invalid } -> {
-                    let invalid_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@key_invalid.run);
+                    let invalid_full: @[u8] = |pages|::as_slice::<u8>(@key_invalid.run);
                     let invalid_used: u64 = |page_arena|::minimum_u64(key_invalid.used_bytes, invalid_full.length);
                     let keys_differ_result: bool8 = !|page_arena|::arena_bytes_equal(@key_normal, @invalid_full[0..invalid_used]);
                     |page_arena|::arena_close(move key_normal);
@@ -2220,7 +2220,7 @@ machine verify_darwin_observer_args_and_signals(
     let observer_args_valid: bool8 = match |darwin_exit|::build_darwin_observer_arguments("/tmp/sample-bin", "/tmp/record.json") {
         |page_arena|::TextListOpenOutcome::Failed -> false,
         |page_arena|::TextListOpenOutcome::Ready { list as arguments_list } -> {
-            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arguments_list.payload.run);
+            let backing: @[u8] = |pages|::as_slice::<u8>(@arguments_list.payload.run);
             let total_args: u64 = |page_arena|::text_list_count(@arguments_list);
             let matched: bool8 = total_args == 4u64 && list_item_equals(@arguments_list, backing, 0u64, "sample-gate") && list_item_equals(
                 @arguments_list,
@@ -2312,7 +2312,7 @@ machine verify_darwin_observer_args_and_signals(
                         false
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as encoded } -> {
-                        let encoded_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@encoded.run);
+                        let encoded_full: @[u8] = |pages|::as_slice::<u8>(@encoded.run);
                         let encoded_used: u64 = |page_arena|::minimum_u64(encoded.used_bytes, encoded_full.length);
                         let parsed: |darwin_exit|::DarwinRecordParsed = |darwin_exit|::parse_darwin_record_json(@encoded_full[0..encoded_used]);
                         |page_arena|::arena_close(move encoded);
@@ -2393,7 +2393,7 @@ machine verify_hosted_receipt_and_sha_refusal(
             ) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as receipt_arena } -> {
-                let receipt_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@receipt_arena.run);
+                let receipt_full: @[u8] = |pages|::as_slice::<u8>(@receipt_arena.run);
                 let receipt_used: u64 = |page_arena|::minimum_u64(receipt_arena.used_bytes, receipt_full.length);
                 let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@receipt_full[0..receipt_used]);
                 |page_arena|::arena_close(move receipt_arena);
@@ -2482,7 +2482,7 @@ machine verify_cache_streaming_sha256(
                         false
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as right_key } -> {
-                        let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right_key.run);
+                        let right_full: @[u8] = |pages|::as_slice::<u8>(@right_key.run);
                         let right_used: u64 = |page_arena|::minimum_u64(right_key.used_bytes, right_full.length);
                         let differs: bool8 = !|page_arena|::arena_bytes_equal(@left_key, @right_full[0..right_used]);
                         |page_arena|::arena_close(move left_key);

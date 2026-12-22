@@ -4,7 +4,7 @@ use bytes.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
@@ -56,10 +56,7 @@ public machine read_argument_to_buffer(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
     mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
-    let first: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
-        index,
-        |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run)
-    );
+    let first: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run));
     transition first {
         |args_svc|::ArgumentRead::End -> {
             |bytes|::buffer_set_length(@mutable mutable_buffer, 0);
@@ -99,7 +96,7 @@ public machine read_argument_to_buffer(
         mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
         let outcome: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
             index,
-            |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run)
+            |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run)
         );
         transition outcome {
             |args_svc|::ArgumentRead::Ok { length } -> {
@@ -143,10 +140,7 @@ public machine read_env_to_buffer(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
     mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
-    let first: |args_svc|::EnvironmentRead = |args_svc|::ProcessEnvironmentReader::read_variable(
-        name,
-        |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run)
-    );
+    let first: |args_svc|::EnvironmentRead = |args_svc|::ProcessEnvironmentReader::read_variable(name, |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run));
     transition first {
         |args_svc|::EnvironmentRead::Missing -> {
             |bytes|::buffer_set_length(@mutable mutable_buffer, 0);
@@ -186,7 +180,7 @@ public machine read_env_to_buffer(
         mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
         let outcome: |args_svc|::EnvironmentRead = |args_svc|::ProcessEnvironmentReader::read_variable(
             name,
-            |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run)
+            |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run)
         );
         transition outcome {
             |args_svc|::EnvironmentRead::Ok { length } -> {
@@ -256,11 +250,11 @@ public machine canonicalize_to_buffer(
                 let capacity: u64 = mutable_buffer.run.count;
                 let status: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(
                     path as + |fs_paths|::Path,
-                    |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run)
+                    |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run)
                 );
                 match status {
                     |filesystem|::UnitResult::Ok -> {
-                        let ro_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable_buffer.run);
+                        let ro_slice: @[u8] = |pages|::as_slice::<u8>(@mutable_buffer.run);
                         let text_len: u64 = match |bytes|::find_byte_from(ro_slice, 0, 0) {
                             |bytes|::FindOutcome::Found { index } -> index,
                             |bytes|::FindOutcome::NotFound -> ro_slice.length
@@ -673,7 +667,7 @@ public machine atomic_write_bytes(
                 match build_temp_path(move mutable_buffer, parent, base_name, is_windows, tag_prefix, ticks, attempt) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> CanonicalPathOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as temp_buffer } -> {
-                        let raw_temp: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@temp_buffer.run);
+                        let raw_temp: @[u8] = |pages|::as_slice::<u8>(@temp_buffer.run);
                         let temp_slice: @[u8] = @raw_temp[0..|bytes|::min_u64(temp_buffer.length, raw_temp.length)];
                         match blocks? attempt_temp_write(temp_slice, destination, contents) {
                             TempAttemptOutcome::Ok -> CanonicalPathOutcome::Ok { buffer: move temp_buffer },
@@ -982,7 +976,7 @@ public machine read_home_dir_to_buffer(
         reaches |virtual_memory|::OsPageMemory {
         mutable assembled: |bytes|::DynamicBytes = move buffer;
         |bytes|::buffer_clear(@mutable assembled);
-        let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_drive.run);
+        let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@loaded_drive.run);
         let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(loaded_drive.length, slice_raw_bytes_1.length)];
         transition |bytes|::buffer_append_bytes(move assembled, slice_bytes_1) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
@@ -991,7 +985,7 @@ public machine read_home_dir_to_buffer(
                 EnvReadOutcome::Failed { buffer: move failed }
             },
             |bytes|::BufferAppendOutcome::Ok { buffer as first_part } -> {
-                let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_path.run);
+                let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@loaded_path.run);
                 let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(loaded_path.length, slice_raw_bytes_2.length)];
                 match |bytes|::buffer_append_bytes(move first_part, slice_bytes_2) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
@@ -1283,7 +1277,7 @@ public machine read_link_to_buffer(
                 let buffer_capacity: u64 = mutable_buffer.run.count;
                 let outcome: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_link(
                     path as + |fs_paths|::Path,
-                    |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_buffer.run),
+                    |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run),
                     buffer_capacity
                 );
                 match outcome {

@@ -8,7 +8,7 @@ use {xtask_rules}/dynamic_storage.omg as dyn;
 use {xtask_rules}/mod.omg as rules_mod;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg as stdout_api;
@@ -41,7 +41,7 @@ public machine main()
                             2
                         },
                         false -> {
-                            let arg_text_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+                            let arg_text_bytes: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                             let subcommand_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@arguments, 1, arg_text_bytes.length);
                             let subcommand: @[u8] = @arg_text_bytes[subcommand_span.start..subcommand_span.end_offset];
                             match |byte_helpers|::slice_equal(subcommand, "check-rules") {

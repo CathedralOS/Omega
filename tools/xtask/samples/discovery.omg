@@ -3,7 +3,7 @@ use foundation/host_io.omg;
 use foundation/json_codec.omg;
 use foundation/page_arena.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -257,7 +257,7 @@ machine sort_sample_inventory(
         slot: u64
     )
         reaches none {
-        let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+        let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
         transition slot < mutable_slice.length {
             true -> {
                 mutable_slice[slot] = 1u8;
@@ -279,7 +279,7 @@ machine sort_sample_inventory(
         transition position >= total {
             true -> best_index,
             false -> {
-                let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
                 let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
                 let next_best: u64 = match already_used {
                     true -> best_index,
@@ -287,7 +287,7 @@ machine sort_sample_inventory(
                         match best_index >= total {
                             true -> position,
                             false -> {
-                                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_paths.payload.run);
+                                let backing: @[u8] = |pages|::as_slice::<u8>(@relative_paths.payload.run);
                                 let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, position, backing.length);
                                 let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(relative_paths, best_index, backing.length);
                                 let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
@@ -330,7 +330,7 @@ machine sort_sample_inventory(
         slot: u64
     ) -> @[u8]
         reaches none {
-        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot, backing.length);
         let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
         let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -780,7 +780,7 @@ public machine format_unmatched_exact_paths(
         transition position >= filter_total {
             true -> join_sorted_unique(move missing_list),
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -893,7 +893,7 @@ public machine format_unmatched_exact_paths(
                     false -> {
                         mutable next_flags: |page_arena|::PageArena = move used_flags;
                         mark_selection_flag(@mutable next_flags, next_slot);
-                        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@missing_view.payload.run);
+                        let backing: @[u8] = |pages|::as_slice::<u8>(@missing_view.payload.run);
                         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, next_slot, backing.length);
                         let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                         let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -934,7 +934,7 @@ public machine format_unmatched_exact_paths(
         slot: u64
     )
         reaches none {
-        let writable: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+        let writable: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
         match slot < writable.length {
             true -> {
                 writable[slot] = 1u8;
@@ -956,7 +956,7 @@ public machine format_unmatched_exact_paths(
         transition position >= total {
             true -> best_index,
             false -> {
-                let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
                 let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
                 let next_best: u64 = match already_used {
                     true -> best_index,
@@ -964,7 +964,7 @@ public machine format_unmatched_exact_paths(
                         match best_index >= total {
                             true -> position,
                             false -> {
-                                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@missing_view.payload.run);
+                                let backing: @[u8] = |pages|::as_slice::<u8>(@missing_view.payload.run);
                                 let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, position, backing.length);
                                 let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(missing_view, best_index, backing.length);
                                 let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
@@ -1089,7 +1089,7 @@ public machine discover_sample_inventory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@queue.payload.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@queue.payload.run);
         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(queue, cursor, backing.length);
         let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
         let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -1149,7 +1149,7 @@ public machine discover_sample_inventory(
                         SampleDiscoveryOutcome::Failed
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
-                        let directory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@directory_arena.run);
+                        let directory_full: @[u8] = |pages|::as_slice::<u8>(@directory_arena.run);
                         let directory_used: u64 = |page_arena|::minimum_u64(directory_arena.used_bytes, directory_full.length);
                         let current_directory: @[u8] = @directory_full[0..directory_used];
                         let subdirectory_git_check: ChildCheckOutcome = match !|byte_text|::bytes_equal(current_directory, repo_root) {
@@ -1208,7 +1208,7 @@ public machine discover_sample_inventory(
                         ChildCheckOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
-                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let full: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
                         let exists: bool8 = blocks? |host_io|::path_exists(@full[0..used]);
                         |page_arena|::arena_close(move joined);
@@ -1240,7 +1240,7 @@ public machine discover_sample_inventory(
                         ChildCheckOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
-                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let full: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
                         let is_regular_file: bool8 = blocks? |host_io|::path_is_file(@full[0..used]);
                         |page_arena|::arena_close(move joined);
@@ -1402,7 +1402,7 @@ public machine discover_sample_inventory(
         transition position >= total {
             true -> |page_arena|::TextListOutcome::Ready { list: move queue },
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
                 let name_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let name_start: u64 = |page_arena|::minimum_u64(span.start, name_end);
@@ -1422,7 +1422,7 @@ public machine discover_sample_inventory(
                                         |page_arena|::TextListOutcome::Failed { list: move queue }
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as subdirectory_arena } -> {
-                                        let subdirectory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@subdirectory_arena.run);
+                                        let subdirectory_full: @[u8] = |pages|::as_slice::<u8>(@subdirectory_arena.run);
                                         let subdirectory_used: u64 = |page_arena|::minimum_u64(subdirectory_arena.used_bytes, subdirectory_full.length);
                                         let subdirectory_path: @[u8] = @subdirectory_full[0..subdirectory_used];
                                         let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(subdirectory_path);
@@ -1464,7 +1464,7 @@ public machine discover_sample_inventory(
             transition position >= filter_total {
                 true -> true,
                 false -> {
-                    let filter_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                    let filter_backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
                     let filter_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, filter_backing.length);
                     let filter_end: u64 = |page_arena|::minimum_u64(filter_span.end, filter_backing.length);
                     let filter_start: u64 = |page_arena|::minimum_u64(filter_span.start, filter_end);
@@ -1546,7 +1546,7 @@ public machine discover_sample_inventory(
                 SampleDiscoveryOutcome::Failed
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as relative_arena } -> {
-                let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_arena.run);
+                let relative_full: @[u8] = |pages|::as_slice::<u8>(@relative_arena.run);
                 let relative_used: u64 = |page_arena|::minimum_u64(relative_arena.used_bytes, relative_full.length);
                 let relative_path: @[u8] = @relative_full[0..relative_used];
                 let filter_count: u64 = |page_arena|::text_list_count(filters);
@@ -1588,7 +1588,7 @@ public machine discover_sample_inventory(
         transition position >= total {
             true -> false,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@filters.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@filters.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(filters, position, backing.length);
                 let filter_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let filter_start: u64 = |page_arena|::minimum_u64(span.start, filter_end);
@@ -1706,7 +1706,7 @@ public machine discover_sample_inventory(
                     SampleDiscoveryOutcome::Failed
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as role_arena } -> {
-                    let role_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@role_arena.run);
+                    let role_full: @[u8] = |pages|::as_slice::<u8>(@role_arena.run);
                     let role_used: u64 = |page_arena|::minimum_u64(role_arena.used_bytes, role_full.length);
                     let is_library_sample: bool8 = |byte_text|::bytes_equal(@role_full[0..role_used], "library");
                     match is_library_sample {
@@ -1749,11 +1749,11 @@ public machine discover_sample_inventory(
         crashes? Abort {
         let directory_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.directories, current_directory);
         let relative_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.rel_paths, relative_path);
-        let role_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@role_arena.run);
+        let role_full: @[u8] = |pages|::as_slice::<u8>(@role_arena.run);
         let role_used: u64 = |page_arena|::minimum_u64(role_arena.used_bytes, role_full.length);
         let role_push_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.roles, @role_full[0..role_used]);
         |page_arena|::arena_close(move role_arena);
-        let entry_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@entry_arena.run);
+        let entry_full: @[u8] = |pages|::as_slice::<u8>(@entry_arena.run);
         let entry_used: u64 = |page_arena|::minimum_u64(entry_arena.used_bytes, entry_full.length);
         let entry_outcome: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move inventory.entries, @entry_full[0..entry_used]);
         |page_arena|::arena_close(move entry_arena);
@@ -1841,7 +1841,7 @@ public machine discover_sample_inventory(
                                 |page_arena|::ArenaOpenOutcome::Failed
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as build_path_arena } -> {
-                                let build_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_path_arena.run);
+                                let build_path_full: @[u8] = |pages|::as_slice::<u8>(@build_path_arena.run);
                                 let build_path_used: u64 = |page_arena|::minimum_u64(build_path_arena.used_bytes, build_path_full.length);
                                 let read_outcomecome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@build_path_full[0..build_path_used]);
                                 |page_arena|::arena_close(move build_path_arena);
@@ -1851,7 +1851,7 @@ public machine discover_sample_inventory(
                                         |page_arena|::ArenaOpenOutcome::Failed
                                     },
                                     |host_io|::FileReadOutcome::Ready { arena as file_bytes } -> {
-                                        let build_bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_bytes.run);
+                                        let build_bytes_full: @[u8] = |pages|::as_slice::<u8>(@file_bytes.run);
                                         let build_bytes_used: u64 = |page_arena|::minimum_u64(file_bytes.used_bytes, build_bytes_full.length);
                                         let stripped_outcome: |page_arena|::ArenaOpenOutcome = strip_to_open_arena(@build_bytes_full[0..build_bytes_used]);
                                         |page_arena|::arena_close(move file_bytes);
@@ -1897,9 +1897,9 @@ public machine discover_sample_inventory(
                 |page_arena|::ArenaOpenOutcome::Failed
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena as explicit_arena } -> {
-                let stripped_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stripped.run);
+                let stripped_full: @[u8] = |pages|::as_slice::<u8>(@stripped.run);
                 let stripped_used: u64 = |page_arena|::minimum_u64(stripped.used_bytes, stripped_full.length);
-                let explicit_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@explicit_arena.run);
+                let explicit_full: @[u8] = |pages|::as_slice::<u8>(@explicit_arena.run);
                 let explicit_used: u64 = |page_arena|::minimum_u64(explicit_arena.used_bytes, explicit_full.length);
                 let inferred_outcome: |page_arena|::ArenaOpenOutcome = infer_role_open(
                     relative_path,
@@ -2036,7 +2036,7 @@ public machine discover_sample_inventory(
                         ManifestEntryInfo::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as manifest_path } -> {
-                        let manifest_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@manifest_path.run);
+                        let manifest_full: @[u8] = |pages|::as_slice::<u8>(@manifest_path.run);
                         let manifest_used: u64 = |page_arena|::minimum_u64(manifest_path.used_bytes, manifest_full.length);
                         let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@manifest_full[0..manifest_used]);
                         |page_arena|::arena_close(move manifest_path);
@@ -2046,7 +2046,7 @@ public machine discover_sample_inventory(
                                 ManifestEntryInfo::Failed
                             },
                             |host_io|::FileReadOutcome::Ready { arena as json_bytes } -> {
-                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_bytes.run);
+                                let json_full: @[u8] = |pages|::as_slice::<u8>(@json_bytes.run);
                                 let json_used: u64 = |page_arena|::minimum_u64(json_bytes.used_bytes, json_full.length);
                                 let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@json_full[0..json_used]);
                                 |page_arena|::arena_close(move json_bytes);
@@ -2138,7 +2138,7 @@ public machine discover_sample_inventory(
                 true ->
                     match hit_count == 1u64 {
                         true -> {
-                            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                            let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
                             let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, hit_slot, backing.length);
                             let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                             let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
@@ -2151,7 +2151,7 @@ public machine discover_sample_inventory(
                             }
                     },
                 false -> {
-                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                    let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
                     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
                     let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                     let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
@@ -2201,7 +2201,7 @@ public machine discover_sample_inventory(
                         |page_arena|::ArenaOpenOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as manifest_path } -> {
-                        let manifest_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@manifest_path.run);
+                        let manifest_path_full: @[u8] = |pages|::as_slice::<u8>(@manifest_path.run);
                         let manifest_path_used: u64 = |page_arena|::minimum_u64(manifest_path.used_bytes, manifest_path_full.length);
                         let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@manifest_path_full[0..manifest_path_used]);
                         |page_arena|::arena_close(move manifest_path);
@@ -2211,7 +2211,7 @@ public machine discover_sample_inventory(
                                 |page_arena|::ArenaOpenOutcome::Failed
                             },
                             |host_io|::FileReadOutcome::Ready { arena as json_bytes } -> {
-                                let manifest_json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_bytes.run);
+                                let manifest_json_full: @[u8] = |pages|::as_slice::<u8>(@json_bytes.run);
                                 let manifest_json_used: u64 = |page_arena|::minimum_u64(json_bytes.used_bytes, manifest_json_full.length);
                                 let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@manifest_json_full[0..manifest_json_used]);
                                 |page_arena|::arena_close(move json_bytes);
@@ -2338,7 +2338,7 @@ public machine bound_targets_allows(
                     false
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as build_path } -> {
-                    let build_path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_path.run);
+                    let build_path_full: @[u8] = |pages|::as_slice::<u8>(@build_path.run);
                     let build_path_used: u64 = |page_arena|::minimum_u64(build_path.used_bytes, build_path_full.length);
                     let has_build: bool8 = blocks? |host_io|::path_is_file(@build_path_full[0..build_path_used]);
                     match !has_build {
@@ -2366,7 +2366,7 @@ public machine bound_targets_allows(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let source_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source_bytes.run);
+        let source_full: @[u8] = |pages|::as_slice::<u8>(@source_bytes.run);
         let source_used: u64 = |page_arena|::minimum_u64(source_bytes.used_bytes, source_full.length);
         let reserve: u64 = match source_used == 0u64 {
             true -> 64u64,
@@ -2386,7 +2386,7 @@ public machine bound_targets_allows(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as stripped } -> {
                         |page_arena|::arena_close(move source_bytes);
-                        let stripped_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@stripped.run);
+                        let stripped_full: @[u8] = |pages|::as_slice::<u8>(@stripped.run);
                         let stripped_used: u64 = |page_arena|::minimum_u64(stripped.used_bytes, stripped_full.length);
                         let allowed: bool8 = scan_comma_slots(@stripped_full[0..stripped_used], 0u64, target_name, false, false);
                         |page_arena|::arena_close(move stripped);
@@ -2562,7 +2562,7 @@ public machine collect_project_source_inputs(
                         |page_arena|::TextListOpenOutcome::Failed
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as relative_arena } -> {
-                        let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_arena.run);
+                        let relative_full: @[u8] = |pages|::as_slice::<u8>(@relative_arena.run);
                         let relative_used: u64 = |page_arena|::minimum_u64(relative_arena.used_bytes, relative_full.length);
                         let result_pair: InputWalkOutcome = blocks? visit_input_directory(
                             sample_directory,
@@ -2588,7 +2588,7 @@ public machine collect_project_source_inputs(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@queue.payload.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@queue.payload.run);
         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(queue, cursor, backing.length);
         let end_offset: u64 = |page_arena|::minimum_u64(span.end, backing.length);
         let start_offset: u64 = |page_arena|::minimum_u64(span.start, end_offset);
@@ -2637,7 +2637,7 @@ public machine collect_project_source_inputs(
                         InputWalkOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as absolute_directory_arena } -> {
-                        let absolute_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@absolute_directory_arena.run);
+                        let absolute_full: @[u8] = |pages|::as_slice::<u8>(@absolute_directory_arena.run);
                         let absolute_used: u64 = |page_arena|::minimum_u64(absolute_directory_arena.used_bytes, absolute_full.length);
                         let walk_outcome: InputWalkOutcome = blocks? read_and_collect_entries(
                             @absolute_full[0..absolute_used],
@@ -2730,7 +2730,7 @@ public machine collect_project_source_inputs(
                         false
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
-                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let full: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
                         let is_file: bool8 = blocks? |host_io|::path_is_file(@full[0..used]);
                         |page_arena|::arena_close(move joined);
@@ -2758,7 +2758,7 @@ public machine collect_project_source_inputs(
         transition position >= total {
             true -> InputWalkOutcome::Continue { queue: move queue, files: move files },
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@names.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
                 let name_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let name_start: u64 = |page_arena|::minimum_u64(span.start, name_end);
@@ -2814,10 +2814,10 @@ public machine collect_project_source_inputs(
                         InputWalkOutcome::Failed
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as relative_entry } -> {
-                        let absolute_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@absolute_entry.run);
+                        let absolute_full: @[u8] = |pages|::as_slice::<u8>(@absolute_entry.run);
                         let absolute_used: u64 = |page_arena|::minimum_u64(absolute_entry.used_bytes, absolute_full.length);
                         let absolute_slice: @[u8] = @absolute_full[0..absolute_used];
-                        let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_entry.run);
+                        let relative_full: @[u8] = |pages|::as_slice::<u8>(@relative_entry.run);
                         let relative_used: u64 = |page_arena|::minimum_u64(relative_entry.used_bytes, relative_full.length);
                         let relative_slice: @[u8] = @relative_full[0..relative_used];
                         let step_next: InputWalkOutcome = blocks? step_stat_entry(absolute_slice, relative_slice, move queue, move files);
@@ -3084,7 +3084,7 @@ public machine collect_project_source_inputs(
                         false -> {
                             mutable next_flags: |page_arena|::PageArena = move used_flags;
                             mark_input_flag(@mutable next_flags, best_slot);
-                            let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                            let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
                             let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@source, best_slot, backing.length);
                             let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                             let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -3109,7 +3109,7 @@ public machine collect_project_source_inputs(
             slot: u64
         )
             reaches none {
-            let mutable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+            let mutable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
             transition slot < mutable_slice.length {
                 true -> {
                     mutable_slice[slot] = 1u8;
@@ -3131,7 +3131,7 @@ public machine collect_project_source_inputs(
             transition position >= total {
                 true -> best_index,
                 false -> {
-                    let flag_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@used_flags.run);
+                    let flag_slice: @[u8] = |pages|::as_slice::<u8>(@used_flags.run);
                     let already_used: bool8 = position < flag_slice.length && flag_slice[position] != 0u8;
                     let next_best: u64 = match already_used {
                         true -> best_index,
@@ -3139,7 +3139,7 @@ public machine collect_project_source_inputs(
                             match best_index >= total {
                                 true -> position,
                                 false -> {
-                                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                                    let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
                                     let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, position, backing.length);
                                     let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, best_index, backing.length);
                                     let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);

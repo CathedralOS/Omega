@@ -1,6 +1,6 @@
 use foundation/byte_text.omg;
 use foundation/page_arena.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
 use {system}/time/time.omg;
@@ -104,7 +104,7 @@ public machine completed_capture_stdout_slice<'cap>(
     completed: @'cap CompletedCapture
 ) -> @'cap [u8]
     reaches none {
-    let full: @'cap [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@completed.stdout_arena.run);
+    let full: @'cap [u8] = |pages|::as_slice::<u8>(@completed.stdout_arena.run);
     let used: u64 = |page_arena|::minimum_u64(completed.stdout_arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -113,7 +113,7 @@ public machine completed_capture_stderr_slice<'cap>(
     completed: @'cap CompletedCapture
 ) -> @'cap [u8]
     reaches none {
-    let full: @'cap [u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@completed.stderr_arena.run);
+    let full: @'cap [u8] = |pages|::as_slice::<u8>(@completed.stderr_arena.run);
     let used: u64 = |page_arena|::minimum_u64(completed.stderr_arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -894,8 +894,8 @@ machine spawn_from_text_lists(
     requires arg_count <= 127u64, env_count <= 64u64
     blocks?
     reaches |program_launch|::ProgramLaunch {
-    let arg_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arguments.payload.run);
-    let env_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@environment.payload.run);
+    let arg_backing: @[u8] = |pages|::as_slice::<u8>(@arguments.payload.run);
+    let env_backing: @[u8] = |pages|::as_slice::<u8>(@environment.payload.run);
     transition arg_count <= 16u64 && env_count <= 16u64 {
         true ->
             blocks? spawn_small_16(executable, arguments, arg_backing, arg_count, working_directory, environment, env_backing, env_count, stdio, cpu_seconds),

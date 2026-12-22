@@ -5,7 +5,7 @@ use facts.omg as facts_mod;
 use {xtask_rules}/bytes_core.omg as byte_helpers;
 use {xtask_rules}/dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
 const NO_NODE: u64 = 18446744073709551615u64;
@@ -1019,8 +1019,8 @@ public machine family_add_source(
         transition position < aliases.aliases.count {
             false -> move family,
             true -> {
-                let al_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.aliases.text.run);
-                let pa_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                let al_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.aliases.text.run);
+                let pa_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
                 let al_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.aliases, position, al_text_view.length);
                 let pa_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, position, pa_text_view.length);
                 let alias_name: @[u8] = @al_text_view[al_span.start..al_span.end_offset];
@@ -1054,7 +1054,7 @@ public machine family_add_source(
                 } = move family;
                 let next_targets: |dyn|::StringList = push_string_safe(move file_alias_targets, alias_path);
                 let key_storage: |byte_helpers|::DynamicBytes = append_u64_tab_key(file_id, alias_name);
-                let ks_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
+                let ks_view: @[u8] = |pages|::as_slice::<u8>(@key_storage.run);
                 let safe_ks_length: u64 = |byte_helpers|::min_u64(key_storage.length, ks_view.length);
                 let next_alias_map: |dyn|::StringMap = insert_map_safe(move file_alias_map, @ks_view[0..safe_ks_length], target_index);
                 |byte_helpers|::buffer_release(move key_storage);
@@ -1241,7 +1241,7 @@ public machine family_add_source(
                             selected_member_nexts
                         } = move family;
                         let file_machine_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(file_id, decl_name);
-                        let fmk_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@file_machine_key.run);
+                        let fmk_view: @[u8] = |pages|::as_slice::<u8>(@file_machine_key.run);
                         let safe_fmk_length: u64 = |byte_helpers|::min_u64(file_machine_key.length, fmk_view.length);
                         let next_file_machine_map: |dyn|::StringMap = insert_map_safe(move file_machine_map, @fmk_view[0..safe_fmk_length], body_id);
                         |byte_helpers|::buffer_release(move file_machine_key);
@@ -1298,7 +1298,7 @@ public machine family_add_source(
                                 ),
                             true -> {
                                 let prov_key: |byte_helpers|::DynamicBytes = append_provider_key(file_id, decl_name);
-                                let pk0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
+                                let pk0_view: @[u8] = |pages|::as_slice::<u8>(@prov_key.run);
                                 let safe_pk0_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk0_view.length);
                                 let already_exists: bool8 = match |dyn|::string_map_lookup(@family.provider_head_map, @pk0_view[0..safe_pk0_length]) {
                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
@@ -1345,7 +1345,7 @@ public machine family_add_source(
                                             selected_member_bodies,
                                             selected_member_nexts
                                         } = move family;
-                                        let pk1_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
+                                        let pk1_view: @[u8] = |pages|::as_slice::<u8>(@prov_key.run);
                                         let safe_pk1_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk1_view.length);
                                         let next_prov_heads: |dyn|::StringMap = insert_map_safe(move provider_head_map, @pk1_view[0..safe_pk1_length], NO_NODE);
                                         |byte_helpers|::buffer_release(move prov_key);
@@ -1883,7 +1883,7 @@ public machine family_add_source(
                 let next_names: |dyn|::StringList = push_string_safe(move member_names_local, @block_body[safe_req_start..safe_req_end]);
                 let next_files: |dyn|::StringList = match use_alias {
                     true -> {
-                        let ap_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                        let ap_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
                         let alias_path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(aliases.paths, alias_index, ap_text_view.length);
                         push_string_safe(move named_files_local, @ap_text_view[alias_path_span.start..alias_path_span.end_offset])
                     },
@@ -1949,11 +1949,11 @@ public machine family_add_source(
         transition position < local_starts.count {
             false -> FamilyMutationOutcome::Ok { family: move family },
             true -> {
-                let ln_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@local_names.text.run);
+                let ln_text_view: @[u8] = |pages|::as_slice::<u8>(@local_names.text.run);
                 let mn_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(local_names, position, ln_text_view.length);
                 let member_name: @[u8] = @ln_text_view[mn_span.start..mn_span.end_offset];
                 let pm_key: |byte_helpers|::DynamicBytes = append_provider_member_key(file_id, provider_name, member_name);
-                let pm0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pm_key.run);
+                let pm0_view: @[u8] = |pages|::as_slice::<u8>(@pm_key.run);
                 let safe_pm0_length: u64 = |byte_helpers|::min_u64(pm_key.length, pm0_view.length);
                 let dup: bool8 = match |dyn|::string_map_lookup(@family.provider_member_map, @pm0_view[0..safe_pm0_length]) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
@@ -1974,7 +1974,7 @@ public machine family_add_source(
                         let inline_flag: u64 = |dyn|::u64_list_get(local_is_inline, position);
                         let member_entry_id: u64 = family.member_names.count;
                         let prov_key: |byte_helpers|::DynamicBytes = append_provider_key(file_id, provider_name);
-                        let pk_cm_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
+                        let pk_cm_view: @[u8] = |pages|::as_slice::<u8>(@prov_key.run);
                         let safe_pk_cm_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk_cm_view.length);
                         let prev_head: u64 = match |dyn|::string_map_lookup(@family.provider_head_map, @pk_cm_view[0..safe_pk_cm_length]) {
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
@@ -2006,11 +2006,11 @@ public machine family_add_source(
                             selected_member_bodies,
                             selected_member_nexts
                         } = move family;
-                        let pk_ins_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
+                        let pk_ins_view: @[u8] = |pages|::as_slice::<u8>(@prov_key.run);
                         let safe_pk_ins_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk_ins_view.length);
                         let next_prov_heads: |dyn|::StringMap = insert_map_safe(move provider_head_map, @pk_ins_view[0..safe_pk_ins_length], member_entry_id);
                         |byte_helpers|::buffer_release(move prov_key);
-                        let pm_ins_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pm_key.run);
+                        let pm_ins_view: @[u8] = |pages|::as_slice::<u8>(@pm_key.run);
                         let safe_pm_ins_length: u64 = |byte_helpers|::min_u64(pm_key.length, pm_ins_view.length);
                         let next_prov_members: |dyn|::StringMap = insert_map_safe(
                             move provider_member_map,
@@ -2082,8 +2082,8 @@ public machine family_add_source(
                                 )
                             },
                             false -> {
-                                let lf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@local_files.text.run);
-                                let lm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@local_machines.text.run);
+                                let lf_text_view: @[u8] = |pages|::as_slice::<u8>(@local_files.text.run);
+                                let lm_text_view: @[u8] = |pages|::as_slice::<u8>(@local_machines.text.run);
                                 let lf_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(local_files, position, lf_text_view.length);
                                 let lm_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(local_machines, position, lm_text_view.length);
                                 let next_member_bodies: |dyn|::U64List = push_u64_safe(move member_bodies, NO_NODE);
@@ -2166,7 +2166,7 @@ public machine family_select(
         },
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as file_id } -> {
             let prov_key: |byte_helpers|::DynamicBytes = append_provider_key(file_id, provider);
-            let pk_sel_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@prov_key.run);
+            let pk_sel_view: @[u8] = |pages|::as_slice::<u8>(@prov_key.run);
             let safe_pk_sel_length: u64 = |byte_helpers|::min_u64(prov_key.length, pk_sel_view.length);
             let prov_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(@family.provider_head_map, @pk_sel_view[0..safe_pk_sel_length]);
             |byte_helpers|::buffer_release(move prov_key);
@@ -2266,11 +2266,11 @@ public machine family_select(
         transition node_id == NO_NODE {
             true -> move selected_map,
             false -> {
-                let member_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selected_names.text.run);
+                let member_text_view: @[u8] = |pages|::as_slice::<u8>(@selected_names.text.run);
                 let member_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(selected_names, node_id, member_text_view.length);
                 let member_name: @[u8] = @member_text_view[member_span.start..member_span.end_offset];
                 let selection_key: |byte_helpers|::DynamicBytes = append_two_strings_tab_key(service, member_name);
-                let selected_key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selection_key.run);
+                let selected_key_view: @[u8] = |pages|::as_slice::<u8>(@selection_key.run);
                 let safe_sel_key_length: u64 = |byte_helpers|::min_u64(selection_key.length, selected_key_view.length);
                 let next_map: |dyn|::StringMap = insert_map_safe(move selected_map, @selected_key_view[0..safe_sel_key_length], NO_NODE);
                 |byte_helpers|::buffer_release(move selection_key);
@@ -2311,7 +2311,7 @@ public machine family_select(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        let mn0_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.member_names.text.run);
+        let mn0_text_view: @[u8] = |pages|::as_slice::<u8>(@family.member_names.text.run);
         let member_name_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.member_names, member_id, mn0_text_view.length);
         let member_name: @[u8] = @mn0_text_view[member_name_span.start..member_name_span.end_offset];
         let prev_sel_head: u64 = match |dyn|::string_map_lookup(@family.selected_service_heads, service) {
@@ -2346,11 +2346,11 @@ public machine family_select(
             selected_member_bodies,
             selected_member_nexts
         } = move family;
-        let sk_cb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selection_key.run);
+        let sk_cb_view: @[u8] = |pages|::as_slice::<u8>(@selection_key.run);
         let safe_sk_cb_length: u64 = |byte_helpers|::min_u64(selection_key.length, sk_cb_view.length);
         let next_sel_map: |dyn|::StringMap = insert_map_safe(move selected_member_map, @sk_cb_view[0..safe_sk_cb_length], resolved_body_id);
         |byte_helpers|::buffer_release(move selection_key);
-        let mn_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@member_names.text.run);
+        let mn_text_view: @[u8] = |pages|::as_slice::<u8>(@member_names.text.run);
         let mn_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@member_names, member_id, mn_text_view.length);
         let next_sel_names: |dyn|::StringList = push_string_safe(move selected_member_names, @mn_text_view[mn_span.start..mn_span.end_offset]);
         let next_sel_bodies: |dyn|::U64List = push_u64_safe(move selected_member_bodies, resolved_body_id);
@@ -2405,9 +2405,9 @@ public machine family_select(
                         commit_bound_member(move family, service, member_id, body_id, next_member_id)
                     },
                     false -> {
-                        let mnf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.member_named_files.text.run);
-                        let mnm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.member_named_machines.text.run);
-                        let mna_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.member_names.text.run);
+                        let mnf_text_view: @[u8] = |pages|::as_slice::<u8>(@family.member_named_files.text.run);
+                        let mnm_text_view: @[u8] = |pages|::as_slice::<u8>(@family.member_named_machines.text.run);
+                        let mna_text_view: @[u8] = |pages|::as_slice::<u8>(@family.member_names.text.run);
                         let mnf_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.member_named_files, member_id, mnf_text_view.length);
                         let mnm_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.member_named_machines, member_id, mnm_text_view.length);
                         let mna_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.member_names, member_id, mna_text_view.length);
@@ -2429,7 +2429,7 @@ public machine family_select(
                             },
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as target_file_id } -> {
                                 let fm_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(target_file_id, target_machine);
-                                let fmk_bm_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fm_key.run);
+                                let fmk_bm_view: @[u8] = |pages|::as_slice::<u8>(@fm_key.run);
                                 let safe_fmk_bm_length: u64 = |byte_helpers|::min_u64(fm_key.length, fmk_bm_view.length);
                                 let body_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(
                                     @family.file_machine_map,
@@ -2470,7 +2470,7 @@ public machine family_selected_body(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let selection_key: |byte_helpers|::DynamicBytes = append_two_strings_tab_key(service, member_name);
-    let sk_sb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selection_key.run);
+    let sk_sb_view: @[u8] = |pages|::as_slice::<u8>(@selection_key.run);
     let safe_sk_sb_length: u64 = |byte_helpers|::min_u64(selection_key.length, sk_sb_view.length);
     let outcome: SelectedBodyOutcome = match |dyn|::string_map_lookup(@family.selected_member_map, @sk_sb_view[0..safe_sk_sb_length]) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value } ->
@@ -2516,8 +2516,8 @@ public machine family_load(
         transition position < selections.targets.count {
             false -> move pending,
             true -> {
-                let st_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.targets.text.run);
-                let sf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.files.text.run);
+                let st_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.targets.text.run);
+                let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.files.text.run);
                 let row_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.targets, position, st_text_view.length);
                 let row_target: @[u8] = @st_text_view[row_target_span.start..row_target_span.end_offset];
                 let next_pending: |dyn|::StringList = match |byte_helpers|::slice_equal(row_target, target) {
@@ -2549,7 +2549,7 @@ public machine family_load(
                 FamilyOutcome::Ok { family: move family }
             },
             true -> {
-                let pend_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pending.text.run);
+                let pend_text_view: @[u8] = |pages|::as_slice::<u8>(@pending.text.run);
                 let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@pending, position, pend_text_view.length);
                 let file_path: @[u8] = @pend_text_view[fp_span.start..fp_span.end_offset];
                 let already_loaded: bool8 = match |dyn|::string_map_lookup(@family.file_map, file_path) {
@@ -2566,7 +2566,7 @@ public machine family_load(
                                 FamilyOutcome::Failed { error_message: move error_message }
                             },
                             |facts_mod|::SourceReadOutcome::Ok { text as source_text } -> {
-                                let src_add_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source_text.run);
+                                let src_add_view: @[u8] = |pages|::as_slice::<u8>(@source_text.run);
                                 let safe_src_add_length: u64 = |byte_helpers|::min_u64(source_text.length, src_add_view.length);
                                 let add_outcome: FamilyMutationOutcome = family_add_source(move family, file_path, @src_add_view[0..safe_src_add_length]);
                                 match add_outcome {
@@ -2577,7 +2577,7 @@ public machine family_load(
                                         FamilyOutcome::Failed { error_message: move error_message }
                                     },
                                     FamilyMutationOutcome::Ok { family as updated } -> {
-                                        let src_enq_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source_text.run);
+                                        let src_enq_view: @[u8] = |pages|::as_slice::<u8>(@source_text.run);
                                         let safe_src_enq_length: u64 = |byte_helpers|::min_u64(source_text.length, src_enq_view.length);
                                         let enqueue_outcome: PendingQueueOutcome = enqueue_local_imports(@src_enq_view[0..safe_src_enq_length], move pending);
                                         |byte_helpers|::buffer_release(move source_text);
@@ -2632,7 +2632,7 @@ public machine family_load(
             transition position < paths.count {
                 false -> PendingQueueOutcome::Ok { pending: move pending },
                 true -> {
-                    let ap_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
+                    let ap_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                     let path_s: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, position, ap_text_view.length);
                     let path_slice: @[u8] = @ap_text_view[path_s.start..path_s.end_offset];
                     let skip: bool8 = |byte_helpers|::starts_with(path_slice, "{omega}") || |byte_helpers|::starts_with(path_slice, "{system}");
@@ -2709,8 +2709,8 @@ public machine family_member_facts(
                 |byte_helpers|::buffer_set_length(@mutable trimmed_storage, last_index *| 8);
                 let popped_pending: |dyn|::U64List = |dyn|::U64List { storage: move trimmed_storage, count: last_index };
 
-                let bt_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.body_texts.text.run);
-                let bf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.body_files.text.run);
+                let bt_text_view: @[u8] = |pages|::as_slice::<u8>(@family.body_texts.text.run);
+                let bf_text_view: @[u8] = |pages|::as_slice::<u8>(@family.body_files.text.run);
                 let body_text_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.body_texts, body_id, bt_text_view.length);
                 let bf_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.body_files, body_id, bf_text_view.length);
                 let body_text: @[u8] = @bt_text_view[body_text_span.start..body_text_span.end_offset];
@@ -2826,7 +2826,7 @@ public machine family_member_facts(
                     pending: move pending
                 },
             true -> {
-                let ca_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@calls.text.run);
+                let ca_text_view: @[u8] = |pages|::as_slice::<u8>(@calls.text.run);
                 let call_name_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(calls, position, ca_text_view.length);
                 let call_name: @[u8] = @ca_text_view[call_name_span.start..call_name_span.end_offset];
                 match is_translation(call_name) {
@@ -2848,7 +2848,7 @@ public machine family_member_facts(
                                             false -> @call_name[0..0]
                                         };
                                         let alias_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(body_file_id, alias);
-                                        let ak_pc_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@alias_key.run);
+                                        let ak_pc_view: @[u8] = |pages|::as_slice::<u8>(@alias_key.run);
                                         let safe_ak_pc_length: u64 = |byte_helpers|::min_u64(alias_key.length, ak_pc_view.length);
                                         let alias_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(
                                             @family.file_alias_map,
@@ -2859,7 +2859,7 @@ public machine family_member_facts(
                                             |dyn|::MapLookupOutcome::NotFound ->
                                                 process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
                                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as target_slot_index } -> {
-                                                let fat_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.file_alias_targets.text.run);
+                                                let fat_text_view: @[u8] = |pages|::as_slice::<u8>(@family.file_alias_targets.text.run);
                                                 let file_alias_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(
                                                     @family.file_alias_targets,
                                                     target_slot_index,
@@ -2871,7 +2871,7 @@ public machine family_member_facts(
                                                         process_calls(family, body_file, body_file_id, gen_params, calls, position + 1, move seen, move pending),
                                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as target_file_id } -> {
                                                         let fm_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(target_file_id, machine_name);
-                                                        let fmk_pc_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fm_key.run);
+                                                        let fmk_pc_view: @[u8] = |pages|::as_slice::<u8>(@fm_key.run);
                                                         let safe_fmk_pc_length: u64 = |byte_helpers|::min_u64(fm_key.length, fmk_pc_view.length);
                                                         let fm_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(
                                                             @family.file_machine_map,
@@ -2929,7 +2929,7 @@ public machine family_member_facts(
                                         match has_service {
                                             true -> {
                                                 let selection_key: |byte_helpers|::DynamicBytes = append_two_strings_tab_key(service, member);
-                                                let sk_pc_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selection_key.run);
+                                                let sk_pc_view: @[u8] = |pages|::as_slice::<u8>(@selection_key.run);
                                                 let safe_sk_pc_length: u64 = |byte_helpers|::min_u64(selection_key.length, sk_pc_view.length);
                                                 let selected_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(
                                                     @family.selected_member_map,
@@ -3025,7 +3025,7 @@ public machine family_member_facts(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let local_key: |byte_helpers|::DynamicBytes = append_u64_tab_key(body_file_id, call_name);
-        let lk_pc_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@local_key.run);
+        let lk_pc_view: @[u8] = |pages|::as_slice::<u8>(@local_key.run);
         let safe_lk_pc_length: u64 = |byte_helpers|::min_u64(local_key.length, lk_pc_view.length);
         let local_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(@family.file_machine_map, @lk_pc_view[0..safe_lk_pc_length]);
         |byte_helpers|::buffer_release(move local_key);

@@ -1,4 +1,4 @@
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/foundation/byte_text.omg;
 use {xtask_samples}/foundation/page_arena.omg;
@@ -244,7 +244,7 @@ public machine text_list_contains(
         transition position >= total {
             true -> false,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -522,7 +522,7 @@ public machine verify_passing_tests(
         transition position >= total {
             true -> true,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@required.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@required.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(required, position, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -560,7 +560,7 @@ public machine verify_passing_tests(
                                 false
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as prefix_arena } -> {
-                                let prefix_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@prefix_arena.run);
+                                let prefix_full: @[u8] = |pages|::as_slice::<u8>(@prefix_arena.run);
                                 let prefix_used: u64 = |page_arena|::minimum_u64(prefix_arena.used_bytes, prefix_full.length);
                                 let prefix_slice: @[u8] = @prefix_full[0..prefix_used];
                                 let valid: bool8 = prefix_slice.length <= line.length && |byte_text|::starts_with(line, prefix_slice) && parse_filtered_tail(
@@ -654,7 +654,7 @@ public machine verify_psi_regressions(
                                         false
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as full_name } -> {
-                                        let full_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@full_name.run);
+                                        let full_slice: @[u8] = |pages|::as_slice::<u8>(@full_name.run);
                                         let full_used: u64 = |page_arena|::minimum_u64(full_name.used_bytes, full_slice.length);
                                         let present: bool8 = text_list_contains(passed_names, @full_slice[0..full_used]);
                                         |page_arena|::arena_close(move full_name);
@@ -1363,7 +1363,7 @@ machine arena_used_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }

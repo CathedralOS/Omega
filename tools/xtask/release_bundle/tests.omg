@@ -3,7 +3,7 @@ use tree_identity.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/blake3.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -311,9 +311,9 @@ machine digests_match(
                 |tree_identity|::TreeDigestOutcome::Failed -> false,
                 |tree_identity|::TreeDigestOutcome::Error { message as _right_error } -> false,
                 |tree_identity|::TreeDigestOutcome::Ready { hex_arena as right_hex } -> {
-                    let left_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@left_hex.run);
+                    let left_full: @[u8] = |pages|::as_slice::<u8>(@left_hex.run);
                     let left_used: u64 = |page_arena|::minimum_u64(left_hex.used_bytes, left_full.length);
-                    let right_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@right_hex.run);
+                    let right_full: @[u8] = |pages|::as_slice::<u8>(@right_hex.run);
                     let right_used: u64 = |page_arena|::minimum_u64(right_hex.used_bytes, right_full.length);
                     |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
                 }
@@ -401,8 +401,8 @@ public machine test_tree_identity_empty_and_domain()
                                             false
                                         },
                                         |page_arena|::TextListOpenOutcome::Ready { list as contents } -> {
-                                            let kind_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@kinds.run);
-                                            let exec_bytes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@executables.run);
+                                            let kind_bytes: @[u8] = |pages|::as_slice::<u8>(@kinds.run);
+                                            let exec_bytes: @[u8] = |pages|::as_slice::<u8>(@executables.run);
                                             let outcome: |tree_identity|::TreeDigestOutcome = |tree_identity|::compute_tree_identity_memory_typed(
                                                 @paths,
                                                 @kind_bytes[0..0],
@@ -420,9 +420,9 @@ public machine test_tree_identity_empty_and_domain()
                                                     false
                                                 },
                                                 |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> {
-                                                    let actual_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@hex_arena.run);
+                                                    let actual_full: @[u8] = |pages|::as_slice::<u8>(@hex_arena.run);
                                                     let actual_used: u64 = |page_arena|::minimum_u64(hex_arena.used_bytes, actual_full.length);
-                                                    let expected_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@expected_hex.run);
+                                                    let expected_full: @[u8] = |pages|::as_slice::<u8>(@expected_hex.run);
                                                     let expected_used: u64 = |page_arena|::minimum_u64(expected_hex.used_bytes, expected_full.length);
                                                     let equal: bool8 = actual_used == 64u64 && |byte_text|::bytes_equal(
                                                         @actual_full[0..actual_used],
@@ -879,7 +879,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
         match join_paths(base_path, leaf_path) {
             |page_arena|::ArenaOpenOutcome::Failed -> {},
             |page_arena|::ArenaOpenOutcome::Ready { arena as joined } -> {
-                let full_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                let full_slice: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                 let used_slice: @[u8] = @full_slice[0..|page_arena|::minimum_u64(joined.used_bytes, full_slice.length)];
                 blocks? remove_checked_path(used_slice, is_directory);
                 |page_arena|::arena_close(move joined);
@@ -941,11 +941,11 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                                 false
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as link_arena } -> {
-                                let sub_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@subdirectory_arena.run);
+                                let sub_full: @[u8] = |pages|::as_slice::<u8>(@subdirectory_arena.run);
                                 let subdirectory_slice: @[u8] = @sub_full[0..|page_arena|::minimum_u64(subdirectory_arena.used_bytes, sub_full.length)];
-                                let file_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+                                let file_full: @[u8] = |pages|::as_slice::<u8>(@file_arena.run);
                                 let file_slice: @[u8] = @file_full[0..|page_arena|::minimum_u64(file_arena.used_bytes, file_full.length)];
-                                let link_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@link_arena.run);
+                                let link_full: @[u8] = |pages|::as_slice::<u8>(@link_arena.run);
                                 let link_slice: @[u8] = @link_full[0..|page_arena|::minimum_u64(link_arena.used_bytes, link_full.length)];
                                 let directory_checks_passed: bool8 = match blocks? |host_io|::ensure_dir_all(subdirectory_slice) && blocks? |host_io|::write_file_exact(
                                         file_slice,

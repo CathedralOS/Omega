@@ -4,7 +4,7 @@ use foundation/json_codec.omg;
 use foundation/page_arena.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg;
@@ -229,7 +229,7 @@ public machine summarize_report_file(
             false
         },
         |host_io|::FileReadOutcome::Ready { arena as json_arena } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@json_arena.run);
             let used: u64 = |page_arena|::minimum_u64(json_arena.used_bytes, full.length);
             let parsed: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@full[0..used]);
             |page_arena|::arena_close(move json_arena);
@@ -492,7 +492,7 @@ public machine summarize_report_file(
         let sample_node: u64 = |json_codec|::json_object_get(document, row, "sample");
         let detail_node: u64 = |json_codec|::json_object_get(document, row, "detail");
         let detail_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, detail_node);
-        let bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let bytes_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
         let detail_end: u64 = |page_arena|::minimum_u64(detail_span.end, bytes_full.length);
         let detail_start: u64 = |page_arena|::minimum_u64(detail_span.start, detail_end);
         let detail_slice: @[u8] = @bytes_full[detail_start..detail_end];
@@ -517,7 +517,7 @@ public machine summarize_report_file(
                         false
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as norm_arena } -> {
-                        let norm_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@norm_arena.run);
+                        let norm_full: @[u8] = |pages|::as_slice::<u8>(@norm_arena.run);
                         let norm_used: u64 = |page_arena|::minimum_u64(norm_arena.used_bytes, norm_full.length);
                         let norm_slice: @[u8] = @norm_full[0..norm_used];
                         let total_clusters: u64 = |page_arena|::text_list_count(@keys);
@@ -610,7 +610,7 @@ public machine summarize_report_file(
         reaches none {
         let clamped: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
         let byte_offset: u64 = clamped * 8u64;
-        let view_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable counts.run);
+        let view_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable counts.run);
         transition slot <= 1152921504606846975u64 && view_mut.length >= 8u64 && byte_offset <= view_mut.length - 8u64 {
             false -> {},
             true -> {
@@ -709,7 +709,7 @@ public machine summarize_report_file(
                     true
                 },
                 false -> {
-                    let count_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@counts.run);
+                    let count_view: @[u8] = |pages|::as_slice::<u8>(@counts.run);
                     let best_slot: u64 = find_best_unemitted_slot(keys, count_view, @emitted_flags, 0u64, total, total);
                     match best_slot >= total {
                         true -> {
@@ -738,7 +738,7 @@ public machine summarize_report_file(
             slot: u64
         )
             reaches none {
-            let mut_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+            let mut_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
             transition slot < mut_slice.length {
                 true -> {
                     mut_slice[slot] = 1u8;
@@ -761,7 +761,7 @@ public machine summarize_report_file(
             transition position >= total {
                 true -> best_slot,
                 false -> {
-                    let flag_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@emitted_flags.run);
+                    let flag_view: @[u8] = |pages|::as_slice::<u8>(@emitted_flags.run);
                     let already_emitted: bool8 = position < flag_view.length && flag_view[position] != 0u8;
                     let next_best: u64 = match already_emitted {
                         true -> best_slot,
@@ -792,7 +792,7 @@ public machine summarize_report_file(
             transition candidate_count != best_count {
                 true -> candidate_count > best_count,
                 false -> {
-                    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@keys.payload.run);
+                    let backing: @[u8] = |pages|::as_slice::<u8>(@keys.payload.run);
                     let candidate_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, candidate_slot, backing.length);
                     let best_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, best_slot, backing.length);
                     let candidate_end: u64 = |page_arena|::minimum_u64(candidate_span.end, backing.length);
@@ -813,11 +813,11 @@ public machine summarize_report_file(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort {
-            let key_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@keys.payload.run);
+            let key_full: @[u8] = |pages|::as_slice::<u8>(@keys.payload.run);
             let key_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(keys, slot, key_full.length);
             let key_end: u64 = |page_arena|::minimum_u64(key_span.end, key_full.length);
             let key_start: u64 = |page_arena|::minimum_u64(key_span.start, key_end);
-            let example_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@examples.payload.run);
+            let example_full: @[u8] = |pages|::as_slice::<u8>(@examples.payload.run);
             let example_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(examples, slot, example_full.length);
             let example_end: u64 = |page_arena|::minimum_u64(example_span.end, example_full.length);
             let example_start: u64 = |page_arena|::minimum_u64(example_span.start, example_end);

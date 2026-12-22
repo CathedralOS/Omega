@@ -5,7 +5,7 @@ use foundation/page_arena.omg;
 use foundation/process_runner.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
@@ -402,7 +402,7 @@ public machine run_darwin_attributed(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let record_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@record_arena.run);
+        let record_full: @[u8] = |pages|::as_slice::<u8>(@record_arena.run);
         let record_used: u64 = |page_arena|::minimum_u64(record_arena.used_bytes, record_full.length);
         let record_path: @[u8] = @record_full[0..record_used];
         transition build_darwin_observer_arguments(artifact_path, record_path) {
@@ -443,7 +443,7 @@ public machine run_darwin_attributed(
             |process_runner|::CommandCapture::Completed { result } ->
                 match result.timed_out || !result.exited || result.exit_code != 0u32 {
                     true -> {
-                        let stderr_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stderr_arena.run);
+                        let stderr_full: @[u8] = |pages|::as_slice::<u8>(@result.stderr_arena.run);
                         let stderr_used: u64 = |page_arena|::minimum_u64(result.stderr_arena.used_bytes, stderr_full.length);
                         let detail_outcome: DarwinRunOutcome = make_failed_with_stderr("Darwin exit observer failed", @stderr_full[0..stderr_used]);
                         |page_arena|::arena_close(move result.stdout_arena);
@@ -452,7 +452,7 @@ public machine run_darwin_attributed(
                         detail_outcome
                     },
                     false -> {
-                        let record_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@record_arena.run);
+                        let record_full: @[u8] = |pages|::as_slice::<u8>(@record_arena.run);
                         let record_used: u64 = |page_arena|::minimum_u64(record_arena.used_bytes, record_full.length);
                         let read_out: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@record_full[0..record_used]);
                         |page_arena|::arena_close(move record_arena);
@@ -463,7 +463,7 @@ public machine run_darwin_attributed(
                                 make_failed("failed reading Darwin exit observer record")
                             },
                             |host_io|::FileReadOutcome::Ready { arena as json_arena } -> {
-                                let json_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@json_arena.run);
+                                let json_full: @[u8] = |pages|::as_slice::<u8>(@json_arena.run);
                                 let json_used: u64 = |page_arena|::minimum_u64(json_arena.used_bytes, json_full.length);
                                 let parsed: DarwinRecordParsed = parse_darwin_record_json(@json_full[0..json_used]);
                                 |page_arena|::arena_close(move json_arena);

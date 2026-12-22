@@ -5,7 +5,7 @@ use foundation/process_runner.omg;
 use foundation/repository.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
@@ -517,8 +517,8 @@ public machine judge_strace_observed_exit(
         transition position >= total {
             true -> false,
             false -> {
-                let starts_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@sites.inline_starts.run);
-                let ends_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@sites.inline_ends.run);
+                let starts_view: @[u8] = |pages|::as_slice::<u8>(@sites.inline_starts.run);
+                let ends_view: @[u8] = |pages|::as_slice::<u8>(@sites.inline_ends.run);
                 let clamped: u64 = |page_arena|::minimum_u64(position, 1152921504606846975u64);
                 let byte_offset: u64 = clamped * 8u64;
                 let in_bounds: bool8 = starts_view.length >= 8u64 && ends_view.length >= 8u64 && byte_offset <= starts_view.length - 8u64 && byte_offset <= ends_view.length - 8u64;
@@ -640,7 +640,7 @@ public machine judge_strace_observed_exit(
             transition position >= total {
                 true -> false,
                 false -> {
-                    let loads_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@sites.loads.run);
+                    let loads_view: @[u8] = |pages|::as_slice::<u8>(@sites.loads.run);
                     let clamped: u64 = |page_arena|::minimum_u64(position, 768614336404564650u64);
                     let entry_offset: u64 = clamped * 24u64;
                     let in_bounds: bool8 = loads_view.length >= 24u64 && entry_offset <= loads_view.length - 24u64 && entry_offset <= 18446744073709551591u64;
@@ -675,7 +675,7 @@ public machine judge_strace_observed_exit(
             transition position >= total {
                 true -> false,
                 false -> {
-                    let foreign_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@sites.foreign_returns.run);
+                    let foreign_view: @[u8] = |pages|::as_slice::<u8>(@sites.foreign_returns.run);
                     let clamped: u64 = |page_arena|::minimum_u64(position, 1152921504606846975u64);
                     let byte_offset: u64 = clamped * 8u64;
                     let matched_return: bool8 = foreign_view.length >= 8u64 && byte_offset <= foreign_view.length - 8u64 && |page_arena|::read_u64_le_at(
@@ -1164,7 +1164,7 @@ public machine probe_linux_strace(
                                 false
                             },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as strace_arena } -> {
-                                let strace_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@strace_arena.run);
+                                let strace_full: @[u8] = |pages|::as_slice::<u8>(@strace_arena.run);
                                 let strace_used: u64 = |page_arena|::minimum_u64(strace_arena.used_bytes, strace_full.length);
                                 let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                                     @strace_full[0..strace_used],
@@ -1255,7 +1255,7 @@ public machine run_linux_attributed(
             }
         },
         |host_io|::FileReadOutcome::Ready { arena as artifact_arena } -> {
-            let artifact_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@artifact_arena.run);
+            let artifact_full: @[u8] = |pages|::as_slice::<u8>(@artifact_arena.run);
             let artifact_used: u64 = |page_arena|::minimum_u64(artifact_arena.used_bytes, artifact_full.length);
             let sites_outcome: ExitSiteTableOutcome = parse_exit_sites_from_records(records_bytes, @artifact_full[0..artifact_used]);
             |page_arena|::arena_close(move artifact_arena);
@@ -1448,7 +1448,7 @@ public machine run_linux_attributed(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let trace_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@trace_path_arena.run);
+        let trace_full: @[u8] = |pages|::as_slice::<u8>(@trace_path_arena.run);
         let trace_used: u64 = |page_arena|::minimum_u64(trace_path_arena.used_bytes, trace_full.length);
         let trace_slice: @[u8] = @trace_full[0..trace_used];
         let step_key: |page_arena|::TextListOutcome = push_optional_k(move args, trace_foreign);
@@ -1489,7 +1489,7 @@ public machine run_linux_attributed(
                         }
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as strace_arena } -> {
-                        let strace_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@strace_arena.run);
+                        let strace_full: @[u8] = |pages|::as_slice::<u8>(@strace_arena.run);
                         let strace_used: u64 = |page_arena|::minimum_u64(strace_arena.used_bytes, strace_full.length);
                         let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                             @strace_full[0..strace_used],
@@ -1517,7 +1517,7 @@ public machine run_linux_attributed(
                                 }
                             },
                             |host_io|::FileReadOutcome::Ready { arena as trace_bytes } -> {
-                                let trace_bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@trace_bytes.run);
+                                let trace_bytes_full: @[u8] = |pages|::as_slice::<u8>(@trace_bytes.run);
                                 let trace_bytes_used: u64 = |page_arena|::minimum_u64(trace_bytes.used_bytes, trace_bytes_full.length);
                                 let verdict: ObservedExitOutcome = judge_strace_observed_exit(
                                     @trace_bytes_full[0..trace_bytes_used],

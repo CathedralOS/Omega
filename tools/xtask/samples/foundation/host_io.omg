@@ -4,7 +4,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/sha256.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg;
@@ -64,7 +64,7 @@ public machine write_arena_stdout(
     arena: @|page_arena|::PageArena
 )
     reaches |process_authority|::StandardOutput {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     |console|::Console::write(@full[0..used]);
 }
@@ -467,7 +467,7 @@ public machine list_dir_sorted(
         transition position >= count {
             true -> true,
             false -> {
-                let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable order_arena.run);
+                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
                 let safe_position: u64 = |page_arena|::minimum_u64(position, 1152921504606846975u64);
                 let byte_offset: u64 = safe_position * 8u64;
                 match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -486,7 +486,7 @@ public machine list_dir_sorted(
         slot: u64
     ) -> u64
         reaches none {
-        let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@order_arena.run);
+        let slice: @[u8] = |pages|::as_slice::<u8>(@order_arena.run);
         let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
         let byte_offset: u64 = safe_slot_index * 8u64;
         transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -501,7 +501,7 @@ public machine list_dir_sorted(
         item_index: u64
     )
         reaches none {
-        let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable order_arena.run);
+        let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
         let safe_slot_index: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
         let byte_offset: u64 = safe_slot_index * 8u64;
         match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -553,7 +553,7 @@ public machine list_dir_sorted(
             true -> write_index_at(order_arena, 0u64, key_item),
             false -> {
                 let prev_item: u64 = read_index_at(order_arena, hole - 1u64);
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
                 let span_prev: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, prev_item, backing.length);
                 let prev_end: u64 = |page_arena|::minimum_u64(span_prev.end, backing.length);
                 let prev_start: u64 = |page_arena|::minimum_u64(span_prev.start, prev_end);
@@ -588,7 +588,7 @@ public machine list_dir_sorted(
             true -> |page_arena|::TextListOutcome::Ready { list: move destination },
             false -> {
                 let item_slot: u64 = read_index_at(order_arena, position);
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(source, item_slot, backing.length);
                 let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -1014,7 +1014,7 @@ public machine push_standard_inherited_env(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let value_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@env_value_arena.run);
+        let value_full: @[u8] = |pages|::as_slice::<u8>(@env_value_arena.run);
         let value_used: u64 = |page_arena|::minimum_u64(env_value_arena.used_bytes, value_full.length);
         let pair_size: u64 = |page_arena|::checked_add_u64(var_name.length, |page_arena|::checked_add_u64(value_used, 2u64));
         transition |page_arena|::open_arena(pair_size) {
@@ -1044,7 +1044,7 @@ public machine push_standard_inherited_env(
                                         |page_arena|::TextListOutcome::Failed { list: move list }
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_pair } -> {
-                                        let pair_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_pair.run);
+                                        let pair_full: @[u8] = |pages|::as_slice::<u8>(@ready_pair.run);
                                         let pair_used: u64 = |page_arena|::minimum_u64(ready_pair.used_bytes, pair_full.length);
                                         let list_next: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move list, @pair_full[0..pair_used]);
                                         |page_arena|::arena_close(move ready_pair);
@@ -1118,7 +1118,7 @@ public machine read_executable_path_exact(
         arena: @mutable |page_arena|::PageArena
     ) -> |arguments|::EnvironmentRead
         reaches |process_authority|::ProcessArguments {
-        let capacity_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+        let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
         |arguments|::ProcessEnvironmentReader::read_executable_path(capacity_slice)
     }
 }
@@ -1128,7 +1128,7 @@ machine read_arg_into_arena(
     arena: @mutable |page_arena|::PageArena
 ) -> |arguments|::ArgumentRead
     reaches |process_authority|::ProcessArguments {
-    let capacity_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+    let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
     |arguments|::ProcessArgumentReader::read_argument(argument_index, capacity_slice)
 }
 
@@ -1137,7 +1137,7 @@ machine read_env_into_arena(
     arena: @mutable |page_arena|::PageArena
 ) -> |arguments|::EnvironmentRead
     reaches |process_authority|::ProcessArguments {
-    let capacity_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+    let capacity_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
     |arguments|::ProcessEnvironmentReader::read_variable(variable_name, capacity_slice)
 }
 
@@ -1293,7 +1293,7 @@ public machine canonicalize_exact(
     ) -> |filesystem|::UnitResult
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery {
-        let buffer_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+        let buffer_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
         blocks? |filesystem|::Filesystem::canonicalize(typed_path, buffer_mut)
     }
 
@@ -1325,7 +1325,7 @@ public machine canonicalize_exact(
         arena: @|page_arena|::PageArena
     ) -> u64
         reaches none {
-        let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+        let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
         |byte_text|::find_byte(slice, 0u8, 0u64)
     }
 }

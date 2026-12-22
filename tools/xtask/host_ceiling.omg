@@ -11,7 +11,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 machine ceiling_env_name(
 ) -> @[u8]
@@ -389,7 +389,7 @@ machine read_env_count(
                     OptionalCount { has_value: false, value: 0u64 }
                 },
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as loaded_buffer } -> {
-                    let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_buffer.run);
+                    let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@loaded_buffer.run);
                     let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(loaded_buffer.length, slice_raw_bytes_1.length)];
                     let span_src_1: @[u8] = slice_bytes_1;
                     let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
@@ -456,7 +456,7 @@ machine read_mbx_setting_count(
                             let parsed: OptionalCount = match succeeded {
                                 false -> OptionalCount { has_value: false, value: 0u64 },
                                 true -> {
-                                    let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@captured_out.run);
+                                    let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@captured_out.run);
                                     let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(captured_out.length, slice_raw_bytes_2.length)];
                                     let span_src_2: @[u8] = slice_bytes_2;
                                     let span_bounds_2: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_2);
@@ -495,14 +495,14 @@ public machine check(
     };
     let inherited: OptionalCount = read_env_count(ceiling_cpus_env_name());
     let expected: OptionalCount = expected_budget(cpus_setting, reserve_value, inherited, logical);
-    let observed_detail_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@observed_detail_buffer.run);
+    let observed_detail_bytes: @[u8] = |pages|::as_slice::<u8>(@observed_detail_buffer.run);
     let observed_detail: @[u8] = @observed_detail_bytes[0..|bytes|::min_u64(observed_detail_buffer.length, observed_detail_bytes.length)];
     let entry: CheckEntry = match |bytes|::buffer_allocate(256u64) {
         |bytes|::BufferCreateOutcome::Failed -> evaluate_entry(expected, logical, false, "", observed.has_cpus, observed.cpus, observed_detail),
         |bytes|::BufferCreateOutcome::Ok { buffer as applied_buffer } ->
             match |fs_helpers|::read_env_to_buffer(ceiling_env_name(), move applied_buffer) {
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as loaded_applied } -> {
-                    let loaded_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_applied.run);
+                    let loaded_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_applied.run);
                     let loaded_slice: @[u8] = @loaded_bytes[0..|bytes|::min_u64(loaded_applied.length, loaded_bytes.length)];
                     let evaluated: CheckEntry = evaluate_entry(expected, logical, true, loaded_slice, observed.has_cpus, observed.cpus, observed_detail);
                     |bytes|::buffer_release(move loaded_applied);
@@ -666,7 +666,7 @@ machine append_linux_cgroup_detail(
         |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
             match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_cgroup } -> {
-                    let cgroup_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_cgroup.run);
+                    let cgroup_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_cgroup.run);
                     let cgroup_slice: @[u8] = @cgroup_bytes[0..|bytes|::min_u64(loaded_cgroup.length, cgroup_bytes.length)];
                     let slice_span: |bytes|::ByteSpan = find_linux_cgroup_omega_slice_span(cgroup_slice, 0u64);
                     let result_detail: |bytes|::DynamicBytes = match slice_span.start < slice_span.end {
@@ -694,7 +694,7 @@ machine append_linux_cgroup_detail(
                                                             append_text_detail(move initial_detail, "cgroup cpu.max")
                                                         },
                                                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_path } -> {
-                                                            let path_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                                                            let path_bytes: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                                                             let path_slice: @[u8] = @path_bytes[0..|bytes|::min_u64(ready_path.length, path_bytes.length)];
                                                             let built: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
                                                                 |bytes|::BufferCreateOutcome::Failed ->
@@ -702,7 +702,7 @@ machine append_linux_cgroup_detail(
                                                                 |bytes|::BufferCreateOutcome::Ok { buffer as cpu_max_buffer } ->
                                                                     match blocks? |fs_helpers|::read_entire_file_exact(path_slice, move cpu_max_buffer) {
                                                                         |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_max } -> {
-                                                                            let max_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_max.run);
+                                                                            let max_bytes: @[u8] = |pages|::as_slice::<u8>(@loaded_max.run);
                                                                             let max_slice: @[u8] = @max_bytes[0..|bytes|::min_u64(loaded_max.length, max_bytes.length)];
                                                                             let trim_bounds: |bytes|::ByteSpan = |bytes|::trim_ascii_span(max_slice);
                                                                             let trimmed_max: @[u8] = @max_slice[trim_bounds.start..trim_bounds.end];

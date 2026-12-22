@@ -1,7 +1,7 @@
 use foundation/byte_text.omg;
 use foundation/json_codec.omg;
 use foundation/page_arena.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Parses native publication build reports (both JSON and line-oriented formats)
@@ -137,7 +137,7 @@ public machine parse_native_publication(
         crashes? Trap
         crashes? Abort {
         let exit_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(@document, exit_node);
-        let bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+        let bytes_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
         let exit_end: u64 = |page_arena|::minimum_u64(exit_span.end, bytes_full.length);
         let exit_start: u64 = |page_arena|::minimum_u64(exit_span.start, exit_end);
         let admission: ProcessExitAdmission = parse_admission(@bytes_full[exit_start..exit_end]);

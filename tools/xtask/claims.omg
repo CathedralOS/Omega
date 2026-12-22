@@ -19,7 +19,7 @@ use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 
 machine claims_ref(
 ) -> @[u8]
@@ -700,7 +700,7 @@ public machine compute_claim_expiry(
             |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                 match |json|::parse_object_string_field_to_buffer(obj, key, move text_decode_buffer) {
                     |json|::JsonStringFieldOutcome::Found { buffer as ready } -> {
-                        let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready.run);
+                        let slice_raw_bytes_1: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(ready.length, slice_raw_bytes_1.length)];
                         let outcome_value: TimestampNanos = parse_expiry(slice_bytes_1);
                         |bytes|::buffer_release(move ready);
@@ -806,7 +806,7 @@ machine print_json_string_escaped(
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
             };
-            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@built.run);
+            let raw: @[u8] = |pages|::as_slice::<u8>(@built.run);
             let slice: @[u8] = @raw[0..|bytes|::min_u64(built.length, raw.length)];
             |console|::Console::write(slice);
             |bytes|::buffer_release(move built);
@@ -897,7 +897,7 @@ machine fetch_remote_head(
             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move err_buffer }
         },
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as listing } -> {
-            let slice_raw_bytes_2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@listing.run);
+            let slice_raw_bytes_2: @[u8] = |pages|::as_slice::<u8>(@listing.run);
             let slice_bytes_2: @[u8] = @slice_raw_bytes_2[0..|bytes|::min_u64(listing.length, slice_raw_bytes_2.length)];
             let found_span: |bytes|::ByteSpan = find_exact_ref_span(slice_bytes_2, 0u64);
             let found_sha: @[u8] = @slice_bytes_2[found_span.start..found_span.end];
@@ -1040,7 +1040,7 @@ machine snapshot_is_cached(
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer as ob } -> {
-                let slice_raw_bytes_3: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_spec.run);
+                let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@ready_spec.run);
                 let slice_bytes_3: @[u8] = @slice_raw_bytes_3[0..|bytes|::min_u64(ready_spec.length, slice_raw_bytes_3.length)];
                 let args: [@[u8]; 3] = ["cat-file", "-e", slice_bytes_3];
                 let env: [@[u8]; 1] = ["GIT_NO_LAZY_FETCH=1"];
@@ -1194,7 +1194,7 @@ machine fetch_snapshot(
                 record_json: move rec_buf_alloc
             },
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ver_ready } -> {
-            let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ver_ready.run);
+            let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@ver_ready.run);
             let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(ver_ready.length, slice_raw_bytes_4.length)];
             let ver_s: @[u8] = slice_bytes_4;
             match ver_s.length == 0u64 {
@@ -1224,7 +1224,7 @@ machine fetch_snapshot(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let slice_raw_bytes_5: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@version.run);
+        let slice_raw_bytes_5: @[u8] = |pages|::as_slice::<u8>(@version.run);
         let slice_bytes_5: @[u8] = @slice_raw_bytes_5[0..|bytes|::min_u64(version.length, slice_raw_bytes_5.length)];
         let ver_s: @[u8] = slice_bytes_5;
         let args: [@[u8]; 4] = ["show", "-s", "--format=%B", ver_s];
@@ -1240,7 +1240,7 @@ machine fetch_snapshot(
                 }
             },
             |fs_helpers|::CanonicalPathOutcome::Ok { buffer as loaded } -> {
-                let slice_raw_bytes_6: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                let slice_raw_bytes_6: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                 let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_6.length)];
                 let span_src_1: @[u8] = slice_bytes_6;
                 let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
@@ -1251,7 +1251,7 @@ machine fetch_snapshot(
                     |bytes|::BufferCreateOutcome::Ok { buffer as project_path_buffer } ->
                         match |json|::parse_object_string_field_to_buffer(body, "protocol", move project_path_buffer) {
                             |json|::JsonStringFieldOutcome::Found { buffer as ready_p } -> {
-                                let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_p.run);
+                                let slice_raw_bytes_7: @[u8] = |pages|::as_slice::<u8>(@ready_p.run);
                                 let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(ready_p.length, slice_raw_bytes_7.length)];
                                 let eq: bool8 = |bytes|::slice_equal(slice_bytes_7, claims_protocol());
                                 |bytes|::buffer_release(move ready_p);
@@ -1322,7 +1322,7 @@ machine fetch_snapshot(
                         }
                     },
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as ver_ready } -> {
-                        let slice_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ver_ready.run);
+                        let slice_raw_bytes_8: @[u8] = |pages|::as_slice::<u8>(@ver_ready.run);
                         let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(ver_ready.length, slice_raw_bytes_8.length)];
                         let ver_s: @[u8] = slice_bytes_8;
                         match ver_s.length == 0u64 {
@@ -1365,7 +1365,7 @@ machine fetch_snapshot(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_9: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ver_ready.run);
+            let slice_raw_bytes_9: @[u8] = |pages|::as_slice::<u8>(@ver_ready.run);
             let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(ver_ready.length, slice_raw_bytes_9.length)];
             let ver_s: @[u8] = slice_bytes_9;
             let fetch_args: [@[u8]; 4] = ["-q", "--depth=1", "origin", ver_s];
@@ -1474,7 +1474,7 @@ machine commit_and_push_record(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let slice_raw_bytes_10: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@tree_ready.run);
+        let slice_raw_bytes_10: @[u8] = |pages|::as_slice::<u8>(@tree_ready.run);
         let slice_bytes_10: @[u8] = @slice_raw_bytes_10[0..|bytes|::min_u64(tree_ready.length, slice_raw_bytes_10.length)];
         let span_src_2: @[u8] = slice_bytes_10;
         let span_bounds_2: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_2);
@@ -1552,7 +1552,7 @@ machine commit_and_push_record(
             stderr as ct_err_buffer
         } = move ct_res;
         |bytes|::buffer_release(move ct_err_buffer);
-        let slice_raw_bytes_11: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@new_sha_buffer.run);
+        let slice_raw_bytes_11: @[u8] = |pages|::as_slice::<u8>(@new_sha_buffer.run);
         let slice_bytes_11: @[u8] = @slice_raw_bytes_11[0..|bytes|::min_u64(new_sha_buffer.length, slice_raw_bytes_11.length)];
         let span_src_3: @[u8] = slice_bytes_11;
         let span_bounds_3: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_3);
@@ -1596,7 +1596,7 @@ machine commit_and_push_record(
         crashes? Abort
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let empty_env: [@[u8]; 0] = [];
-        let slice_raw_bytes_12: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@push_target.run);
+        let slice_raw_bytes_12: @[u8] = |pages|::as_slice::<u8>(@push_target.run);
         let slice_bytes_12: @[u8] = @slice_raw_bytes_12[0..|bytes|::min_u64(push_target.length, slice_raw_bytes_12.length)];
         let push_args: [@[u8]; 4] = ["push", "-q", "origin", slice_bytes_12];
         transition |bytes|::buffer_allocate(128u64) {
@@ -1665,11 +1665,11 @@ machine run_cli_with_repo_mode(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let list_raw_text_13: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+    let list_raw_text_13: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
     let list_full_text_13: @[u8] = @list_raw_text_13[0..|bytes|::min_u64(arguments.text.length, list_raw_text_13.length)];
     let list_item_span_13: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, list_full_text_13.length);
     let list_item_view_13: @[u8] = @list_full_text_13[list_item_span_13.start..list_item_span_13.end];
-    let list_raw_text_14: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+    let list_raw_text_14: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
     let list_full_text_14: @[u8] = @list_raw_text_14[0..|bytes|::min_u64(arguments.text.length, list_raw_text_14.length)];
     let list_item_span_14: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, list_full_text_14.length);
     let list_item_view_14: @[u8] = @list_full_text_14[list_item_span_14.start..list_item_span_14.end];
@@ -1692,7 +1692,7 @@ machine run_cli_with_repo_mode(
                                     1i32
                                 },
                                 |repo|::RepoDiscoverOutcome::Found { root_buffer as root_storage } -> {
-                                    let slice_raw_bytes_15: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@root_storage.run);
+                                    let slice_raw_bytes_15: @[u8] = |pages|::as_slice::<u8>(@root_storage.run);
                                     let slice_bytes_15: @[u8] = @slice_raw_bytes_15[0..|bytes|::min_u64(root_storage.length, slice_raw_bytes_15.length)];
                                     let repo_path: @[u8] = slice_bytes_15;
                                     let code: i32 = blocks? dispatch_claims(repo_path, arguments, arg_start);
@@ -1715,7 +1715,7 @@ machine run_cli_with_repo_mode(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let list_raw_text_16: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+        let list_raw_text_16: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
         let list_full_text_16: @[u8] = @list_raw_text_16[0..|bytes|::min_u64(arguments.text.length, list_raw_text_16.length)];
         let list_item_span_16: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, list_full_text_16.length);
         let list_item_view_16: @[u8] = @list_full_text_16[list_item_span_16.start..list_item_span_16.end];
@@ -2014,7 +2014,7 @@ machine run_cli_with_repo_mode(
                 match !ok {
                     true -> {
                         |stderr|::ErrorConsole::write("claims: warning: open PRs unavailable, showing claims only: ");
-                        let slice_raw_bytes_17: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_err.run);
+                        let slice_raw_bytes_17: @[u8] = |pages|::as_slice::<u8>(@cap_err.run);
                         let slice_bytes_17: @[u8] = @slice_raw_bytes_17[0..|bytes|::min_u64(cap_err.length, slice_raw_bytes_17.length)];
                         let span_src_4: @[u8] = slice_bytes_17;
                         let span_bounds_4: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_4);
@@ -2090,7 +2090,7 @@ machine run_cli_with_repo_mode(
                         match !ok {
                             true -> {
                                 |stderr|::ErrorConsole::write("claims: warning: open PRs unavailable, showing claims only: ");
-                                let slice_raw_bytes_18: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_err.run);
+                                let slice_raw_bytes_18: @[u8] = |pages|::as_slice::<u8>(@cap_err.run);
                                 let slice_bytes_18: @[u8] = @slice_raw_bytes_18[0..|bytes|::min_u64(cap_err.length, slice_raw_bytes_18.length)];
                                 let span_src_5: @[u8] = slice_bytes_18;
                                 let span_bounds_5: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_5);
@@ -2101,7 +2101,7 @@ machine run_cli_with_repo_mode(
                             },
                             false -> {
                                 |bytes|::buffer_release(move cap_err);
-                                let slice_raw_bytes_19: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_out.run);
+                                let slice_raw_bytes_19: @[u8] = |pages|::as_slice::<u8>(@cap_out.run);
                                 let slice_bytes_19: @[u8] = @slice_raw_bytes_19[0..|bytes|::min_u64(cap_out.length, slice_raw_bytes_19.length)];
                                 let raw_prs: @[u8] = slice_bytes_19;
                                 match count_array_items(raw_prs) == 1000u64 {
@@ -2196,14 +2196,14 @@ machine run_cli_with_repo_mode(
                     crashes? Abort
                     reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
                     let paged: |bytes|::DynamicBytes = blocks? fetch_paginated_pr_files(repository, pr_number);
-                    let slice_raw_bytes_20: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@paged.run);
+                    let slice_raw_bytes_20: @[u8] = |pages|::as_slice::<u8>(@paged.run);
                     let slice_bytes_20: @[u8] = @slice_raw_bytes_20[0..|bytes|::min_u64(paged.length, slice_raw_bytes_20.length)];
                     let paged_s: @[u8] = slice_bytes_20;
                     transition paged_s.length > 0u64 {
                         true -> {
                             let rebuilt: |bytes|::DynamicBytes = replace_object_field_raw(pr_obj, "files", paged_s);
                             |bytes|::buffer_release(move paged);
-                            let slice_raw_bytes_21: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rebuilt.run);
+                            let slice_raw_bytes_21: @[u8] = |pages|::as_slice::<u8>(@rebuilt.run);
                             let slice_bytes_21: @[u8] = @slice_raw_bytes_21[0..|bytes|::min_u64(rebuilt.length, slice_raw_bytes_21.length)];
                             let appended: |bytes|::DynamicBytes = append_raw_pr(move out_storage, slice_bytes_21);
                             |bytes|::buffer_release(move rebuilt);
@@ -2238,7 +2238,7 @@ machine run_cli_with_repo_mode(
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                 };
                 let ep3: |bytes|::DynamicBytes = append_raw_pr(move ep2, "/files?per_page=100");
-                let slice_raw_bytes_22: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ep3.run);
+                let slice_raw_bytes_22: @[u8] = |pages|::as_slice::<u8>(@ep3.run);
                 let slice_bytes_22: @[u8] = @slice_raw_bytes_22[0..|bytes|::min_u64(ep3.length, slice_raw_bytes_22.length)];
                 let ep_args: [@[u8]; 4] = ["api", "--paginate", "--slurp", slice_bytes_22];
                 let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
@@ -2284,9 +2284,9 @@ machine run_cli_with_repo_mode(
                     },
                     |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
                 };
-                let slice_raw_bytes_23: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_out.run);
+                let slice_raw_bytes_23: @[u8] = |pages|::as_slice::<u8>(@cap_out.run);
                 let slice_bytes_23: @[u8] = @slice_raw_bytes_23[0..|bytes|::min_u64(cap_out.length, slice_raw_bytes_23.length)];
-                let slice_raw_bytes_24: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_err.run);
+                let slice_raw_bytes_24: @[u8] = |pages|::as_slice::<u8>(@cap_err.run);
                 let slice_bytes_24: @[u8] = @slice_raw_bytes_24[0..|bytes|::min_u64(cap_err.length, slice_raw_bytes_24.length)];
                 let flat: |bytes|::DynamicBytes = build_flat_pr_files(ok, pr_number, slice_bytes_23, slice_bytes_24, move init_flat);
                 |bytes|::buffer_release(move cap_out);
@@ -2687,7 +2687,7 @@ machine run_cli_with_repo_mode(
                     |stderr|::ErrorConsole::write("claims: warning: keeping claims with unknown PR state (#");
                     |stderr|::ErrorConsole::write(num_text);
                     |stderr|::ErrorConsole::write("): ");
-                    let slice_raw_bytes_25: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_err.run);
+                    let slice_raw_bytes_25: @[u8] = |pages|::as_slice::<u8>(@cap_err.run);
                     let slice_bytes_25: @[u8] = @slice_raw_bytes_25[0..|bytes|::min_u64(cap_err.length, slice_raw_bytes_25.length)];
                     let span_src_7: @[u8] = slice_bytes_25;
                     let span_bounds_7: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_7);
@@ -2696,10 +2696,10 @@ machine run_cli_with_repo_mode(
                     false
                 },
                 false -> {
-                    let slice_raw_bytes_26: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_out.run);
+                    let slice_raw_bytes_26: @[u8] = |pages|::as_slice::<u8>(@cap_out.run);
                     let slice_bytes_26: @[u8] = @slice_raw_bytes_26[0..|bytes|::min_u64(cap_out.length, slice_raw_bytes_26.length)];
                     let st_span: |json|::JsonSpan = |json|::find_object_field_raw(slice_bytes_26, "state");
-                    let slice_raw_bytes_27: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cap_out.run);
+                    let slice_raw_bytes_27: @[u8] = |pages|::as_slice::<u8>(@cap_out.run);
                     let slice_bytes_27: @[u8] = @slice_raw_bytes_27[0..|bytes|::min_u64(cap_out.length, slice_raw_bytes_27.length)];
                     let out_slice: @[u8] = slice_bytes_27;
                     match st_span.found && st_span.start <= st_span.end && st_span.end <= out_slice.length {
@@ -2828,7 +2828,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_28: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.record_json.run);
+            let slice_raw_bytes_28: @[u8] = |pages|::as_slice::<u8>(@snap.record_json.run);
             let slice_bytes_28: @[u8] = @slice_raw_bytes_28[0..|bytes|::min_u64(snap.record_json.length, slice_raw_bytes_28.length)];
             let rec_slice: @[u8] = slice_bytes_28;
             let claims_span: |json|::JsonSpan = |json|::find_object_field_raw(rec_slice, "claims");
@@ -2856,23 +2856,23 @@ machine run_cli_with_repo_mode(
                         seconds: unix_now.seconds,
                         nanoseconds: unix_now.nanoseconds
                     };
-                    let slice_raw_bytes_29: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.claims_json.run);
+                    let slice_raw_bytes_29: @[u8] = |pages|::as_slice::<u8>(@split.claims_json.run);
                     let slice_bytes_29: @[u8] = @slice_raw_bytes_29[0..|bytes|::min_u64(split.claims_json.length, slice_raw_bytes_29.length)];
                     let live_claims: |bytes|::DynamicBytes = filter_live_claims(slice_bytes_29, now_ts, move live_alloc);
                     let notes_pending: u64 = count_array_items(raw_notes);
                     let prs_res: OpenPrsOutcome = blocks? load_optional_prs(repository, include_prs);
-                    let slice_raw_bytes_30: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_claims.run);
+                    let slice_raw_bytes_30: @[u8] = |pages|::as_slice::<u8>(@live_claims.run);
                     let slice_bytes_30: @[u8] = @slice_raw_bytes_30[0..|bytes|::min_u64(live_claims.length, slice_raw_bytes_30.length)];
-                    let slice_raw_bytes_31: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prs_res.json.run);
+                    let slice_raw_bytes_31: @[u8] = |pages|::as_slice::<u8>(@prs_res.json.run);
                     let slice_bytes_31: @[u8] = @slice_raw_bytes_31[0..|bytes|::min_u64(prs_res.json.length, slice_raw_bytes_31.length)];
                     let visible_claims: |bytes|::DynamicBytes = blocks? hide_finished_claims(repository, slice_bytes_30, prs_res.ok, slice_bytes_31);
-                    let slice_raw_bytes_32: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.version.run);
+                    let slice_raw_bytes_32: @[u8] = |pages|::as_slice::<u8>(@snap.version.run);
                     let slice_bytes_32: @[u8] = @slice_raw_bytes_32[0..|bytes|::min_u64(snap.version.length, slice_raw_bytes_32.length)];
-                    let slice_raw_bytes_33: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@visible_claims.run);
+                    let slice_raw_bytes_33: @[u8] = |pages|::as_slice::<u8>(@visible_claims.run);
                     let slice_bytes_33: @[u8] = @slice_raw_bytes_33[0..|bytes|::min_u64(visible_claims.length, slice_raw_bytes_33.length)];
-                    let slice_raw_bytes_34: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.handoffs_json.run);
+                    let slice_raw_bytes_34: @[u8] = |pages|::as_slice::<u8>(@split.handoffs_json.run);
                     let slice_bytes_34: @[u8] = @slice_raw_bytes_34[0..|bytes|::min_u64(split.handoffs_json.length, slice_raw_bytes_34.length)];
-                    let slice_raw_bytes_35: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prs_res.json.run);
+                    let slice_raw_bytes_35: @[u8] = |pages|::as_slice::<u8>(@prs_res.json.run);
                     let slice_bytes_35: @[u8] = @slice_raw_bytes_35[0..|bytes|::min_u64(prs_res.json.length, slice_raw_bytes_35.length)];
                     print_status_json(slice_bytes_32, slice_bytes_33, notes_pending, slice_bytes_34, prs_res.ok, slice_bytes_35);
                     |bytes|::buffer_release(move visible_claims);
@@ -2920,7 +2920,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let list_raw_text_36: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_36: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_36: @[u8] = @list_raw_text_36[0..|bytes|::min_u64(arguments.text.length, list_raw_text_36.length)];
                     let list_item_span_36: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_36.length);
                     let list_item_view_36: @[u8] = @list_full_text_36[list_item_span_36.start..list_item_span_36.end];
@@ -3063,7 +3063,7 @@ machine run_cli_with_repo_mode(
                         paths: move paths
                     },
                 false -> {
-                    let list_raw_text_37: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_37: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_37: @[u8] = @list_raw_text_37[0..|bytes|::min_u64(arguments.text.length, list_raw_text_37.length)];
                     let list_item_span_37: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_37.length);
                     let list_item_view_37: @[u8] = @list_full_text_37[list_item_span_37.start..list_item_span_37.end];
@@ -3133,7 +3133,7 @@ machine run_cli_with_repo_mode(
             transition remaining > 0u64 {
                 false -> false,
                 true -> {
-                    let list_raw_text_38: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@paths.text.run);
+                    let list_raw_text_38: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                     let list_full_text_38: @[u8] = @list_raw_text_38[0..|bytes|::min_u64(paths.text.length, list_raw_text_38.length)];
                     let list_item_span_38: |slist|::StringSpanRange = |slist|::list_span(paths, index, list_full_text_38.length);
                     let list_item_view_38: @[u8] = @list_full_text_38[list_item_span_38.start..list_item_span_38.end];
@@ -3181,7 +3181,7 @@ machine run_cli_with_repo_mode(
                 },
                 false -> {
                     let prs_res: OpenPrsOutcome = blocks? fetch_open_prs_kept(repository);
-                    let slice_raw_bytes_39: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prs_res.json.run);
+                    let slice_raw_bytes_39: @[u8] = |pages|::as_slice::<u8>(@prs_res.json.run);
                     let slice_bytes_39: @[u8] = @slice_raw_bytes_39[0..|bytes|::min_u64(prs_res.json.length, slice_raw_bytes_39.length)];
                     let visible_claims: |bytes|::DynamicBytes = blocks? load_visible_overlap_claims(repository, @snap.record_json, prs_res.ok, slice_bytes_39);
                     release_snapshot(move snap);
@@ -3191,7 +3191,7 @@ machine run_cli_with_repo_mode(
                         seconds: unix_now.seconds,
                         nanoseconds: unix_now.nanoseconds
                     };
-                    let slice_raw_bytes_40: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@visible_claims.run);
+                    let slice_raw_bytes_40: @[u8] = |pages|::as_slice::<u8>(@visible_claims.run);
                     let slice_bytes_40: @[u8] = @slice_raw_bytes_40[0..|bytes|::min_u64(visible_claims.length, slice_raw_bytes_40.length)];
                     let vis_claims_slice: @[u8] = slice_bytes_40;
                     let acc0: OverlapResultAcc = OverlapResultAcc {
@@ -3209,7 +3209,7 @@ machine run_cli_with_repo_mode(
                         move acc0
                     );
                     |bytes|::buffer_release(move visible_claims);
-                    let slice_raw_bytes_41: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prs_res.json.run);
+                    let slice_raw_bytes_41: @[u8] = |pages|::as_slice::<u8>(@prs_res.json.run);
                     let slice_bytes_41: @[u8] = @slice_raw_bytes_41[0..|bytes|::min_u64(prs_res.json.length, slice_raw_bytes_41.length)];
                     let acc2: OverlapResultAcc = collect_optional_pr_overlaps(prs_res.ok, slice_bytes_41, paths, move acc1);
                     let OverlapResultAcc {
@@ -3223,14 +3223,14 @@ machine run_cli_with_repo_mode(
                     match json_out {
                         true -> {
                             |console|::Console::write("{\"claims\":[");
-                            let slice_raw_bytes_42: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@json_claims_buffer.run);
+                            let slice_raw_bytes_42: @[u8] = |pages|::as_slice::<u8>(@json_claims_buffer.run);
                             let slice_bytes_42: @[u8] = @slice_raw_bytes_42[0..|bytes|::min_u64(json_claims_buffer.length, slice_raw_bytes_42.length)];
                             |console|::Console::write(slice_bytes_42);
                             |console|::Console::write("]");
                             match prs_res.ok {
                                 true -> {
                                     |console|::Console::write(",\"pull_requests\":[");
-                                    let slice_raw_bytes_43: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@json_prs_buffer.run);
+                                    let slice_raw_bytes_43: @[u8] = |pages|::as_slice::<u8>(@json_prs_buffer.run);
                                     let slice_bytes_43: @[u8] = @slice_raw_bytes_43[0..|bytes|::min_u64(json_prs_buffer.length, slice_raw_bytes_43.length)];
                                     |console|::Console::write(slice_bytes_43);
                                     |console|::Console::write("]");
@@ -3244,7 +3244,7 @@ machine run_cli_with_repo_mode(
                                 true -> |console|::Console::write_line("No overlapping paths found."),
                                 false -> {
                                     |console|::Console::write_line("SOURCE\tOWNER\tITEM\tMATCHING PATHS");
-                                    let slice_raw_bytes_44: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@table_rows_buffer.run);
+                                    let slice_raw_bytes_44: @[u8] = |pages|::as_slice::<u8>(@table_rows_buffer.run);
                                     let slice_bytes_44: @[u8] = @slice_raw_bytes_44[0..|bytes|::min_u64(table_rows_buffer.length, slice_raw_bytes_44.length)];
                                     |console|::Console::write(slice_bytes_44);
                                 }
@@ -3272,7 +3272,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-                let slice_raw_bytes_45: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@record_json.run);
+                let slice_raw_bytes_45: @[u8] = |pages|::as_slice::<u8>(@record_json.run);
                 let slice_bytes_45: @[u8] = @slice_raw_bytes_45[0..|bytes|::min_u64(record_json.length, slice_raw_bytes_45.length)];
                 let rec_slice: @[u8] = slice_bytes_45;
                 let claims_span: |json|::JsonSpan = |json|::find_object_field_raw(rec_slice, "claims");
@@ -3370,7 +3370,7 @@ machine run_cli_with_repo_mode(
                                     table_rows_buffer
                                 } = move acc;
                                 let filtered_paths_json: |bytes|::DynamicBytes = build_json_string_array(@hit_list);
-                                let slice_raw_bytes_46: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@filtered_paths_json.run);
+                                let slice_raw_bytes_46: @[u8] = |pages|::as_slice::<u8>(@filtered_paths_json.run);
                                 let slice_bytes_46: @[u8] = @slice_raw_bytes_46[0..|bytes|::min_u64(filtered_paths_json.length, slice_raw_bytes_46.length)];
                                 let filtered_obj: |bytes|::DynamicBytes = replace_object_field_raw(obj, "paths", slice_bytes_46);
                                 |bytes|::buffer_release(move filtered_paths_json);
@@ -3378,7 +3378,7 @@ machine run_cli_with_repo_mode(
                                     true -> append_unquoted_bytes(move json_claims_buffer, ","),
                                     false -> json_claims_buffer
                                 };
-                                let slice_raw_bytes_47: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@filtered_obj.run);
+                                let slice_raw_bytes_47: @[u8] = |pages|::as_slice::<u8>(@filtered_obj.run);
                                 let slice_bytes_47: @[u8] = @slice_raw_bytes_47[0..|bytes|::min_u64(filtered_obj.length, slice_raw_bytes_47.length)];
                                 let jc2: |bytes|::DynamicBytes = append_unquoted_bytes(move jc1, slice_bytes_47);
                                 |bytes|::buffer_release(move filtered_obj);
@@ -3456,7 +3456,7 @@ machine run_cli_with_repo_mode(
                                     out_hits
                                 },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_p } -> {
-                                    let slice_raw_bytes_48: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_p.run);
+                                    let slice_raw_bytes_48: @[u8] = |pages|::as_slice::<u8>(@ready_p.run);
                                     let slice_bytes_48: @[u8] = @slice_raw_bytes_48[0..|bytes|::min_u64(ready_p.length, slice_raw_bytes_48.length)];
                                     let cand: @[u8] = slice_bytes_48;
                                     let outcome_value: |slist|::DynamicStringList = match any_target_overlaps(targets, cand, 0u64, targets.count) {
@@ -3484,15 +3484,15 @@ machine run_cli_with_repo_mode(
                 let owner_b: |bytes|::DynamicBytes = read_str_or_dash(claim_obj, "owner");
                 let item_b: |bytes|::DynamicBytes = read_str_or_dash(claim_obj, "item");
                 let text_step_1: |bytes|::DynamicBytes = append_unquoted_bytes(move table_buffer, "claim ");
-                let slice_raw_bytes_49: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ticket_b.run);
+                let slice_raw_bytes_49: @[u8] = |pages|::as_slice::<u8>(@ticket_b.run);
                 let slice_bytes_49: @[u8] = @slice_raw_bytes_49[0..|bytes|::min_u64(ticket_b.length, slice_raw_bytes_49.length)];
                 let text_step_2: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_1, slice_bytes_49);
                 let text_step_3: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_2, "\t");
-                let slice_raw_bytes_50: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@owner_b.run);
+                let slice_raw_bytes_50: @[u8] = |pages|::as_slice::<u8>(@owner_b.run);
                 let slice_bytes_50: @[u8] = @slice_raw_bytes_50[0..|bytes|::min_u64(owner_b.length, slice_raw_bytes_50.length)];
                 let text_step_4: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_3, slice_bytes_50);
                 let text_step_5: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_4, "\t");
-                let slice_raw_bytes_51: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@item_b.run);
+                let slice_raw_bytes_51: @[u8] = |pages|::as_slice::<u8>(@item_b.run);
                 let slice_bytes_51: @[u8] = @slice_raw_bytes_51[0..|bytes|::min_u64(item_b.length, slice_raw_bytes_51.length)];
                 let text_step_6: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_5, slice_bytes_51);
                 let text_step_7: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_6, "\t");
@@ -3517,7 +3517,7 @@ machine run_cli_with_repo_mode(
             transition remaining > 0u64 {
                 false -> false,
                 true -> {
-                    let list_raw_text_52: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@targets.text.run);
+                    let list_raw_text_52: @[u8] = |pages|::as_slice::<u8>(@targets.text.run);
                     let list_full_text_52: @[u8] = @list_raw_text_52[0..|bytes|::min_u64(targets.text.length, list_raw_text_52.length)];
                     let list_item_span_52: |slist|::StringSpanRange = |slist|::list_span(targets, index, list_full_text_52.length);
                     let list_item_view_52: @[u8] = @list_full_text_52[list_item_span_52.start..list_item_span_52.end];
@@ -3546,7 +3546,7 @@ machine run_cli_with_repo_mode(
                         true -> append_unquoted_bytes(move table_buffer, ", "),
                         false -> table_buffer
                     };
-                    let list_raw_text_53: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@hits.text.run);
+                    let list_raw_text_53: @[u8] = |pages|::as_slice::<u8>(@hits.text.run);
                     let list_full_text_53: @[u8] = @list_raw_text_53[0..|bytes|::min_u64(hits.text.length, list_raw_text_53.length)];
                     let list_item_span_53: |slist|::StringSpanRange = |slist|::list_span(hits, index, list_full_text_53.length);
                     let list_item_view_53: @[u8] = @list_full_text_53[list_item_span_53.start..list_item_span_53.end];
@@ -3585,7 +3585,7 @@ machine run_cli_with_repo_mode(
                             true -> append_unquoted_bytes(move work_buffer, ","),
                             false -> work_buffer
                         };
-                        let list_raw_text_54: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@items.text.run);
+                        let list_raw_text_54: @[u8] = |pages|::as_slice::<u8>(@items.text.run);
                         let list_full_text_54: @[u8] = @list_raw_text_54[0..|bytes|::min_u64(items.text.length, list_raw_text_54.length)];
                         let list_item_span_54: |slist|::StringSpanRange = |slist|::list_span(items, index, list_full_text_54.length);
                         let list_item_view_54: @[u8] = @list_full_text_54[list_item_span_54.start..list_item_span_54.end];
@@ -3674,7 +3674,7 @@ machine run_cli_with_repo_mode(
                                     json_prs_buffer,
                                     table_rows_buffer
                                 } = move acc;
-                                let slice_raw_bytes_55: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@filtered_files_json.run);
+                                let slice_raw_bytes_55: @[u8] = |pages|::as_slice::<u8>(@filtered_files_json.run);
                                 let slice_bytes_55: @[u8] = @slice_raw_bytes_55[0..|bytes|::min_u64(filtered_files_json.length, slice_raw_bytes_55.length)];
                                 let filtered_pr: |bytes|::DynamicBytes = replace_object_field_raw(pr_obj, "files", slice_bytes_55);
                                 |bytes|::buffer_release(move filtered_files_json);
@@ -3682,7 +3682,7 @@ machine run_cli_with_repo_mode(
                                     true -> append_unquoted_bytes(move json_prs_buffer, ","),
                                     false -> json_prs_buffer
                                 };
-                                let slice_raw_bytes_56: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@filtered_pr.run);
+                                let slice_raw_bytes_56: @[u8] = |pages|::as_slice::<u8>(@filtered_pr.run);
                                 let slice_bytes_56: @[u8] = @slice_raw_bytes_56[0..|bytes|::min_u64(filtered_pr.length, slice_raw_bytes_56.length)];
                                 let jp2: |bytes|::DynamicBytes = append_unquoted_bytes(move jp1, slice_bytes_56);
                                 |bytes|::buffer_release(move filtered_pr);
@@ -3734,7 +3734,7 @@ machine run_cli_with_repo_mode(
                     true -> {
                         let f_obj: @[u8] = @files_array[elem.item_start..elem.item_end];
                         let path_buffer: |bytes|::DynamicBytes = read_pr_file_path(f_obj);
-                        let slice_raw_bytes_57: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@path_buffer.run);
+                        let slice_raw_bytes_57: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                         let slice_bytes_57: @[u8] = @slice_raw_bytes_57[0..|bytes|::min_u64(path_buffer.length, slice_raw_bytes_57.length)];
                         let cand: @[u8] = slice_bytes_57;
                         let next_acc: PrFilterAcc = match cand.length > 0u64 && any_target_overlaps(targets, cand, 0u64, targets.count) {
@@ -3809,15 +3809,15 @@ machine run_cli_with_repo_mode(
                     true -> append_unquoted_bytes(move text_step_2, " (Draft)\t"),
                     false -> append_unquoted_bytes(move text_step_2, " (Ready)\t")
                 };
-                let slice_raw_bytes_58: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@author_b.run);
+                let slice_raw_bytes_58: @[u8] = |pages|::as_slice::<u8>(@author_b.run);
                 let slice_bytes_58: @[u8] = @slice_raw_bytes_58[0..|bytes|::min_u64(author_b.length, slice_raw_bytes_58.length)];
                 let text_step_4: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_3, slice_bytes_58);
                 let text_step_5: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_4, "\t");
-                let slice_raw_bytes_59: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@title_b.run);
+                let slice_raw_bytes_59: @[u8] = |pages|::as_slice::<u8>(@title_b.run);
                 let slice_bytes_59: @[u8] = @slice_raw_bytes_59[0..|bytes|::min_u64(title_b.length, slice_raw_bytes_59.length)];
                 let text_step_6: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_5, slice_bytes_59);
                 let text_step_7: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_6, " [");
-                let slice_raw_bytes_60: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@branch_b.run);
+                let slice_raw_bytes_60: @[u8] = |pages|::as_slice::<u8>(@branch_b.run);
                 let slice_bytes_60: @[u8] = @slice_raw_bytes_60[0..|bytes|::min_u64(branch_b.length, slice_raw_bytes_60.length)];
                 let text_step_8: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_7, slice_bytes_60);
                 let text_step_9: |bytes|::DynamicBytes = append_unquoted_bytes(move text_step_8, "]\t");
@@ -3886,7 +3886,7 @@ machine run_cli_with_repo_mode(
                     false -> p_code
                 },
             false -> {
-                let list_raw_text_61: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                let list_raw_text_61: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_61: @[u8] = @list_raw_text_61[0..|bytes|::min_u64(arguments.text.length, list_raw_text_61.length)];
                 let list_item_span_61: |slist|::StringSpanRange = |slist|::list_span(arguments, for_arg_index, list_full_text_61.length);
                 let list_item_view_61: @[u8] = @list_full_text_61[list_item_span_61.start..list_item_span_61.end];
@@ -3932,9 +3932,9 @@ machine run_cli_with_repo_mode(
                                     false -> {
                                         match has_for && for_arg_index < arguments.count {
                                             true -> {
-                                                let slice_raw_bytes_62: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.handoffs_json.run);
+                                                let slice_raw_bytes_62: @[u8] = |pages|::as_slice::<u8>(@split.handoffs_json.run);
                                                 let slice_bytes_62: @[u8] = @slice_raw_bytes_62[0..|bytes|::min_u64(split.handoffs_json.length, slice_raw_bytes_62.length)];
-                                                let list_raw_text_63: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                                let list_raw_text_63: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                                 let list_full_text_63: @[u8] = @list_raw_text_63[0..|bytes|::min_u64(arguments.text.length, list_raw_text_63.length)];
                                                 let list_item_span_63: |slist|::StringSpanRange = |slist|::list_span(
                                                     arguments,
@@ -3945,7 +3945,7 @@ machine run_cli_with_repo_mode(
                                                 print_handoffs(slice_bytes_62, has_for, list_item_view_63, json_out)
                                             },
                                             false -> {
-                                                let slice_raw_bytes_64: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.handoffs_json.run);
+                                                let slice_raw_bytes_64: @[u8] = |pages|::as_slice::<u8>(@split.handoffs_json.run);
                                                 let slice_bytes_64: @[u8] = @slice_raw_bytes_64[0..|bytes|::min_u64(split.handoffs_json.length, slice_raw_bytes_64.length)];
                                                 print_handoffs(slice_bytes_64, has_for, "", json_out)
                                             }
@@ -3971,7 +3971,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_65: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@record_json.run);
+            let slice_raw_bytes_65: @[u8] = |pages|::as_slice::<u8>(@record_json.run);
             let slice_bytes_65: @[u8] = @slice_raw_bytes_65[0..|bytes|::min_u64(record_json.length, slice_raw_bytes_65.length)];
             let rec_s: @[u8] = slice_bytes_65;
             let claims_span: |json|::JsonSpan = |json|::find_object_field_raw(rec_s, "claims");
@@ -3995,7 +3995,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let list_raw_text_66: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_66: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_66: @[u8] = @list_raw_text_66[0..|bytes|::min_u64(arguments.text.length, list_raw_text_66.length)];
                     let list_item_span_66: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_66.length);
                     let list_item_view_66: @[u8] = @list_full_text_66[list_item_span_66.start..list_item_span_66.end];
@@ -4078,7 +4078,7 @@ machine run_cli_with_repo_mode(
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
                         let to_b: |bytes|::DynamicBytes = read_field_buffer(obj, "to", "");
-                        let slice_raw_bytes_67: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@to_b.run);
+                        let slice_raw_bytes_67: @[u8] = |pages|::as_slice::<u8>(@to_b.run);
                         let slice_bytes_67: @[u8] = @slice_raw_bytes_67[0..|bytes|::min_u64(to_b.length, slice_raw_bytes_67.length)];
                         let to_s: @[u8] = slice_bytes_67;
                         let matched: bool8 = !has_for || paths_overlap(target_filter, to_s);
@@ -4090,25 +4090,25 @@ machine run_cli_with_repo_mode(
                                 let ow_b: |bytes|::DynamicBytes = read_field_buffer(obj, "owner", "-");
                                 let re_b: |bytes|::DynamicBytes = read_field_buffer(obj, "reason", "-");
                                 let rp_b: |bytes|::DynamicBytes = read_field_buffer(obj, "repro", "-");
-                                let slice_raw_bytes_68: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@id_b.run);
+                                let slice_raw_bytes_68: @[u8] = |pages|::as_slice::<u8>(@id_b.run);
                                 let slice_bytes_68: @[u8] = @slice_raw_bytes_68[0..|bytes|::min_u64(id_b.length, slice_raw_bytes_68.length)];
                                 |console|::Console::write(slice_bytes_68);
                                 |console|::Console::write("  ");
-                                let slice_raw_bytes_69: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@cr_b.run);
+                                let slice_raw_bytes_69: @[u8] = |pages|::as_slice::<u8>(@cr_b.run);
                                 let slice_bytes_69: @[u8] = @slice_raw_bytes_69[0..|bytes|::min_u64(cr_b.length, slice_raw_bytes_69.length)];
                                 |console|::Console::write(slice_bytes_69);
                                 |console|::Console::write("  ");
                                 |console|::Console::write(to_s);
                                 |console|::Console::write("  ");
-                                let slice_raw_bytes_70: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ow_b.run);
+                                let slice_raw_bytes_70: @[u8] = |pages|::as_slice::<u8>(@ow_b.run);
                                 let slice_bytes_70: @[u8] = @slice_raw_bytes_70[0..|bytes|::min_u64(ow_b.length, slice_raw_bytes_70.length)];
                                 |console|::Console::write_line(slice_bytes_70);
                                 |console|::Console::write("  Reason: ");
-                                let slice_raw_bytes_71: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@re_b.run);
+                                let slice_raw_bytes_71: @[u8] = |pages|::as_slice::<u8>(@re_b.run);
                                 let slice_bytes_71: @[u8] = @slice_raw_bytes_71[0..|bytes|::min_u64(re_b.length, slice_raw_bytes_71.length)];
                                 |console|::Console::write_line(slice_bytes_71);
                                 |console|::Console::write("  Repro: ");
-                                let slice_raw_bytes_72: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rp_b.run);
+                                let slice_raw_bytes_72: @[u8] = |pages|::as_slice::<u8>(@rp_b.run);
                                 let slice_bytes_72: @[u8] = @slice_raw_bytes_72[0..|bytes|::min_u64(rp_b.length, slice_raw_bytes_72.length)];
                                 |console|::Console::write_line(slice_bytes_72);
                                 |bytes|::buffer_release(move id_b);
@@ -4274,7 +4274,7 @@ machine run_cli_with_repo_mode(
                         |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                             match |json|::parse_object_string_field_to_buffer(obj, "ticket", move text_decode_buffer) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                    let slice_raw_bytes_73: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                    let slice_raw_bytes_73: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                     let slice_bytes_73: @[u8] = @slice_raw_bytes_73[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_73.length)];
                                     let pushed: |slist|::DynamicStringList = match |slist|::list_push_unique(move tickets, slice_bytes_73) {
                                         |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
@@ -4327,7 +4327,7 @@ machine run_cli_with_repo_mode(
                                 |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                                     match |json|::parse_object_string_field_to_buffer(obj, "ticket", move text_decode_buffer) {
                                         |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                            let slice_raw_bytes_74: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                            let slice_raw_bytes_74: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                             let slice_bytes_74: @[u8] = @slice_raw_bytes_74[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_74.length)];
                                             let has: bool8 = |slist|::list_contains(tickets, slice_bytes_74);
                                             |bytes|::buffer_release(move ready_t);
@@ -4427,7 +4427,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_75: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@record_json.run);
+            let slice_raw_bytes_75: @[u8] = |pages|::as_slice::<u8>(@record_json.run);
             let slice_bytes_75: @[u8] = @slice_raw_bytes_75[0..|bytes|::min_u64(record_json.length, slice_raw_bytes_75.length)];
             let rec_s: @[u8] = slice_bytes_75;
             let c_span: |json|::JsonSpan = |json|::find_object_field_raw(rec_s, "claims");
@@ -4453,9 +4453,9 @@ machine run_cli_with_repo_mode(
                     alloc_zero(64u64)
                 },
                 false -> {
-                    let slice_raw_bytes_76: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.claims_json.run);
+                    let slice_raw_bytes_76: @[u8] = |pages|::as_slice::<u8>(@split.claims_json.run);
                     let slice_bytes_76: @[u8] = @slice_raw_bytes_76[0..|bytes|::min_u64(split.claims_json.length, slice_raw_bytes_76.length)];
-                    let slice_raw_bytes_77: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.handoffs_json.run);
+                    let slice_raw_bytes_77: @[u8] = |pages|::as_slice::<u8>(@split.handoffs_json.run);
                     let slice_bytes_77: @[u8] = @slice_raw_bytes_77[0..|bytes|::min_u64(split.handoffs_json.length, slice_raw_bytes_77.length)];
                     apply_mutation(mode, arg_a, arg_b, arg_c, arg_d, now_ts, slice_bytes_76, raw_n, slice_bytes_77)
                 }
@@ -4476,10 +4476,10 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_78: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.record_json.run);
+            let slice_raw_bytes_78: @[u8] = |pages|::as_slice::<u8>(@snap.record_json.run);
             let slice_bytes_78: @[u8] = @slice_raw_bytes_78[0..|bytes|::min_u64(snap.record_json.length, slice_raw_bytes_78.length)];
             let rec_s: @[u8] = slice_bytes_78;
-            let slice_raw_bytes_79: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@new_payload.run);
+            let slice_raw_bytes_79: @[u8] = |pages|::as_slice::<u8>(@new_payload.run);
             let slice_bytes_79: @[u8] = @slice_raw_bytes_79[0..|bytes|::min_u64(new_payload.length, slice_raw_bytes_79.length)];
             let new_s: @[u8] = slice_bytes_79;
             transition new_s.length == 0u64 {
@@ -4488,7 +4488,7 @@ machine run_cli_with_repo_mode(
                     match |bytes|::slice_equal(new_s, rec_s) {
                         true -> 0i32,
                         false -> {
-                            let slice_raw_bytes_80: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.version.run);
+                            let slice_raw_bytes_80: @[u8] = |pages|::as_slice::<u8>(@snap.version.run);
                             let slice_bytes_80: @[u8] = @slice_raw_bytes_80[0..|bytes|::min_u64(snap.version.length, slice_raw_bytes_80.length)];
                             let push_res: i32 = blocks? commit_and_push_record(repository, slice_bytes_80, new_s);
                             match push_res == 2i32 {
@@ -4498,9 +4498,9 @@ machine run_cli_with_repo_mode(
                                     let retry_code: i32 = match latest.ok {
                                         false -> 1i32,
                                         true -> {
-                                            let local_record_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@latest.record_json.run);
+                                            let local_record_bytes: @[u8] = |pages|::as_slice::<u8>(@latest.record_json.run);
                                             let l_rec: @[u8] = @local_record_bytes[0..|bytes|::min_u64(latest.record_json.length, local_record_bytes.length)];
-                                            let local_version_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@latest.version.run);
+                                            let local_version_bytes: @[u8] = |pages|::as_slice::<u8>(@latest.version.run);
                                             let l_ver: @[u8] = @local_version_bytes[0..|bytes|::min_u64(latest.version.length, local_version_bytes.length)];
                                             match |bytes|::slice_equal(l_rec, new_s) {
                                                 true -> 0i32,
@@ -4575,22 +4575,22 @@ machine run_cli_with_repo_mode(
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
             let parts: CasMutationParts = build_mutation_parts(mode, arg_a, arg_b, arg_c, arg_d, now, claims_json, notes_json, handoffs_json);
             let CasMutationParts { next_claims, next_notes, next_handoffs, failed } = move parts;
-            let slice_raw_bytes_81: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@next_claims.run);
+            let slice_raw_bytes_81: @[u8] = |pages|::as_slice::<u8>(@next_claims.run);
             let slice_bytes_81: @[u8] = @slice_raw_bytes_81[0..|bytes|::min_u64(next_claims.length, slice_raw_bytes_81.length)];
             let live_c: |bytes|::DynamicBytes = filter_live_claims(slice_bytes_81, now, alloc_zero(4096u64));
-            let slice_raw_bytes_82: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@next_notes.run);
+            let slice_raw_bytes_82: @[u8] = |pages|::as_slice::<u8>(@next_notes.run);
             let slice_bytes_82: @[u8] = @slice_raw_bytes_82[0..|bytes|::min_u64(next_notes.length, slice_raw_bytes_82.length)];
-            let slice_raw_bytes_83: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_c.run);
+            let slice_raw_bytes_83: @[u8] = |pages|::as_slice::<u8>(@live_c.run);
             let slice_bytes_83: @[u8] = @slice_raw_bytes_83[0..|bytes|::min_u64(live_c.length, slice_raw_bytes_83.length)];
             let live_n: |bytes|::DynamicBytes = prune_notes_for_live_claims(slice_bytes_82, slice_bytes_83, alloc_zero(1024u64));
             let out: |bytes|::DynamicBytes = match failed {
                 true -> alloc_zero(64u64),
                 false -> {
-                    let slice_raw_bytes_84: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_c.run);
+                    let slice_raw_bytes_84: @[u8] = |pages|::as_slice::<u8>(@live_c.run);
                     let slice_bytes_84: @[u8] = @slice_raw_bytes_84[0..|bytes|::min_u64(live_c.length, slice_raw_bytes_84.length)];
-                    let slice_raw_bytes_85: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_n.run);
+                    let slice_raw_bytes_85: @[u8] = |pages|::as_slice::<u8>(@live_n.run);
                     let slice_bytes_85: @[u8] = @slice_raw_bytes_85[0..|bytes|::min_u64(live_n.length, slice_raw_bytes_85.length)];
-                    let slice_raw_bytes_86: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@next_handoffs.run);
+                    let slice_raw_bytes_86: @[u8] = |pages|::as_slice::<u8>(@next_handoffs.run);
                     let slice_bytes_86: @[u8] = @slice_raw_bytes_86[0..|bytes|::min_u64(next_handoffs.length, slice_raw_bytes_86.length)];
                     build_wire_record(slice_bytes_84, slice_bytes_85, slice_bytes_86, alloc_zero(4096u64))
                 }
@@ -5054,7 +5054,7 @@ machine run_cli_with_repo_mode(
                         |bytes|::BufferCreateOutcome::Ok { buffer as vb } ->
                             match |json|::parse_object_string_field_to_buffer(obj, key, move vb) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_v } -> {
-                                    let slice_raw_bytes_87: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_v.run);
+                                    let slice_raw_bytes_87: @[u8] = |pages|::as_slice::<u8>(@ready_v.run);
                                     let slice_bytes_87: @[u8] = @slice_raw_bytes_87[0..|bytes|::min_u64(ready_v.length, slice_raw_bytes_87.length)];
                                     let eq: bool8 = |bytes|::slice_equal(slice_bytes_87, exclude_value);
                                     |bytes|::buffer_release(move ready_v);
@@ -5133,17 +5133,17 @@ machine run_cli_with_repo_mode(
                         2i32
                     },
                     false -> {
-                        let list_raw_text_88: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_88: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_88: @[u8] = @list_raw_text_88[0..|bytes|::min_u64(arguments.text.length, list_raw_text_88.length)];
                         let list_item_span_88: |slist|::StringSpanRange = |slist|::list_span(arguments, to_arg_index, list_full_text_88.length);
                         let list_item_view_88: @[u8] = @list_full_text_88[list_item_span_88.start..list_item_span_88.end];
                         let to_s: @[u8] = list_item_view_88;
-                        let list_raw_text_89: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_89: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_89: @[u8] = @list_raw_text_89[0..|bytes|::min_u64(arguments.text.length, list_raw_text_89.length)];
                         let list_item_span_89: |slist|::StringSpanRange = |slist|::list_span(arguments, repro_arg_index, list_full_text_89.length);
                         let list_item_view_89: @[u8] = @list_full_text_89[list_item_span_89.start..list_item_span_89.end];
                         let repro_s: @[u8] = list_item_view_89;
-                        let list_raw_text_90: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_90: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_90: @[u8] = @list_raw_text_90[0..|bytes|::min_u64(arguments.text.length, list_raw_text_90.length)];
                         let list_item_span_90: |slist|::StringSpanRange = |slist|::list_span(arguments, reason_arg_index, list_full_text_90.length);
                         let list_item_view_90: @[u8] = @list_full_text_90[list_item_span_90.start..list_item_span_90.end];
@@ -5171,7 +5171,7 @@ machine run_cli_with_repo_mode(
                                 let utc_len: u64 = format_utc(now_t.seconds, now_t.nanoseconds, @mutable utc_buffer[..]);
                                 let obj_buffer: |bytes|::DynamicBytes = match has_owner && owner_index < arguments.count {
                                     true -> {
-                                        let list_raw_text_91: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                        let list_raw_text_91: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                         let list_full_text_91: @[u8] = @list_raw_text_91[0..|bytes|::min_u64(arguments.text.length, list_raw_text_91.length)];
                                         let list_item_span_91: |slist|::StringSpanRange = |slist|::list_span(arguments, owner_index, list_full_text_91.length);
                                         let list_item_view_91: @[u8] = @list_full_text_91[list_item_span_91.start..list_item_span_91.end];
@@ -5179,12 +5179,12 @@ machine run_cli_with_repo_mode(
                                     },
                                     false -> build_handoff_json(@id_buffer[0..id_len], @utc_buffer[0..utc_len], to_s, repro_s, reason_s, false, "")
                                 };
-                                let slice_raw_bytes_92: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@obj_buffer.run);
+                                let slice_raw_bytes_92: @[u8] = |pages|::as_slice::<u8>(@obj_buffer.run);
                                 let slice_bytes_92: @[u8] = @slice_raw_bytes_92[0..|bytes|::min_u64(obj_buffer.length, slice_raw_bytes_92.length)];
                                 let code: i32 = blocks? cas_update_json(repository, 4u64, @id_buffer[0..id_len], slice_bytes_92, "", "");
                                 match code == 0i32 {
                                     true -> {
-                                        let slice_raw_bytes_93: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@obj_buffer.run);
+                                        let slice_raw_bytes_93: @[u8] = |pages|::as_slice::<u8>(@obj_buffer.run);
                                         let slice_bytes_93: @[u8] = @slice_raw_bytes_93[0..|bytes|::min_u64(obj_buffer.length, slice_raw_bytes_93.length)];
                                         |console|::Console::write_line(slice_bytes_93)
                                     },
@@ -5216,7 +5216,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let list_raw_text_94: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_94: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_94: @[u8] = @list_raw_text_94[0..|bytes|::min_u64(arguments.text.length, list_raw_text_94.length)];
                     let list_item_span_94: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_94.length);
                     let list_item_view_94: @[u8] = @list_full_text_94[list_item_span_94.start..list_item_span_94.end];
@@ -5377,7 +5377,7 @@ machine run_cli_with_repo_mode(
                         2i32
                     },
                     false -> {
-                        let list_raw_text_95: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_95: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_95: @[u8] = @list_raw_text_95[0..|bytes|::min_u64(arguments.text.length, list_raw_text_95.length)];
                         let list_item_span_95: |slist|::StringSpanRange = |slist|::list_span(arguments, id_arg_index, list_full_text_95.length);
                         let list_item_view_95: @[u8] = @list_full_text_95[list_item_span_95.start..list_item_span_95.end];
@@ -5419,7 +5419,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let list_raw_text_96: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_96: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_96: @[u8] = @list_raw_text_96[0..|bytes|::min_u64(arguments.text.length, list_raw_text_96.length)];
                     let list_item_span_96: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_96.length);
                     let list_item_view_96: @[u8] = @list_full_text_96[list_item_span_96.start..list_item_span_96.end];
@@ -5515,7 +5515,7 @@ machine run_cli_with_repo_mode(
                         2i32
                     },
                     false -> {
-                        let list_raw_text_97: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_97: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_97: @[u8] = @list_raw_text_97[0..|bytes|::min_u64(arguments.text.length, list_raw_text_97.length)];
                         let list_item_span_97: |slist|::StringSpanRange = |slist|::list_span(arguments, item_index, list_full_text_97.length);
                         let list_item_view_97: @[u8] = @list_full_text_97[list_item_span_97.start..list_item_span_97.end];
@@ -5541,7 +5541,7 @@ machine run_cli_with_repo_mode(
                                 let ex_len: u64 = format_utc(exp_secs, now_t.nanoseconds, @mutable expires_utc[..]);
                                 let owner_b: |bytes|::DynamicBytes = match has_owner && owner_index < arguments.count {
                                     true -> {
-                                        let list_raw_text_98: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                        let list_raw_text_98: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                         let list_full_text_98: @[u8] = @list_raw_text_98[0..|bytes|::min_u64(arguments.text.length, list_raw_text_98.length)];
                                         let list_item_span_98: |slist|::StringSpanRange = |slist|::list_span(arguments, owner_index, list_full_text_98.length);
                                         let list_item_view_98: @[u8] = @list_full_text_98[list_item_span_98.start..list_item_span_98.end];
@@ -5551,7 +5551,7 @@ machine run_cli_with_repo_mode(
                                 };
                                 let board_b: |bytes|::DynamicBytes = match has_board && board_index < arguments.count {
                                     true -> {
-                                        let list_raw_text_99: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                        let list_raw_text_99: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                         let list_full_text_99: @[u8] = @list_raw_text_99[0..|bytes|::min_u64(arguments.text.length, list_raw_text_99.length)];
                                         let list_item_span_99: |slist|::StringSpanRange = |slist|::list_span(arguments, board_index, list_full_text_99.length);
                                         let list_item_view_99: @[u8] = @list_full_text_99[list_item_span_99.start..list_item_span_99.end];
@@ -5561,7 +5561,7 @@ machine run_cli_with_repo_mode(
                                 };
                                 let note_b: |bytes|::DynamicBytes = match has_note && note_index < arguments.count {
                                     true -> {
-                                        let list_raw_text_100: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                        let list_raw_text_100: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                         let list_full_text_100: @[u8] = @list_raw_text_100[0..|bytes|::min_u64(arguments.text.length, list_raw_text_100.length)];
                                         let list_item_span_100: |slist|::StringSpanRange = |slist|::list_span(arguments, note_index, list_full_text_100.length);
                                         let list_item_view_100: @[u8] = @list_full_text_100[list_item_span_100.start..list_item_span_100.end];
@@ -5569,11 +5569,11 @@ machine run_cli_with_repo_mode(
                                     },
                                     false -> copy_claim_arg_buffer("")
                                 };
-                                let slice_raw_bytes_101: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@board_b.run);
+                                let slice_raw_bytes_101: @[u8] = |pages|::as_slice::<u8>(@board_b.run);
                                 let slice_bytes_101: @[u8] = @slice_raw_bytes_101[0..|bytes|::min_u64(board_b.length, slice_raw_bytes_101.length)];
-                                let slice_raw_bytes_102: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@owner_b.run);
+                                let slice_raw_bytes_102: @[u8] = |pages|::as_slice::<u8>(@owner_b.run);
                                 let slice_bytes_102: @[u8] = @slice_raw_bytes_102[0..|bytes|::min_u64(owner_b.length, slice_raw_bytes_102.length)];
-                                let slice_raw_bytes_103: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@note_b.run);
+                                let slice_raw_bytes_103: @[u8] = |pages|::as_slice::<u8>(@note_b.run);
                                 let slice_bytes_103: @[u8] = @slice_raw_bytes_103[0..|bytes|::min_u64(note_b.length, slice_raw_bytes_103.length)];
                                 let claim_obj: |bytes|::DynamicBytes = build_claim_json(
                                     ticket_s,
@@ -5592,12 +5592,12 @@ machine run_cli_with_repo_mode(
                                 |bytes|::buffer_release(move owner_b);
                                 |bytes|::buffer_release(move board_b);
                                 |bytes|::buffer_release(move note_b);
-                                let slice_raw_bytes_104: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@claim_obj.run);
+                                let slice_raw_bytes_104: @[u8] = |pages|::as_slice::<u8>(@claim_obj.run);
                                 let slice_bytes_104: @[u8] = @slice_raw_bytes_104[0..|bytes|::min_u64(claim_obj.length, slice_raw_bytes_104.length)];
                                 let push_code: i32 = blocks? cas_update_json(repository, 1u64, ticket_s, slice_bytes_104, "", "");
                                 match push_code == 0i32 {
                                     true -> {
-                                        let slice_raw_bytes_105: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@claim_obj.run);
+                                        let slice_raw_bytes_105: @[u8] = |pages|::as_slice::<u8>(@claim_obj.run);
                                         let slice_bytes_105: @[u8] = @slice_raw_bytes_105[0..|bytes|::min_u64(claim_obj.length, slice_raw_bytes_105.length)];
                                         blocks? append_held_ticket(repository, slice_bytes_105);
                                         |console|::Console::write("{\n  \"item\": ");
@@ -5684,7 +5684,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> state,
                 false -> {
-                    let list_raw_text_106: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_106: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_106: @[u8] = @list_raw_text_106[0..|bytes|::min_u64(arguments.text.length, list_raw_text_106.length)];
                     let list_item_span_106: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_106.length);
                     let list_item_view_106: @[u8] = @list_full_text_106[list_item_span_106.start..list_item_span_106.end];
@@ -5712,7 +5712,7 @@ machine run_cli_with_repo_mode(
                                             set_claim_parse_code(move state, 2i32)
                                         },
                                         true -> {
-                                            let list_raw_text_107: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                            let list_raw_text_107: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                             let list_full_text_107: @[u8] = @list_raw_text_107[0..|bytes|::min_u64(arguments.text.length, list_raw_text_107.length)];
                                             let list_item_span_107: |slist|::StringSpanRange = |slist|::list_span(
                                                 arguments,
@@ -6060,7 +6060,7 @@ machine run_cli_with_repo_mode(
                             true -> append_c(move builder, ","),
                             false -> builder
                         };
-                        let list_raw_text_108: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@paths.text.run);
+                        let list_raw_text_108: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
                         let list_full_text_108: @[u8] = @list_raw_text_108[0..|bytes|::min_u64(paths.text.length, list_raw_text_108.length)];
                         let list_item_span_108: |slist|::StringSpanRange = |slist|::list_span(paths, index, list_full_text_108.length);
                         let list_item_view_108: @[u8] = @list_full_text_108[list_item_span_108.start..list_item_span_108.end];
@@ -6103,7 +6103,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_109: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rel_buffer.run);
+            let slice_raw_bytes_109: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
             let slice_bytes_109: @[u8] = @slice_raw_bytes_109[0..|bytes|::min_u64(rel_buffer.length, slice_raw_bytes_109.length)];
             let span_src_15: @[u8] = slice_bytes_109;
             let span_bounds_15: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_15);
@@ -6118,7 +6118,7 @@ machine run_cli_with_repo_mode(
                     match join_out {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> |bytes|::buffer_release(move failed_bytes_buffer),
                         |bytes|::BufferAppendOutcome::Ok { buffer as full_path } -> {
-                            let slice_raw_bytes_110: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@full_path.run);
+                            let slice_raw_bytes_110: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                             let slice_bytes_110: @[u8] = @slice_raw_bytes_110[0..|bytes|::min_u64(full_path.length, slice_raw_bytes_110.length)];
                             blocks? append_line_at_path(slice_bytes_110, claim_json_line);
                             |bytes|::buffer_release(move full_path);
@@ -6177,7 +6177,7 @@ machine run_cli_with_repo_mode(
                         2i32
                     },
                     false -> {
-                        let raw_args_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let raw_args_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let full_args_text: @[u8] = @raw_args_text[0..|bytes|::min_u64(arguments.text.length, raw_args_text.length)];
                         let ticket_span: |slist|::StringSpanRange = |slist|::list_span(arguments, ticket_index, full_args_text.length);
                         let ticket_slice: @[u8] = @full_args_text[ticket_span.start..ticket_span.end];
@@ -6229,7 +6229,7 @@ machine run_cli_with_repo_mode(
             transition index >= held_lines.count {
                 true -> out_kept,
                 false -> {
-                    let raw_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@held_lines.text.run);
+                    let raw_text: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
                     let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(held_lines.text.length, raw_text.length)];
                     let item_span: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, full_text.length);
                     let line_slice: @[u8] = @full_text[item_span.start..item_span.end];
@@ -6264,7 +6264,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let raw_text: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(arguments.text.length, raw_text.length)];
                     let opt_span: |slist|::StringSpanRange = |slist|::list_span(arguments, index, full_text.length);
                     let option: @[u8] = @full_text[opt_span.start..opt_span.end];
@@ -6331,12 +6331,12 @@ machine run_cli_with_repo_mode(
                         2i32
                     },
                     false -> {
-                        let list_raw_text_115: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_115: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_115: @[u8] = @list_raw_text_115[0..|bytes|::min_u64(arguments.text.length, list_raw_text_115.length)];
                         let list_item_span_115: |slist|::StringSpanRange = |slist|::list_span(arguments, ticket_arg_index, list_full_text_115.length);
                         let list_item_view_115: @[u8] = @list_full_text_115[list_item_span_115.start..list_item_span_115.end];
                         let tkt: @[u8] = list_item_view_115;
-                        let list_raw_text_116: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                        let list_raw_text_116: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                         let list_full_text_116: @[u8] = @list_raw_text_116[0..|bytes|::min_u64(arguments.text.length, list_raw_text_116.length)];
                         let list_item_span_116: |slist|::StringSpanRange = |slist|::list_span(arguments, text_arg_index, list_full_text_116.length);
                         let list_item_view_116: @[u8] = @list_full_text_116[list_item_span_116.start..list_item_span_116.end];
@@ -6363,7 +6363,7 @@ machine run_cli_with_repo_mode(
                                 let note_5: |bytes|::DynamicBytes = append_nb(move note_4, ",\"created_utc\":");
                                 let note_6: |bytes|::DynamicBytes = append_ns(move note_5, @utc_buffer[0..utc_len]);
                                 let note_7: |bytes|::DynamicBytes = append_nb(move note_6, ",\"swept_utc\":null}");
-                                let slice_raw_bytes_117: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@note_7.run);
+                                let slice_raw_bytes_117: @[u8] = |pages|::as_slice::<u8>(@note_7.run);
                                 let slice_bytes_117: @[u8] = @slice_raw_bytes_117[0..|bytes|::min_u64(note_7.length, slice_raw_bytes_117.length)];
                                 let code: i32 = blocks? cas_update_json(repository, 3u64, tkt, slice_bytes_117, "", "");
                                 |bytes|::buffer_release(move note_7);
@@ -6422,7 +6422,7 @@ machine run_cli_with_repo_mode(
             transition index >= arguments.count {
                 true -> 0i32,
                 false -> {
-                    let list_raw_text_118: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                    let list_raw_text_118: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                     let list_full_text_118: @[u8] = @list_raw_text_118[0..|bytes|::min_u64(arguments.text.length, list_raw_text_118.length)];
                     let list_item_span_118: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_118.length);
                     let list_item_view_118: @[u8] = @list_full_text_118[list_item_span_118.start..list_item_span_118.end];
@@ -6538,7 +6538,7 @@ machine run_cli_with_repo_mode(
         transition remaining > 0u64 {
             false -> output_destination,
             true -> {
-                let list_raw_text_119: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@source_input.text.run);
+                let list_raw_text_119: @[u8] = |pages|::as_slice::<u8>(@source_input.text.run);
                 let list_full_text_119: @[u8] = @list_raw_text_119[0..|bytes|::min_u64(source_input.text.length, list_raw_text_119.length)];
                 let list_item_span_119: |slist|::StringSpanRange = |slist|::list_span(source_input, index, list_full_text_119.length);
                 let list_item_view_119: @[u8] = @list_full_text_119[list_item_span_119.start..list_item_span_119.end];
@@ -6565,7 +6565,7 @@ machine run_cli_with_repo_mode(
         transition remaining > 0u64 {
             false -> output_destination,
             true -> {
-                let list_raw_text_120: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@held_lines.text.run);
+                let list_raw_text_120: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
                 let list_full_text_120: @[u8] = @list_raw_text_120[0..|bytes|::min_u64(held_lines.text.length, list_raw_text_120.length)];
                 let list_item_span_120: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, list_full_text_120.length);
                 let list_item_view_120: @[u8] = @list_full_text_120[list_item_span_120.start..list_item_span_120.end];
@@ -6575,7 +6575,7 @@ machine run_cli_with_repo_mode(
                     |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                         match |json|::parse_object_string_field_to_buffer(line, "ticket", move text_decode_buffer) {
                             |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                let slice_raw_bytes_121: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                let slice_raw_bytes_121: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                 let slice_bytes_121: @[u8] = @slice_raw_bytes_121[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_121.length)];
                                 let pushed: |slist|::DynamicStringList = match |slist|::list_push(move output_destination, slice_bytes_121) {
                                     |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
@@ -6658,7 +6658,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_122: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.record_json.run);
+            let slice_raw_bytes_122: @[u8] = |pages|::as_slice::<u8>(@snap.record_json.run);
             let slice_bytes_122: @[u8] = @slice_raw_bytes_122[0..|bytes|::min_u64(snap.record_json.length, slice_raw_bytes_122.length)];
             let rec_s: @[u8] = slice_bytes_122;
             let c_span: |json|::JsonSpan = |json|::find_object_field_raw(rec_s, "claims");
@@ -6674,7 +6674,7 @@ machine run_cli_with_repo_mode(
             let h_alloc: |bytes|::DynamicBytes = alloc_zero_local(1024u64);
             let c_alloc: |bytes|::DynamicBytes = alloc_zero_local(4096u64);
             let split: HandoffSplit = extract_handoffs_from_claims(raw_c, move h_alloc, move c_alloc);
-            let slice_raw_bytes_123: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.claims_json.run);
+            let slice_raw_bytes_123: @[u8] = |pages|::as_slice::<u8>(@split.claims_json.run);
             let slice_bytes_123: @[u8] = @slice_raw_bytes_123[0..|bytes|::min_u64(split.claims_json.length, slice_raw_bytes_123.length)];
             let init_work: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_zero_local(4096u64), slice_bytes_123) {
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
@@ -6698,23 +6698,23 @@ machine run_cli_with_repo_mode(
                 overlaps_buffer,
                 overlaps_count
             } = move acc1;
-            let slice_raw_bytes_124: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@work_claims.run);
+            let slice_raw_bytes_124: @[u8] = |pages|::as_slice::<u8>(@work_claims.run);
             let slice_bytes_124: @[u8] = @slice_raw_bytes_124[0..|bytes|::min_u64(work_claims.length, slice_raw_bytes_124.length)];
             let live_c: |bytes|::DynamicBytes = filter_live_claims(slice_bytes_124, now_ts, alloc_zero_local(4096u64));
             |bytes|::buffer_release(move work_claims);
-            let slice_raw_bytes_125: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_c.run);
+            let slice_raw_bytes_125: @[u8] = |pages|::as_slice::<u8>(@live_c.run);
             let slice_bytes_125: @[u8] = @slice_raw_bytes_125[0..|bytes|::min_u64(live_c.length, slice_raw_bytes_125.length)];
             let live_n: |bytes|::DynamicBytes = prune_notes_only(raw_n, slice_bytes_125);
-            let slice_raw_bytes_126: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_c.run);
+            let slice_raw_bytes_126: @[u8] = |pages|::as_slice::<u8>(@live_c.run);
             let slice_bytes_126: @[u8] = @slice_raw_bytes_126[0..|bytes|::min_u64(live_c.length, slice_raw_bytes_126.length)];
-            let slice_raw_bytes_127: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_n.run);
+            let slice_raw_bytes_127: @[u8] = |pages|::as_slice::<u8>(@live_n.run);
             let slice_bytes_127: @[u8] = @slice_raw_bytes_127[0..|bytes|::min_u64(live_n.length, slice_raw_bytes_127.length)];
-            let slice_raw_bytes_128: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@split.handoffs_json.run);
+            let slice_raw_bytes_128: @[u8] = |pages|::as_slice::<u8>(@split.handoffs_json.run);
             let slice_bytes_128: @[u8] = @slice_raw_bytes_128[0..|bytes|::min_u64(split.handoffs_json.length, slice_raw_bytes_128.length)];
             let new_payload: |bytes|::DynamicBytes = build_wire_only(slice_bytes_126, slice_bytes_127, slice_bytes_128);
             |bytes|::buffer_release(move split.handoffs_json);
             |bytes|::buffer_release(move live_n);
-            let slice_raw_bytes_129: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@new_payload.run);
+            let slice_raw_bytes_129: @[u8] = |pages|::as_slice::<u8>(@new_payload.run);
             let slice_bytes_129: @[u8] = @slice_raw_bytes_129[0..|bytes|::min_u64(new_payload.length, slice_raw_bytes_129.length)];
             let new_s: @[u8] = slice_bytes_129;
             let push_ok: i32 = match split.error || !n_span.found || !is_json_array_slice(raw_n) {
@@ -6723,7 +6723,7 @@ machine run_cli_with_repo_mode(
                     match |bytes|::slice_equal(new_s, rec_s) {
                         true -> 0i32,
                         false -> {
-                            let slice_raw_bytes_130: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap.version.run);
+                            let slice_raw_bytes_130: @[u8] = |pages|::as_slice::<u8>(@snap.version.run);
                             let slice_bytes_130: @[u8] = @slice_raw_bytes_130[0..|bytes|::min_u64(snap.version.length, slice_raw_bytes_130.length)];
                             let push_res: i32 = blocks? commit_and_push_record(repository, slice_bytes_130, new_s);
                             match push_res == 2i32 {
@@ -6733,9 +6733,9 @@ machine run_cli_with_repo_mode(
                                     let retry_code: i32 = match latest.ok {
                                         false -> 1i32,
                                         true -> {
-                                            let local_record_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@latest.record_json.run);
+                                            let local_record_bytes: @[u8] = |pages|::as_slice::<u8>(@latest.record_json.run);
                                             let l_rec: @[u8] = @local_record_bytes[0..|bytes|::min_u64(latest.record_json.length, local_record_bytes.length)];
-                                            let local_version_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@latest.version.run);
+                                            let local_version_bytes: @[u8] = |pages|::as_slice::<u8>(@latest.version.run);
                                             let l_ver: @[u8] = @local_version_bytes[0..|bytes|::min_u64(latest.version.length, local_version_bytes.length)];
                                             match |bytes|::slice_equal(l_rec, new_s) {
                                                 true -> 0i32,
@@ -6768,10 +6768,10 @@ machine run_cli_with_repo_mode(
                     match push_ok != 0i32 {
                         true -> push_ok,
                         false -> {
-                            let slice_raw_bytes_131: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@live_c.run);
+                            let slice_raw_bytes_131: @[u8] = |pages|::as_slice::<u8>(@live_c.run);
                             let slice_bytes_131: @[u8] = @slice_raw_bytes_131[0..|bytes|::min_u64(live_c.length, slice_raw_bytes_131.length)];
                             blocks? persist_renewed_held(repository, held_lines, slice_bytes_131, @renewed_list, @revived_list, @lapsed_list);
-                            let slice_raw_bytes_132: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@overlaps_buffer.run);
+                            let slice_raw_bytes_132: @[u8] = |pages|::as_slice::<u8>(@overlaps_buffer.run);
                             let slice_bytes_132: @[u8] = @slice_raw_bytes_132[0..|bytes|::min_u64(overlaps_buffer.length, slice_raw_bytes_132.length)];
                             print_renew_summary(@renewed_list, @revived_list, slice_bytes_132, @lapsed_list);
                             match overlaps_count > 0u64 {
@@ -6840,7 +6840,7 @@ machine run_cli_with_repo_mode(
             transition remaining > 0u64 {
                 false -> acc,
                 true -> {
-                    let list_raw_text_133: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@tickets.text.run);
+                    let list_raw_text_133: @[u8] = |pages|::as_slice::<u8>(@tickets.text.run);
                     let list_full_text_133: @[u8] = @list_raw_text_133[0..|bytes|::min_u64(tickets.text.length, list_raw_text_133.length)];
                     let list_item_span_133: |slist|::StringSpanRange = |slist|::list_span(tickets, index, list_full_text_133.length);
                     let list_item_view_133: @[u8] = @list_full_text_133[list_item_span_133.start..list_item_span_133.end];
@@ -6853,14 +6853,14 @@ machine run_cli_with_repo_mode(
                         overlaps_buffer,
                         overlaps_count
                     } = move acc;
-                    let slice_raw_bytes_134: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@wc_in.run);
+                    let slice_raw_bytes_134: @[u8] = |pages|::as_slice::<u8>(@wc_in.run);
                     let slice_bytes_134: @[u8] = @slice_raw_bytes_134[0..|bytes|::min_u64(wc_in.length, slice_raw_bytes_134.length)];
                     let claims_snap: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_zero_local(4096u64), slice_bytes_134) {
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                     };
                     mutable was_renewed: bool8 = false;
-                    let slice_raw_bytes_135: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@claims_snap.run);
+                    let slice_raw_bytes_135: @[u8] = |pages|::as_slice::<u8>(@claims_snap.run);
                     let slice_bytes_135: @[u8] = @slice_raw_bytes_135[0..|bytes|::min_u64(claims_snap.length, slice_raw_bytes_135.length)];
                     let wc_after_ren: |bytes|::DynamicBytes = renew_existing_claim_in_array(slice_bytes_135, ticket, now, move wc_in, @mutable was_renewed);
                     |bytes|::buffer_release(move claims_snap);
@@ -6887,7 +6887,7 @@ machine run_cli_with_repo_mode(
                                         overlaps_count: overlaps_count
                                     },
                                 false -> {
-                                    let list_raw_text_136: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@held_lines.text.run);
+                                    let list_raw_text_136: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
                                     let list_full_text_136: @[u8] = @list_raw_text_136[0..|bytes|::min_u64(held_lines.text.length, list_raw_text_136.length)];
                                     let list_item_span_136: |slist|::StringSpanRange = |slist|::list_span(
                                         held_lines,
@@ -6896,17 +6896,17 @@ machine run_cli_with_repo_mode(
                                     );
                                     let list_item_view_136: @[u8] = @list_full_text_136[list_item_span_136.start..list_item_span_136.end];
                                     let saved_claim: @[u8] = list_item_view_136;
-                                    let slice_raw_bytes_137: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@wc_after_ren.run);
+                                    let slice_raw_bytes_137: @[u8] = |pages|::as_slice::<u8>(@wc_after_ren.run);
                                     let slice_bytes_137: @[u8] = @slice_raw_bytes_137[0..|bytes|::min_u64(wc_after_ren.length, slice_raw_bytes_137.length)];
                                     let snap2: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(alloc_zero_local(4096u64), slice_bytes_137) {
                                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                                     };
                                     let ov_in: ReviveOverlapAcc = ReviveOverlapAcc { work_buffer: move overlaps_buffer, count: overlaps_count };
-                                    let slice_raw_bytes_138: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap2.run);
+                                    let slice_raw_bytes_138: @[u8] = |pages|::as_slice::<u8>(@snap2.run);
                                     let slice_bytes_138: @[u8] = @slice_raw_bytes_138[0..|bytes|::min_u64(snap2.length, slice_raw_bytes_138.length)];
                                     let ov_out: ReviveOverlapAcc = collect_revive_overlaps(slice_bytes_138, ticket, saved_claim, now, move ov_in);
-                                    let slice_raw_bytes_139: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@snap2.run);
+                                    let slice_raw_bytes_139: @[u8] = |pages|::as_slice::<u8>(@snap2.run);
                                     let slice_bytes_139: @[u8] = @slice_raw_bytes_139[0..|bytes|::min_u64(snap2.length, slice_raw_bytes_139.length)];
                                     let wc_after_rev: |bytes|::DynamicBytes = revive_claim_in_array(
                                         slice_bytes_139,
@@ -6960,7 +6960,7 @@ machine run_cli_with_repo_mode(
             transition remaining > 0u64 {
                 false -> -1i64,
                 true -> {
-                    let list_raw_text_140: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@held_lines.text.run);
+                    let list_raw_text_140: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
                     let list_full_text_140: @[u8] = @list_raw_text_140[0..|bytes|::min_u64(held_lines.text.length, list_raw_text_140.length)];
                     let list_item_span_140: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, list_full_text_140.length);
                     let list_item_view_140: @[u8] = @list_full_text_140[list_item_span_140.start..list_item_span_140.end];
@@ -6970,7 +6970,7 @@ machine run_cli_with_repo_mode(
                         |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                             match |json|::parse_object_string_field_to_buffer(line, "ticket", move text_decode_buffer) {
                                 |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                    let slice_raw_bytes_141: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                    let slice_raw_bytes_141: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                     let slice_bytes_141: @[u8] = @slice_raw_bytes_141[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_141.length)];
                                     let eq: bool8 = |bytes|::slice_equal(slice_bytes_141, ticket);
                                     |bytes|::buffer_release(move ready_t);
@@ -7115,7 +7115,7 @@ machine run_cli_with_repo_mode(
                                         false
                                     },
                                     |bytes|::BufferAppendOutcome::Ok { buffer as my_dec } -> {
-                                        let slice_raw_bytes_142: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@my_dec.run);
+                                        let slice_raw_bytes_142: @[u8] = |pages|::as_slice::<u8>(@my_dec.run);
                                         let slice_bytes_142: @[u8] = @slice_raw_bytes_142[0..|bytes|::min_u64(my_dec.length, slice_raw_bytes_142.length)];
                                         let matched: bool8 = any_theirs_overlaps(slice_bytes_142, their_paths, |json|::json_array_first_element(their_paths));
                                         |bytes|::buffer_release(move my_dec);
@@ -7152,7 +7152,7 @@ machine run_cli_with_repo_mode(
                                             false
                                         },
                                         |bytes|::BufferAppendOutcome::Ok { buffer as their_dec } -> {
-                                            let slice_raw_bytes_143: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@their_dec.run);
+                                            let slice_raw_bytes_143: @[u8] = |pages|::as_slice::<u8>(@their_dec.run);
                                             let slice_bytes_143: @[u8] = @slice_raw_bytes_143[0..|bytes|::min_u64(their_dec.length, slice_raw_bytes_143.length)];
                                             let matched: bool8 = paths_overlap(my_path, slice_bytes_143);
                                             |bytes|::buffer_release(move their_dec);
@@ -7204,7 +7204,7 @@ machine run_cli_with_repo_mode(
                 true -> append_raw_rv(move buffer_step_2, ","),
                 false -> buffer_step_2
             };
-            let slice_raw_bytes_144: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rebuilt.run);
+            let slice_raw_bytes_144: @[u8] = |pages|::as_slice::<u8>(@rebuilt.run);
             let slice_bytes_144: @[u8] = @slice_raw_bytes_144[0..|bytes|::min_u64(rebuilt.length, slice_raw_bytes_144.length)];
             let buffer_step_4: |bytes|::DynamicBytes = append_raw_rv(move buffer_step_3, slice_bytes_144);
             |bytes|::buffer_release(move rebuilt);
@@ -7318,7 +7318,7 @@ machine run_cli_with_repo_mode(
                             |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                                 match |json|::parse_object_string_field_to_buffer(obj, "ticket", move text_decode_buffer) {
                                     |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                        let slice_raw_bytes_145: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                        let slice_raw_bytes_145: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                         let slice_bytes_145: @[u8] = @slice_raw_bytes_145[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_145.length)];
                                         let pushed: |slist|::DynamicStringList = match |slist|::list_push_unique(move tickets, slice_bytes_145) {
                                             |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
@@ -7371,7 +7371,7 @@ machine run_cli_with_repo_mode(
                                     |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                                         match |json|::parse_object_string_field_to_buffer(obj, "ticket", move text_decode_buffer) {
                                             |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                                let slice_raw_bytes_146: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                                let slice_raw_bytes_146: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                                 let slice_bytes_146: @[u8] = @slice_raw_bytes_146[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_146.length)];
                                                 let has: bool8 = |slist|::list_contains(tickets, slice_bytes_146);
                                                 |bytes|::buffer_release(move ready_t);
@@ -7507,7 +7507,7 @@ machine run_cli_with_repo_mode(
                 transition remaining > 0u64 {
                     false -> out_lines,
                     true -> {
-                        let list_raw_text_147: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@held_lines.text.run);
+                        let list_raw_text_147: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
                         let list_full_text_147: @[u8] = @list_raw_text_147[0..|bytes|::min_u64(held_lines.text.length, list_raw_text_147.length)];
                         let list_item_span_147: |slist|::StringSpanRange = |slist|::list_span(held_lines, index, list_full_text_147.length);
                         let list_item_view_147: @[u8] = @list_full_text_147[list_item_span_147.start..list_item_span_147.end];
@@ -7525,7 +7525,7 @@ machine run_cli_with_repo_mode(
                                         out_lines
                                     },
                                     |json|::JsonStringFieldOutcome::Found { buffer as ready_t } -> {
-                                        let slice_raw_bytes_148: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_t.run);
+                                        let slice_raw_bytes_148: @[u8] = |pages|::as_slice::<u8>(@ready_t.run);
                                         let slice_bytes_148: @[u8] = @slice_raw_bytes_148[0..|bytes|::min_u64(ready_t.length, slice_raw_bytes_148.length)];
                                         let t_s: @[u8] = slice_bytes_148;
                                         let pushed_l: |slist|::DynamicStringList = match !|slist|::list_contains(lapsed, t_s) {
@@ -7624,7 +7624,7 @@ machine run_cli_with_repo_mode(
                 let buffer_step_1: |bytes|::DynamicBytes = append_s(move byte_buffer, "[");
                 let buffer_step_2: |bytes|::DynamicBytes = step_s(list, 0u64, list.count, move buffer_step_1);
                 let buffer_step_3: |bytes|::DynamicBytes = append_s(move buffer_step_2, "]");
-                let slice_raw_bytes_149: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@buffer_step_3.run);
+                let slice_raw_bytes_149: @[u8] = |pages|::as_slice::<u8>(@buffer_step_3.run);
                 let slice_bytes_149: @[u8] = @slice_raw_bytes_149[0..|bytes|::min_u64(buffer_step_3.length, slice_raw_bytes_149.length)];
                 |console|::Console::write(slice_bytes_149);
                 |bytes|::buffer_release(move buffer_step_3);
@@ -7660,7 +7660,7 @@ machine run_cli_with_repo_mode(
                                 true -> append_s(move work_buffer, ","),
                                 false -> work_buffer
                             };
-                            let list_raw_text_150: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@list.text.run);
+                            let list_raw_text_150: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
                             let list_full_text_150: @[u8] = @list_raw_text_150[0..|bytes|::min_u64(list.text.length, list_raw_text_150.length)];
                             let list_item_span_150: |slist|::StringSpanRange = |slist|::list_span(list, index, list_full_text_150.length);
                             let list_item_view_150: @[u8] = @list_full_text_150[list_item_span_150.start..list_item_span_150.end];
@@ -7689,7 +7689,7 @@ machine run_cli_with_repo_mode(
         transition index >= arguments.count {
             true -> RenewParseOutcome { code: 0i32, tickets: move tickets },
             false -> {
-                let list_raw_text_151: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                let list_raw_text_151: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_151: @[u8] = @list_raw_text_151[0..|bytes|::min_u64(arguments.text.length, list_raw_text_151.length)];
                 let list_item_span_151: |slist|::StringSpanRange = |slist|::list_span(arguments, index, list_full_text_151.length);
                 let list_item_view_151: @[u8] = @list_full_text_151[list_item_span_151.start..list_item_span_151.end];
@@ -7708,7 +7708,7 @@ machine run_cli_with_repo_mode(
                                         RenewParseOutcome { code: 2i32, tickets: move tickets }
                                     },
                                     true -> {
-                                        let list_raw_text_152: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@arguments.text.run);
+                                        let list_raw_text_152: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                                         let list_full_text_152: @[u8] = @list_raw_text_152[0..|bytes|::min_u64(arguments.text.length, list_raw_text_152.length)];
                                         let list_item_span_152: |slist|::StringSpanRange = |slist|::list_span(
                                             arguments,
@@ -7773,7 +7773,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_153: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rel_b.run);
+            let slice_raw_bytes_153: @[u8] = |pages|::as_slice::<u8>(@rel_b.run);
             let slice_bytes_153: @[u8] = @slice_raw_bytes_153[0..|bytes|::min_u64(rel_b.length, slice_raw_bytes_153.length)];
             let span_src_16: @[u8] = slice_bytes_153;
             let span_bounds_16: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_16);
@@ -7797,11 +7797,11 @@ machine run_cli_with_repo_mode(
                             let out_list: |slist|::DynamicStringList = match |bytes|::buffer_allocate(1024u64) {
                                 |bytes|::BufferCreateOutcome::Failed -> init_list,
                                 |bytes|::BufferCreateOutcome::Ok { buffer as file_path_buffer } -> {
-                                    let slice_raw_bytes_154: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                                    let slice_raw_bytes_154: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                                     let slice_bytes_154: @[u8] = @slice_raw_bytes_154[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_154.length)];
                                     match blocks? |fs_helpers|::read_entire_file_exact(slice_bytes_154, move file_path_buffer) {
                                         |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded } -> {
-                                            let slice_raw_bytes_155: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded.run);
+                                            let slice_raw_bytes_155: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                                             let slice_bytes_155: @[u8] = @slice_raw_bytes_155[0..|bytes|::min_u64(loaded.length, slice_raw_bytes_155.length)];
                                             let pushed: |slist|::DynamicStringList = push_lines(slice_bytes_155, 0u64, move init_list);
                                             |bytes|::buffer_release(move loaded);
@@ -7907,7 +7907,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            let slice_raw_bytes_156: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rel_b.run);
+            let slice_raw_bytes_156: @[u8] = |pages|::as_slice::<u8>(@rel_b.run);
             let slice_bytes_156: @[u8] = @slice_raw_bytes_156[0..|bytes|::min_u64(rel_b.length, slice_raw_bytes_156.length)];
             let span_src_18: @[u8] = slice_bytes_156;
             let span_bounds_18: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_18);
@@ -7930,9 +7930,9 @@ machine run_cli_with_repo_mode(
                                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
                             };
                             let body: |bytes|::DynamicBytes = append_lines_text(lines, 0u64, lines.count, move body_init);
-                            let slice_raw_bytes_157: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_path.run);
+                            let slice_raw_bytes_157: @[u8] = |pages|::as_slice::<u8>(@ready_path.run);
                             let slice_bytes_157: @[u8] = @slice_raw_bytes_157[0..|bytes|::min_u64(ready_path.length, slice_raw_bytes_157.length)];
-                            let slice_raw_bytes_158: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@body.run);
+                            let slice_raw_bytes_158: @[u8] = |pages|::as_slice::<u8>(@body.run);
                             let slice_bytes_158: @[u8] = @slice_raw_bytes_158[0..|bytes|::min_u64(body.length, slice_raw_bytes_158.length)];
                             blocks? write_body_at_path(slice_bytes_157, slice_bytes_158);
                             |bytes|::buffer_release(move body);
@@ -7977,7 +7977,7 @@ machine run_cli_with_repo_mode(
             transition remaining > 0u64 {
                 false -> work_buffer,
                 true -> {
-                    let list_raw_text_159: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@lines.text.run);
+                    let list_raw_text_159: @[u8] = |pages|::as_slice::<u8>(@lines.text.run);
                     let list_full_text_159: @[u8] = @list_raw_text_159[0..|bytes|::min_u64(lines.text.length, list_raw_text_159.length)];
                     let list_item_span_159: |slist|::StringSpanRange = |slist|::list_span(lines, index, list_full_text_159.length);
                     let list_item_view_159: @[u8] = @list_full_text_159[list_item_span_159.start..list_item_span_159.end];
@@ -8005,11 +8005,11 @@ machine run_cli_with_repo_mode(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let with_ren: |bytes|::DynamicBytes = replace_raw_str(claim_obj, "renewed_utc", renewed_utc);
-        let slice_raw_bytes_160: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@with_ren.run);
+        let slice_raw_bytes_160: @[u8] = |pages|::as_slice::<u8>(@with_ren.run);
         let slice_bytes_160: @[u8] = @slice_raw_bytes_160[0..|bytes|::min_u64(with_ren.length, slice_raw_bytes_160.length)];
         let with_exp: |bytes|::DynamicBytes = replace_raw_str(slice_bytes_160, "expires_utc", expires_utc);
         |bytes|::buffer_release(move with_ren);
-        let slice_raw_bytes_161: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@with_exp.run);
+        let slice_raw_bytes_161: @[u8] = |pages|::as_slice::<u8>(@with_exp.run);
         let slice_bytes_161: @[u8] = @slice_raw_bytes_161[0..|bytes|::min_u64(with_exp.length, slice_raw_bytes_161.length)];
         let with_lease: |bytes|::DynamicBytes = replace_object_field_raw(slice_bytes_161, "lease_minutes", "120");
         |bytes|::buffer_release(move with_exp);
@@ -8034,7 +8034,7 @@ machine run_cli_with_repo_mode(
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                     }
             };
-            let slice_raw_bytes_162: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@quoted.run);
+            let slice_raw_bytes_162: @[u8] = |pages|::as_slice::<u8>(@quoted.run);
             let slice_bytes_162: @[u8] = @slice_raw_bytes_162[0..|bytes|::min_u64(quoted.length, slice_raw_bytes_162.length)];
             let rebuilt: |bytes|::DynamicBytes = replace_object_field_raw(obj, key, slice_bytes_162);
             |bytes|::buffer_release(move quoted);
@@ -8126,7 +8126,7 @@ machine run_cli_with_repo_mode(
                                 true -> append_rn(move sep_b, obj),
                                 false -> {
                                     let rebuilt: |bytes|::DynamicBytes = rebuild_claim_with_lease(obj, renewed_utc, expires_utc);
-                                    let slice_raw_bytes_163: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@rebuilt.run);
+                                    let slice_raw_bytes_163: @[u8] = |pages|::as_slice::<u8>(@rebuilt.run);
                                     let slice_bytes_163: @[u8] = @slice_raw_bytes_163[0..|bytes|::min_u64(rebuilt.length, slice_raw_bytes_163.length)];
                                     let appended: |bytes|::DynamicBytes = append_rn(move sep_b, slice_bytes_163);
                                     |bytes|::buffer_release(move rebuilt);
@@ -8160,7 +8160,7 @@ machine run_cli_with_repo_mode(
                                 false
                             },
                             |json|::JsonStringFieldOutcome::Found { buffer as ready_r } -> {
-                                let slice_raw_bytes_164: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_r.run);
+                                let slice_raw_bytes_164: @[u8] = |pages|::as_slice::<u8>(@ready_r.run);
                                 let slice_bytes_164: @[u8] = @slice_raw_bytes_164[0..|bytes|::min_u64(ready_r.length, slice_raw_bytes_164.length)];
                                 let ts: TimestampNanos = parse_expiry(slice_bytes_164);
                                 |bytes|::buffer_release(move ready_r);

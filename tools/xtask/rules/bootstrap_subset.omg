@@ -5,7 +5,7 @@
 use bytes_core.omg as byte_helpers;
 use dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
 public machine subset_contract(
@@ -566,7 +566,7 @@ public machine check_source_text(
         transition token_index < tokens.tokens.count {
             false -> move violations,
             true -> {
-                let tok_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@tokens.tokens.text.run);
+                let tok_text_view: @[u8] = |pages|::as_slice::<u8>(@tokens.tokens.text.run);
                 let tok_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index, tok_text_view.length);
                 let tok: @[u8] = @tok_text_view[tok_span.start..tok_span.end_offset];
                 let line: u64 = token_line(tokens, token_index);
@@ -867,7 +867,7 @@ public machine check_source_text(
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                     |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
                 };
-                let message_step_two_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@message_step_two.run);
+                let message_step_two_view: @[u8] = |pages|::as_slice::<u8>(@message_step_two.run);
                 let safe_msg2_length: u64 = |byte_helpers|::min_u64(message_step_two.length, message_step_two_view.length);
                 let next_v: |dyn|::StringList = emit_subset_violation(
                     move violations,
@@ -1012,7 +1012,7 @@ public machine bootstrap_subset_violations(
                                 GatherOutcome { files: move files, violations: move violations }
                             },
                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as directory_storage } -> {
-                                let directory_storage_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@directory_storage.run);
+                                let directory_storage_view: @[u8] = |pages|::as_slice::<u8>(@directory_storage.run);
                                 let safe_dir_length: u64 = |byte_helpers|::min_u64(directory_storage.length, directory_storage_view.length);
                                 let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
                                     @directory_storage_view[0..safe_dir_length],
@@ -1050,7 +1050,7 @@ public machine bootstrap_subset_violations(
         transition file_index < files.count {
             false -> move violations,
             true -> {
-                let f_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@files.text.run);
+                let f_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
                 let full_path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, file_index, f_text_view.length);
                 let full_path: @[u8] = @f_text_view[full_path_span.start..full_path_span.end_offset];
                 let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(full_path);
@@ -1087,7 +1087,7 @@ public machine bootstrap_subset_violations(
                         emit_read_error(rel, move violations)
                     },
                     |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                        let ready_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ready.run);
+                        let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
                         let text: @[u8] = @ready_view[0..safe_ready_length];
                         let next_v: |dyn|::StringList = check_source_text(rel, text, move violations);

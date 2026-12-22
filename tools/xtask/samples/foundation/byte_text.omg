@@ -71,6 +71,31 @@ public machine ends_with(
     }
 }
 
+public data LineBoundary [copy] {
+    end: u64;
+    next: u64;
+}
+
+// Exclude CR and LF from the line. Even an empty line advances the cursor.
+public machine line_boundary(
+    bytes: @[u8],
+    offset: u64
+) -> LineBoundary
+    requires offset < bytes.length
+    ensures offset <= result.end, result.end <= result.next, offset < result.next, result.next <= bytes.length
+    reaches none {
+    let newline: u64 = find_byte(bytes, 10u8, offset);
+    let end: u64 = match newline > offset && bytes[newline - 1u64] == 13u8 {
+        true -> newline - 1u64,
+        false -> newline
+    };
+    let next: u64 = match newline < bytes.length {
+        true -> newline + 1u64,
+        false -> newline
+    };
+    LineBoundary { end: end, next: next }
+}
+
 public machine find_byte(
     haystack: @[u8],
     needle: u8,

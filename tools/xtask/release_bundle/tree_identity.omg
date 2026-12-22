@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/cryptography/blake3.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -156,7 +156,7 @@ public machine read_slot_u64(
     slot_index: u64
 ) -> u64
     reaches none {
-    let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@order_arena.run);
+    let slice: @[u8] = |pages|::as_slice::<u8>(@order_arena.run);
     let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot * 8u64;
     transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -171,7 +171,7 @@ machine write_slot_u64(
     value: u64
 )
     reaches none {
-    let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable order_arena.run);
+    let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
     let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot * 8u64;
     match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
@@ -186,7 +186,7 @@ machine compare_entry_paths(
     right_entry: u64
 ) -> i8
     reaches none {
-    let payload: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@paths.payload.run);
+    let payload: @[u8] = |pages|::as_slice::<u8>(@paths.payload.run);
     let left_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(paths, left_entry, payload.length);
     let right_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(paths, right_entry, payload.length);
     |byte_text|::compare_lex(@payload[left_span.start..left_span.end], @payload[right_span.start..right_span.end])
@@ -411,7 +411,7 @@ public machine compute_tree_identity_memory_typed(
             false -> {
                 let entry_slot: u64 = read_slot_u64(order_arena, position);
                 let safe_index: u64 = |page_arena|::minimum_u64(entry_slot, total - 1u64);
-                let path_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@paths.payload.run);
+                let path_backing: @[u8] = |pages|::as_slice::<u8>(@paths.payload.run);
                 let path_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(paths, safe_index, path_backing.length);
                 let path_slice: @[u8] = @path_backing[path_span.start..path_span.end];
                 |blake3|::update_slice(hasher, "entry");
@@ -423,7 +423,7 @@ public machine compute_tree_identity_memory_typed(
                         |blake3|::update_slice(hasher, @mode_bytes[..]);
                     },
                     false -> {
-                        let content_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@payloads.payload.run);
+                        let content_backing: @[u8] = |pages|::as_slice::<u8>(@payloads.payload.run);
                         let content_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(payloads, safe_index, content_backing.length);
                         |blake3|::update_slice(hasher, "file");
                         |blake3|::update_byte(hasher, executables[safe_index]);
@@ -589,7 +589,7 @@ public machine compute_tree_identity_directory(
                 move collection
             },
             false -> {
-                let queue_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@pending_dirs.payload.run);
+                let queue_backing: @[u8] = |pages|::as_slice::<u8>(@pending_dirs.payload.run);
                 let dir_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@pending_dirs, queue_cursor, queue_backing.length);
                 let relative_directory: @[u8] = @queue_backing[dir_span.start..dir_span.end];
                 let relative_directory_bytes: u64 = match relative_directory.length == 0u64 {
@@ -609,7 +609,7 @@ public machine compute_tree_identity_directory(
                                 fail_collection(move collection.paths, move collection.kinds, move collection.executables)
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as relative_directory_arena } -> {
-                                let relative_copy_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_directory_arena.run);
+                                let relative_copy_full: @[u8] = |pages|::as_slice::<u8>(@relative_directory_arena.run);
                                 let relative_copy_used: u64 = |page_arena|::minimum_u64(relative_directory_arena.used_bytes, relative_copy_full.length);
                                 let relative_directory_slice: @[u8] = @relative_copy_full[0..relative_copy_used];
                                 let next_state: WalkQueueState = blocks? collect_single_dir(
@@ -654,7 +654,7 @@ public machine compute_tree_identity_directory(
                                 fail_walk_state(move state)
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as full_dir_arena } -> {
-                                let dir_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@full_dir_arena.run);
+                                let dir_full: @[u8] = |pages|::as_slice::<u8>(@full_dir_arena.run);
                                 let dir_used: u64 = |page_arena|::minimum_u64(full_dir_arena.used_bytes, dir_full.length);
                                 match |page_arena|::text_list_open() {
                                     |page_arena|::TextListOpenOutcome::Failed -> {
@@ -712,7 +712,7 @@ public machine compute_tree_identity_directory(
         transition !state.collection.succeeded || position >= entry_count {
             true -> move state,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@entries.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@entries.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(entries, position, backing.length);
                 let entry_name: @[u8] = @backing[span.start..span.end];
                 let relative_bytes: u64 = |page_arena|::checked_add_u64(relative_directory.length, |page_arena|::checked_add_u64(entry_name.length, 4u64));
@@ -729,7 +729,7 @@ public machine compute_tree_identity_directory(
                                 fail_walk_state(move state)
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as relative_ready } -> {
-                                let relative_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@relative_ready.run);
+                                let relative_full: @[u8] = |pages|::as_slice::<u8>(@relative_ready.run);
                                 let relative_used: u64 = |page_arena|::minimum_u64(relative_ready.used_bytes, relative_full.length);
                                 let stepped: WalkQueueState = blocks? inspect_and_add_entry(root_dir, @relative_full[0..relative_used], move state);
                                 |page_arena|::arena_close(move relative_ready);
@@ -781,7 +781,7 @@ public machine compute_tree_identity_directory(
                         fail_walk_state(move state)
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as full_arena } -> {
-                        let full_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@full_arena.run);
+                        let full_slice: @[u8] = |pages|::as_slice::<u8>(@full_arena.run);
                         let full_used: u64 = |page_arena|::minimum_u64(full_arena.used_bytes, full_slice.length);
                         let metadata_outcome: |filesystem|::MetadataResult = blocks? query_symlink_metadata(@full_slice[0..full_used]);
                         |page_arena|::arena_close(move full_arena);
@@ -934,11 +934,11 @@ public machine compute_tree_identity_directory(
             false -> {
                 let entry_slot: u64 = read_slot_u64(order_arena, position);
                 let safe_index: u64 = |page_arena|::minimum_u64(entry_slot, total - 1u64);
-                let path_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@paths.payload.run);
+                let path_backing: @[u8] = |pages|::as_slice::<u8>(@paths.payload.run);
                 let path_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(paths, safe_index, path_backing.length);
                 let relative_path: @[u8] = @path_backing[path_span.start..path_span.end];
-                let kinds_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@kinds.run);
-                let executables_slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@executables.run);
+                let kinds_slice: @[u8] = |pages|::as_slice::<u8>(@kinds.run);
+                let executables_slice: @[u8] = |pages|::as_slice::<u8>(@executables.run);
                 let out_of_range: bool8 = safe_index >= kinds_slice.length || safe_index >= executables_slice.length;
                 transition out_of_range {
                     true -> false,
@@ -987,14 +987,14 @@ public machine compute_tree_identity_directory(
                         false
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as path_arena } -> {
-                        let path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@path_arena.run);
+                        let path_full: @[u8] = |pages|::as_slice::<u8>(@path_arena.run);
                         let path_used: u64 = |page_arena|::minimum_u64(path_arena.used_bytes, path_full.length);
                         let read_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(@path_full[0..path_used]);
                         |page_arena|::arena_close(move path_arena);
                         match read_outcome {
                             |host_io|::FileReadOutcome::Failed { kind as _unused_read_error } -> false,
                             |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
-                                let bytes_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_arena.run);
+                                let bytes_full: @[u8] = |pages|::as_slice::<u8>(@file_arena.run);
                                 let bytes_used: u64 = |page_arena|::minimum_u64(file_arena.used_bytes, bytes_full.length);
                                 |blake3|::update_slice(hasher, "file");
                                 |blake3|::update_byte(hasher, executable_byte);

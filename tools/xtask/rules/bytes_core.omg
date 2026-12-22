@@ -4,17 +4,14 @@
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/arguments/arguments.omg as args_svc;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/filesystem/filesystem_host.omg as fs_paths;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
-public domain u8::BufferStorage;
-
 public data DynamicBytes [linear] {
-    run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -526,10 +523,9 @@ public machine buffer_allocate(
     transition rounded == 0 || rounded < requested {
         true -> BufferCreateOutcome::Failed,
         false ->
-            match |vm_api|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm_api|::VirtualMemoryResult::Failed { code as _ } -> BufferCreateOutcome::Failed,
-                |vm_api|::VirtualMemoryResult::Ok { extent } -> {
-                    let live_run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in BufferStorage>(move extent);
+            match |pages|::allocate_bytes(rounded) {
+                |pages|::ZeroedAllocation::<u8>::Failed -> BufferCreateOutcome::Failed,
+                |pages|::ZeroedAllocation::<u8>::Ready { storage as live_run } -> {
                     BufferCreateOutcome::Ok { buffer: DynamicBytes { run: move live_run, length: 0 } }
                 }
             }
@@ -543,8 +539,7 @@ public machine buffer_release(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let DynamicBytes { run as owned_run, length as _ } = move buffer;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in BufferStorage>(move owned_run);
-    |vm_api|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move owned_run);
 }
 
 public machine buffer_clear(
@@ -585,18 +580,17 @@ public machine buffer_reserve(
         transition rounded == 0 || rounded < required_capacity {
             true -> BufferAppendOutcome::Failed { buffer: move buffer },
             false ->
-                match |vm_api|::VirtualMemoryHost::try_allocate(rounded) {
-                    |vm_api|::VirtualMemoryResult::Failed { code as _ } -> BufferAppendOutcome::Failed { buffer: move buffer },
-                    |vm_api|::VirtualMemoryResult::Ok { extent } -> {
-                        mutable next_run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in BufferStorage>(move extent);
+                match |pages|::allocate_bytes(rounded) {
+                    |pages|::ZeroedAllocation::<u8>::Failed -> BufferAppendOutcome::Failed { buffer: move buffer },
+                    |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                        mutable next_run: |pages|::PageBuffer<u8> = move storage;
                         let DynamicBytes { run as old_run, length as old_length } = move buffer;
                         let used_count: u64 = min_u64(old_length, old_run.count);
                         let copy_count: u64 = min_u64(used_count, next_run.count);
-                        let next_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable next_run);
+                        let next_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_run);
                         let safe_copy: u64 = min_u64(copy_count, next_slice.length);
                         copy_run_into_slice(@old_run, @mutable next_slice[0..safe_copy]);
-                        let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in BufferStorage>(move old_run);
-                        |vm_api|::VirtualMemoryHost::deallocate(move retired);
+                        |pages|::release_plain::<u8>(move old_run);
                         BufferAppendOutcome::Ok {
                             buffer: DynamicBytes { run: move next_run, length: copy_count }
                         }
@@ -605,11 +599,11 @@ public machine buffer_reserve(
         }
 
         machine copy_run_into_slice<'old_life, 'new_life>(
-            source_run: @'old_life |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8>,
+            source_run: @'old_life |pages|::PageBuffer<u8>,
             destination: @'new_life mutable [u8]
         )
             reaches none {
-            let source_slice: @'old_life [u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(source_run);
+            let source_slice: @'old_life [u8] = |pages|::as_slice::<u8>(source_run);
             let copy_limit: u64 = min_u64(destination.length, source_slice.length);
             _ = copy_bytes(destination, @source_slice[0..copy_limit]);
         }
@@ -637,7 +631,7 @@ public machine buffer_append_bytes(
                     match bytes.length <= capacity && safe_length <= capacity - bytes.length {
                         false -> BufferAppendOutcome::Failed { buffer: move write_buffer },
                         true -> {
-                            let destination: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable write_buffer.run);
+                            let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
                             let destination_length: u64 = destination.length;
                             match bytes.length <= destination_length && safe_length <= destination_length - bytes.length {
                                 false -> BufferAppendOutcome::Failed { buffer: move write_buffer },
@@ -906,7 +900,7 @@ public machine build_win32_extended_path(
         BufferCreateOutcome::Failed -> BufferCreateOutcome::Failed,
         BufferCreateOutcome::Ok { buffer as created } -> {
             mutable mut_path: DynamicBytes = move created;
-            let destination_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable mut_path.run);
+            let destination_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mut_path.run);
             match destination_slice.length >= 4 && path.length <= destination_slice.length - 4 {
                 false -> {
                     buffer_release(move mut_path);
@@ -1060,7 +1054,7 @@ public machine ensure_parent_directory(
                 match build_win32_extended_path(parent) {
                     BufferCreateOutcome::Failed -> WriteOutcome::Failed,
                     BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                        let extent_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@extent_storage.run);
+                        let extent_bytes: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                         let safe_extent_length: u64 = min_u64(extent_storage.length, extent_bytes.length);
                         let created: WriteOutcome = blocks? create_dir_all_slice(@extent_bytes[0..safe_extent_length]);
                         buffer_release(move extent_storage);
@@ -1094,10 +1088,7 @@ public machine read_arg0(
     terminates?
     reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
     mutable mutable_storage: DynamicBytes = move storage;
-    let first_read: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(
-        0,
-        |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable mutable_storage.run)
-    );
+    let first_read: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(0, |pages|::as_mut_slice::<u8>(@mutable mutable_storage.run));
     transition first_read {
         |args_svc|::ArgumentRead::End -> {
             buffer_set_length(@mutable mutable_storage, 0);
@@ -1149,13 +1140,10 @@ public machine canonicalize_to_buffer(
             BufferAppendOutcome::Failed { buffer as failed_buffer } -> CanonicalPathOutcome::Failed { buffer: move failed_buffer },
             BufferAppendOutcome::Ok { buffer as ready_buffer } -> {
                 mutable mutable_buffer: DynamicBytes = move ready_buffer;
-                let status: |fs_api|::UnitResult = blocks? invoke_canonicalize(
-                    path,
-                    |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable mutable_buffer.run)
-                );
+                let status: |fs_api|::UnitResult = blocks? invoke_canonicalize(path, |pages|::as_mut_slice::<u8>(@mutable mutable_buffer.run));
                 match status {
                     |fs_api|::UnitResult::Ok -> {
-                        let read_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@mutable_buffer.run);
+                        let read_slice: @[u8] = |pages|::as_slice::<u8>(@mutable_buffer.run);
                         match find_byte_from(read_slice, 0, 0) {
                             FindOutcome::Found { index as nul_index } -> {
                                 buffer_set_length(@mutable mutable_buffer, nul_index);
@@ -1221,7 +1209,7 @@ public machine discover_current_repository(
             match buffer_allocate(cwd_buffer.length +| 16) {
                 BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move cwd_buffer },
                 BufferCreateOutcome::Ok { buffer as cleaned_buffer } -> {
-                    let cwd_view: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@cwd_buffer.run);
+                    let cwd_view: @[u8] = |pages|::as_slice::<u8>(@cwd_buffer.run);
                     let cwd_slice: @[u8] = @cwd_view[0..min_u64(cwd_buffer.length, cwd_view.length)];
                     match buffer_append_stripped_windows_path(move cleaned_buffer, cwd_slice) {
                         BufferAppendOutcome::Failed { buffer as failed_cleaned } -> {
@@ -1245,7 +1233,7 @@ public machine discover_current_repository(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        let candidate_view: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@candidate_buffer.run);
+        let candidate_view: @[u8] = |pages|::as_slice::<u8>(@candidate_buffer.run);
         let candidate_slice: @[u8] = @candidate_view[0..min_u64(candidate_buffer.length, candidate_view.length)];
         let is_workspace: bool8 = blocks? has_workspace_markers(candidate_slice);
         transition is_workspace {
@@ -1319,7 +1307,7 @@ public machine discover_current_repository(
                     BufferAppendOutcome::Ok { buffer as appended } -> move appended,
                     BufferAppendOutcome::Failed { buffer as failed_append } -> move failed_append
                 };
-                let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@joined_buffer.run);
+                let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined_buffer.run);
                 let found: bool8 = blocks? query_path_exists(@joined_view[0..min_u64(joined_buffer.length, joined_view.length)], require_regular_file);
                 buffer_release(move joined_buffer);
                 found
@@ -1344,7 +1332,7 @@ public machine discover_current_repository(
                         match build_win32_extended_path(path) {
                             BufferCreateOutcome::Failed -> false,
                             BufferCreateOutcome::Ok { buffer as extent_storage } -> {
-                                let extent_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@extent_storage.run);
+                                let extent_bytes: @[u8] = |pages|::as_slice::<u8>(@extent_storage.run);
                                 let safe_extent_length: u64 = min_u64(extent_storage.length, extent_bytes.length);
                                 let exists: bool8 = blocks? query_metadata_slice(@extent_bytes[0..safe_extent_length], require_regular_file);
                                 buffer_release(move extent_storage);

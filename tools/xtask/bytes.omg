@@ -1,14 +1,11 @@
 // Byte-slice, numeric parsing/formatting, path manipulation, and
 // virtual-memory-backed growable buffers for `tools/xtask`.
 
-use {omega}/language/core/memory/extent.omg as extent_mod;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
-public domain u8::BufferStorage;
-
 public data DynamicBytes [linear] {
-    run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8>;
+    run: |pages|::PageBuffer<u8>;
     length: u64;
 }
 
@@ -644,10 +641,9 @@ public machine buffer_allocate(
     transition rounded == 0 || rounded < target {
         true -> BufferCreateOutcome::Failed,
         false ->
-            match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
-                |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> BufferCreateOutcome::Failed,
-                |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                    let run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in BufferStorage>(move extent);
+            match |pages|::allocate_bytes(rounded) {
+                |pages|::ZeroedAllocation::<u8>::Failed -> BufferCreateOutcome::Failed,
+                |pages|::ZeroedAllocation::<u8>::Ready { storage as run } -> {
                     BufferCreateOutcome::Ok { buffer: DynamicBytes { run: move run, length: 0 } }
                 }
             }
@@ -661,8 +657,7 @@ public machine buffer_release(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let DynamicBytes { run as live_run, length as _ } = move buffer;
-    let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in BufferStorage>(move live_run);
-    |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+    |pages|::release_plain::<u8>(move live_run);
 }
 
 public machine buffer_set_length(
@@ -713,29 +708,28 @@ public machine buffer_reserve(
         transition rounded == 0 || rounded < next_target {
             true -> BufferAppendOutcome::Failed { buffer: move buffer },
             false ->
-                match |virtual_memory|::VirtualMemoryHost::try_allocate(rounded) {
-                    |virtual_memory|::VirtualMemoryResult::Failed { code as _ } -> BufferAppendOutcome::Failed { buffer: move buffer },
-                    |virtual_memory|::VirtualMemoryResult::Ok { extent } -> {
-                        mutable next_run: |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in BufferStorage>(move extent);
+                match |pages|::allocate_bytes(rounded) {
+                    |pages|::ZeroedAllocation::<u8>::Failed -> BufferAppendOutcome::Failed { buffer: move buffer },
+                    |pages|::ZeroedAllocation::<u8>::Ready { storage } -> {
+                        mutable next_run: |pages|::PageBuffer<u8> = move storage;
                         let DynamicBytes { run as old_run, length as old_len } = move buffer;
                         let used: u64 = min_u64(old_len, old_run.count);
                         let count: u64 = min_u64(used, next_run.count);
-                        let next_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable next_run);
+                        let next_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable next_run);
                         let safe_copy: u64 = min_u64(count, next_slice.length);
                         copy_run_into_slice(@old_run, @mutable next_slice[0..safe_copy]);
-                        let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in BufferStorage>(move old_run);
-                        |virtual_memory|::VirtualMemoryHost::deallocate(move retired);
+                        |pages|::release_plain::<u8>(move old_run);
                         BufferAppendOutcome::Ok { buffer: DynamicBytes { run: move next_run, length: count } }
                     }
                 }
         }
 
         machine copy_run_into_slice<'old_life, 'new_life>(
-            source_run: @'old_life |run_mod|::Run<u8 in BufferStorage, u8> in |run_mod|::Run::Live<u8 in BufferStorage, u8>,
+            source_run: @'old_life |pages|::PageBuffer<u8>,
             destination: @'new_life mutable [u8]
         )
             reaches none {
-            let source_slice: @'old_life [u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(source_run);
+            let source_slice: @'old_life [u8] = |pages|::as_slice::<u8>(source_run);
             let copy_count: u64 = min_u64(destination.length, source_slice.length);
             _ = copy_bytes(destination, @source_slice[0..copy_count]);
         }
@@ -762,7 +756,7 @@ public machine buffer_append_bytes(
                     let safe_len: u64 = min_u64(write_buffer.length, buffer_capacity);
                     match bytes.length <= buffer_capacity && safe_len <= buffer_capacity - bytes.length {
                         true -> {
-                            let dest: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in BufferStorage, u8>(@mutable write_buffer.run);
+                            let dest: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
                             let dest_len: u64 = dest.length;
                             match bytes.length <= dest_len && safe_len <= dest_len - bytes.length {
                                 true -> {
@@ -1411,7 +1405,7 @@ public machine buffer_slice<'buffer>(
     buffer: @'buffer DynamicBytes
 ) -> @'buffer [u8]
     reaches none {
-    let raw_slice: @'buffer [u8] = |run_mod|::Run::as_slice::<u8 in BufferStorage, u8>(@buffer.run);
+    let raw_slice: @'buffer [u8] = |pages|::as_slice::<u8>(@buffer.run);
     let safe_length: u64 = min_u64(buffer.length, raw_slice.length);
     @raw_slice[0..safe_length]
 }

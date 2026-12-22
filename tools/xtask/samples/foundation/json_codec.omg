@@ -1,6 +1,6 @@
 use foundation/byte_text.omg;
 use foundation/page_arena.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -61,6 +61,13 @@ data EdgeAppendOutcome [linear] {
 data FramePushOutcome [linear] {
     succeeded: bool8;
     frames: |page_arena|::PageArena;
+}
+
+// On failure next is the error offset. The decoder never owns the output arena.
+data DecodedEscape [copy] {
+    valid: bool8;
+    next: u64;
+    scalar: u64;
 }
 
 data StringDecodeOutcome [linear] {
@@ -128,7 +135,7 @@ public machine json_node_kind(
     transition node_id < document.node_count && node_id <= 768614336404564650u64 {
         false -> JSON_NULL,
         true -> {
-            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_table: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
             let table: @[u8] = @full_table[0..used_bytes];
             let record_offset: u64 = node_record_offset(node_id);
@@ -148,7 +155,7 @@ public machine json_node_bool(
     transition node_id < document.node_count && node_id <= 768614336404564650u64 {
         false -> false,
         true -> {
-            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_table: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
             let table: @[u8] = @full_table[0..used_bytes];
             let record_offset: u64 = node_record_offset(node_id);
@@ -165,9 +172,9 @@ public machine json_node_span(
     node_id: u64
 ) -> |byte_text|::ByteSpan
     reaches none {
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
     let payload_bytes: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
-    let table_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+    let table_full: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
     let table_bytes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, table_full.length);
     let table: @[u8] = @table_full[0..table_bytes];
     let record_offset: u64 = node_record_offset(node_id);
@@ -204,7 +211,7 @@ public machine json_node_equals(
 ) -> bool8
     reaches none {
     let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
     |byte_text|::bytes_equal(@payload_full[safe_start..safe_end], expected)
@@ -219,7 +226,7 @@ public machine json_node_push_text(
     crashes? Trap
     crashes? Abort {
     let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
     |page_arena|::arena_push_slice(move target, @payload_full[safe_start..safe_end])
@@ -234,7 +241,7 @@ public machine json_node_u64(
         false -> |byte_text|::ParsedU64::Invalid,
         true -> {
             let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
-            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
             let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
             let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
             |byte_text|::parse_u64_decimal(@payload_full[safe_start..safe_end])
@@ -251,7 +258,7 @@ public machine json_node_i64(
         false -> |byte_text|::ParsedI64::Invalid,
         true -> {
             let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
-            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
             let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
             let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
             |byte_text|::parse_i64_decimal(@payload_full[safe_start..safe_end])
@@ -568,7 +575,7 @@ public machine json_node_f64(
         false -> ParsedF64::Invalid,
         true -> {
             let span: |byte_text|::ByteSpan = json_node_span(document, node_id);
-            let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+            let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
             let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
             let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
             parse_f64_decimal(@payload_full[safe_start..safe_end])
@@ -584,7 +591,7 @@ public machine json_container_length(
     transition node_id < document.node_count && node_id <= 768614336404564650u64 {
         false -> 0u64,
         true -> {
-            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_table: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_length: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
             let table: @[u8] = @full_table[0..used_length];
             let record_offset: u64 = node_record_offset(node_id);
@@ -611,7 +618,7 @@ public machine json_array_get(
     transition array_node_id < document.node_count && array_node_id <= 768614336404564650u64 {
         false -> JSON_INVALID_NODE,
         true -> {
-            let full_table: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_table: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_length: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_table.length);
             let node_table: @[u8] = @full_table[0..used_length];
             let node_offset: u64 = node_record_offset(array_node_id);
@@ -646,7 +653,7 @@ public machine json_array_get(
         transition fuel == 0u64 || edge_id >= document.edge_count || edge_id > 576460752303423487u64 {
             true -> JSON_INVALID_NODE,
             false -> {
-                let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                let full_edges: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
                 let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
                 let edge_table: @[u8] = @full_edges[0..used_edges];
                 let edge_offset: u64 = edge_record_offset(edge_id);
@@ -678,7 +685,7 @@ public machine json_object_get(
     transition object_node_id < document.node_count && object_node_id <= 768614336404564650u64 {
         false -> JSON_INVALID_NODE,
         true -> {
-            let full_nodes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_nodes: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_nodes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_nodes.length);
             let node_table: @[u8] = @full_nodes[0..used_nodes];
             let node_offset: u64 = node_record_offset(object_node_id);
@@ -713,7 +720,7 @@ public machine json_object_get(
         transition remaining == 0u64 || edge_id >= document.edge_count || edge_id > 576460752303423487u64 {
             true -> JSON_INVALID_NODE,
             false -> {
-                let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                let full_edges: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
                 let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
                 let edge_table: @[u8] = @full_edges[0..used_edges];
                 let edge_offset: u64 = edge_record_offset(edge_id);
@@ -724,7 +731,7 @@ public machine json_object_get(
                         let key_count: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 8u64);
                         let value_node: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 16u64);
                         let next_plus_one: u64 = |page_arena|::read_u64_le_at(edge_table, edge_offset + 24u64);
-                        let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+                        let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
                         let payload_used: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
                         let payload: @[u8] = @payload_full[0..payload_used];
                         let matches_key: bool8 = match key_offset <= payload.length && key_count <= 18446744073709551615u64 - key_offset {
@@ -795,7 +802,7 @@ public machine json_object_has_duplicate_keys(
             true -> false,
             false -> {
                 let candidate_span: |byte_text|::ByteSpan = json_object_entry_key_span(document, object_node_id, inner_index);
-                let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+                let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
                 let payload_used: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
                 let payload: @[u8] = @payload_full[0..payload_used];
                 let target_end: u64 = |page_arena|::minimum_u64(target_span.end, payload.length);
@@ -817,9 +824,9 @@ public machine json_object_entry_key_span(
     entry_position: u64
 ) -> |byte_text|::ByteSpan
     reaches none {
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
     let payload_length: u64 = |page_arena|::minimum_u64(document.bytes.used_bytes, payload_full.length);
-    let edge_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+    let edge_full: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
     let edge_length: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, edge_full.length);
     let edge_table: @[u8] = @edge_full[0..edge_length];
     let edge_id: u64 = json_object_edge_at(document, object_node_id, entry_position);
@@ -855,7 +862,7 @@ public machine json_object_entry_key_push(
     crashes? Trap
     crashes? Abort {
     let span: |byte_text|::ByteSpan = json_object_entry_key_span(document, object_node_id, entry_position);
-    let payload_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.bytes.run);
+    let payload_full: @[u8] = |pages|::as_slice::<u8>(@document.bytes.run);
     let safe_end: u64 = |page_arena|::minimum_u64(span.end, payload_full.length);
     let safe_start: u64 = |page_arena|::minimum_u64(span.start, safe_end);
     |page_arena|::arena_push_slice(move target, @payload_full[safe_start..safe_end])
@@ -871,7 +878,7 @@ public machine json_object_entry_value(
     transition edge_id < document.edge_count && edge_id <= 576460752303423487u64 {
         false -> JSON_INVALID_NODE,
         true -> {
-            let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+            let full_edges: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
             let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
             let edge_table: @[u8] = @full_edges[0..used_edges];
             let edge_offset: u64 = edge_record_offset(edge_id);
@@ -892,7 +899,7 @@ machine json_object_edge_at(
     transition object_node_id < document.node_count && object_node_id <= 768614336404564650u64 {
         false -> JSON_INVALID_NODE,
         true -> {
-            let full_nodes: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.nodes.run);
+            let full_nodes: @[u8] = |pages|::as_slice::<u8>(@document.nodes.run);
             let used_nodes: u64 = |page_arena|::minimum_u64(document.nodes.used_bytes, full_nodes.length);
             let node_table: @[u8] = @full_nodes[0..used_nodes];
             let node_offset: u64 = node_record_offset(object_node_id);
@@ -930,7 +937,7 @@ machine json_object_edge_at(
                 match steps_left == 0u64 {
                     true -> edge_id,
                     false -> {
-                        let full_edges: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@document.edges.run);
+                        let full_edges: @[u8] = |pages|::as_slice::<u8>(@document.edges.run);
                         let used_edges: u64 = |page_arena|::minimum_u64(document.edges.used_bytes, full_edges.length);
                         let edge_table: @[u8] = @full_edges[0..used_edges];
                         let edge_offset: u64 = edge_record_offset(edge_id);
@@ -1912,7 +1919,7 @@ public machine json_parse(
             container_node: u64
         )
             reaches none {
-            let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+            let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable frames.run);
             match slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
                 true -> {
                     write_u64_le_into(slice_mut, frame_offset, container_node);
@@ -1938,7 +1945,7 @@ public machine json_parse(
         out_words: @mutable [u64; 7]
     )
         reaches none {
-        let full_frames: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@frames.run);
+        let full_frames: @[u8] = |pages|::as_slice::<u8>(@frames.run);
         let used_frames: u64 = |page_arena|::minimum_u64(frames.used_bytes, full_frames.length);
         let slice_view: @[u8] = @full_frames[0..used_frames];
         transition slice_view.length >= 56u64 && frame_offset <= slice_view.length - 56u64 {
@@ -1971,7 +1978,7 @@ public machine json_parse(
     )
         reaches none {
         let frame_offset: u64 = frame_record_offset(frame_slot);
-        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+        let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable frames.run);
         transition frame_slot <= 329406144173384850u64 && slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
             true -> {
                 write_u64_le_into(slice_mut, frame_offset + 32u64, key_offset);
@@ -1994,7 +2001,7 @@ public machine json_parse(
     )
         reaches none {
         let frame_offset: u64 = frame_record_offset(frame_slot);
-        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable frames.run);
+        let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable frames.run);
         transition frame_slot <= 329406144173384850u64 && slice_mut.length >= 56u64 && frame_offset <= slice_mut.length - 56u64 {
             true -> {
                 write_u64_le_into(slice_mut, frame_offset + 8u64, first_plus_one);
@@ -2020,7 +2027,7 @@ public machine json_parse(
             true -> {
                 let edge_id: u64 = prev_plus_one - 1u64;
                 let edge_offset: u64 = edge_record_offset(edge_id);
-                let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable document.edges.run);
+                let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable document.edges.run);
                 match edge_id <= 576460752303423487u64 && slice_mut.length >= 32u64 && edge_offset <= slice_mut.length - 32u64 {
                     true -> write_u64_le_into(slice_mut, edge_offset + 24u64, next_plus_one),
                     false -> noop()
@@ -2041,7 +2048,7 @@ public machine json_parse(
     )
         reaches none {
         let node_offset: u64 = node_record_offset(node_id);
-        let slice_mut: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable document.nodes.run);
+        let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable document.nodes.run);
         transition node_id <= 768614336404564650u64 && slice_mut.length >= 24u64 && node_offset <= slice_mut.length - 24u64 {
             true -> {
                 write_u64_le_into(slice_mut, node_offset + 8u64, first_plus_one);
@@ -2137,7 +2144,32 @@ public machine json_parse(
                                                 |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } ->
                                                     decode_loop(input, position + 1u64, move next_bytes, start_offset)
                                             },
-                                        true -> decode_escape(input, position + 1u64, move bytes, start_offset)
+                                        true -> {
+                                            let escape: DecodedEscape = decode_escape(input, position + 1u64);
+                                            match escape.valid {
+                                                false ->
+                                                    StringDecodeOutcome {
+                                                        succeeded: false,
+                                                        next_cursor: escape.next,
+                                                        start_offset: start_offset,
+                                                        byte_count: 0u64,
+                                                        bytes: move bytes
+                                                    },
+                                                true ->
+                                                    match push_utf8_codepoint(move bytes, escape.scalar) {
+                                                        |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
+                                                            StringDecodeOutcome {
+                                                                succeeded: false,
+                                                                next_cursor: escape.next,
+                                                                start_offset: start_offset,
+                                                                byte_count: 0u64,
+                                                                bytes: move kept
+                                                            },
+                                                        |page_arena|::ArenaGrowOutcome::Ready { arena as updated } ->
+                                                            decode_loop(input, escape.next, move updated, start_offset)
+                                                    }
+                                            }
+                                        }
                                     }
                             }
                     }
@@ -2147,69 +2179,32 @@ public machine json_parse(
 
         machine decode_escape(
             input: @[u8],
-            position: u64,
-            bytes: |page_arena|::PageArena,
-            start_offset: u64
-        ) -> StringDecodeOutcome
+            position: u64
+        ) -> DecodedEscape
             requires position <= input.length
-            terminates by input.length - position
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            ensures position <= result.next, result.next <= input.length
+            reaches none {
             match position < input.length {
-                false -> StringDecodeOutcome {
-                        succeeded: false,
-                        next_cursor: position,
-                        start_offset: start_offset,
-                        byte_count: 0u64,
-                        bytes: move bytes
-                    },
+                false -> DecodedEscape { valid: false, next: position, scalar: 0u64 },
                 true -> {
-                    let escaped_byte: u8 = input[position];
-                    match escaped_byte {
-                        34u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 34u8),
-                        92u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 92u8),
-                        47u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 47u8),
-                        98u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 8u8),
-                        102u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 12u8),
-                        110u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 10u8),
-                        114u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 13u8),
-                        116u8 -> push_and_continue(input, position + 1u64, move bytes, start_offset, 9u8),
-                        117u8 -> decode_unicode_escape(input, position + 1u64, move bytes, start_offset),
-                        _ -> StringDecodeOutcome {
-                                succeeded: false,
-                                next_cursor: position,
-                                start_offset: start_offset,
-                                byte_count: 0u64,
-                                bytes: move bytes
-                            }
+                    let escaped: u8 = input[position];
+                    let scalar: u64 = match escaped {
+                        34u8 -> 34u64,
+                        92u8 -> 92u64,
+                        47u8 -> 47u64,
+                        98u8 -> 8u64,
+                        102u8 -> 12u64,
+                        110u8 -> 10u64,
+                        114u8 -> 13u64,
+                        116u8 -> 9u64,
+                        _ -> 0u64
+                    };
+                    match {
+                        escaped == 117u8 -> decode_unicode_escape(input, position + 1u64),
+                        scalar == 0u64 -> DecodedEscape { valid: false, next: position, scalar: 0u64 },
+                        _ -> DecodedEscape { valid: true, next: position + 1u64, scalar: scalar }
                     }
                 }
-            }
-        }
-
-        machine push_and_continue(
-            input: @[u8],
-            next_position: u64,
-            bytes: |page_arena|::PageArena,
-            start_offset: u64,
-            decoded_byte: u8
-        ) -> StringDecodeOutcome
-            requires next_position <= input.length
-            terminates by input.length - next_position
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
-            match |page_arena|::arena_push_byte(move bytes, decoded_byte) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                    StringDecodeOutcome {
-                        succeeded: false,
-                        next_cursor: next_position,
-                        start_offset: start_offset,
-                        byte_count: 0u64,
-                        bytes: move kept
-                    },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } -> decode_loop(input, next_position, move next_bytes, start_offset)
             }
         }
 
@@ -2270,90 +2265,39 @@ public machine json_parse(
 
         machine decode_unicode_escape(
             input: @[u8],
-            position: u64,
-            bytes: |page_arena|::PageArena,
-            start_offset: u64
-        ) -> StringDecodeOutcome
+            position: u64
+        ) -> DecodedEscape
             requires position <= input.length
-            terminates by input.length - position
-            reaches |virtual_memory|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            ensures position <= result.next, result.next <= input.length
+            reaches none {
             match input.length - position >= 4u64 {
-                false -> StringDecodeOutcome {
-                        succeeded: false,
-                        next_cursor: position,
-                        start_offset: start_offset,
-                        byte_count: 0u64,
-                        bytes: move bytes
-                    },
+                false -> DecodedEscape { valid: false, next: position, scalar: 0u64 },
                 true ->
                     match parse_hex4(input, position) {
-                        |byte_text|::ParsedU64::Invalid ->
-                            StringDecodeOutcome {
-                                succeeded: false,
-                                next_cursor: position,
-                                start_offset: start_offset,
-                                byte_count: 0u64,
-                                bytes: move bytes
-                            },
-                        |byte_text|::ParsedU64::Ok { value as code_unit } -> {
-                            let next_after_u1: u64 = position + 4u64;
-                            match code_unit >= 0xD800u64 && code_unit <= 0xDBFFu64 {
-                                false ->
-                                    match code_unit >= 0xDC00u64 && code_unit <= 0xDFFFu64 {
-                                        true ->
-                                            StringDecodeOutcome {
-                                                succeeded: false,
-                                                next_cursor: next_after_u1,
-                                                start_offset: start_offset,
-                                                byte_count: 0u64,
-                                                bytes: move bytes
-                                            },
-                                        false -> push_utf8_codepoint(input, next_after_u1, move bytes, start_offset, code_unit)
-                                    },
-                                true -> {
-                                    let has_pair: bool8 = input.length >= 6u64 && next_after_u1 <= input.length - 6u64 && input[next_after_u1] == 92u8
-                                        && input[next_after_u1 + 1u64] == 117u8;
-                                    match has_pair {
-                                        false ->
-                                            StringDecodeOutcome {
-                                                succeeded: false,
-                                                next_cursor: next_after_u1,
-                                                start_offset: start_offset,
-                                                byte_count: 0u64,
-                                                bytes: move bytes
-                                            },
-                                        true ->
-                                            match parse_hex4(input, next_after_u1 + 2u64) {
-                                                |byte_text|::ParsedU64::Invalid ->
-                                                    StringDecodeOutcome {
-                                                        succeeded: false,
-                                                        next_cursor: next_after_u1,
-                                                        start_offset: start_offset,
-                                                        byte_count: 0u64,
-                                                        bytes: move bytes
-                                                    },
-                                                |byte_text|::ParsedU64::Ok { value as low_unit } ->
-                                                    match low_unit >= 0xDC00u64 && low_unit <= 0xDFFFu64 {
-                                                        false ->
-                                                            StringDecodeOutcome {
-                                                                succeeded: false,
-                                                                next_cursor: next_after_u1,
-                                                                start_offset: start_offset,
-                                                                byte_count: 0u64,
-                                                                bytes: move bytes
-                                                            },
-                                                        true -> {
-                                                            let high_ten: u64 = (code_unit - 0xD800u64) & 0x3FFu64;
-                                                            let low_ten: u64 = (low_unit - 0xDC00u64) & 0x3FFu64;
-                                                            let full_codepoint: u64 = 0x10000u64 + ((high_ten * 1024u64) + low_ten);
-                                                            push_utf8_codepoint(input, next_after_u1 + 6u64, move bytes, start_offset, full_codepoint)
-                                                        }
-                                                    }
+                        |byte_text|::ParsedU64::Invalid -> DecodedEscape { valid: false, next: position, scalar: 0u64 },
+                        |byte_text|::ParsedU64::Ok { value as first } -> {
+                            let next: u64 = position + 4u64;
+                            let invalid: DecodedEscape = DecodedEscape { valid: false, next: next, scalar: 0u64 };
+                            match {
+                                first < 0xD800u64 || first > 0xDFFFu64 -> DecodedEscape { valid: true, next: next, scalar: first },
+                                first >= 0xDC00u64 -> invalid,
+                                input.length < 6u64 -> invalid,
+                                next > input.length - 6u64 -> invalid,
+                                input[next] != 92u8 || input[next + 1u64] != 117u8 -> invalid,
+                                _ ->
+                                    match parse_hex4(input, next + 2u64) {
+                                        |byte_text|::ParsedU64::Invalid -> invalid,
+                                        |byte_text|::ParsedU64::Ok { value as low } ->
+                                            match low >= 0xDC00u64 && low <= 0xDFFFu64 {
+                                                false -> invalid,
+                                                true -> {
+                                                    let high_ten: u64 = (first - 0xD800u64) & 0x3FFu64;
+                                                    let low_ten: u64 = (low - 0xDC00u64) & 0x3FFu64;
+                                                    let scalar: u64 = 0x10000u64 + ((high_ten * 1024u64) + low_ten);
+                                                    DecodedEscape { valid: true, next: next + 6u64, scalar: scalar }
+                                                }
                                             }
                                     }
-                                }
                             }
                         }
                     }
@@ -2361,14 +2305,9 @@ public machine json_parse(
         }
 
         machine push_utf8_codepoint(
-            input: @[u8],
-            next_position: u64,
             bytes: |page_arena|::PageArena,
-            start_offset: u64,
             codepoint: u64
-        ) -> StringDecodeOutcome
-            requires next_position <= input.length
-            terminates by input.length - next_position
+        ) -> |page_arena|::ArenaGrowOutcome
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
@@ -2403,17 +2342,7 @@ public machine json_parse(
                             }
                     }
             };
-            match |page_arena|::arena_push_slice(move bytes, @utf8_encoded[0..encoded_bytes]) {
-                |page_arena|::ArenaGrowOutcome::Failed { arena as kept } ->
-                    StringDecodeOutcome {
-                        succeeded: false,
-                        next_cursor: next_position,
-                        start_offset: start_offset,
-                        byte_count: 0u64,
-                        bytes: move kept
-                    },
-                |page_arena|::ArenaGrowOutcome::Ready { arena as next_bytes } -> decode_loop(input, next_position, move next_bytes, start_offset)
-            }
+            |page_arena|::arena_push_slice(move bytes, @utf8_encoded[0..encoded_bytes])
         }
     }
 }

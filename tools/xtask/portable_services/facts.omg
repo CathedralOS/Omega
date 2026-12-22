@@ -5,7 +5,7 @@ use {xtask_rules}/bytes_core.omg as byte_helpers;
 use {xtask_rules}/dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
 public data WordToken [copy] {
@@ -668,7 +668,7 @@ public machine selection_lookup(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, move scratch);
-    let key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
+    let key_view: @[u8] = |pages|::as_slice::<u8>(@key_storage.run);
     let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
     let key_slice: @[u8] = @key_view[0..safe_key_length];
     transition |dyn|::string_map_lookup(@table.pair_map, key_slice) {
@@ -690,7 +690,7 @@ machine selection_insert_entry(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let key_storage: |byte_helpers|::DynamicBytes = format_selection_key(service, target, make_bytes(""));
-    let key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
+    let key_view: @[u8] = |pages|::as_slice::<u8>(@key_storage.run);
     let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
     let key_slice: @[u8] = @key_view[0..safe_key_length];
     let existing: bool8 = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
@@ -873,7 +873,7 @@ public machine provider_selections(
                                         SelectionTableOutcome::Failed { error_message: move failure_message_buffer }
                                     },
                                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as alias_index } -> {
-                                        let ap_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                                        let ap_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
                                         let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_index, ap_text_view.length);
                                         let file_path: @[u8] = @ap_text_view[fp_span.start..fp_span.end_offset];
                                         selection_insert_entry(
@@ -981,13 +981,13 @@ public machine system_source(
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             };
             let bytes_view: |byte_helpers|::DynamicBytes = make_bytes("");
-            let full_path_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+            let full_path_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
             let safe_fp_length: u64 = |byte_helpers|::min_u64(full_path.length, full_path_view.length);
             let read_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(@full_path_view[0..safe_fp_length], move bytes_view);
             match read_outcome {
                 |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
                     |byte_helpers|::buffer_release(move failed_read);
-                    let fp_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+                    let fp_err_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                     let safe_fp_err_length: u64 = |byte_helpers|::min_u64(full_path.length, fp_err_view.length);
                     let failure_message_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(
                         make_bytes("cannot read "),
@@ -997,13 +997,13 @@ public machine system_source(
                     SourceReadOutcome::Failed { error_message: move failure_message_buffer }
                 },
                 |dyn|::FileReadOutcome::Ok { buffer as loaded } -> {
-                    let loaded_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded.run);
+                    let loaded_view: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                     let safe_loaded_length: u64 = |byte_helpers|::min_u64(loaded.length, loaded_view.length);
                     let valid_text: bool8 = |byte_obs|::valid_utf8(@loaded_view[0..safe_loaded_length]);
                     match valid_text {
                         false -> {
                             |byte_helpers|::buffer_release(move loaded);
-                            let fp_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+                            let fp_err_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
                             let safe_fp_err_length: u64 = |byte_helpers|::min_u64(full_path.length, fp_err_view.length);
                             let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
                                 make_bytes("cannot read "),
@@ -1015,7 +1015,7 @@ public machine system_source(
                         },
                         true -> {
                             |byte_helpers|::buffer_release(move full_path);
-                            let loaded_ok_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded.run);
+                            let loaded_ok_view: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                             let safe_loaded_ok_length: u64 = |byte_helpers|::min_u64(loaded.length, loaded_ok_view.length);
                             let stripped: |byte_helpers|::DynamicBytes = strip_comments(@loaded_ok_view[0..safe_loaded_ok_length], make_bytes(""));
                             |byte_helpers|::buffer_release(move loaded);
@@ -1045,7 +1045,7 @@ public machine system_selections(
                     SelectionTableOutcome::Failed { error_message: move error_message }
                 },
                 SelectionTableOutcome::Ok { table as initial_table } -> {
-                    let bs0_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                    let bs0_view: @[u8] = |pages|::as_slice::<u8>(@build_source.run);
                     let safe_bs0_length: u64 = |byte_helpers|::min_u64(build_source.length, bs0_view.length);
                     match provider_selections(@bs0_view[0..safe_bs0_length], move initial_table) {
                         SelectionTableOutcome::Failed { error_message } -> {
@@ -1053,7 +1053,7 @@ public machine system_selections(
                             SelectionTableOutcome::Failed { error_message: move error_message }
                         },
                         SelectionTableOutcome::Ok { table as base_table } -> {
-                            let bs1_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                            let bs1_view: @[u8] = |pages|::as_slice::<u8>(@build_source.run);
                             let safe_bs1_length: u64 = |byte_helpers|::min_u64(build_source.length, bs1_view.length);
                             match file_aliases(@bs1_view[0..safe_bs1_length]) {
                                 AliasTableOutcome::Failed -> {
@@ -1062,7 +1062,7 @@ public machine system_selections(
                                     SelectionTableOutcome::Failed { error_message: make_bytes("out of memory") }
                                 },
                                 AliasTableOutcome::Ok { table as aliases } -> {
-                                    let bs2_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@build_source.run);
+                                    let bs2_view: @[u8] = |pages|::as_slice::<u8>(@build_source.run);
                                     let safe_bs2_length: u64 = |byte_helpers|::min_u64(build_source.length, bs2_view.length);
                                     let final_outcome: SelectionTableOutcome = blocks? merge_configured_bindings(
                                         system_root,
@@ -1097,15 +1097,15 @@ public machine system_selections(
         transition alias_position < aliases.aliases.count {
             false -> SelectionTableOutcome::Ok { table: move table },
             true -> {
-                let al_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.aliases.text.run);
-                let pa_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@aliases.paths.text.run);
+                let al_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.aliases.text.run);
+                let pa_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.paths.text.run);
                 let al_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.aliases, alias_position, al_text_view.length);
                 let fp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@aliases.paths, alias_position, pa_text_view.length);
                 let alias: @[u8] = @al_text_view[al_span.start..al_span.end_offset];
                 let file_path: @[u8] = @pa_text_view[fp_span.start..fp_span.end_offset];
                 let call_pattern0: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("|"), alias);
                 let call_pattern: |byte_helpers|::DynamicBytes = append_bytes_safe(move call_pattern0, "|::configure(");
-                let pat_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@call_pattern.run);
+                let pat_view: @[u8] = |pages|::as_slice::<u8>(@call_pattern.run);
                 let safe_pat_length: u64 = |byte_helpers|::min_u64(call_pattern.length, pat_view.length);
                 let is_configured: bool8 = match |byte_helpers|::find_subslice_from(build_text, @pat_view[0..safe_pat_length], 0) {
                     |byte_helpers|::FindOutcome::Found { index as _ } -> true,
@@ -1128,7 +1128,7 @@ public machine system_selections(
                                         SelectionTableOutcome::Failed { error_message: move error_message }
                                     },
                                     SelectionTableOutcome::Ok { table as empty_sub } -> {
-                                        let bind_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@binding_source.run);
+                                        let bind_view: @[u8] = |pages|::as_slice::<u8>(@binding_source.run);
                                         let safe_bind_length: u64 = |byte_helpers|::min_u64(binding_source.length, bind_view.length);
                                         let selection_outcome: SelectionTableOutcome = provider_selections(@bind_view[0..safe_bind_length], move empty_sub);
                                         |byte_helpers|::buffer_release(move binding_source);
@@ -1169,10 +1169,10 @@ public machine system_selections(
         transition row_position < source.services.count {
             false -> SelectionTableOutcome::Ok { table: move destination },
             true -> {
-                let ss_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.services.text.run);
-                let st_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.targets.text.run);
-                let sf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.files.text.run);
-                let sp_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.providers.text.run);
+                let ss_text_view: @[u8] = |pages|::as_slice::<u8>(@source.services.text.run);
+                let st_text_view: @[u8] = |pages|::as_slice::<u8>(@source.targets.text.run);
+                let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@source.files.text.run);
+                let sp_text_view: @[u8] = |pages|::as_slice::<u8>(@source.providers.text.run);
                 let ss_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.services, row_position, ss_text_view.length);
                 let selection_target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.targets, row_position, st_text_view.length);
                 let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(source.files, row_position, sf_text_view.length);
@@ -1380,7 +1380,7 @@ public machine limits(
             false -> move fact1
         };
         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, operand);
-        let ft_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+        let ft_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
         let safe_ft_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_view.length);
         let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_view[0..safe_ft_length], 1);
         |byte_helpers|::buffer_release(move fact_text);
@@ -1485,7 +1485,7 @@ public machine facts(
                     false -> move out_facts,
                     true -> {
                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("refuse "), @body[kind_start..kind_end]);
-                        let ft_ref_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                        let ft_ref_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                         let safe_ft_ref_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_ref_view.length);
                         let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_ref_view[0..safe_ft_ref_length], 1);
                         |byte_helpers|::buffer_release(move fact_text);
@@ -1593,7 +1593,7 @@ public machine facts(
         transition position < args.count {
             false -> move out_facts,
             true -> {
-                let a_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@args.text.run);
+                let a_text_view: @[u8] = |pages|::as_slice::<u8>(@args.text.run);
                 let arg_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(args, position, a_text_view.length);
                 let argument: @[u8] = @a_text_view[arg_span.start..arg_span.end_offset];
                 let next_facts: |dyn|::StringMap = match argument.length >= 3 && is_all_digits(argument, 0) {
@@ -1603,7 +1603,7 @@ public machine facts(
                         let fact1: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact0, "(..");
                         let fact2: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact1, argument);
                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(move fact2, "..)");
-                        let ft_const_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                        let ft_const_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                         let safe_ft_const_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_const_view.length);
                         let updated: |dyn|::StringMap = insert_map_safe(move out_facts, @ft_const_view[0..safe_ft_const_length], 1);
                         |byte_helpers|::buffer_release(move fact_text);
@@ -1657,7 +1657,7 @@ public machine facts(
                                     false -> move next_facts0,
                                     true -> {
                                         let fact_text: |byte_helpers|::DynamicBytes = append_bytes_safe(make_bytes("clamp "), word);
-                                        let ft_cl_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fact_text.run);
+                                        let ft_cl_view: @[u8] = |pages|::as_slice::<u8>(@fact_text.run);
                                         let safe_ft_cl_length: u64 = |byte_helpers|::min_u64(fact_text.length, ft_cl_view.length);
                                         let clamped: |dyn|::StringMap = insert_map_safe(move next_facts0, @ft_cl_view[0..safe_ft_cl_length], 1);
                                         |byte_helpers|::buffer_release(move fact_text);

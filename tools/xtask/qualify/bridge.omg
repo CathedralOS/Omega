@@ -1,7 +1,7 @@
 use arithmetic.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -679,7 +679,7 @@ public machine compare_roster_report(
         transition position >= count {
             true -> true,
             false -> {
-                let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
                 match position < slice.length {
                     false -> false,
                     true -> {
@@ -702,7 +702,7 @@ public machine compare_roster_report(
         transition position >= count {
             true -> true,
             false -> {
-                let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+                let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
                 match position < slice.length && slice[position] == 1u8 {
                     false -> false,
                     true -> all_flags_set(arena, position + 1u64, count)
@@ -921,7 +921,7 @@ public machine compare_roster_report(
                                         match matched_slot >= expected_count {
                                             true -> false,
                                             false -> {
-                                                let flag_bytes: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable flags.run);
+                                                let flag_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable flags.run);
                                                 match matched_slot < flag_bytes.length && flag_bytes[matched_slot] == 0u8 {
                                                     false -> false,
                                                     true -> {
@@ -1036,9 +1036,9 @@ public machine run_bridge_suites(
                                         false
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as build_dir_arena } -> {
-                                        let report_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_arena.run);
+                                        let report_full: @[u8] = |pages|::as_slice::<u8>(@report_arena.run);
                                         let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
-                                        let build_dir_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@build_dir_arena.run);
+                                        let build_dir_full: @[u8] = |pages|::as_slice::<u8>(@build_dir_arena.run);
                                         let build_dir_used: u64 = |page_arena|::minimum_u64(build_dir_arena.used_bytes, build_dir_full.length);
                                         let suite_passed: bool8 = blocks? spawn_omega_suite(
                                             repo_root,
@@ -1142,7 +1142,7 @@ public machine run_bridge_suites(
                                                 match blocks? |host_io|::read_file_exact(report_path) {
                                                     |host_io|::FileReadOutcome::Failed { kind as _unused_read } -> false,
                                                     |host_io|::FileReadOutcome::Ready { arena as report_arena } -> {
-                                                        let report_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@report_arena.run);
+                                                        let report_full: @[u8] = |pages|::as_slice::<u8>(@report_arena.run);
                                                         let report_used: u64 = |page_arena|::minimum_u64(report_arena.used_bytes, report_full.length);
                                                         let matched: bool8 = compare_roster_report(suite_index, @report_full[0..report_used], host_name);
                                                         |page_arena|::arena_close(move report_arena);
@@ -1187,7 +1187,7 @@ public machine run_bridge_suites(
                         false
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_filename } -> {
-                        let name_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_filename.run);
+                        let name_full: @[u8] = |pages|::as_slice::<u8>(@ready_filename.run);
                         let name_used: u64 = |page_arena|::minimum_u64(ready_filename.used_bytes, name_full.length);
                         let wrote: bool8 = match |page_arena|::open_arena(1024u64) {
                             |page_arena|::ArenaOpenOutcome::Failed -> false,

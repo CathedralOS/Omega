@@ -3,7 +3,7 @@ use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
 use {omega}/language/core/float/float_operations.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
@@ -217,7 +217,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -227,7 +227,7 @@ machine list_item_slice(
     slot_index: u64
 ) -> @[u8]
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
@@ -1044,20 +1044,8 @@ public machine parse_runtime_result_timing(
                     false -> ResultTimingOutcome::Invalid
                 },
             false -> {
-                let newline_bytes: u64 = |page_arena|::minimum_u64(|byte_text|::find_byte(bytes, 10u8, offset), bytes.length);
-                let newline_position: u64 = match newline_bytes < offset {
-                    true -> offset,
-                    false -> newline_bytes
-                };
-                let line_end: u64 = match newline_position > offset && bytes[newline_position - 1u64] == 13u8 {
-                    true -> newline_position - 1u64,
-                    false -> newline_position
-                };
-                let next_offset: u64 = match newline_position < bytes.length {
-                    true -> newline_position + 1u64,
-                    false -> newline_position
-                };
-                let line: @[u8] = @bytes[offset..line_end];
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                let line: @[u8] = @bytes[offset..boundary.end];
                 let next_units: u64 = match |byte_text|::starts_with(line, "RESULT ") && line.length >= 7u64 {
                     true -> find_key_value_u64(line, 7u64, "work_units=", work_units),
                     false -> work_units
@@ -1066,7 +1054,7 @@ public machine parse_runtime_result_timing(
                     true -> find_key_value_u64(line, 7u64, "elapsed_ns=", elapsed_ns),
                     false -> elapsed_ns
                 };
-                scan_line_timing(bytes, next_offset, next_units, next_ns)
+                scan_line_timing(bytes, boundary.next, next_units, next_ns)
             }
         }
 
@@ -2138,7 +2126,7 @@ public machine run_pillars_command(
     ) -> @[u8]
         reaches none {
         let count: u64 = |page_arena|::text_list_count(extra_key_values);
-        let empty_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@extra_key_values.payload.run);
+        let empty_backing: @[u8] = |pages|::as_slice::<u8>(@extra_key_values.payload.run);
         scan_app_dir_pairs(extra_key_values, app_id, 0u64, count, @empty_backing[0..0])
 
         machine scan_app_dir_pairs(
@@ -2627,30 +2615,18 @@ public machine run_pillars_command(
             transition offset >= bytes.length {
                 true -> allocate_arena_text("+nightly"),
                 false -> {
-                    let newline_bytes: u64 = |page_arena|::minimum_u64(|byte_text|::find_byte(bytes, 10u8, offset), bytes.length);
-                    let newline_position: u64 = match newline_bytes < offset {
-                        true -> offset,
-                        false -> newline_bytes
-                    };
-                    let line_end: u64 = match newline_position > offset && bytes[newline_position - 1u64] == 13u8 {
-                        true -> newline_position - 1u64,
-                        false -> newline_position
-                    };
-                    let next_offset: u64 = match newline_position < bytes.length {
-                        true -> newline_position + 1u64,
-                        false -> newline_position
-                    };
-                    let line_slice: @[u8] = @bytes[offset..line_end];
+                    let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                    let line_slice: @[u8] = @bytes[offset..boundary.end];
                     let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_slice);
                     let clamped_end: u64 = |page_arena|::minimum_u64(span.end, line_slice.length);
                     let clamped_start: u64 = |page_arena|::minimum_u64(span.start, clamped_end);
                     let line: @[u8] = @line_slice[clamped_start..clamped_end];
                     match |byte_text|::starts_with(line, "channel") && line.length >= 7u64 {
-                        false -> find_nightly_line(bytes, next_offset),
+                        false -> find_nightly_line(bytes, boundary.next),
                         true -> {
                             let equals_position: u64 = |page_arena|::minimum_u64(|byte_text|::find_byte(line, 61u8, 7u64), line.length);
                             match equals_position < line.length && (equals_position + 1u64) <= line.length {
-                                false -> find_nightly_line(bytes, next_offset),
+                                false -> find_nightly_line(bytes, boundary.next),
                                 true -> {
                                     let right_hand_side: @[u8] = @line[equals_position + 1u64..line.length];
                                     let rhs_span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(right_hand_side);
@@ -2961,10 +2937,7 @@ public machine run_pillars_command(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match run_index == 0u64 {
-                true -> scan_tsv_lines(bytes, 0u64, run_index, total_runs, move samples),
-                false -> scan_tsv_lines(bytes, 0u64, run_index, total_runs, move samples)
-            }
+            scan_tsv_lines(bytes, 0u64, run_index, total_runs, move samples)
 
             machine scan_tsv_lines(
                 bytes: @[u8],
@@ -2981,20 +2954,8 @@ public machine run_pillars_command(
                 transition offset >= bytes.length {
                     true -> KernelSampleOutcome::Ready { samples: move samples },
                     false -> {
-                        let newline_bytes: u64 = |page_arena|::minimum_u64(|byte_text|::find_byte(bytes, 10u8, offset), bytes.length);
-                        let newline_position: u64 = match newline_bytes < offset {
-                            true -> offset,
-                            false -> newline_bytes
-                        };
-                        let line_end: u64 = match newline_position > offset && bytes[newline_position - 1u64] == 13u8 {
-                            true -> newline_position - 1u64,
-                            false -> newline_position
-                        };
-                        let next_offset: u64 = match newline_position < bytes.length {
-                            true -> newline_position + 1u64,
-                            false -> newline_position
-                        };
-                        let line_slice: @[u8] = @bytes[offset..line_end];
+                        let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                        let line_slice: @[u8] = @bytes[offset..boundary.end];
                         let span: |byte_text|::ByteSpan = |byte_text|::trim_ascii_span(line_slice);
                         let span_end: u64 = |page_arena|::minimum_u64(span.end, line_slice.length);
                         let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
@@ -3032,10 +2993,9 @@ public machine run_pillars_command(
                             line.length
                         );
                         let has_five_columns: bool8 = column0_tab < line.length && column1_tab < line.length && column2_tab < line.length && column3_tab < line.length
-                            && column1_start <= column1_tab && column2_start <= column2_tab && column3_start <= column3_tab && column4_start <= line.length
-                            && next_offset > offset && next_offset <= bytes.length;
+                            && column1_start <= column1_tab && column2_start <= column2_tab && column3_start <= column3_tab && column4_start <= line.length;
                         match !has_five_columns {
-                            true -> scan_tsv_lines(bytes, next_offset, run_index, total_runs, move samples),
+                            true -> scan_tsv_lines(bytes, boundary.next, run_index, total_runs, move samples),
                             false -> {
                                 let name: @[u8] = @line[0..column0_tab];
                                 let parsed_bytes: |byte_text|::ParsedU64 = |byte_text|::parse_u64_decimal(@line[column1_start..column1_tab]);
@@ -3087,7 +3047,7 @@ public machine run_pillars_command(
                                                 match move next_outcome {
                                                     KernelSampleOutcome::Failed -> KernelSampleOutcome::Failed,
                                                     KernelSampleOutcome::Ready { samples as updated } ->
-                                                        scan_tsv_lines(bytes, next_offset, run_index, total_runs, move updated)
+                                                        scan_tsv_lines(bytes, boundary.next, run_index, total_runs, move updated)
                                                 }
                                             }
                                         }
@@ -3300,7 +3260,7 @@ public machine run_pillars_command(
                 byte_offset: u64
             ) -> u64
                 reaches none {
-                let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+                let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
                 transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::read_u64_le_at(slice, byte_offset),
                     false -> 0u64
@@ -3313,7 +3273,7 @@ public machine run_pillars_command(
                 word: u64
             )
                 reaches none {
-                let slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable arena.run);
+                let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
                 match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::write_u64_le_at(slice, byte_offset, word),
                     false -> {}
@@ -3421,7 +3381,7 @@ public machine run_pillars_command(
                     total_runs: u64
                 ) -> u64
                     reaches none {
-                    let matrix_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable matrix.run);
+                    let matrix_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
                     transition row_start <= matrix_slice.length && row_bytes <= matrix_slice.length - row_start {
                         false -> 0u64,
                         true -> {
@@ -7988,7 +7948,7 @@ public machine run_pillars_command(
                         crashes? Abort {
                         let digest32: [u8; 32] = |host_io|::sha256_bytes_32(stdout_slice);
                         let cap_bytes: u64 = hash_arena.capacity_bytes;
-                        let target_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable hash_arena.run);
+                        let target_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable hash_arena.run);
                         match cap_bytes >= 32u64 && target_slice.length >= 32u64 {
                             false -> false,
                             true -> {

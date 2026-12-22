@@ -11,7 +11,7 @@ use ratchets.omg as ratchet;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {system}/console/console.omg as stdout_api;
 use {system}/console/stderr.omg as stderr_api;
@@ -130,7 +130,7 @@ machine run_git_checked(
                         },
                         false -> {
                             |byte_helpers|::buffer_release(move stdout);
-                            let stderr_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@stderr.run);
+                            let stderr_view: @[u8] = |pages|::as_slice::<u8>(@stderr.run);
                             let safe_stderr_length: u64 = |byte_helpers|::min_u64(stderr.length, stderr_view.length);
                             let stderr_slice: @[u8] = @stderr_view[0..safe_stderr_length];
                             let failure_span: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(stderr_slice);
@@ -176,7 +176,7 @@ public machine show_git_file(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
             };
-            let spec_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@spec.run);
+            let spec_view: @[u8] = |pages|::as_slice::<u8>(@spec.run);
             let safe_spec_length: u64 = |byte_helpers|::min_u64(spec.length, spec_view.length);
             let args: [@[u8]; 2] = ["show", @spec_view[0..safe_spec_length]];
             let call_outcome: GitTextOutcome = blocks? run_git_checked(repo_root, @args[..]);
@@ -204,7 +204,7 @@ public machine pr_diff_base(
     transition blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> GitTextOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as bases_view } -> {
-            let bases_s_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@bases_view.run);
+            let bases_s_view: @[u8] = |pages|::as_slice::<u8>(@bases_view.run);
             let safe_bases_length: u64 = |byte_helpers|::min_u64(bases_view.length, bases_s_view.length);
             let text: @[u8] = @bases_s_view[0..safe_bases_length];
             let call_outcome: GitTextOutcome = extract_single_base(text, target_ref);
@@ -247,7 +247,7 @@ public machine pr_diff_base(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        let f_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@filled.text.run);
+        let f_text_view: @[u8] = |pages|::as_slice::<u8>(@filled.text.run);
         let base_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(filled, 0, f_text_view.length);
         let base_line: @[u8] = @f_text_view[base_span.start..base_span.end_offset];
         transition |byte_helpers|::buffer_allocate(base_line.length +| 1) {
@@ -348,7 +348,7 @@ public machine changed_paths(
     transition blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> ChangedPathsOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as diff_view } -> {
-            let diff_s_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@diff_view.run);
+            let diff_s_view: @[u8] = |pages|::as_slice::<u8>(@diff_view.run);
             let safe_diff_s_length: u64 = |byte_helpers|::min_u64(diff_view.length, diff_s_view.length);
             let call_outcome: ChangedPathsOutcome = parse_name_status(@diff_s_view[0..safe_diff_s_length]);
             |byte_helpers|::buffer_release(move diff_view);
@@ -447,7 +447,7 @@ public machine renamed_paths(
     transition blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> RenamedPathsOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as diff_view } -> {
-            let diff_r_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@diff_view.run);
+            let diff_r_view: @[u8] = |pages|::as_slice::<u8>(@diff_view.run);
             let safe_diff_r_length: u64 = |byte_helpers|::min_u64(diff_view.length, diff_r_view.length);
             let call_outcome: RenamedPathsOutcome = parse_renames(@diff_r_view[0..safe_diff_r_length]);
             |byte_helpers|::buffer_release(move diff_view);
@@ -560,7 +560,7 @@ public machine scan_rust_anticheat(
                 error_message: move error_message
             },
         GitTextOutcome::Ok { buffer as unified } -> {
-            let unified_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@unified.run);
+            let unified_view: @[u8] = |pages|::as_slice::<u8>(@unified.run);
             let next_v: |dyn|::StringList = blocks? |hygiene|::diff_anticheat_violations(
                 true,
                 repo_root,
@@ -607,7 +607,7 @@ machine read_repo_file_text(
                             GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": out of memory", "") }
                         },
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } -> {
-                            let path_storage_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@path_storage.run);
+                            let path_storage_view: @[u8] = |pages|::as_slice::<u8>(@path_storage.run);
                             let safe_path_buffer_length: u64 = |byte_helpers|::min_u64(path_storage.length, path_storage_view.length);
                             let call_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(
                                 @path_storage_view[0..safe_path_buffer_length],
@@ -622,7 +622,7 @@ machine read_repo_file_text(
                                     }
                                 },
                                 |dyn|::FileReadOutcome::Ok { buffer as ready } -> {
-                                    let ready_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ready.run);
+                                    let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                                     let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
                                     match |byte_obs|::valid_utf8(@ready_view[0..safe_ready_length]) {
                                         true -> GitTextOutcome::Ok { buffer: move ready },
@@ -658,7 +658,7 @@ machine write_repo_file_text(
                     false
                 },
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as path_storage } -> {
-                    let path_w_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@path_storage.run);
+                    let path_w_view: @[u8] = |pages|::as_slice::<u8>(@path_storage.run);
                     let safe_path_w_length: u64 = |byte_helpers|::min_u64(path_storage.length, path_w_view.length);
                     let ok: bool8 = blocks? |dyn|::write_entire_file(@path_w_view[0..safe_path_w_length], content);
                     |byte_helpers|::buffer_release(move path_storage);
@@ -710,7 +710,7 @@ public machine run_cli_from_list(
                     update_dangling
                 ),
             true -> {
-                let arg_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+                let arg_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let arg_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, position, arg_text_view.length);
                 let current_arg: @[u8] = @arg_text_view[arg_span.start..arg_span.end_offset];
                 match |byte_helpers|::slice_equal(current_arg, "--base") {
@@ -936,7 +936,7 @@ machine execute_check_rules(
                     1
                 },
                 |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer as git_root } -> {
-                    let git_root_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@git_root.run);
+                    let git_root_view: @[u8] = |pages|::as_slice::<u8>(@git_root.run);
                     let safe_git_root_length: u64 = |byte_helpers|::min_u64(git_root.length, git_root_view.length);
                     |stderr_api|::ErrorConsole::write("xtask: Git checkout ");
                     |stderr_api|::ErrorConsole::write(@git_root_view[0..safe_git_root_length]);
@@ -948,7 +948,7 @@ machine execute_check_rules(
                     let root_norm: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(root_view.length +| 1) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> move root_view,
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as norm_b } -> {
-                            let rr_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@root_view.run);
+                            let rr_view: @[u8] = |pages|::as_slice::<u8>(@root_view.run);
                             let safe_rr_length: u64 = |byte_helpers|::min_u64(root_view.length, rr_view.length);
                             let normalized: |byte_helpers|::DynamicBytes = match |dyn|::normalize_slashes_to_buffer(move norm_b, @rr_view[0..safe_rr_length]) {
                                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
@@ -958,7 +958,7 @@ machine execute_check_rules(
                             move normalized
                         }
                     };
-                    let rn_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@root_norm.run);
+                    let rn_view: @[u8] = |pages|::as_slice::<u8>(@root_norm.run);
                     let safe_rn_length: u64 = |byte_helpers|::min_u64(root_norm.length, rn_view.length);
                     let repo_root: @[u8] = @rn_view[0..safe_rn_length];
                     let code: i32 = blocks? run_with_repo_root(
@@ -999,7 +999,7 @@ machine run_with_repo_root(
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     transition blocks? |ratchet|::semantic_id_names(repo_root) {
         |ratchet|::SemanticIdsOutcome::Failed { error_message } -> {
-            let sem_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+            let sem_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
             let safe_sem_err_length: u64 = |byte_helpers|::min_u64(error_message.length, sem_err_view.length);
             blocks? print_error_line("check_rules: ", @sem_err_view[0..safe_sem_err_length]);
             |byte_helpers|::buffer_release(move error_message);
@@ -1047,7 +1047,7 @@ machine apply_ratchet_updates(
                 true ->
                     match blocks? |ratchet|::compute_ratchet_counts(repo_root, index, semantic_ids) {
                         |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
-                            let r_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                            let r_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                             let safe_r_err_length: u64 = |byte_helpers|::min_u64(error_message.length, r_err_view.length);
                             blocks? print_error_line("check_rules: ", @r_err_view[0..safe_r_err_length]);
                             |byte_helpers|::buffer_release(move error_message);
@@ -1063,7 +1063,7 @@ machine apply_ratchet_updates(
                                 |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } -> {
                                     let formatted: |byte_helpers|::DynamicBytes = |ratchet|::format_ratchet_file(index, @counts, move out_b);
                                     let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(index);
-                                    let fmt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@formatted.run);
+                                    let fmt_view: @[u8] = |pages|::as_slice::<u8>(@formatted.run);
                                     let wrote: bool8 = blocks? write_repo_file_text(
                                         repo_root,
                                         baseline_rel,
@@ -1121,7 +1121,7 @@ machine run_check_or_dangling_update(
             match board_outcome {
                 LoadBoardsOutcome::Failed { list as f_list, error_message as failure_message_buffer } -> {
                     |dyn|::string_list_release(move f_list);
-                    let b_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@failure_message_buffer.run);
+                    let b_err_view: @[u8] = |pages|::as_slice::<u8>(@failure_message_buffer.run);
                     let safe_b_err_length: u64 = |byte_helpers|::min_u64(failure_message_buffer.length, b_err_view.length);
                     blocks? print_error_line("check_rules: ", @b_err_view[0..safe_b_err_length]);
                     |byte_helpers|::buffer_release(move failure_message_buffer);
@@ -1140,7 +1140,7 @@ machine run_check_or_dangling_update(
                             match blocks? |board|::citing_documents(repo_root) {
                                 |board|::CitingDocsOutcome::Failed { error_message } -> {
                                     |dyn|::string_map_release(move known);
-                                    let c_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                                    let c_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                                     let safe_c_err_length: u64 = |byte_helpers|::min_u64(error_message.length, c_err_view.length);
                                     blocks? print_error_line("check_rules: ", @c_err_view[0..safe_c_err_length]);
                                     |byte_helpers|::buffer_release(move error_message);
@@ -1264,7 +1264,7 @@ machine write_dangling_baseline(
                 }
             };
             let DanglingRowsResult { text as filled_text, written_count as count_written } = move rows_outcome;
-            let ft_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@filled_text.run);
+            let ft_view: @[u8] = |pages|::as_slice::<u8>(@filled_text.run);
             let safe_ft_length: u64 = |byte_helpers|::min_u64(filled_text.length, ft_view.length);
             let ok: bool8 = blocks? write_repo_file_text(repo_root, |board|::dangling_baseline(), @ft_view[0..safe_ft_length]);
             |byte_helpers|::buffer_release(move filled_text);
@@ -1314,7 +1314,7 @@ machine write_dangling_baseline(
             false -> DanglingRowsResult { text: move buffer, written_count: written_count },
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let d_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dangling.text.run);
+                let d_text_view: @[u8] = |pages|::as_slice::<u8>(@dangling.text.run);
                 let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(dangling, map_entry_index, d_text_view.length);
                 let pair_key: @[u8] = @d_text_view[pair_span.start..pair_span.end_offset];
                 let path_length: u64 = |dyn|::string_map_value(dangling, map_entry_index);
@@ -1354,7 +1354,7 @@ machine run_full_checks(
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     transition blocks? |ratchet|::compute_all_ratchet_counts(repo_root, semantic_ids) {
         |ratchet|::AllRatchetOutcome::Failed { error_message } -> {
-            let ar_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+            let ar_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
             let safe_ar_err_length: u64 = |byte_helpers|::min_u64(error_message.length, ar_err_view.length);
             blocks? print_error_line("check_rules: ", @ar_err_view[0..safe_ar_err_length]);
             |byte_helpers|::buffer_release(move error_message);
@@ -1368,7 +1368,7 @@ machine run_full_checks(
                 DanglingCheckOutcome::Failed { violations as f_v, error_message } -> {
                     |ratchet|::release_all_ratchet_maps(move all_counts);
                     |dyn|::string_list_release(move f_v);
-                    let dc_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                    let dc_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                     let safe_dc_err_length: u64 = |byte_helpers|::min_u64(error_message.length, dc_err_view.length);
                     blocks? print_error_line("check_rules: ", @dc_err_view[0..safe_dc_err_length]);
                     |byte_helpers|::buffer_release(move error_message);
@@ -1378,7 +1378,7 @@ machine run_full_checks(
                     |ratchet|::release_all_ratchet_maps(move all_counts);
                     let base_outcome: GitTextOutcome = match has_base {
                         true -> {
-                            let ba_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+                            let ba_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                             let ba_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, base_index, ba_text_view.length);
                             blocks? pr_diff_base(repo_root, true, @ba_text_view[ba_span.start..ba_span.end_offset])
                         },
@@ -1388,15 +1388,15 @@ machine run_full_checks(
                         GitTextOutcome::Failed { error_message } -> {
                             |byte_helpers|::buffer_release(move dangling_base_text);
                             |dyn|::string_list_release(move v_after_dangling);
-                            let gb_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                            let gb_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                             let safe_gb_err_length: u64 = |byte_helpers|::min_u64(error_message.length, gb_err_view.length);
                             blocks? print_error_line("check_rules: ", @gb_err_view[0..safe_gb_err_length]);
                             |byte_helpers|::buffer_release(move error_message);
                             2
                         },
                         GitTextOutcome::Ok { buffer as base_rev_storage } -> {
-                            let br_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_rev_storage.run);
-                            let dbt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dangling_base_text.run);
+                            let br_view: @[u8] = |pages|::as_slice::<u8>(@base_rev_storage.run);
+                            let dbt_view: @[u8] = |pages|::as_slice::<u8>(@dangling_base_text.run);
                             let safe_br_length: u64 = |byte_helpers|::min_u64(base_rev_storage.length, br_view.length);
                             let safe_dbt_length: u64 = |byte_helpers|::min_u64(dangling_base_text.length, dbt_view.length);
                             let base_rev: @[u8] = @br_view[0..safe_br_length];
@@ -1416,7 +1416,7 @@ machine run_full_checks(
                                 FinalCheckOutcome::Failed { violations as f_v, error_message } -> {
                                     |byte_helpers|::buffer_release(move base_rev_storage);
                                     |dyn|::string_list_release(move f_v);
-                                    let fc_err_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                                    let fc_err_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                                     let safe_fc_err_length: u64 = |byte_helpers|::min_u64(error_message.length, fc_err_view.length);
                                     blocks? print_error_line("check_rules: ", @fc_err_view[0..safe_fc_err_length]);
                                     |byte_helpers|::buffer_release(move error_message);
@@ -1511,7 +1511,7 @@ machine check_all_ratchet_baselines(
                                 blocks? step(repo_root, all_counts, entry_slot_index + 1, move violations)
                             },
                             |dyn|::StringMapOutcome::Ok { map as baseline_map_initial } -> {
-                                let b_t_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
+                                let b_t_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
                                 let safe_b_t_length: u64 = |byte_helpers|::min_u64(base_text.length, b_t_view.length);
                                 let baseline_map: |dyn|::StringMap = |ratchet|::read_baseline(@b_t_view[0..safe_b_t_length], move baseline_map_initial);
                                 |byte_helpers|::buffer_release(move base_text);
@@ -1556,7 +1556,7 @@ machine check_dangling_baseline(
                     }
                 },
                 |dyn|::StringMapOutcome::Ok { map as baseline_map_initial } -> {
-                    let dbt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
+                    let dbt_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
                     let safe_dbt_length: u64 = |byte_helpers|::min_u64(base_text.length, dbt_view.length);
                     let baseline_map: |dyn|::StringMap = |board|::read_dangling_baseline(@dbt_view[0..safe_dbt_length], move baseline_map_initial);
                     let next_v: |dyn|::StringList = |board|::dangling_task_violations(dangling, @baseline_map, move violations);
@@ -1599,7 +1599,7 @@ machine run_diff_and_metadata_checks(
                     }
                 },
                 RenamedPathsOutcome::Ok { new_keys as renames_new, old_list as renames_old } -> {
-                    let stat_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@statuses.run);
+                    let stat_view: @[u8] = |pages|::as_slice::<u8>(@statuses.run);
                     let call_outcome: FinalCheckOutcome = blocks? check_with_diff_info(
                         repo_root,
                         base_rev,
@@ -1695,7 +1695,7 @@ machine build_changed_set(
     transition entry_slot_index < paths.count {
         false -> move set,
         true -> {
-            let p_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@paths.text.run);
+            let p_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
             let p_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(paths, entry_slot_index, p_text_view.length);
             let next_set: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move set, @p_text_view[p_span.start..p_span.end_offset], 1) {
                 |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
@@ -1745,8 +1745,8 @@ machine check_ratchet_increases(
                                     move violations
                                 },
                                 GitTextOutcome::Ok { buffer as head_text } -> {
-                                    let bt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
-                                    let ht_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@head_text.run);
+                                    let bt_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
+                                    let ht_view: @[u8] = |pages|::as_slice::<u8>(@head_text.run);
                                     let v_checked: |dyn|::StringList = compare_ratchet_maps(
                                         entry_slot_index,
                                         @bt_view[0..|byte_helpers|::min_u64(base_text.length, bt_view.length)],
@@ -1846,7 +1846,7 @@ machine check_dangling_increase(
                                     move violations
                                 },
                                 |dyn|::StringMapOutcome::Ok { map as head_baseline_map } -> {
-                                    let dbt_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_text.run);
+                                    let dbt_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
                                     let safe_dbt_length: u64 = |byte_helpers|::min_u64(base_text.length, dbt_view.length);
                                     let b_entries: |dyn|::StringMap = |board|::read_dangling_baseline(@dbt_view[0..safe_dbt_length], move buffer_step_zero);
                                     let h_entries: |dyn|::StringMap = |board|::read_dangling_baseline(dangling_base_text, move head_baseline_map);
@@ -1902,7 +1902,7 @@ machine check_dangling_increase(
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let he_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@h_entries.text.run);
+                let he_text_view: @[u8] = |pages|::as_slice::<u8>(@h_entries.text.run);
                 let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(h_entries, map_entry_index, he_text_view.length);
                 let pair_key: @[u8] = @he_text_view[pair_span.start..pair_span.end_offset];
                 let path_length: u64 = |dyn|::string_map_value(h_entries, map_entry_index);
@@ -1945,7 +1945,7 @@ machine check_dangling_increase(
         transition |dyn|::string_map_lookup(renames_new, path) {
             |dyn|::MapLookupOutcome::NotFound -> false,
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as old_index } -> {
-                let ro_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@renames_old.text.run);
+                let ro_text_view: @[u8] = |pages|::as_slice::<u8>(@renames_old.text.run);
                 let old_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(renames_old, old_index, ro_text_view.length);
                 let old_path: @[u8] = @ro_text_view[old_span.start..old_span.end_offset];
                 match |byte_helpers|::buffer_allocate(old_path.length +| task.length +| 4) {
@@ -1963,7 +1963,7 @@ machine check_dangling_increase(
                             |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
                         };
-                        let kb2_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_b2.run);
+                        let kb2_view: @[u8] = |pages|::as_slice::<u8>(@key_b2.run);
                         let safe_kb2_length: u64 = |byte_helpers|::min_u64(key_b2.length, kb2_view.length);
                         let found: bool8 = match |dyn|::string_map_lookup(b_entries, @kb2_view[0..safe_kb2_length]) {
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
@@ -2071,11 +2071,11 @@ machine finish_tasks_and_metadata(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    let ht_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@head_tasks.run);
+    let ht_view: @[u8] = |pages|::as_slice::<u8>(@head_tasks.run);
     let safe_ht_length: u64 = |byte_helpers|::min_u64(head_tasks.length, ht_view.length);
     let violations_step_one: |dyn|::StringList = |board|::tasks_board_violations(@ht_view[0..safe_ht_length], move violations);
     |byte_helpers|::buffer_release(move head_tasks);
-    let args_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+    let args_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
     let violations_step_two: |dyn|::StringList = match has_title {
         false -> move violations_step_one,
         true -> {
@@ -2120,7 +2120,7 @@ machine check_title_arg(
                     make_error_bytes("", "", "")
                 }
             };
-            let ag_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@agents_text.run);
+            let ag_view: @[u8] = |pages|::as_slice::<u8>(@agents_text.run);
             let safe_ag_length: u64 = |byte_helpers|::min_u64(agents_text.length, ag_view.length);
             let lanes_map: |dyn|::StringMap = |meta|::parse_lanes(@ag_view[0..safe_ag_length], move lanes_map0);
             |byte_helpers|::buffer_release(move agents_text);
@@ -2149,7 +2149,7 @@ machine check_body_file_arg(
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
             match blocks? |dyn|::read_entire_file_exact(body_file_arg, move buffer_step_zero) {
                 |dyn|::FileReadOutcome::Ok { buffer as ok } -> {
-                    let ok_b_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ok.run);
+                    let ok_b_view: @[u8] = |pages|::as_slice::<u8>(@ok.run);
                     let safe_ok_b_length: u64 = |byte_helpers|::min_u64(ok.length, ok_b_view.length);
                     match |byte_obs|::valid_utf8(@ok_b_view[0..safe_ok_b_length]) {
                         true -> move ok,
@@ -2165,14 +2165,14 @@ machine check_body_file_arg(
                 }
             }
     };
-    let bb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@body_storage.run);
+    let bb_view: @[u8] = |pages|::as_slice::<u8>(@body_storage.run);
     let safe_bb_length: u64 = |byte_helpers|::min_u64(body_storage.length, bb_view.length);
     let body: @[u8] = @bb_view[0..safe_bb_length];
     let violations_step_one: |dyn|::StringList = |meta|::provenance_violations(body, move violations);
     let violations_step_two: |dyn|::StringList = match has_title {
         false -> move violations_step_one,
         true -> {
-            let args_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+            let args_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
             let t_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, title_index, args_text_view.length);
             let title_arg: @[u8] = @args_text_view[t_span.start..t_span.end_offset];
             let guard_violation_count: |dyn|::StringList = |meta|::gate_violations(title_arg, body, move violations_step_one);
@@ -2194,7 +2194,7 @@ machine print_all_violations(
     transition entry_slot_index < violations.count {
         false -> {},
         true -> {
-            let v_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@violations.text.run);
+            let v_text_view: @[u8] = |pages|::as_slice::<u8>(@violations.text.run);
             let v_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(violations, entry_slot_index, v_text_view.length);
             blocks? print_error_line("check_rules: ", @v_text_view[v_span.start..v_span.end_offset]);
             blocks? print_all_violations(violations, entry_slot_index + 1)

@@ -1,7 +1,7 @@
 use protocol.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -94,7 +94,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -105,7 +105,7 @@ machine item_slice(
 ) -> @[u8]
     reaches none {
     let total: u64 = |page_arena|::text_list_count(list);
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     transition position < total {
         false -> @backing[0..0],
         true -> {

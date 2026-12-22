@@ -1,4 +1,4 @@
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/foundation/byte_text.omg;
 use {xtask_samples}/foundation/page_arena.omg;
@@ -40,7 +40,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -1412,7 +1412,7 @@ machine test_sample_rel_path_and_targets()
         transition position >= total {
             true -> false,
             false -> {
-                let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@env_list.payload.run);
+                let backing: @[u8] = |pages|::as_slice::<u8>(@env_list.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(env_list, position, backing.length);
                 let span_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
                 let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);

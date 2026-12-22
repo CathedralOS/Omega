@@ -1,6 +1,6 @@
 use foundation/byte_text.omg;
 use foundation/page_arena.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Negative (`intended-invalid`) and `expected-incomplete` diagnostic judgment,
@@ -348,7 +348,7 @@ public machine judge_normal_rejection(
                         RejectionVerdict::AllocationFailed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                        let reasons_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_reasons.run);
+                        let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
                         let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
                         let reasons_slice: @[u8] = @reasons_full[0..reasons_used];
                         let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
@@ -395,8 +395,8 @@ machine match_fragments_against(
     casefold: bool8
 ) -> RejectionVerdict
     reaches none {
-    let required_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@required_fragments.payload.run);
-    let any_backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@any_fragments.payload.run);
+    let required_backing: @[u8] = |pages|::as_slice::<u8>(@required_fragments.payload.run);
+    let any_backing: @[u8] = |pages|::as_slice::<u8>(@any_fragments.payload.run);
     let all_required_present: bool8 = check_all_required(haystack, required_fragments, required_backing, 0u64, required_count, casefold);
     transition all_required_present {
         false -> RejectionVerdict::MissingFragment,
@@ -540,7 +540,7 @@ machine all_fragments_non_blank(
     total_count: u64
 ) -> bool8
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fragments.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@fragments.payload.run);
     check_fragment_at(fragments, backing, 0u64, total_count)
 
     machine check_fragment_at(
@@ -627,7 +627,7 @@ public machine judge_site_rejection(
                         RejectionVerdict::AllocationFailed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                        let reasons_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_reasons.run);
+                        let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
                         let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
                         let verdict: RejectionVerdict = match any_line_unjudged(@reasons_full[0..reasons_used], 0u64) {
                             true -> RejectionVerdict::UnjudgedRefusal,
@@ -669,7 +669,7 @@ public machine judge_site_rejection(
                         RejectionVerdict::AllocationFailed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as expected_site } -> {
-                        let site_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@expected_site.run);
+                        let site_full: @[u8] = |pages|::as_slice::<u8>(@expected_site.run);
                         let site_used: u64 = |page_arena|::minimum_u64(expected_site.used_bytes, site_full.length);
                         let site_slice: @[u8] = @site_full[0..site_used];
                         let overall_verdict: RejectionVerdict = scan_diagnostic_blocks(
@@ -1065,7 +1065,7 @@ public machine judge_site_rejection(
                                 RejectionVerdict::AllocationFailed
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready_reasons } -> {
-                                let reasons_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_reasons.run);
+                                let reasons_full: @[u8] = |pages|::as_slice::<u8>(@ready_reasons.run);
                                 let reasons_used: u64 = |page_arena|::minimum_u64(ready_reasons.used_bytes, reasons_full.length);
                                 let reasons_slice: @[u8] = @reasons_full[0..reasons_used];
                                 let verdict: RejectionVerdict = match any_line_unjudged(reasons_slice, 0u64) {
@@ -1112,7 +1112,7 @@ public machine judge_incomplete_expectation(
                                     RejectionVerdict::AllocationFailed
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as provision_arena } -> {
-                                    let provision_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@provision_arena.run);
+                                    let provision_full: @[u8] = |pages|::as_slice::<u8>(@provision_arena.run);
                                     let provision_used: u64 = |page_arena|::minimum_u64(provision_arena.used_bytes, provision_full.length);
                                     let matched: bool8 = scan_incomplete_errors(
                                         diagnostics,

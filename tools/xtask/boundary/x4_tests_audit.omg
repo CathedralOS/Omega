@@ -18,7 +18,7 @@ use x4_tests_helpers.omg;
 
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -281,7 +281,7 @@ public machine test_single_form_entry_and_layout_regressions()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-entry-layout");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(
@@ -390,7 +390,7 @@ public machine test_single_form_entry_and_layout_regressions()
                                 crash Trap;
                             },
                             true -> {
-                                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_buffer.run);
+                                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@relative_buffer.run);
                                 blocks? |x4_tests_helpers|::write_relative_file(
                                     repository_root,
                                     @backing_bytes[0..|byte_buffers|::min_u64(relative_buffer.length, backing_bytes.length)],
@@ -449,7 +449,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-evaluated-stages");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "build.omg", "machine build(builder: @mutable BuildPlan) {}\n");
@@ -463,17 +463,17 @@ public machine test_evaluated_pipeline_stages_on_disk()
         },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
     };
-    let canonical_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_root_buffer.run);
+    let canonical_backing: @[u8] = |pages|::as_slice::<u8>(@canonical_root_buffer.run);
     let canonical_native_slice: @[u8] = @canonical_backing[0..|byte_buffers|::min_u64(canonical_root_buffer.length, canonical_backing.length)];
     let canonical_slash_buffer: |byte_buffers|::DynamicBytes = normalize_to_forward_slashes(canonical_native_slice);
-    let slash_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_slash_buffer.run);
+    let slash_backing: @[u8] = |pages|::as_slice::<u8>(@canonical_slash_buffer.run);
     let canonical_slash_slice: @[u8] = @slash_backing[0..|byte_buffers|::min_u64(canonical_slash_buffer.length, slash_backing.length)];
 
     let relative_valid_arguments: [@[u8]; 1] = ["source/subsystems/compiler/psi/build.omg"];
     let relative_valid: bool8 = blocks? expect_entry_valid(canonical_native_slice, canonical_slash_slice, @relative_valid_arguments[..]);
 
     let absolute_entry_buffer: |byte_buffers|::DynamicBytes = join_absolute_entry_path(canonical_slash_slice, "/source/subsystems/compiler/psi/build.omg");
-    let absolute_entry_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@absolute_entry_buffer.run);
+    let absolute_entry_backing: @[u8] = |pages|::as_slice::<u8>(@absolute_entry_buffer.run);
     let absolute_entry_slice: @[u8] = @absolute_entry_backing[0..|byte_buffers|::min_u64(absolute_entry_buffer.length, absolute_entry_backing.length)];
     let absolute_valid_arguments: [@[u8]; 1] = [absolute_entry_slice];
     let absolute_valid: bool8 = blocks? expect_entry_valid(canonical_native_slice, canonical_slash_slice, @absolute_valid_arguments[..]);
@@ -515,12 +515,12 @@ public machine test_evaluated_pipeline_stages_on_disk()
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
     };
     |evaluated|::options_release(move batch_options);
-    let batch_path_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_path_buffer.run);
+    let batch_path_backing: @[u8] = |pages|::as_slice::<u8>(@batch_path_buffer.run);
     let batch_path_slice: @[u8] = @batch_path_backing[0..|byte_buffers|::min_u64(batch_path_buffer.length, batch_path_backing.length)];
     let batch_contents_buffer: |byte_buffers|::DynamicBytes = blocks? read_file_unwrap(batch_path_slice);
     blocks? |x4_tests_helpers|::remove_test_file(batch_path_slice);
     |byte_buffers|::buffer_release(move batch_path_buffer);
-    let batch_text_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@batch_contents_buffer.run);
+    let batch_text_backing: @[u8] = |pages|::as_slice::<u8>(@batch_contents_buffer.run);
     let batch_text_slice: @[u8] = @batch_text_backing[0..|byte_buffers|::min_u64(batch_contents_buffer.length, batch_text_backing.length)];
     let batch_matched: bool8 = |x4_tests_helpers|::bytes_contain(batch_text_slice, "source/subsystems/compiler/psi/build.omg\n--root\n") && |x4_tests_helpers|::bytes_contain(
         batch_text_slice,
@@ -687,7 +687,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
             |evaluated|::EntryValidationOutcome::Valid -> false,
             |evaluated|::EntryValidationOutcome::Failed -> false,
             |evaluated|::EntryValidationOutcome::Invalid { message } -> {
-                let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@message.run);
+                let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@message.run);
                 let slice: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(message.length, backing_bytes.length)];
                 let matched: bool8 = |x4_tests_helpers|::bytes_contain(slice, expected_substring);
                 |byte_buffers|::buffer_release(move message);
@@ -772,7 +772,7 @@ public machine test_image_production_replay_gateways_on_disk()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-image-replay-boundary");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/Cargo.toml", "[package]\nname=\"c\"\n");
@@ -907,7 +907,7 @@ public machine test_unreadable_production_source_reported_by_both_audits()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-boundary-reads");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(root_slice, "source-rust/subsystems/compiler/build/Cargo.toml", "[package]\nname=\"b\"\n");
@@ -959,7 +959,7 @@ public machine test_unreadable_production_source_reported_by_both_audits()
                     crash Trap;
                 },
                 |byte_buffers|::BufferReuseOutcome::Ok { buffer as interpreter_directory_buffer } -> {
-                    let interpreter_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@interpreter_directory_buffer.run);
+                    let interpreter_backing: @[u8] = |pages|::as_slice::<u8>(@interpreter_directory_buffer.run);
                     let interpreter_slice: @[u8] = @interpreter_backing[0..|byte_buffers|::min_u64(interpreter_directory_buffer.length, interpreter_backing.length)];
                     blocks? |x4_tests_helpers|::remove_test_directory_all(interpreter_slice);
                     |byte_buffers|::buffer_release(move interpreter_directory_buffer);
@@ -1033,7 +1033,7 @@ public machine test_source_pipeline_canonical_root_layout_regression()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-source-pipeline-verbatim");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(
@@ -1060,7 +1060,7 @@ public machine test_source_pipeline_canonical_root_layout_regression()
         },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> move buffer
     };
-    let canonical_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@canonical_root_buffer.run);
+    let canonical_backing: @[u8] = |pages|::as_slice::<u8>(@canonical_root_buffer.run);
     let canonical_native_slice: @[u8] = @canonical_backing[0..|byte_buffers|::min_u64(canonical_root_buffer.length, canonical_backing.length)];
 
     let layout_violations: |dependencies|::ViolationList = blocks? run_source_pipeline_check(canonical_native_slice);

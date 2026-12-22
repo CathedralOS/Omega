@@ -7,7 +7,7 @@ use dependencies.omg;
 use host_platform.omg;
 use runtime.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 data RustFileStepOutcome {
@@ -613,7 +613,7 @@ public machine single_form_entry_violations(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
                     },
                     |byte_buffers|::BufferReuseOutcome::Ok { buffer as resolved_path } -> {
-                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@resolved_path.run);
+                        let path_slice: @[u8] = |pages|::as_slice::<u8>(@resolved_path.run);
                         let file_read_outcome: |runtime|::FileReadOutcome = blocks? |runtime|::read_file_exact(
                             @path_slice[0..|byte_buffers|::min_u64(resolved_path.length, path_slice.length)],
                             move text_buffer
@@ -677,7 +677,7 @@ public machine single_form_entry_violations(
                                         }
                                 },
                             |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
-                                let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                let text_slice: @[u8] = |pages|::as_slice::<u8>(@next_text.run);
                                 let checked: |dependencies|::ViolationListOutcome = check_single_form_text(
                                     file,
                                     name,
@@ -1233,7 +1233,7 @@ public machine source_rust_audit_violations(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let source_directory_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@source_directory.run);
+        let source_directory_slice: @[u8] = |pages|::as_slice::<u8>(@source_directory.run);
         let collected: |runtime|::CollectFilesOutcome = blocks? |runtime|::collect_files_with_ext(
             @source_directory_slice[0..|byte_buffers|::min_u64(source_directory.length, source_directory_slice.length)],
             "rs",
@@ -1302,7 +1302,7 @@ public machine source_rust_audit_violations(
                 match |runtime|::arena_copy_to_new_buffer(source_arena, error_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                        let error_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_buffer.run);
+                        let error_slice: @[u8] = |pages|::as_slice::<u8>(@error_buffer.run);
                         let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                             move violations_list,
                             @error_slice[0..|byte_buffers|::min_u64(error_buffer.length, error_slice.length)]
@@ -1347,7 +1347,7 @@ public machine source_rust_audit_violations(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
-                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+                        let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_bytes.run);
                         let full_path: @[u8] = @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)];
                         let step_outcome: RustFileStepOutcome = blocks? audit_with_relative_path(
                             repository_root,
@@ -1414,7 +1414,7 @@ public machine source_rust_audit_violations(
                                     violations: move violations_list
                                 },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as relative_bytes } -> {
-                                let relative_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_bytes.run);
+                                let relative_slice: @[u8] = |pages|::as_slice::<u8>(@relative_bytes.run);
                                 let relative_end: u64 = |byte_buffers|::min_u64(relative_span.offset +| relative_span.length, relative_slice.length);
                                 let relative_start_offset: u64 = |byte_buffers|::min_u64(relative_span.offset, relative_end);
                                 let relative_path: @[u8] = @relative_slice[relative_start_offset..relative_end];
@@ -1443,7 +1443,7 @@ public machine source_rust_audit_violations(
                                         }
                                     },
                                     |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
-                                        let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                        let text_slice: @[u8] = |pages|::as_slice::<u8>(@next_text.run);
                                         let source_bytes: @[u8] = @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)];
                                         match |byte_buffers|::is_valid_utf8(source_bytes) {
                                             false -> {
@@ -1548,7 +1548,7 @@ public machine representation_spelling_violations(
                                 |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
                             },
                             |byte_buffers|::BufferReuseOutcome::Ok { buffer as owner_directory_buffer } -> {
-                                let owner_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                let owner_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_directory_buffer.run);
                                 let owner_directory: @[u8] = @owner_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_slice_full.length)];
                                 let directory_present: bool8 = blocks? |runtime|::path_is_directory(owner_directory);
                                 match directory_present {
@@ -1611,7 +1611,7 @@ public machine representation_spelling_violations(
                                 |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
                             },
                             |runtime|::RecordListCreateOutcome::Ok { list as error_list } -> {
-                                let owner_slice_full: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@owner_directory_buffer.run);
+                                let owner_slice_full: @[u8] = |pages|::as_slice::<u8>(@owner_directory_buffer.run);
                                 let owner_directory: @[u8] = @owner_slice_full[0..|byte_buffers|::min_u64(owner_directory_buffer.length, owner_slice_full.length)];
                                 let collected: |runtime|::CollectFilesOutcome = blocks? |runtime|::collect_files_with_ext(
                                     owner_directory,
@@ -1695,7 +1695,7 @@ public machine representation_spelling_violations(
                 match |runtime|::arena_copy_to_new_buffer(source_arena, error_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as error_buffer } -> {
-                        let error_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@error_buffer.run);
+                        let error_slice: @[u8] = |pages|::as_slice::<u8>(@error_buffer.run);
                         let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                             move violations_list,
                             @error_slice[0..|byte_buffers|::min_u64(error_buffer.length, error_slice.length)]
@@ -1740,7 +1740,7 @@ public machine representation_spelling_violations(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
-                        let path_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_bytes.run);
+                        let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_bytes.run);
                         let full_path: @[u8] = @path_slice[0..|byte_buffers|::min_u64(path_bytes.length, path_slice.length)];
                         let step_outcome: RustFileStepOutcome = blocks? check_single_owner_file(
                             repository_root,
@@ -1807,7 +1807,7 @@ public machine representation_spelling_violations(
                                     violations: move violations_list
                                 },
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as relative_bytes } -> {
-                                let relative_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@relative_bytes.run);
+                                let relative_slice: @[u8] = |pages|::as_slice::<u8>(@relative_bytes.run);
                                 let relative_end: u64 = |byte_buffers|::min_u64(relative_span.offset +| relative_span.length, relative_slice.length);
                                 let relative_start_offset: u64 = |byte_buffers|::min_u64(relative_span.offset, relative_end);
                                 let relative_path: @[u8] = @relative_slice[relative_start_offset..relative_end];
@@ -1836,7 +1836,7 @@ public machine representation_spelling_violations(
                                         }
                                     },
                                     |runtime|::FileReadOutcome::Ok { contents as next_text } -> {
-                                        let text_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@next_text.run);
+                                        let text_slice: @[u8] = |pages|::as_slice::<u8>(@next_text.run);
                                         let source_bytes: @[u8] = @text_slice[0..|byte_buffers|::min_u64(next_text.length, text_slice.length)];
                                         match |byte_buffers|::is_valid_utf8(source_bytes) {
                                             false -> {

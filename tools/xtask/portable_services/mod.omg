@@ -8,7 +8,7 @@ use {xtask_rules}/dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/console/console.omg as stdout_api;
 use {system}/console/stderr.omg as stderr_api;
 use {system}/time/time_host.omg as clock_api;
@@ -460,9 +460,9 @@ machine row_list_sort(
         right_index: u64
     ) -> i8
         reaches none {
-        let rs_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rows.services.text.run);
-        let rm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rows.members.text.run);
-        let rf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rows.facts.text.run);
+        let rs_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.services.text.run);
+        let rm_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.members.text.run);
+        let rf_text_view: @[u8] = |pages|::as_slice::<u8>(@rows.facts.text.run);
         let ls_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rows.services, left_index, rs_text_view.length);
         let rs_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rows.services, right_index, rs_text_view.length);
         let service_cmp: i8 = |byte_helpers|::slice_compare_lex(
@@ -620,10 +620,10 @@ machine row_list_sort(
             false -> move destination,
             true -> {
                 let row_index: u64 = |dyn|::u64_list_get(order, position);
-                let ss_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.services.text.run);
-                let sm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.members.text.run);
-                let sf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.facts.text.run);
-                let sk_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@source.rendered_keys.text.run);
+                let ss_text_view: @[u8] = |pages|::as_slice::<u8>(@source.services.text.run);
+                let sm_text_view: @[u8] = |pages|::as_slice::<u8>(@source.members.text.run);
+                let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@source.facts.text.run);
+                let sk_text_view: @[u8] = |pages|::as_slice::<u8>(@source.rendered_keys.text.run);
                 let ss_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@source.services, row_index, ss_text_view.length);
                 let sm_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@source.members, row_index, sm_text_view.length);
                 let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@source.facts, row_index, sf_text_view.length);
@@ -829,7 +829,7 @@ public machine parse_baseline(
                 BaselineScanState { baseline: move baseline, errors: move next_errors }
             },
             true -> {
-                let f_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fields.text.run);
+                let f_text_view: @[u8] = |pages|::as_slice::<u8>(@fields.text.run);
                 let f_span0: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@fields, 0, f_text_view.length);
                 let field0: @[u8] = @f_text_view[f_span0.start..f_span0.end_offset];
                 let f_span1: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@fields, 1, f_text_view.length);
@@ -884,7 +884,7 @@ public machine parse_baseline(
                                 let known_error_part_zero: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("`known` must name an ");
                                 let known_error_part_one: |byte_helpers|::DynamicBytes = append_bytes_safe(move known_error_part_zero, concerns_rel());
                                 let known_error_buffer: |byte_helpers|::DynamicBytes = append_bytes_safe(move known_error_part_one, " heading; `");
-                                let ke_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@known_error_buffer.run);
+                                let ke_view: @[u8] = |pages|::as_slice::<u8>(@known_error_buffer.run);
                                 let pushed: |dyn|::StringList = push_line_error(
                                     move next_errors0,
                                     line_number,
@@ -933,7 +933,7 @@ public machine parse_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        let fe_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@fields.text.run);
+        let fe_text_view: @[u8] = |pages|::as_slice::<u8>(@fields.text.run);
         let fe_span0: |byte_helpers|::ByteSpan = |dyn|::string_list_span(fields, 0, fe_text_view.length);
         let field0: @[u8] = @fe_text_view[fe_span0.start..fe_span0.end_offset];
         let fe_span1: |byte_helpers|::ByteSpan = |dyn|::string_list_span(fields, 1, fe_text_view.length);
@@ -1012,7 +1012,7 @@ public machine parse_baseline(
                 let key_bytes4: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes3, fact);
                 let key_bytes5: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes4, " | ");
                 let key_bytes: |byte_helpers|::DynamicBytes = append_bytes_safe(move key_bytes5, targets);
-                let kb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_bytes.run);
+                let kb_view: @[u8] = |pages|::as_slice::<u8>(@key_bytes.run);
                 let key_slice: @[u8] = @kb_view[0..|byte_helpers|::min_u64(key_bytes.length, kb_view.length)];
 
                 let already_present: bool8 = match |dyn|::string_map_lookup(@baseline.rows_map, key_slice) {
@@ -1107,7 +1107,7 @@ public machine compare_rows_with_baseline(
         transition position < rendered_keys.count {
             false -> move map,
             true -> {
-                let rk_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rendered_keys.text.run);
+                let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
                 let rk_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(rendered_keys, position, rk_text_view.length);
                 populate_current_set(rendered_keys, position + 1, insert_map_safe(move map, @rk_text_view[rk_span.start..rk_span.end_offset], 1))
             }
@@ -1150,7 +1150,7 @@ public machine compare_rows_with_baseline(
                 false -> move out_new,
                 true -> {
                     let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
-                    let cs_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@current_set.text.run);
+                    let cs_text_view: @[u8] = |pages|::as_slice::<u8>(@current_set.text.run);
                     let key_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(current_set, entry_index, cs_text_view.length);
                     let key: @[u8] = @cs_text_view[key_span.start..key_span.end_offset];
                     let in_baseline: bool8 = match |dyn|::string_map_lookup(@baseline.rows_map, key) {
@@ -1205,7 +1205,7 @@ public machine compare_rows_with_baseline(
                 false -> StaleRowsPair { keys: move out_keys, lines: move out_lines },
                 true -> {
                     let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
-                    let br_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@baseline.rows_map.text.run);
+                    let br_text_view: @[u8] = |pages|::as_slice::<u8>(@baseline.rows_map.text.run);
                     let key_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(@baseline.rows_map, entry_index, br_text_view.length);
                     let key: @[u8] = @br_text_view[key_span.start..key_span.end_offset];
                     let slot: u64 = |dyn|::string_map_value(@baseline.rows_map, entry_index);
@@ -1351,7 +1351,7 @@ public machine render_comparison(
         transition position < new_rows.count {
             false -> move out,
             true -> {
-                let nr_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@new_rows.text.run);
+                let nr_text_view: @[u8] = |pages|::as_slice::<u8>(@new_rows.text.run);
                 let nr_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(new_rows, position, nr_text_view.length);
                 let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "  ");
                 let next_out1: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out0, @nr_text_view[nr_span.start..nr_span.end_offset]);
@@ -1376,7 +1376,7 @@ public machine render_comparison(
             true -> {
                 let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "  line ");
                 let next_out1: |byte_helpers|::DynamicBytes = append_u64_safe(move next_out0, |dyn|::u64_list_get(stale_lines, position));
-                let sk_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@stale_keys.text.run);
+                let sk_text_view: @[u8] = |pages|::as_slice::<u8>(@stale_keys.text.run);
                 let sort_key_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(stale_keys, position, sk_text_view.length);
                 let next_out2: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, ": ");
                 let next_out3: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out2, @sk_text_view[sort_key_span.start..sort_key_span.end_offset]);
@@ -1475,7 +1475,7 @@ public machine collect_rows(
                         |family_mod|::family_release(move failed_fam);
                         let prefixed0: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes(target);
                         let prefixed1: |byte_helpers|::DynamicBytes = append_bytes_safe(move prefixed0, ": ");
-                        let error_m_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                        let error_m_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                         let prefixed: |byte_helpers|::DynamicBytes = append_bytes_safe(
                             move prefixed1,
                             @error_m_view[0..|byte_helpers|::min_u64(error_message.length, error_m_view.length)]
@@ -1500,7 +1500,7 @@ public machine collect_rows(
             transition service_position < selections.distinct_services.count {
                 false -> |family_mod|::FamilyMutationOutcome::Ok { family: move family },
                 true -> {
-                    let ds_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.distinct_services.text.run);
+                    let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
                     let ds_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.distinct_services, service_position, ds_text_view.length);
                     let service: @[u8] = @ds_text_view[ds_span.start..ds_span.end_offset];
                     let scratch: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("");
@@ -1514,8 +1514,8 @@ public machine collect_rows(
                     match lookup_found {
                         false -> select_all_for_target(move family, target, selections, service_position + 1),
                         true -> {
-                            let sf_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.files.text.run);
-                            let sp_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.providers.text.run);
+                            let sf_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.files.text.run);
+                            let sp_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.providers.text.run);
                             let selection_file_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.files, lookup_row, sf_text_view.length);
                             let file_path: @[u8] = @sf_text_view[selection_file_span.start..selection_file_span.end_offset];
                             let sp_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.providers, lookup_row, sp_text_view.length);
@@ -1723,7 +1723,7 @@ public machine collect_rows(
         transition service_position < selections.distinct_services.count {
             false -> CollectRowsOutcome::Ok { rows: move rows },
             true -> {
-                let ds_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@selections.distinct_services.text.run);
+                let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
                 let ds_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@selections.distinct_services, service_position, ds_text_view.length);
                 let service: @[u8] = @ds_text_view[ds_span.start..ds_span.end_offset];
                 match service_covers_all_hosted(selections, service, 0) {
@@ -1845,7 +1845,7 @@ public machine collect_rows(
                         member_len_map: move member_len_map
                     },
                 false -> {
-                    let smn_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@family.selected_member_names.text.run);
+                    let smn_text_view: @[u8] = |pages|::as_slice::<u8>(@family.selected_member_names.text.run);
                     let smn_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@family.selected_member_names, node_id, smn_text_view.length);
                     let member_name: @[u8] = @smn_text_view[smn_span.start..smn_span.end_offset];
                     let body_id: u64 = |dyn|::u64_list_get(@family.selected_member_bodies, node_id);
@@ -1889,13 +1889,13 @@ public machine collect_rows(
                         member_len_map: move member_len_map
                     },
                 true -> {
-                    let fm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@facts_map.text.run);
+                    let fm_text_view: @[u8] = |pages|::as_slice::<u8>(@facts_map.text.run);
                     let fact_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(facts_map, slot_position, fm_text_view.length);
                     let fact_slice: @[u8] = @fm_text_view[fact_span.start..fact_span.end_offset];
                     let pair_key0: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes(member_name);
                     let pair_key1: |byte_helpers|::DynamicBytes = append_byte_safe(move pair_key0, 9);
                     let pair_key: |byte_helpers|::DynamicBytes = append_bytes_safe(move pair_key1, fact_slice);
-                    let pv_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pair_key.run);
+                    let pv_view: @[u8] = |pages|::as_slice::<u8>(@pair_key.run);
                     let pair_view: @[u8] = @pv_view[0..|byte_helpers|::min_u64(pair_key.length, pv_view.length)];
                     let prev_mask: u64 = match |dyn|::string_map_lookup(@pair_masks, pair_view) {
                         |dyn|::MapLookupOutcome::Found { entry_index as _, value } -> value,
@@ -1927,7 +1927,7 @@ public machine collect_rows(
                     let next_rows: RowList = match mask == 63 || mask == 0 {
                         true -> move rows,
                         false -> {
-                            let pm_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pair_masks.text.run);
+                            let pm_text_view: @[u8] = |pages|::as_slice::<u8>(@pair_masks.text.run);
                             let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(pair_masks, slot_position, pm_text_view.length);
                             let pair_key: @[u8] = @pm_text_view[pair_span.start..pair_span.end_offset];
                             let member_length: u64 = |dyn|::string_map_value(member_len_map, slot_position);
@@ -1980,7 +1980,7 @@ public machine run_cli_from_list(
         transition position < arguments.count {
             false -> blocks? execute(observe, list_mode),
             true -> {
-                let arg_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@arguments.text.run);
+                let arg_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let arg_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(arguments, position, arg_text_view.length);
                 let current_arg: @[u8] = @arg_text_view[arg_span.start..arg_span.end_offset];
                 match |byte_helpers|::slice_equal(current_arg, "--observe") {
@@ -2025,7 +2025,7 @@ public machine run_cli_from_list(
             }
         };
         let storage: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("");
-        let fp_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@full_path.run);
+        let fp_view: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
         let call_outcome: |dyn|::FileReadOutcome = blocks? |dyn|::read_entire_file_exact(
             @fp_view[0..|byte_helpers|::min_u64(full_path.length, fp_view.length)],
             move storage
@@ -2037,7 +2037,7 @@ public machine run_cli_from_list(
                 |dyn|::FileReadOutcome::Failed { buffer: |facts_mod|::make_bytes("read failed") }
             },
             |dyn|::FileReadOutcome::Ok { buffer as loaded } -> {
-                let ld_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded.run);
+                let ld_view: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
                 match |byte_obs|::valid_utf8(@ld_view[0..|byte_helpers|::min_u64(loaded.length, ld_view.length)]) {
                     true -> |dyn|::FileReadOutcome::Ok { buffer: move loaded },
                     false -> {
@@ -2059,7 +2059,7 @@ public machine run_cli_from_list(
         transition position < rendered_keys.count {
             false -> {},
             true -> {
-                let rk_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rendered_keys.text.run);
+                let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
                 let rk_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(rendered_keys, position, rk_text_view.length);
                 |stdout_api|::Console::write_line(@rk_text_view[rk_span.start..rk_span.end_offset]);
                 blocks? print_all_rows(rendered_keys, position + 1)
@@ -2077,7 +2077,7 @@ public machine run_cli_from_list(
         transition position < errors.count {
             false -> {},
             true -> {
-                let er_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@errors.text.run);
+                let er_text_view: @[u8] = |pages|::as_slice::<u8>(@errors.text.run);
                 let er_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(errors, position, er_text_view.length);
                 |stderr_api|::ErrorConsole::write(baseline_rel());
                 |stderr_api|::ErrorConsole::write(": ");
@@ -2133,7 +2133,7 @@ public machine run_cli_from_list(
                 1
             },
             |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer as git_root } -> {
-                let gr_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@git_root.run);
+                let gr_view: @[u8] = |pages|::as_slice::<u8>(@git_root.run);
                 let safe_gr_length: u64 = |byte_helpers|::min_u64(git_root.length, gr_view.length);
                 |stderr_api|::ErrorConsole::write("xtask: Git checkout ");
                 |stderr_api|::ErrorConsole::write(@gr_view[0..safe_gr_length]);
@@ -2143,7 +2143,7 @@ public machine run_cli_from_list(
             },
             |byte_helpers|::RepoDiscoverOutcome::Found { root_buffer as root_path } -> {
                 let start_ticks: u64 = |clock_api|::TimeHost::monotonic_ticks();
-                let rp_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@root_path.run);
+                let rp_view: @[u8] = |pages|::as_slice::<u8>(@root_path.run);
                 let root_slice: @[u8] = @rp_view[0..|byte_helpers|::min_u64(root_path.length, rp_view.length)];
                 let sys_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(|facts_mod|::make_bytes(""), root_slice, system_root_rel()) {
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
@@ -2152,13 +2152,13 @@ public machine run_cli_from_list(
                         crash Abort;
                     }
                 };
-                let sp_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@sys_path.run);
+                let sp_view: @[u8] = |pages|::as_slice::<u8>(@sys_path.run);
                 let collected_rows_outcome: CollectRowsOutcome = blocks? collect_rows(@sp_view[0..|byte_helpers|::min_u64(sys_path.length, sp_view.length)]);
                 |byte_helpers|::buffer_release(move sys_path);
                 match collected_rows_outcome {
                     CollectRowsOutcome::Failed { error_message } -> {
                         |byte_helpers|::buffer_release(move root_path);
-                        let em_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_message.run);
+                        let em_view: @[u8] = |pages|::as_slice::<u8>(@error_message.run);
                         |stderr_api|::ErrorConsole::write("check-portable-services: ");
                         |stderr_api|::ErrorConsole::write_line(@em_view[0..|byte_helpers|::min_u64(error_message.length, em_view.length)]);
                         |byte_helpers|::buffer_release(move error_message);
@@ -2195,13 +2195,13 @@ public machine run_cli_from_list(
                                             },
                                             |dyn|::FileReadOutcome::Ok { buffer as conc_bytes } -> {
                                                 |byte_helpers|::buffer_release(move root_path);
-                                                let cb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@conc_bytes.run);
+                                                let cb_view: @[u8] = |pages|::as_slice::<u8>(@conc_bytes.run);
                                                 let headings_map: |dyn|::StringMap = concern_headings(
                                                     @cb_view[0..|byte_helpers|::min_u64(conc_bytes.length, cb_view.length)],
                                                     new_string_map_checked()
                                                 );
                                                 |byte_helpers|::buffer_release(move conc_bytes);
-                                                let bb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@base_bytes.run);
+                                                let bb_view: @[u8] = |pages|::as_slice::<u8>(@base_bytes.run);
                                                 let parsed_base: ParseBaselineOutcome = parse_baseline(
                                                     @bb_view[0..|byte_helpers|::min_u64(base_bytes.length, bb_view.length)],
                                                     @headings_map
@@ -2224,7 +2224,7 @@ public machine run_cli_from_list(
                                                             @baseline,
                                                             |facts_mod|::make_bytes("")
                                                         );
-                                                        let ren_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rendered.run);
+                                                        let ren_view: @[u8] = |pages|::as_slice::<u8>(@rendered.run);
                                                         |stdout_api|::Console::write(@ren_view[0..|byte_helpers|::min_u64(rendered.length, ren_view.length)]);
                                                         |byte_helpers|::buffer_release(move rendered);
                                                         blocks? print_elapsed_seconds(start_ticks, end_ticks);

@@ -2,7 +2,7 @@ use orchestrate.omg;
 use protocol.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console/console.omg;
 use {system}/console/stderr.omg;
@@ -114,7 +114,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -125,7 +125,7 @@ machine item_slice(
 ) -> @[u8]
     reaches none {
     let total: u64 = |page_arena|::text_list_count(list);
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     transition position < total {
         false -> @backing[0..0],
         true -> {
@@ -3947,7 +3947,7 @@ public machine run_vm_cli(
                     crashes? Trap
                     crashes? Abort {
                     mutable slots_copy: |page_arena|::PageArena = move slots_arena;
-                    let writable_slice: @mutable [u8] = |run|::Run::as_mut_slice::<u8 in |page_arena|::ArenaBacking, u8>(@mutable slots_copy.run);
+                    let writable_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable slots_copy.run);
                     match slot_index <= 4611686018427387903u64 {
                         true -> {
                             let byte_offset: u64 = slot_index * 2u64;

@@ -11,7 +11,7 @@ use x4_tests_helpers.omg;
 
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 public trait GraphSuite {
@@ -91,7 +91,7 @@ machine push_memory_file(
                             crash Trap;
                         },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                            let backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                            let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                             let full_relative_path: @[u8] = @backing_bytes[0..|byte_buffers|::min_u64(buffer.length, backing_bytes.length)];
                             let outcome: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_parse_module_text(
                                 move graph,
@@ -117,8 +117,7 @@ machine unwrap_graph_read_success(
     reaches |virtual_memory|::OsPageMemory {
     transition outcome {
         |source_graph|::SourceGraphReadOutcome::Ok { graph, violations } -> MemoryGraphStep { graph: move graph, violations: move violations },
-        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
-            |source_graph|::source_graph_release(move graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations } -> {
             |dependencies|::violations_release(move violations);
             crash Trap;
         }
@@ -157,9 +156,9 @@ machine push_build_fixture(
                     crash Trap;
                 },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as source_buffer } -> {
-                    let path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_buffer.run);
+                    let path_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
                     let relative_slice: @[u8] = @path_backing_bytes[0..|byte_buffers|::min_u64(path_buffer.length, path_backing_bytes.length)];
-                    let source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@source_buffer.run);
+                    let source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
                     let source_slice: @[u8] = @source_backing_bytes[0..|byte_buffers|::min_u64(source_buffer.length, source_backing_bytes.length)];
                     let outcome: |source_graph|::SourceGraphReadOutcome = |source_graph|::source_graph_parse_module_text(
                         move graph,
@@ -289,8 +288,7 @@ machine finalize_and_check_memory_graph(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
-        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
-            |source_graph|::source_graph_release(move failed_graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
         },
@@ -314,8 +312,7 @@ machine finalize_and_check_packages_only(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
-        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
-            |source_graph|::source_graph_release(move failed_graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
         },
@@ -349,8 +346,7 @@ machine finalize_and_check_subsystems_only(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     transition |source_graph|::source_graph_finalize_sorted(move graph, move violations) {
-        |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
-            |source_graph|::source_graph_release(move failed_graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::violations_release(move failed_violations);
             crash Trap;
         },
@@ -408,9 +404,9 @@ machine check_directory_edge_case(
                     crash Trap;
                 },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as reader_source_buffer } -> {
-                    let reader_path_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reader_path_buffer.run);
+                    let reader_path_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@reader_path_buffer.run);
                     let reader_path_slice: @[u8] = @reader_path_backing_bytes[0..|byte_buffers|::min_u64(reader_path_buffer.length, reader_path_backing_bytes.length)];
-                    let reader_source_backing_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@reader_source_buffer.run);
+                    let reader_source_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@reader_source_buffer.run);
                     let reader_source_slice: @[u8] = @reader_source_backing_bytes[0..|byte_buffers|::min_u64(reader_source_buffer.length, reader_source_backing_bytes.length)];
                     let after_reader_step: MemoryGraphStep = unwrap_graph_read_success(|source_graph|::source_graph_parse_module_text(
                         move initial_step.graph,
@@ -1964,8 +1960,7 @@ public machine test_calls_composition_and_recent_contracts()
             |dependencies|::violations_release(move violations);
             move graph
         },
-        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
-            |source_graph|::source_graph_release(move graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations } -> {
             |dependencies|::violations_release(move violations);
             crash Trap;
         }
@@ -2435,7 +2430,7 @@ public machine test_application_cannot_register_storage_or_import_an_inline_stag
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-application-boundary");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(
@@ -2873,7 +2868,7 @@ public machine test_missing_sources_and_wrong_package_relative_paths()
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-x4-resolution");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     let empty_findings: |dependencies|::ViolationList = blocks? run_disk_source_violations(root_slice);
@@ -2976,7 +2971,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let temporary_directory: |byte_buffers|::DynamicBytes = blocks? |x4_tests_helpers|::create_unique_temporary_directory("omega-app-pipeline-psi");
-    let root_backing: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@temporary_directory.run);
+    let root_backing: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
     let root_slice: @[u8] = @root_backing[0..|byte_buffers|::min_u64(temporary_directory.length, root_backing.length)];
 
     blocks? |x4_tests_helpers|::write_relative_file(
@@ -3018,8 +3013,7 @@ public machine application_forbids_numbered_pipeline_stages_and_psi_forbids_nati
         },
         |dependencies|::ViolationCreateOutcome::Ok { list } ->
             match blocks? |source_graph|::read(root_slice, move list) {
-                |source_graph|::SourceGraphReadOutcome::Failed { graph as failed_graph, violations as failed_violations } -> {
-                    |source_graph|::source_graph_release(move failed_graph);
+                |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
                     |dependencies|::violations_release(move failed_violations);
                     blocks? |x4_tests_helpers|::remove_test_directory_all(root_slice);
                     |byte_buffers|::buffer_release(move temporary_directory);
@@ -3114,8 +3108,7 @@ public machine arithmetic_builders_share_only_the_kernel_term_arena()
             |dependencies|::violations_release(move violations);
             move graph
         },
-        |source_graph|::SourceGraphReadOutcome::Failed { graph, violations } -> {
-            |source_graph|::source_graph_release(move graph);
+        |source_graph|::SourceGraphReadOutcome::Failed { violations } -> {
             |dependencies|::violations_release(move violations);
             crash Trap;
         }

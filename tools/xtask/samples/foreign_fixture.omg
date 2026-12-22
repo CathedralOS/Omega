@@ -6,7 +6,7 @@ use foundation/process_runner.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/console_process/console_process.omg;
 use {system}/filesystem/filesystem.omg;
@@ -207,7 +207,7 @@ public machine file_sha256_hex_arena(
                     |page_arena|::ArenaOpenOutcome::Failed
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as hex_arena } -> {
-                    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@file_bytes.run);
+                    let full: @[u8] = |pages|::as_slice::<u8>(@file_bytes.run);
                     let used: u64 = |page_arena|::minimum_u64(file_bytes.used_bytes, full.length);
                     let sha_grow: |page_arena|::ArenaGrowOutcome = |host_io|::push_sha256_hex(move hex_arena, @full[0..used]);
                     |page_arena|::arena_close(move file_bytes);
@@ -231,9 +231,9 @@ public machine verify_prepared_fixture(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let host_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fixture.host_binary.run);
+    let host_full: @[u8] = |pages|::as_slice::<u8>(@fixture.host_binary.run);
     let host_used: u64 = |page_arena|::minimum_u64(fixture.host_binary.used_bytes, host_full.length);
-    let expected_host_sha: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fixture.host_sha256.run);
+    let expected_host_sha: @[u8] = |pages|::as_slice::<u8>(@fixture.host_sha256.run);
     let expected_host_used: u64 = |page_arena|::minimum_u64(fixture.host_sha256.used_bytes, expected_host_sha.length);
     let has_host_digest: bool8 = match host_used == 0u64 {
         true -> false,
@@ -266,14 +266,14 @@ public machine verify_prepared_fixture(
         transition position >= total {
             true -> true,
             false -> {
-                let paths_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fixture.library_paths.payload.run);
+                let paths_full: @[u8] = |pages|::as_slice::<u8>(@fixture.library_paths.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@fixture.library_paths, position, paths_full.length);
                 let path_end: u64 = |page_arena|::minimum_u64(span.end, paths_full.length);
                 let path_start: u64 = |page_arena|::minimum_u64(span.start, path_end);
                 match blocks? file_sha256_hex_arena(@paths_full[path_start..path_end]) {
                     |page_arena|::ArenaOpenOutcome::Failed -> false,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as actual_sha } -> {
-                        let sha_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@fixture.library_sha256s.payload.run);
+                        let sha_full: @[u8] = |pages|::as_slice::<u8>(@fixture.library_sha256s.payload.run);
                         let sha_span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(@fixture.library_sha256s, position, sha_full.length);
                         let sha_end: u64 = |page_arena|::minimum_u64(sha_span.end, sha_full.length);
                         let sha_start: u64 = |page_arena|::minimum_u64(sha_span.start, sha_end);
@@ -362,7 +362,7 @@ public machine build_spec_fixture_prepare(
                         let arg_no_opt: |page_arena|::TextListOutcome = push_list_step(move arg_build, "--no-opt");
                         let arg_dir_flag: |page_arena|::TextListOutcome = push_list_step(move arg_no_opt, "--build-dir");
                         let arg_dir_value: |page_arena|::TextListOutcome = push_list_step(move arg_dir_flag, out_build_dir);
-                        let build_file_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_build_file.run);
+                        let build_file_full: @[u8] = |pages|::as_slice::<u8>(@ready_build_file.run);
                         let build_file_used: u64 = |page_arena|::minimum_u64(ready_build_file.used_bytes, build_file_full.length);
                         let arg_entry: |page_arena|::TextListOutcome = push_list_step(move arg_dir_value, @build_file_full[0..build_file_used]);
                         |page_arena|::arena_close(move ready_build_file);
@@ -426,7 +426,7 @@ public machine build_spec_fixture_prepare(
                                         |page_arena|::ArenaOpenOutcome::Failed
                                     },
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_env_str } -> {
-                                        let env_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_env_str.run);
+                                        let env_full: @[u8] = |pages|::as_slice::<u8>(@ready_env_str.run);
                                         let env_used: u64 = |page_arena|::minimum_u64(ready_env_str.used_bytes, env_full.length);
                                         let pushed_env: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move populated_env, @env_full[0..env_used]);
                                         |page_arena|::arena_close(move ready_env_str);
@@ -486,7 +486,7 @@ public machine build_spec_fixture_prepare(
                         |page_arena|::ArenaOpenOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> {
-                        let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@joined.run);
+                        let full: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let used: u64 = |page_arena|::minimum_u64(joined.used_bytes, full.length);
                         match blocks? |host_io|::path_is_file(@full[0..used]) {
                             true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined },
@@ -618,7 +618,7 @@ public machine resolve_c_compiler(
     let cc_outcome: |host_io|::EnvReadOutcome = |host_io|::read_env_exact("CC");
     transition cc_outcome {
         |host_io|::EnvReadOutcome::Ready { arena as cc_arena } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@cc_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@cc_arena.run);
             let used: u64 = |page_arena|::minimum_u64(cc_arena.used_bytes, full.length);
             match used == 0u64 {
                 true -> {
@@ -698,7 +698,7 @@ machine search_unix_path(
     crashes? Abort {
     transition |host_io|::read_env_exact("PATH") {
         |host_io|::EnvReadOutcome::Ready { arena as path_arena } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@path_arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@path_arena.run);
             let used: u64 = |page_arena|::minimum_u64(path_arena.used_bytes, full.length);
             let outcome: |page_arena|::ArenaOpenOutcome = blocks? scan_path_segments(@full[0..used], 0u64, name);
             |page_arena|::arena_close(move path_arena);
@@ -760,7 +760,7 @@ machine scan_path_segments(
                         |page_arena|::ArenaOpenOutcome::Failed
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as candidate_arena } -> {
-                        let candidate_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@candidate_arena.run);
+                        let candidate_full: @[u8] = |pages|::as_slice::<u8>(@candidate_arena.run);
                         let candidate_used: u64 = |page_arena|::minimum_u64(candidate_arena.used_bytes, candidate_full.length);
                         let executable_file: bool8 = blocks? is_unix_executable_file(@candidate_full[0..candidate_used]);
                         match executable_file {
@@ -879,7 +879,7 @@ public machine locate_linux_alsa(
                                             PreparedLibraryOutcome::Failed
                                         },
                                         |page_arena|::ArenaOpenOutcome::Ready { arena as ldconfig_arena } -> {
-                                            let ldconfig_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ldconfig_arena.run);
+                                            let ldconfig_full: @[u8] = |pages|::as_slice::<u8>(@ldconfig_arena.run);
                                             let ldconfig_used: u64 = |page_arena|::minimum_u64(ldconfig_arena.used_bytes, ldconfig_full.length);
                                             let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                                                 @ldconfig_full[0..ldconfig_used],
@@ -907,7 +907,7 @@ public machine locate_linux_alsa(
                                                             PreparedLibraryOutcome::Failed
                                                         },
                                                         false -> {
-                                                            let stdout_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stdout_arena.run);
+                                                            let stdout_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
                                                             let stdout_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, stdout_full.length);
                                                             let found: |page_arena|::ArenaOpenOutcome = find_alsa_line(
                                                                 @stdout_full[0..stdout_used],
@@ -991,7 +991,7 @@ public machine locate_linux_alsa(
         transition found_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> PreparedLibraryOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as lib_arena } -> {
-                let lib_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@lib_arena.run);
+                let lib_full: @[u8] = |pages|::as_slice::<u8>(@lib_arena.run);
                 let lib_used: u64 = |page_arena|::minimum_u64(lib_arena.used_bytes, lib_full.length);
                 match blocks? file_sha256_hex_arena(@lib_full[0..lib_used]) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
@@ -1167,7 +1167,7 @@ public machine compile_c_fixture(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let name_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@owned_name.run);
+        let name_full: @[u8] = |pages|::as_slice::<u8>(@owned_name.run);
         let name_used: u64 = |page_arena|::minimum_u64(owned_name.used_bytes, name_full.length);
         let lib_name: @[u8] = @name_full[0..name_used];
         let out_grow: |page_arena|::ArenaGrowOutcome = |host_io|::path_join_into(move out_base, out_dir, lib_name);
@@ -1245,11 +1245,11 @@ public machine compile_c_fixture(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let out_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@out_path_arena.run);
+        let out_full: @[u8] = |pages|::as_slice::<u8>(@out_path_arena.run);
         let out_used: u64 = |page_arena|::minimum_u64(out_path_arena.used_bytes, out_full.length);
-        let source_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@source_path_arena.run);
+        let source_full: @[u8] = |pages|::as_slice::<u8>(@source_path_arena.run);
         let source_used: u64 = |page_arena|::minimum_u64(source_path_arena.used_bytes, source_full.length);
-        let map_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@map_path_arena.run);
+        let map_full: @[u8] = |pages|::as_slice::<u8>(@map_path_arena.run);
         let map_used: u64 = |page_arena|::minimum_u64(map_path_arena.used_bytes, map_full.length);
         let outcome: PreparedLibraryOutcome = blocks? run_cc_and_hash(
             cc_path,
@@ -1571,7 +1571,7 @@ public machine run_prepare_fixture(
                 PreparedLibraryOutcome::Failed
             },
             |process_runner|::CommandCapture::Completed { result } -> {
-                let out_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stdout_arena.run);
+                let out_full: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
                 let out_used: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, out_full.length);
                 let doc_out: |json_codec|::JsonParseOutcome = |json_codec|::json_parse(@out_full[0..out_used]);
                 |page_arena|::arena_close(move result.stdout_arena);
@@ -1630,7 +1630,7 @@ public machine run_prepare_fixture(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let lib_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@lib_arena.run);
+        let lib_full: @[u8] = |pages|::as_slice::<u8>(@lib_arena.run);
         let lib_used: u64 = |page_arena|::minimum_u64(lib_arena.used_bytes, lib_full.length);
         let canon_lib_outcome: |page_arena|::ArenaOpenOutcome = blocks? |host_io|::canonicalize_exact(@lib_full[0..lib_used]);
         |page_arena|::arena_close(move lib_arena);
@@ -1649,9 +1649,9 @@ public machine run_prepare_fixture(
                         PreparedLibraryOutcome::Failed
                     },
                     |page_arena|::ArenaOpenOutcome::Ready { arena as canon_dir } -> {
-                        let canonical_library_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@canon_lib.run);
+                        let canonical_library_full: @[u8] = |pages|::as_slice::<u8>(@canon_lib.run);
                         let canonical_library_used: u64 = |page_arena|::minimum_u64(canon_lib.used_bytes, canonical_library_full.length);
-                        let canonical_directory_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@canon_dir.run);
+                        let canonical_directory_full: @[u8] = |pages|::as_slice::<u8>(@canon_dir.run);
                         let canonical_directory_used: u64 = |page_arena|::minimum_u64(canon_dir.used_bytes, canonical_directory_full.length);
                         let same_parent: bool8 = |host_io|::path_has_parent_dir(
                             @canonical_library_full[0..canonical_library_used],
@@ -1789,7 +1789,7 @@ public machine configure_loader_env(
                 match position >= total {
                     true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move target_arena },
                     false -> {
-                        let paths_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@library_paths.payload.run);
+                        let paths_full: @[u8] = |pages|::as_slice::<u8>(@library_paths.payload.run);
                         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(library_paths, position, paths_full.length);
                         let path_end: u64 = |page_arena|::minimum_u64(span.end, paths_full.length);
                         let path_start: u64 = |page_arena|::minimum_u64(span.start, path_end);
@@ -1879,7 +1879,7 @@ public machine configure_loader_env(
             transition outcome {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } -> {
-                    let existing_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@existing.run);
+                    let existing_full: @[u8] = |pages|::as_slice::<u8>(@existing.run);
                     let existing_used: u64 = |page_arena|::minimum_u64(existing.used_bytes, existing_full.length);
                     |page_arena|::arena_push_slice(move target_arena, @existing_full[0..existing_used])
                 }

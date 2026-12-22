@@ -2,7 +2,7 @@ use apps.omg;
 use bench.omg;
 use gate.omg;
 use pillars.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_samples}/foundation/byte_text.omg;
 use {xtask_samples}/foundation/page_arena.omg;
@@ -440,7 +440,7 @@ public machine test_bench_apps_and_pillars_helpers()
         expected: @[u8]
     ) -> bool8
         reaches none {
-        let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+        let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
         let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, index, backing.length);
         let item_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
         let item_start: u64 = |page_arena|::minimum_u64(span.start, item_end);
@@ -453,7 +453,7 @@ machine contains_bytes_check(
     needle: @[u8]
 ) -> bool8
     reaches none {
-    let slice: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, slice.length);
     |byte_text|::contains_bytes(@slice[0..used], needle)
 }
@@ -797,7 +797,7 @@ public machine test_bench_replace_app_revision_nested_comparator()
     let matched: bool8 = match |apps|::replace_app_revision_in_json(manifest_source_json, "squalr", "new_app_rev_40chars_0000000000000000000") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
-            let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+            let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
             let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
             let actual: @[u8] = @full[0..used];
             let equal: bool8 = |byte_text|::bytes_equal(actual, expected_json);

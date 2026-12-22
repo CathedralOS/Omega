@@ -7,7 +7,7 @@ use bootstrap_subset.omg as subset;
 use dynamic_storage.omg as dyn;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
-use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
@@ -239,7 +239,7 @@ machine insert_pair_key(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
             };
-            let pair2_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@pair2.run);
+            let pair2_view: @[u8] = |pages|::as_slice::<u8>(@pair2.run);
             let safe_pair2_length: u64 = |byte_helpers|::min_u64(pair2.length, pair2_view.length);
             let next_map: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move out_map, @pair2_view[0..safe_pair2_length], path.length) {
                 |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
@@ -274,7 +274,7 @@ public machine board_task_ids(
         transition board_index < boards.count {
             false -> move ids,
             true -> {
-                let boards_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@boards.text.run);
+                let boards_text_view: @[u8] = |pages|::as_slice::<u8>(@boards.text.run);
                 let text_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(boards, board_index, boards_text_view.length);
                 let text: @[u8] = @boards_text_view[text_span.start..text_span.end_offset];
                 let next_ids: |dyn|::StringMap = scan_board_lines(text, 0, move ids);
@@ -488,7 +488,7 @@ public machine citing_documents(
                         |dyn|::CollectFilesOutcome::Failed { files: move paths, errors: move error_list }
                     },
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> {
-                        let ready_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@ready.run);
+                        let ready_view: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                         let safe_ready_length: u64 = |byte_helpers|::min_u64(ready.length, ready_view.length);
                         let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
                             @ready_view[0..safe_ready_length],
@@ -527,7 +527,7 @@ public machine citing_documents(
             |dyn|::CollectFilesOutcome::Ok { files as part_three, errors as error_piece_three, cargo_toml_count as _ } ->
                 match error_piece_three.count > 0 {
                     true -> {
-                        let e3_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_piece_three.text.run);
+                        let e3_text_view: @[u8] = |pages|::as_slice::<u8>(@error_piece_three.text.run);
                         let failure_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@error_piece_three, 0, e3_text_view.length);
                         let failure_message: @[u8] = @e3_text_view[failure_span.start..failure_span.end_offset];
                         let call_outcome: CitingDocsOutcome = alloc_fail(failure_message);
@@ -545,7 +545,7 @@ public machine citing_documents(
                             |dyn|::CollectFilesOutcome::Ok { files as part_four, errors as error_piece_four, cargo_toml_count as _ } ->
                                 match error_piece_four.count > 0 {
                                     true -> {
-                                        let e4_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@error_piece_four.text.run);
+                                        let e4_text_view: @[u8] = |pages|::as_slice::<u8>(@error_piece_four.text.run);
                                         let failure_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@error_piece_four, 0, e4_text_view.length);
                                         let failure_message: @[u8] = @e4_text_view[failure_span.start..failure_span.end_offset];
                                         let call_outcome: CitingDocsOutcome = alloc_fail(failure_message);
@@ -585,7 +585,7 @@ public machine citing_documents(
                         alloc_fail("out of memory")
                     },
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as facts_dir } -> {
-                        let facts_dir_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@facts_dir.run);
+                        let facts_dir_view: @[u8] = |pages|::as_slice::<u8>(@facts_dir.run);
                         let safe_facts_length: u64 = |byte_helpers|::min_u64(facts_dir.length, facts_dir_view.length);
                         let gather_outcome: FactsGatherOutcome = blocks? list_subdirs_two_levels(@facts_dir_view[0..safe_facts_length], move paths);
                         |byte_helpers|::buffer_release(move facts_dir);
@@ -646,7 +646,7 @@ public machine citing_documents(
         transition entry_slot_index < dirs1.count {
             false -> FactsGatherOutcome::Ok { paths: move paths },
             true -> {
-                let d1_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dirs1.text.run);
+                let d1_text_view: @[u8] = |pages|::as_slice::<u8>(@dirs1.text.run);
                 let entry_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(dirs1, entry_slot_index, d1_text_view.length);
                 let entry_path: @[u8] = @d1_text_view[entry_span.start..entry_span.end_offset];
                 let p_with_readme: |dyn|::StringList = blocks? maybe_push_readme(entry_path, move paths);
@@ -682,7 +682,7 @@ public machine citing_documents(
         transition entry_slot_index < dirs2.count {
             false -> move paths,
             true -> {
-                let d2_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dirs2.text.run);
+                let d2_text_view: @[u8] = |pages|::as_slice::<u8>(@dirs2.text.run);
                 let child_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(dirs2, entry_slot_index, d2_text_view.length);
                 let child_dir: @[u8] = @d2_text_view[child_span.start..child_span.end_offset];
                 let next_p: |dyn|::StringList = blocks? maybe_push_readme(child_dir, move paths);
@@ -708,7 +708,7 @@ public machine citing_documents(
                         move paths
                     },
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                        let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
+                        let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                         let candidate: @[u8] = @joined_view[0..safe_joined_length];
                         let is_file: bool8 = blocks? |dyn|::is_regular_file_checked(candidate);
@@ -779,7 +779,7 @@ public machine citing_documents(
                                         FactsGatherOutcome::Failed { paths: move out_dirs }
                                     },
                                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
-                                        let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
+                                        let joined_view: @[u8] = |pages|::as_slice::<u8>(@joined.run);
                                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                         let full: @[u8] = @joined_view[0..safe_joined_length];
                                         let is_dir: bool8 = match entry.is_dir {
@@ -845,7 +845,7 @@ public machine citing_documents(
         transition entry_slot_index < abs_paths.count {
             false -> CitingDocsOutcome::Ok { rel_paths: move rels, contents: move docs },
             true -> {
-                let abs_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@abs_paths.text.run);
+                let abs_text_view: @[u8] = |pages|::as_slice::<u8>(@abs_paths.text.run);
                 let abs_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(abs_paths, entry_slot_index, abs_text_view.length);
                 let abs_path: @[u8] = @abs_text_view[abs_span.start..abs_span.end_offset];
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, abs_path);
@@ -865,7 +865,7 @@ public machine citing_documents(
                                 alloc_fail(abs_path)
                             },
                             |dyn|::FileReadOutcome::Ok { buffer as text_storage } -> {
-                                let text_bytes_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@text_storage.run);
+                                let text_bytes_view: @[u8] = |pages|::as_slice::<u8>(@text_storage.run);
                                 let safe_text_length: u64 = |byte_helpers|::min_u64(text_storage.length, text_bytes_view.length);
                                 match |byte_obs|::valid_utf8(@text_bytes_view[0..safe_text_length]) {
                                     false -> {
@@ -931,8 +931,8 @@ public machine dangling_task_ids(
         transition doc_index < rel_paths.count && doc_index < contents.count {
             false -> move out_map,
             true -> {
-                let rel_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@rel_paths.text.run);
-                let con_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@contents.text.run);
+                let rel_text_view: @[u8] = |pages|::as_slice::<u8>(@rel_paths.text.run);
+                let con_text_view: @[u8] = |pages|::as_slice::<u8>(@contents.text.run);
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(rel_paths, doc_index, rel_text_view.length);
                 let rel: @[u8] = @rel_text_view[rel_span.start..rel_span.end_offset];
                 let text_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(contents, doc_index, con_text_view.length);
@@ -1084,7 +1084,7 @@ public machine dangling_task_violations(
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let dan_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@dangling.text.run);
+                let dan_text_view: @[u8] = |pages|::as_slice::<u8>(@dangling.text.run);
                 let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(dangling, map_entry_index, dan_text_view.length);
                 let pair_key: @[u8] = @dan_text_view[pair_span.start..pair_span.end_offset];
                 let path_length: u64 = |dyn|::string_map_value(dangling, map_entry_index);
@@ -1159,7 +1159,7 @@ public machine dangling_task_violations(
                 },
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
-                let base_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@baseline.text.run);
+                let base_text_view: @[u8] = |pages|::as_slice::<u8>(@baseline.text.run);
                 let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(baseline, map_entry_index, base_text_view.length);
                 let pair_key: @[u8] = @base_text_view[pair_span.start..pair_span.end_offset];
                 let still_dangling: bool8 = match |dyn|::string_map_lookup(dangling, pair_key) {
@@ -1189,7 +1189,7 @@ public machine dangling_task_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        let base_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@baseline.text.run);
+        let base_text_view: @[u8] = |pages|::as_slice::<u8>(@baseline.text.run);
         let pair_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(baseline, first_entry_index, base_text_view.length);
         let pair_key: @[u8] = @base_text_view[pair_span.start..pair_span.end_offset];
         let path_length: u64 = |dyn|::string_map_value(baseline, first_entry_index);

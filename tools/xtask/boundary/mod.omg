@@ -16,7 +16,7 @@ use rust_audit.omg;
 use subsystems.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
@@ -102,7 +102,7 @@ machine report_and_exit_code(
                 match |runtime|::arena_copy_to_new_buffer(arena, entry_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> false,
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let entry_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                        let entry_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                         let text: @[u8] = @entry_slice[0..|byte_buffers|::min_u64(buffer.length, entry_slice.length)];
                         |runtime|::write_stdout_line(text);
                         |byte_buffers|::buffer_release(move buffer);
@@ -182,7 +182,7 @@ machine audit_optimization_inventory(
                         false
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
-                        let entry_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@buffer.run);
+                        let entry_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
                         let entry_text: @[u8] = @entry_slice[0..|byte_buffers|::min_u64(buffer.length, entry_slice.length)];
                         let prefix: @[u8] = "optimization inventory: ";
                         match |byte_buffers|::buffer_allocate(prefix.length +| entry_text.length +| 1u64) {
@@ -194,7 +194,7 @@ machine audit_optimization_inventory(
                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as line_buffer } -> {
                                 mutable formatted_line: |byte_buffers|::DynamicBytes = move line_buffer;
                                 _ = |byte_buffers|::buffer_write_joined2(@mutable formatted_line, prefix, entry_text);
-                                let line_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@formatted_line.run);
+                                let line_slice: @[u8] = |pages|::as_slice::<u8>(@formatted_line.run);
                                 |runtime|::write_stderr_line(@line_slice[0..|byte_buffers|::min_u64(formatted_line.length, line_slice.length)]);
                                 |byte_buffers|::buffer_release(move formatted_line);
                                 |byte_buffers|::buffer_release(move buffer);
@@ -374,7 +374,7 @@ public machine check_ownership(
             EXIT_OPERATIONAL_FAILURE
         },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_root_buffer } -> {
-            let resolved_root_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_root_buffer.run);
+            let resolved_root_slice: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
             let resolved_root: @[u8] = @resolved_root_slice[0..|byte_buffers|::min_u64(active_root_buffer.length, resolved_root_slice.length)];
             let status: u64 = blocks? run_boundary_checks(root, resolved_root, true);
             |byte_buffers|::buffer_release(move active_root_buffer);
@@ -397,7 +397,7 @@ public machine check_all(
             EXIT_OPERATIONAL_FAILURE
         },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_root_buffer } -> {
-            let resolved_root_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@active_root_buffer.run);
+            let resolved_root_slice: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
             let resolved_root: @[u8] = @resolved_root_slice[0..|byte_buffers|::min_u64(active_root_buffer.length, resolved_root_slice.length)];
             let status: u64 = blocks? run_boundary_checks(root, resolved_root, false);
             |byte_buffers|::buffer_release(move active_root_buffer);
@@ -479,7 +479,7 @@ public machine run_cli(
                         2i32
                     },
                     |byte_buffers|::BufferCreateOutcome::Ok { buffer as argument_buffer } -> {
-                        let argument_bytes: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@argument_buffer.run);
+                        let argument_bytes: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
                         let argument: @[u8] = @argument_bytes[0..|byte_buffers|::min_u64(argument_buffer.length, argument_bytes.length)];
                         let is_check_command: bool8 = argument_index == 0u64 && |byte_buffers|::slice_equal(argument, "check-boundary");
                         let is_ownership: bool8 = |byte_buffers|::slice_equal(argument, "--ownership");
@@ -528,7 +528,7 @@ public machine run_cli(
                                                                 2i32
                                                             },
                                                             |byte_buffers|::BufferCreateOutcome::Ok { buffer as root_value_bytes } -> {
-                                                                let root_value_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@root_value_bytes.run);
+                                                                let root_value_slice: @[u8] = |pages|::as_slice::<u8>(@root_value_bytes.run);
                                                                 let root_value: @[u8] = @root_value_slice[0..|byte_buffers|::min_u64(root_value_bytes.length, root_value_slice.length)];
                                                                 let valid_root_value: bool8 = root_value.length > 0u64 && root_value[0] != 45u8;
                                                                 |byte_buffers|::buffer_release(move root_value_bytes);
@@ -577,7 +577,7 @@ public machine run_cli(
                             2i32
                         },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer as root_bytes } -> {
-                            let root_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@root_bytes.run);
+                            let root_slice: @[u8] = |pages|::as_slice::<u8>(@root_bytes.run);
                             let status: u64 = blocks? check_evaluated_arguments(
                                 @root_slice[0..|byte_buffers|::min_u64(root_bytes.length, root_slice.length)],
                                 @arguments,
@@ -602,7 +602,7 @@ public machine run_cli(
                             1i32
                         },
                         |runtime|::WorkspaceRootOutcome::Ok { buffer as discovered_root } -> {
-                            let root_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@discovered_root.run);
+                            let root_slice: @[u8] = |pages|::as_slice::<u8>(@discovered_root.run);
                             let status: u64 = blocks? check_evaluated_arguments(
                                 @root_slice[0..|byte_buffers|::min_u64(discovered_root.length, root_slice.length)],
                                 @arguments,
@@ -636,7 +636,7 @@ public machine run_cli(
                             2i32
                         },
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer as root_bytes } -> {
-                            let root_bytes_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@root_bytes.run);
+                            let root_bytes_slice: @[u8] = |pages|::as_slice::<u8>(@root_bytes.run);
                             let root_slice: @[u8] = @root_bytes_slice[0..|byte_buffers|::min_u64(root_bytes.length, root_bytes_slice.length)];
                             let code: u64 = match saw_ownership {
                                 true -> blocks? check_ownership(root_slice),
@@ -660,7 +660,7 @@ public machine run_cli(
                             1i32
                         },
                         |runtime|::WorkspaceRootOutcome::Ok { buffer as discovered_root } -> {
-                            let root_bytes_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@discovered_root.run);
+                            let root_bytes_slice: @[u8] = |pages|::as_slice::<u8>(@discovered_root.run);
                             let root_slice: @[u8] = @root_bytes_slice[0..|byte_buffers|::min_u64(discovered_root.length, root_bytes_slice.length)];
                             let code: u64 = match saw_ownership {
                                 true -> blocks? check_ownership(root_slice),

@@ -7,7 +7,7 @@ use dependencies.omg;
 use runtime.omg;
 use source_graph.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 machine typed_trees_root(
@@ -846,7 +846,7 @@ machine join_site_violation6(
                     |dependencies|::ViolationListOutcome::Failed { list: move violations }
                 },
                 true -> {
-                    let scratch_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                    let scratch_slice: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
                     let step_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                         move violations,
                         @scratch_slice[0..|byte_buffers|::min_u64(scratch.length, scratch_slice.length)]
@@ -885,7 +885,7 @@ machine join_site_violation5(
                     |dependencies|::ViolationListOutcome::Failed { list: move violations }
                 },
                 true -> {
-                    let scratch_slice: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@scratch.run);
+                    let scratch_slice: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
                     let step_outcome: |dependencies|::ViolationListOutcome = |dependencies|::violations_push(
                         move violations,
                         @scratch_slice[0..|byte_buffers|::min_u64(scratch.length, scratch_slice.length)]
@@ -1290,7 +1290,7 @@ machine check_module_in_half(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-    let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+    let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
     let file_end: u64 = file_span.offset +| file_span.length;
     let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
         true -> @graph_base[file_span.offset..file_end],
@@ -1350,7 +1350,7 @@ machine check_module_in_half(
                 let has_package: bool8 = |source_graph|::source_graph_import_has_package(graph, import_index);
                 let import_package_span: |runtime|::TextSpan = |source_graph|::source_graph_import_package_span(graph, import_index);
                 let import_path_span: |runtime|::TextSpan = |source_graph|::source_graph_import_path_span(graph, import_index);
-                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
                 let package_end: u64 = import_package_span.offset +| import_package_span.length;
                 let import_package: @[u8] = match package_end <= graph_base.length && import_package_span.offset <= package_end {
                     true -> @graph_base[import_package_span.offset..package_end],
@@ -1430,7 +1430,7 @@ machine check_module_in_half(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let import_package_span: |runtime|::TextSpan = |source_graph|::source_graph_import_package_span(graph, import_index);
-        let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+        let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
         let package_end: u64 = import_package_span.offset +| import_package_span.length;
         let import_package_slice: @[u8] = match package_end <= graph_base.length && import_package_span.offset <= package_end {
             true -> @graph_base[import_package_span.offset..package_end],
@@ -1484,7 +1484,7 @@ machine check_module_in_half(
                         |dependencies|::ViolationListOutcome::Failed { list: move violations }
                     },
                     |runtime|::TextArenaPushOutcome::Ok { arena as arena_step_one, span as target_span } -> {
-                        let arena_step_one_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena_step_one.storage.head.run);
+                        let arena_step_one_base: @[u8] = |pages|::as_slice::<u8>(@arena_step_one.storage.head.run);
                         let target_span_outcome: |dependencies|::ViolationListOutcome = check_target_arena_span(
                             @arena_step_one,
                             target_span,
@@ -1623,7 +1623,7 @@ machine check_module_in_half(
                 let site_kind: u64 = |source_graph|::source_graph_path_site_kind(graph, path_index);
                 let site_value: u64 = |source_graph|::source_graph_path_site_value(graph, path_index);
                 let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
-                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
                 let directory_end: u64 = directory_span.offset +| directory_span.length;
                 let directory: @[u8] = match directory_end <= graph_base.length && directory_span.offset <= directory_end {
                     true -> @graph_base[directory_span.offset..directory_end],
@@ -1730,7 +1730,7 @@ public machine check_edges(
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
                 let file_end: u64 = file_span.offset +| file_span.length;
                 let file: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
                     true -> @graph_base[file_span.offset..file_end],
@@ -2265,7 +2265,7 @@ machine check_aligned_bucket_layout(
                             offset: |runtime|::record_list_get_u64(entries, entry_index, 0u64),
                             length: |runtime|::record_list_get_u64(entries, entry_index, 8u64)
                         };
-                        let entries_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entries_arena.storage.head.run);
+                        let entries_base: @[u8] = |pages|::as_slice::<u8>(@entries_arena.storage.head.run);
                         let name_end: u64 = name_span.offset +| name_span.length;
                         let name: @[u8] = match name_end <= entries_base.length && name_span.offset <= name_end {
                             true -> @entries_base[name_span.offset..name_end],
@@ -2427,7 +2427,7 @@ machine check_half_layout(
                     offset: |runtime|::record_list_get_u64(entries, entry_index, 0u64),
                     length: |runtime|::record_list_get_u64(entries, entry_index, 8u64)
                 };
-                let entries_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@entries_arena.storage.head.run);
+                let entries_base: @[u8] = |pages|::as_slice::<u8>(@entries_arena.storage.head.run);
                 let name_end: u64 = name_span.offset +| name_span.length;
                 let name: @[u8] = match name_end <= entries_base.length && name_span.offset <= name_end {
                     true -> @entries_base[name_span.offset..name_end],
@@ -2660,7 +2660,7 @@ machine check_half_layout(
                     offset: |runtime|::record_list_get_u64(phase_list, phase_index, 0u64),
                     length: |runtime|::record_list_get_u64(phase_list, phase_index, 8u64)
                 };
-                let phase_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@phase_arena.storage.head.run);
+                let phase_base: @[u8] = |pages|::as_slice::<u8>(@phase_arena.storage.head.run);
                 let name_end: u64 = name_span.offset +| name_span.length;
                 let phase_name: @[u8] = match name_end <= phase_base.length && name_span.offset <= name_end {
                     true -> @phase_base[name_span.offset..name_end],
@@ -2761,7 +2761,7 @@ machine check_half_layout(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let path_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@path_arena.storage.head.run);
+        let path_base: @[u8] = |pages|::as_slice::<u8>(@path_arena.storage.head.run);
         let pipeline_end: u64 = pipeline_span.offset +| pipeline_span.length;
         let pipeline_directory: @[u8] = match pipeline_end <= path_base.length && pipeline_span.offset <= pipeline_end {
             true -> @path_base[pipeline_span.offset..pipeline_end],
@@ -2871,7 +2871,7 @@ machine check_half_layout(
                     offset: |runtime|::record_list_get_u64(stage_list, stage_index, 0u64),
                     length: |runtime|::record_list_get_u64(stage_list, stage_index, 8u64)
                 };
-                let stage_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@stage_arena.storage.head.run);
+                let stage_base: @[u8] = |pages|::as_slice::<u8>(@stage_arena.storage.head.run);
                 let name_end: u64 = name_span.offset +| name_span.length;
                 let stage_name: @[u8] = match name_end <= stage_base.length && name_span.offset <= name_end {
                     true -> @stage_base[name_span.offset..name_end],
@@ -2941,7 +2941,7 @@ machine push_arena_violation4(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_one: u64 = first_span.offset +| first_span.length;
     let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
         true -> @arena_base[first_span.offset..end_one],
@@ -2960,7 +2960,7 @@ machine push_arena_violation2(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_one: u64 = first_span.offset +| first_span.length;
     let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
         true -> @arena_base[first_span.offset..end_one],
@@ -2982,7 +2982,7 @@ machine join_arena_site_violation5_three(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_one: u64 = first_span.offset +| first_span.length;
     let end_two: u64 = second_span.offset +| second_span.length;
     let end_three: u64 = third_span.offset +| third_span.length;
@@ -3014,7 +3014,7 @@ machine join_arena_site_violation5_two(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_one: u64 = first_span.offset +| first_span.length;
     let end_two: u64 = second_span.offset +| second_span.length;
     let first_part: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
@@ -3042,7 +3042,7 @@ machine join_arena_site_violation6(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_one: u64 = first_span.offset +| first_span.length;
     let prefix: @[u8] = match end_one <= arena_base.length && first_span.offset <= end_one {
         true -> @arena_base[first_span.offset..end_one],
@@ -3065,7 +3065,7 @@ machine check_target_arena_span(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let target_end: u64 = target_span.offset +| target_span.length;
     let target_slice: @[u8] = match target_end <= arena_base.length && target_span.offset <= target_end {
         true -> @arena_base[target_span.offset..target_end],
@@ -3080,7 +3080,7 @@ machine arena_spans_equal(
     span_right: |runtime|::TextSpan
 ) -> bool8
     reaches none {
-    let arena_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@arena.storage.head.run);
+    let arena_base: @[u8] = |pages|::as_slice::<u8>(@arena.storage.head.run);
     let end_left: u64 = span_left.offset +| span_left.length;
     let end_right: u64 = span_right.offset +| span_right.length;
     let left_slice: @[u8] = match end_left <= arena_base.length && span_left.offset <= end_left {
@@ -3155,7 +3155,7 @@ public machine check(
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
-                let graph_base: @[u8] = |run|::Run::as_slice::<u8 in |byte_buffers|::BufferStorage, u8>(@graph.arena.storage.head.run);
+                let graph_base: @[u8] = |pages|::as_slice::<u8>(@graph.arena.storage.head.run);
                 let file_end: u64 = file_span.offset +| file_span.length;
                 let file_slice: @[u8] = match file_end <= graph_base.length && file_span.offset <= file_end {
                     true -> @graph_base[file_span.offset..file_end],

@@ -5,7 +5,7 @@ use foundation/process_runner.omg;
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/collections/byte_observation.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/process/program_launch.omg;
 use {system}/filesystem/filesystem.omg;
 use {system}/filesystem/filesystem_host.omg;
@@ -260,7 +260,7 @@ public machine detect_host_target_exact(
             |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
             |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |host_io|::EnvReadOutcome::Ready { arena as architecture_arena } -> {
-                let architecture_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@architecture_arena.run);
+                let architecture_full: @[u8] = |pages|::as_slice::<u8>(@architecture_arena.run);
                 let architecture_used: u64 = |page_arena|::minimum_u64(architecture_arena.used_bytes, architecture_full.length);
                 let architecture_slice: @[u8] = @architecture_full[0..architecture_used];
                 let is_arm64: bool8 = |byte_text|::bytes_equal(architecture_slice, "ARM64") || |byte_text|::bytes_equal(architecture_slice, "aarch64");
@@ -326,7 +326,7 @@ public machine detect_host_target_exact(
                                         |page_arena|::ArenaOpenOutcome::Failed
                                     },
                                     |page_arena|::ArenaOpenOutcome::Ready { arena as uname_arena } -> {
-                                        let uname_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@uname_arena.run);
+                                        let uname_full: @[u8] = |pages|::as_slice::<u8>(@uname_arena.run);
                                         let uname_used: u64 = |page_arena|::minimum_u64(uname_arena.used_bytes, uname_full.length);
                                         let capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
                                             @uname_full[0..uname_used],
@@ -360,7 +360,7 @@ public machine detect_host_target_exact(
         transition capture {
             |process_runner|::CommandCapture::Failed { kind as _kind } -> UnameClassifyOutcome::Fallback,
             |process_runner|::CommandCapture::Completed { result } -> {
-                let captured_view: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@result.stdout_arena.run);
+                let captured_view: @[u8] = |pages|::as_slice::<u8>(@result.stdout_arena.run);
                 let used_output: u64 = |page_arena|::minimum_u64(result.stdout_arena.used_bytes, captured_view.length);
                 classify_uname_output(result.exited, result.exit_code, result.timed_out, result.signaled, @captured_view[0..used_output])
             }
@@ -489,7 +489,7 @@ public machine find_repo_root(
             |host_io|::EnvReadOutcome::Missing -> RepoRootOutcome::NotFound,
             |host_io|::EnvReadOutcome::Failed -> RepoRootOutcome::NotFound,
             |host_io|::EnvReadOutcome::Ready { arena as pwd_arena } -> {
-                let pwd_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@pwd_arena.run);
+                let pwd_full: @[u8] = |pages|::as_slice::<u8>(@pwd_arena.run);
                 let pwd_used: u64 = |page_arena|::minimum_u64(pwd_arena.used_bytes, pwd_full.length);
                 let pwd_trimmed: u64 = trim_trailing_separators(@pwd_full[0..pwd_used], pwd_used);
                 let pwd_matches_cwd: bool8 = match pwd_trimmed > 0u64 && is_absolute_prefix(@pwd_full[0..pwd_trimmed]) {
@@ -548,7 +548,7 @@ machine try_abs_ancestors(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let dir_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@owned_arena.run);
+    let dir_full: @[u8] = |pages|::as_slice::<u8>(@owned_arena.run);
     let dir_used: u64 = |page_arena|::minimum_u64(owned_arena.used_bytes, dir_full.length);
     let clamped_end: u64 = |page_arena|::minimum_u64(end_position, dir_used);
     let has_absolute_root: bool8 = is_absolute_prefix(@dir_full[0..clamped_end]);
@@ -749,7 +749,7 @@ machine probe_marker_file_strict(
                     MarkerProbeOutcome::Failed
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                    let full_path: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready.run);
+                    let full_path: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                     let used_bytes: u64 = |page_arena|::minimum_u64(ready.used_bytes, full_path.length);
                     let marker_slice: @[u8] = @full_path[0..used_bytes];
                     let outcome: MarkerProbeOutcome = match |byte_observation|::no_nul(marker_slice) {
@@ -807,7 +807,7 @@ machine probe_git_barrier_strict(
                     GitBarrierProbeOutcome::Failed
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> {
-                    let full_path: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready.run);
+                    let full_path: @[u8] = |pages|::as_slice::<u8>(@ready.run);
                     let used_bytes: u64 = |page_arena|::minimum_u64(ready.used_bytes, full_path.length);
                     let git_slice: @[u8] = @full_path[0..used_bytes];
                     let outcome: GitBarrierProbeOutcome = match |byte_observation|::no_nul(git_slice) {
@@ -965,7 +965,7 @@ machine probe_depth(
                     CandidateProbeOutcome::Failed
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as candidate } -> {
-                    let dir_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@candidate.run);
+                    let dir_full: @[u8] = |pages|::as_slice::<u8>(@candidate.run);
                     let dir_used: u64 = |page_arena|::minimum_u64(candidate.used_bytes, dir_full.length);
                     let dir_slice: @[u8] = @dir_full[0..dir_used];
                     match blocks? check_workspace_candidate(dir_slice) {
@@ -1024,7 +1024,7 @@ machine reached_filesystem_root(
                                             true
                                         },
                                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready_parent } -> {
-                                            let parent_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_parent.run);
+                                            let parent_full: @[u8] = |pages|::as_slice::<u8>(@ready_parent.run);
                                             let parent_used: u64 = |page_arena|::minimum_u64(ready_parent.used_bytes, parent_full.length);
                                             let same_or_unavailable: bool8 = blocks? query_parent_same(@parent_full[0..parent_used], @current_meta);
                                             |page_arena|::arena_close(move ready_parent);
@@ -1126,7 +1126,7 @@ public machine discover_omega_binary(
         transition init_release {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as release_candidate } -> {
-                let release_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@release_candidate.run);
+                let release_full: @[u8] = |pages|::as_slice::<u8>(@release_candidate.run);
                 let release_used: u64 = |page_arena|::minimum_u64(release_candidate.used_bytes, release_full.length);
                 match blocks? |host_io|::path_exists(@release_full[0..release_used]) {
                     true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move release_candidate },
@@ -1139,7 +1139,7 @@ public machine discover_omega_binary(
                         match join_repo_child(repo_root, relative_debug) {
                             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                             |page_arena|::ArenaOpenOutcome::Ready { arena as debug_candidate } -> {
-                                let debug_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@debug_candidate.run);
+                                let debug_full: @[u8] = |pages|::as_slice::<u8>(@debug_candidate.run);
                                 let debug_used: u64 = |page_arena|::minimum_u64(debug_candidate.used_bytes, debug_full.length);
                                 match blocks? |host_io|::path_exists(@debug_full[0..debug_used]) {
                                     true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move debug_candidate },
@@ -1361,7 +1361,7 @@ public machine discover_tool_path(
                                 |page_arena|::ArenaOpenOutcome::Failed
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready_candidate } -> {
-                                let candidate_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@ready_candidate.run);
+                                let candidate_full: @[u8] = |pages|::as_slice::<u8>(@ready_candidate.run);
                                 let candidate_used: u64 = |page_arena|::minimum_u64(ready_candidate.used_bytes, candidate_full.length);
                                 match blocks? is_posix_executable_strict(@candidate_full[0..candidate_used]) {
                                     true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_candidate },
@@ -1466,7 +1466,7 @@ public machine discover_tool_path(
                     |host_io|::EnvReadOutcome::Missing -> blocks? probe_standard_posix_dirs(name_slice),
                     |host_io|::EnvReadOutcome::Failed -> blocks? probe_standard_posix_dirs(name_slice),
                     |host_io|::EnvReadOutcome::Ready { arena as path_arena } -> {
-                        let path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@path_arena.run);
+                        let path_full: @[u8] = |pages|::as_slice::<u8>(@path_arena.run);
                         let path_used: u64 = |page_arena|::minimum_u64(path_arena.used_bytes, path_full.length);
                         let resolved: |page_arena|::ArenaOpenOutcome = blocks? scan_posix_path_entries(@path_full[0..path_used], 0u64, name_slice);
                         |page_arena|::arena_close(move path_arena);
@@ -1487,7 +1487,7 @@ public machine discover_tool_path(
         let pathext_read: |host_io|::EnvReadOutcome = |host_io|::read_env_exact("PATHEXT");
         let outcome: |page_arena|::ArenaOpenOutcome = match pathext_read {
             |host_io|::EnvReadOutcome::Ready { arena as pathext_arena } -> {
-                let pathext_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@pathext_arena.run);
+                let pathext_full: @[u8] = |pages|::as_slice::<u8>(@pathext_arena.run);
                 let pathext_used: u64 = |page_arena|::minimum_u64(pathext_arena.used_bytes, pathext_full.length);
                 let inner_outcome: |page_arena|::ArenaOpenOutcome = match pathext_used > 0u64 {
                     true -> blocks? resolve_windows_with_pathext(name_slice, @pathext_full[0..pathext_used]),
@@ -1517,7 +1517,7 @@ public machine discover_tool_path(
                         |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
                         |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                         |host_io|::EnvReadOutcome::Ready { arena as path_arena } -> {
-                            let path_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@path_arena.run);
+                            let path_full: @[u8] = |pages|::as_slice::<u8>(@path_arena.run);
                             let path_used: u64 = |page_arena|::minimum_u64(path_arena.used_bytes, path_full.length);
                             let found: |page_arena|::ArenaOpenOutcome = blocks? scan_windows_path_entries(
                                 @path_full[0..path_used],
@@ -1680,7 +1680,7 @@ public machine discover_tool_path(
                                     |page_arena|::ArenaOpenOutcome::Failed
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as full_candidate } -> {
-                                    let candidate_full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@full_candidate.run);
+                                    let candidate_full: @[u8] = |pages|::as_slice::<u8>(@full_candidate.run);
                                     let candidate_used: u64 = |page_arena|::minimum_u64(full_candidate.used_bytes, candidate_full.length);
                                     match blocks? is_regular_file_strict(@candidate_full[0..candidate_used]) {
                                         true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move full_candidate },

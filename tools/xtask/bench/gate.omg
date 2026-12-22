@@ -1,6 +1,6 @@
 use {omega}/language/core/authority/filesystem_authority.omg;
 use {omega}/language/core/float/float_operations.omg;
-use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 use {xtask_qualify}/arithmetic.omg;
@@ -186,7 +186,7 @@ machine arena_slice(
     arena: @|page_arena|::PageArena
 ) -> @[u8]
     reaches none {
-    let full: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@arena.run);
+    let full: @[u8] = |pages|::as_slice::<u8>(@arena.run);
     let used: u64 = |page_arena|::minimum_u64(arena.used_bytes, full.length);
     @full[0..used]
 }
@@ -470,7 +470,7 @@ machine read_list_slice(
     slot_index: u64
 ) -> @[u8]
     reaches none {
-    let backing: @[u8] = |run|::Run::as_slice::<u8 in |page_arena|::ArenaBacking, u8>(@list.payload.run);
+    let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
     let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, slot_index, backing.length);
     let bounded_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
     let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
@@ -526,20 +526,6 @@ public machine parse_tsv_metrics(
             }
     }
 
-    machine trim_trailing_carriage_return(
-        bytes: @[u8],
-        start: u64,
-        newline_position: u64
-    ) -> u64
-        requires start <= newline_position, newline_position <= bytes.length
-        ensures start <= result, result <= newline_position
-        reaches none {
-        transition newline_position > start && bytes[newline_position - 1u64] == 13u8 {
-            true -> newline_position - 1u64,
-            false -> newline_position
-        }
-    }
-
     machine detect_bench_header(
         bytes: @[u8],
         offset: u64
@@ -550,15 +536,10 @@ public machine parse_tsv_metrics(
         transition offset >= bytes.length {
             true -> false,
             false -> {
-                let newline_position: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
-                let line_end: u64 = trim_trailing_carriage_return(bytes, offset, newline_position);
-                let next_offset: u64 = match newline_position < bytes.length {
-                    true -> newline_position + 1u64,
-                    false -> newline_position
-                };
-                match |byte_text|::bytes_equal(@bytes[offset..line_end], "# omega-bench-results/1") {
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                match |byte_text|::bytes_equal(@bytes[offset..boundary.end], "# omega-bench-results/1") {
                     true -> true,
-                    false -> detect_bench_header(bytes, next_offset)
+                    false -> detect_bench_header(bytes, boundary.next)
                 }
             }
         }
@@ -575,18 +556,13 @@ public machine parse_tsv_metrics(
         transition offset >= bytes.length {
             true -> count,
             false -> {
-                let newline_position: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
-                let line_end: u64 = trim_trailing_carriage_return(bytes, offset, newline_position);
-                let next_offset: u64 = match newline_position < bytes.length {
-                    true -> newline_position + 1u64,
-                    false -> newline_position
-                };
-                let line_slice: @[u8] = @bytes[offset..line_end];
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                let line_slice: @[u8] = @bytes[offset..boundary.end];
                 let added: u64 = match line_slice.length >= 2u64 && line_slice[0] == 87u8 && line_slice[1] == 9u8 {
                     true -> 1u64,
                     false -> 0u64
                 };
-                count_w_rows(bytes, next_offset, count +% added)
+                count_w_rows(bytes, boundary.next, count +% added)
             }
         }
     }
@@ -611,16 +587,11 @@ public machine parse_tsv_metrics(
                     false -> MetricLoadOutcome::Ready { table: move table }
                 },
             false -> {
-                let newline_position: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
-                let line_end: u64 = trim_trailing_carriage_return(bytes, offset, newline_position);
-                let next_offset: u64 = match newline_position < bytes.length {
-                    true -> newline_position + 1u64,
-                    false -> newline_position
-                };
-                let line_slice: @[u8] = @bytes[offset..line_end];
+                let boundary: |byte_text|::LineBoundary = |byte_text|::line_boundary(bytes, offset);
+                let line_slice: @[u8] = @bytes[offset..boundary.end];
                 let is_row: bool8 = line_slice.length >= 2u64 && line_slice[0] == 87u8 && line_slice[1] == 9u8;
                 match !is_row {
-                    true -> scan_tsv_lines(bytes, next_offset, move table),
+                    true -> scan_tsv_lines(bytes, boundary.next, move table),
                     false -> {
                         let parsed: ParsedTsvFields = parse_tsv_w_line(line_slice);
                         match !parsed.valid {
@@ -650,7 +621,7 @@ public machine parse_tsv_metrics(
                                             ) {
                                             MetricLoadOutcome::OutOfMemory -> MetricLoadOutcome::OutOfMemory,
                                             MetricLoadOutcome::Error { message } -> MetricLoadOutcome::Error { message: move message },
-                                            MetricLoadOutcome::Ready { table as next_table } -> scan_tsv_lines(bytes, next_offset, move next_table)
+                                            MetricLoadOutcome::Ready { table as next_table } -> scan_tsv_lines(bytes, boundary.next, move next_table)
                                         }
                                 }
                             }
