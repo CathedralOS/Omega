@@ -9768,7 +9768,8 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
             OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
             OmegaExpressionKind::Integer -> 1
             OmegaExpressionKind::Boolean -> 1
-            OmegaExpressionKind::Path -> path_expr(row)
+            OmegaExpressionKind::Path -> path_expr(row, -1)
+            OmegaExpressionKind::Cast -> cast(row.payload0, self.parser.cast_expressions[row.payload0])
             _ -> 0
         }
     }
@@ -9803,28 +9804,76 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
             _ -> status
         }
     }
-    machine path_expr(row: OmegaExpressionSyntax) {
+    // Inside a supplier's predicate an explicit domain removal names
+    // the same field and domain as its declaration. It yields no value
+    // or proof for the caller. Do not interpret a conversion as a removal.
+    machine cast(index: i32, row: OmegaCastExpressionSyntax) {
+        transition (index == row.first_entry) && (row.domain_application < 0) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> cast_kind(row)
+            _ -> 0
+        }
+    }
+    machine cast_kind(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::RemoveDomain -> removed(self.parser.expressions[row.value],
+                self.resolve_declaration(source, row.domain.start, row.domain.end, OmegaDeclarationKind::Domain))
+            _ -> 0
+        }
+    }
+    machine removed(value: OmegaExpressionSyntax, domain: i32) {
+        transition value.kind {
+            OmegaExpressionKind::Path -> removed_path(value, domain)
+            _ -> 0
+        }
+    }
+    machine removed_path(value: OmegaExpressionSyntax, domain: i32) {
+        transition domain >= 0 {
+            true -> path_expr(value, domain)
+            _ -> 0
+        }
+    }
+    machine path_expr(row: OmegaExpressionSyntax, domain: i32) {
         transition (row.payload1 >= 2) && (row.payload2 == 1) {
-            true -> path_root(row, self.parser.members[row.payload0])
-            _ -> bare_field(row)
+            true -> path_root(row, self.parser.members[row.payload0], domain)
+            _ -> bare_field(row, domain)
         }
     }
-    machine bare_field(row: OmegaExpressionSyntax) {
+    machine bare_field(row: OmegaExpressionSyntax, domain: i32) {
         transition (row.payload1 == 1) && (row.payload2 == 0) && (self.data_is_lifetime_only(owner) == 1) {
-            true -> path_field(self.parser.members[row.payload0])
+            true -> path_field(self.parser.members[row.payload0], domain)
             _ -> 0
         }
     }
-    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan) {
-        transition self.span_equals(source, root.start, root.end, "self") == 1 {
-            true -> path_field(self.parser.members[row.payload0 + 1])
+    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan, domain: i32) {
+        transition (self.span_equals(source, root.start, root.end, "self") == 1) &&
+            ((domain < 0) || (row.payload1 == 2)) {
+            true -> path_field(self.parser.members[row.payload0 + 1], domain)
             _ -> 0
         }
     }
-    machine path_field(field: OmegaRelativeSpan) {
-        transition self.resolve_field(source, owner, field.start, field.end) >= 0 {
-            true -> 1
+    machine path_field(field: OmegaRelativeSpan, domain: i32) {
+        let slot: i32 = self.resolve_field(source, owner, field.start, field.end);
+        transition slot >= 0 {
+            true -> qualification(slot, domain)
             _ -> missing_field(field.start)
+        }
+    }
+    machine qualification(slot: i32, domain: i32) {
+        transition domain < 0 {
+            true -> 1
+            _ -> declared(self.parser.type_references[self.parser.data_fields[slot].type_reference], domain)
+        }
+    }
+    machine declared(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> matches(self.parser.type_domains[row.payload1], domain)
+            _ -> 0
+        }
+    }
+    machine matches(term: OmegaTypeDomainSyntax, domain: i32) {
+        transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
+            true -> self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain) == domain
+            _ -> 0
         }
     }
     machine missing_field(coordinate: i32) {
@@ -9972,13 +10021,36 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     }
     machine view(row: OmegaTypeReferenceSyntax) {
         transition (row.payload1 == 0) && (row.payload2 == 1) && (self.data_is_lifetime_only(owner) == 1) {
-            true -> referent(self.parser.type_references[row.payload0])
+            true -> referent(row.payload0, self.parser.type_references[row.payload0])
             _ -> 0
         }
     }
-    machine referent(row: OmegaTypeReferenceSyntax) {
+    machine referent(index: i32, row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Constrained -> array_shape(self.parser.type_references[row.payload0], row.payload1)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> nested(self.stored_field_type(source, index) - 1000000)
+            _ -> 0
+        }
+    }
+    // The normal stored type lookup checks the declared lifetime arity.
+    // A shared reference needs only the identity of the checked supplier
+    // declaration. Never lay out its contents recursively through a pointer.
+    machine nested(target: i32) {
+        transition (target >= 0) && (target < self.parser.data_count) {
+            true -> nested_record(target)
+            _ -> 0
+        }
+    }
+    machine nested_record(target: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> nested_supplier(target)
+            _ -> 0
+        }
+    }
+    machine nested_supplier(target: i32) {
+        transition (self.demand.types[target] == 1) && (self.data_is_lifetime_only(target) == 1) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, target)) == 0) {
+            true -> 8
             _ -> 0
         }
     }

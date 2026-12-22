@@ -1,0 +1,7 @@
+use {lib}/limits.omg;
+
+data View<'scope> {
+    name: @'scope |limits|::Item<'scope, 'scope>;
+}
+
+machine main() -> u8 { |limits|::test() }
