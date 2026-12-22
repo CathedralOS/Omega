@@ -4601,10 +4601,6 @@ public machine test_correspondence_binary_facts_and_single_packed(
     let inc_facts: [|cc|::ExactFact; 2] = [f_add_in, f_sub_in];
     let ret_facts_ok: [|cc|::ExactFact; 2] = [f_add_comm, f_sub_in];
     mutable consumed_f: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let cmp_ok: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_ok[..], @mutable consumed_f[..]);
-    require_true(cmp_ok.status == |cc|::CORR_STATUS_OK && cmp_ok.incoming_count == 2u64 && cmp_ok.retained_count == 2u64 && cmp_ok.commuted_count == 1u64);
-
-    require_true(cmp_ok.discharged_count == 0u64);
     let origins: [u32; 2] = [0u32, 1u32];
     let tracked: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
         @bufs.alg_ws,
@@ -4614,6 +4610,7 @@ public machine test_correspondence_binary_facts_and_single_packed(
         @mutable consumed_f[..]
     );
     require_true(tracked.status == |cc|::CORR_STATUS_OK && tracked.commuted_count == 1u64 && tracked.retained_count == 2u64);
+    require_true(tracked.incoming_count == 2 && tracked.discharged_count == 0);
     let exchanged: [u32; 2] = [1u32, 0u32];
     let repeated: [u32; 2] = [0u32, 0u32];
     let outside: [u32; 2] = [0u32, 2u32];
@@ -4657,8 +4654,17 @@ public machine test_correspondence_binary_facts_and_single_packed(
     erased.arg1_value_id = zero_operand.value_id;
     let original_facts: [|cc|::ExactFact; 3] = [erased, erased, f_add_in];
     let surviving: [|cc|::ExactFact; 1] = [erased];
-    let partial: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @original_facts[..], @surviving[..], @mutable consumed_f[..]);
+    let partial: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
+        @bufs.alg_ws,
+        @original_facts[..],
+        @surviving[..],
+        @origins[1..],
+        @mutable consumed_f[..]
+    );
     require_true(partial.status == |cc|::CORR_STATUS_OK && partial.retained_count == 1u64 && partial.discharged_count == 1u64);
+    require_true(consumed_f[0] == 0 && consumed_f[1] == 1 && consumed_f[2] == 0);
+    // A missing origin is invalid even when the survivor has two possible matches.
+    require_true(|cc|::compare_indexed_exact_facts(@bufs.alg_ws, @original_facts[..], @surviving[..], @origins[..0], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
     erased.arg0_value_id = zero_operand.value_id;
     erased.arg1_value_id = vx.value_id;
     let reversed: |cc|::ExactFact = erased;
@@ -4670,7 +4676,13 @@ public machine test_correspondence_binary_facts_and_single_packed(
     erased.op_kind = |cc|::FACT_OP_ADD;
     erased.arg1_value_id = zero_operand.value_id;
     let identities: [|cc|::ExactFact; 4] = [reversed, same_subject, product, erased];
-    let result: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @identities[..], @surviving[0u64..0u64], @mutable consumed_f[..]);
+    let result: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
+        @bufs.alg_ws,
+        @identities[..],
+        @surviving[..0],
+        @origins[..0],
+        @mutable consumed_f[..]
+    );
     require_true(result.status == |cc|::CORR_STATUS_OK && result.discharged_count == 3u64);
 
     // A missing digest is invalid even when the operation is an identity
@@ -4680,14 +4692,26 @@ public machine test_correspondence_binary_facts_and_single_packed(
     evidence[1u64].digest1 = 0u64;
     evidence[1u64].digest2 = 0u64;
     evidence[1u64].digest3 = 0u64;
-    let no_digest: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @evidence[..], @surviving[0u64..0u64], @mutable consumed_f[..]);
+    let no_digest: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
+        @bufs.alg_ws,
+        @evidence[..],
+        @surviving[..0],
+        @origins[..0],
+        @mutable consumed_f[..]
+    );
     require_true(no_digest.status == |cc|::CORR_STATUS_FACT_MISMATCH && no_digest.discharged_count == 0u64);
     require_true(|cc|::compare_indexed_exact_facts(@bufs.alg_ws, @evidence[..], @evidence[..], @origins[..], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
     evidence[1u64].digest3 = 0x8000000000000000u64;
-    let high_bit: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @evidence[..], @surviving[0u64..0u64], @mutable consumed_f[..]);
+    let high_bit: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
+        @bufs.alg_ws,
+        @evidence[..],
+        @surviving[..0],
+        @origins[..0],
+        @mutable consumed_f[..]
+    );
     require_true(high_bit.status == |cc|::CORR_STATUS_OK && high_bit.discharged_count == 2u64);
     evidence[1u64].op_kind = 255u8;
-    require_true(|cc|::compare_exact_facts(@bufs.alg_ws, @evidence[..], @surviving[0u64..0u64], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
+    require_true(|cc|::compare_indexed_exact_facts(@bufs.alg_ws, @evidence[..], @surviving[..0], @origins[..0], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
 
     // Commuting ExactSubtractI64 rejects (`FACT_MISMATCH`).
     let f_sub_swap: |cc|::ExactFact = |cc|::ExactFact {
@@ -4701,7 +4725,7 @@ public machine test_correspondence_binary_facts_and_single_packed(
         arg1_value_id: vx.value_id
     };
     let ret_facts_bad: [|cc|::ExactFact; 1] = [f_sub_swap];
-    require_true(|cc|::compare_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_bad[..], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
+    require_true(|cc|::compare_indexed_exact_facts(@bufs.alg_ws, @inc_facts[..], @ret_facts_bad[..], @origins[1..], @mutable consumed_f[..]).status == |cc|::CORR_STATUS_FACT_MISMATCH);
 
     // 3. `packed.rs`: single-instruction 128-bit packed witness (`packed.rs:151` + self-OR -> copy collapse).
     let p_row: |cc|::SinglePackedRow = |cc|::SinglePackedRow {
@@ -4825,7 +4849,13 @@ public machine test_correspondence_binary_facts_and_single_packed(
 
     // Negative twin: unknown ExactFact opcode must fail closed even when incoming and retained match byte-for-byte.
     let bad_fact: [|cc|::ExactFact; 1] = [|cc|::ExactFact { obligation_id: 1u32, digest0: 1u64, digest1: 2u64, digest2: 3u64, digest3: 4u64, op_kind: 99u8, arg0_value_id: vx.value_id, arg1_value_id: vy.value_id }];
-    let bad_fact_res: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @bad_fact[..], @bad_fact[..], @mutable consumed_f[..]);
+    let bad_fact_res: |cc|::FactCompareResult = |cc|::compare_indexed_exact_facts(
+        @bufs.alg_ws,
+        @bad_fact[..],
+        @bad_fact[..],
+        @origins[..1],
+        @mutable consumed_f[..]
+    );
     require_true(bad_fact_res.status == |cc|::CORR_STATUS_FACT_MISMATCH);
 
     // Negative twin: out-of-range BinaryGraphClass action span must fail closed with CORR_STATUS_MISSING_BINARY_CLASS.

@@ -569,30 +569,6 @@ machine exact_fact_matches(
     }
 }
 
-machine find_unconsumed_fact_loop(
-    alg_ws: @|av|::AlgebraWorkspace,
-    incoming: @[ExactFact],
-    consumed: @[u8],
-    observed: ExactFact,
-    swap_args: bool8,
-    cursor: u64
-) -> u64
-    requires cursor <= incoming.length
-    terminates by incoming.length - cursor {
-    transition cursor >= incoming.length {
-        true -> incoming.length,
-        false ->
-            match cursor >= consumed.length || consumed[cursor] != 0u8 {
-                true -> find_unconsumed_fact_loop(alg_ws, incoming, consumed, observed, swap_args, cursor + 1u64),
-                false ->
-                    match exact_fact_matches(alg_ws, incoming[cursor], observed, swap_args) {
-                        true -> cursor,
-                        false -> find_unconsumed_fact_loop(alg_ws, incoming, consumed, observed, swap_args, cursor + 1u64)
-                    }
-            }
-    }
-}
-
 machine prepare_fact_roster(
     incoming: @[ExactFact],
     consumed: @mutable [u8],
@@ -614,38 +590,8 @@ machine prepare_fact_roster(
     }
 }
 
-// The empty roster is reserved for legacy comparisons. Indexed callers
-// check the retained count first and never search for a replacement token.
-machine exact_origin(
-    alg_ws: @|av|::AlgebraWorkspace,
-    incoming: @[ExactFact],
-    consumed: @[u8],
-    observed: ExactFact,
-    swap_args: bool8,
-    origins: @[u32],
-    cursor: u64
-) -> u64 {
-    match origins.length == 0u64 {
-        true -> find_unconsumed_fact_loop(alg_ws, incoming, consumed, observed, swap_args, 0u64),
-        false ->
-            match cursor < origins.length {
-                false -> incoming.length,
-                true -> {
-                    let origin: u64 = origins[cursor] as u64;
-                    match origin < incoming.length && origin < consumed.length && consumed[origin] == 0u8 && exact_fact_matches(
-                            alg_ws,
-                            incoming[origin],
-                            observed,
-                            swap_args
-                        ) {
-                        true -> origin,
-                        false -> incoming.length
-                    }
-                }
-            }
-    }
-}
-
+// Each retained occurrence consumes exactly the original token identified
+// by the producer. Equal operands or digests cannot substitute another token.
 machine compare_exact_facts_loop(
     alg_ws: @|av|::AlgebraWorkspace,
     incoming: @[ExactFact],
@@ -655,39 +601,34 @@ machine compare_exact_facts_loop(
     cursor: u64,
     commuted: @mutable u64
 ) -> u8
-    requires cursor <= retained.length
+    requires cursor <= retained.length && origins.length == retained.length
     terminates by retained.length - cursor {
-    transition cursor >= retained.length {
-        true -> CORR_STATUS_OK,
-        false -> {
-            let obs: ExactFact = retained[cursor];
-            let direct: u64 = exact_origin(alg_ws, incoming, consumed, obs, false, origins, cursor);
-            match direct < incoming.length && direct < consumed.length {
-                true -> {
-                    consumed[direct] = 1u8;
-                    compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed, cursor + 1u64, commuted)
-                },
-                false ->
-                    match obs.op_kind != FACT_OP_ADD && obs.op_kind != FACT_OP_MUL {
-                        true -> CORR_STATUS_FACT_MISMATCH,
-                        false -> {
-                            let swapped: u64 = exact_origin(alg_ws, incoming, consumed, obs, true, origins, cursor);
-                            match swapped < incoming.length && swapped < consumed.length {
-                                true -> {
-                                    let cur_commuted: u64 = $commuted;
-                                    match cur_commuted == 18446744073709551615u64 {
-                                        true -> CORR_STATUS_CAPACITY_EXCEEDED,
-                                        false -> {
-                                            consumed[swapped] = 1u8;
-                                            $commuted = cur_commuted + 1u64;
-                                            compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed, cursor + 1u64, commuted)
-                                        }
-                                    }
+    transition cursor < retained.length {
+        false -> CORR_STATUS_OK,
+        true -> {
+            let origin: u64 = origins[cursor] as u64;
+            transition {
+                origin >= incoming.length || origin >= consumed.length || consumed[origin] != 0 -> CORR_STATUS_FACT_MISMATCH,
+                _ -> {
+                    let expected: ExactFact = incoming[origin];
+                    let observed: ExactFact = retained[cursor];
+                    let direct: bool8 = exact_fact_matches(alg_ws, expected, observed, false);
+                    let symmetric: bool8 = observed.op_kind == FACT_OP_ADD || observed.op_kind == FACT_OP_MUL;
+                    transition {
+                        !direct && (!symmetric || !exact_fact_matches(alg_ws, expected, observed, true)) -> CORR_STATUS_FACT_MISMATCH,
+                        !direct && $commuted == 18446744073709551615u64 -> CORR_STATUS_CAPACITY_EXCEEDED,
+                        _ -> {
+                            match direct {
+                                false -> {
+                                    $commuted = $commuted + 1;
                                 },
-                                false -> CORR_STATUS_FACT_MISMATCH
-                            }
+                                true -> {}
+                            };
+                            consumed[origin] = 1;
+                            compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed, cursor + 1, commuted)
                         }
                     }
+                }
             }
         }
     }
@@ -734,36 +675,6 @@ machine count_discharged(
             match cursor < consumed.length && consumed[cursor] == 0u8 && unconditional_exact_fact(alg_ws, incoming[cursor]) {
                 true -> count_discharged(alg_ws, incoming, consumed, cursor + 1u64, count + 1u64),
                 false -> count_discharged(alg_ws, incoming, consumed, cursor + 1u64, count)
-            }
-    }
-}
-
-public machine compare_exact_facts(
-    alg_ws: @|av|::AlgebraWorkspace,
-    incoming: @[ExactFact],
-    retained: @[ExactFact],
-    consumed_buf: @mutable [u8]
-) -> FactCompareResult {
-    let empty: [u32; 1] = [0u32];
-    compare_fact_roster(alg_ws, incoming, retained, @empty[0u64..0u64], consumed_buf)
-}
-
-public machine compare_indexed_exact_facts(
-    alg_ws: @|av|::AlgebraWorkspace,
-    incoming: @[ExactFact],
-    retained: @[ExactFact],
-    origins: @[u32],
-    consumed_buf: @mutable [u8]
-) -> FactCompareResult {
-    match origins.length == retained.length {
-        true -> compare_fact_roster(alg_ws, incoming, retained, origins, consumed_buf),
-        false ->
-            FactCompareResult {
-                status: CORR_STATUS_FACT_MISMATCH,
-                incoming_count: incoming.length,
-                retained_count: retained.length,
-                commuted_count: 0u64,
-                discharged_count: 0u64
             }
     }
 }
@@ -914,11 +825,7 @@ public machine compare_bound_indexed_exact_facts(
     values: @[u32],
     consumed: @mutable [u8]
 ) -> FactCompareResult {
-    match bindings.length == incoming.length && values.length == registers.length && origins.length == retained.length && exact_bindings_match(
-            bindings,
-            incoming,
-            0u64
-        ) {
+    match bindings.length == incoming.length && values.length == registers.length && exact_bindings_match(bindings, incoming, 0u64) {
         false ->
             FactCompareResult {
                 status: CORR_STATUS_FACT_MISMATCH,
@@ -940,7 +847,7 @@ public machine compare_bound_indexed_exact_facts(
     }
 }
 
-machine compare_fact_roster(
+public machine compare_indexed_exact_facts(
     alg_ws: @|av|::AlgebraWorkspace,
     incoming: @[ExactFact],
     retained: @[ExactFact],
@@ -964,8 +871,15 @@ machine match_fact_roster(
     origins: @[u32],
     consumed_buf: @mutable [u8]
 ) -> FactCompareResult {
-    match incoming.length > consumed_buf.length {
-        true ->
+    transition {
+        origins.length != retained.length ->
+            FactCompareResult {
+                status: CORR_STATUS_FACT_MISMATCH,
+                incoming_count: incoming.length,
+                retained_count: retained.length,
+                ..
+            },
+        incoming.length > consumed_buf.length ->
             FactCompareResult {
                 status: CORR_STATUS_CAPACITY_EXCEEDED,
                 incoming_count: 0u64,
@@ -973,7 +887,7 @@ machine match_fact_roster(
                 commuted_count: 0u64,
                 discharged_count: 0u64
             },
-        false -> {
+        _ -> {
             // Validate every original proof before matching or discharging any occurrence.
             let valid: bool8 = prepare_fact_roster(incoming, consumed_buf, 0u64);
             mutable commuted: u64 = 0u64;
