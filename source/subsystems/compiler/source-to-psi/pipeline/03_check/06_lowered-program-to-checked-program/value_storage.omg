@@ -1,0 +1,199 @@
+// A call may retire a temporary loan only when the relevant value storage
+// cannot carry a reference out of the call. Walk the actual lowered carriers,
+// including every payload of a sum and the applied fields of an instance.
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+
+// The active path is threaded through the type IDs themselves. An unseen
+// carrier has no parent. A completed carrier can be shared by any later field.
+data Visit [copy] {
+    parent: u32;
+    variant: u32;
+    field: u32;
+    argument: u32;
+    complete: bool8;
+}
+
+data Step [copy] {
+    case MayCarryReference;
+    case Finished;
+    case Advance;
+    case Child(carrier: u32);
+}
+
+machine scalar(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool8 {
+    ty == |types|::TYPE_UNIT || |types|::is_boolean_type(pool, ty) || |types|::is_numeric_type(pool, ty)
+}
+
+machine reference_free(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    root: u32
+) -> bool8 {
+    transition {
+        root == 0 || root > facts.pool.count || (root as u64) > |types|::MAX_TYPES -> false,
+        scalar(@facts.pool, root) -> true,
+        |types|::type_kind(@facts.pool, root) == |types|::TY_KIND_REFERENCE -> false,
+        _ -> walk(program, facts, root)
+    }
+}
+
+machine walk(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    root: u32
+) -> bool8
+    requires root > 0 && (root as u64) <= |types|::MAX_TYPES {
+    mutable visits: [Visit; |types|::MAX_TYPES];
+    visits[(root as u64) - 1].parent = root;
+    // Each carrier finishes once. Allow even overlapping case field spans,
+    // one pass over the type arguments and a step to finish a unary carrier.
+    let steps: u64 = (|lpir|::MAX_RECORD_CASES + 1) * (|lpir|::MAX_RECORD_FIELDS + 1) + |types|::MAX_TYPE_ARGS + 2;
+    visit(program, facts, @mutable visits[..], root, |types|::MAX_TYPES * steps)
+}
+
+machine visit(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    visits: @mutable [Visit],
+    current: u32,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let slot: u64 = (current as u64) -| 1;
+    transition {
+        current == 0 || slot >= visits.length || remaining == 0 -> false,
+        _ -> {
+            let step: Step = next(program, facts, current, @mutable visits[slot]);
+            transition step {
+                Step::MayCarryReference -> false,
+                Step::Advance -> visit(program, facts, visits, current, remaining - 1),
+                Step::Finished -> {
+                    let parent: u32 = visits[slot].parent;
+                    visits[slot].complete = true;
+                    transition parent == current {
+                        true -> true,
+                        false -> visit(program, facts, visits, parent, remaining - 1)
+                    }
+                },
+                Step::Child { carrier } -> {
+                    let child: u64 = (carrier as u64) -| 1;
+                    transition {
+                        carrier == 0 || carrier > facts.pool.count || child >= visits.length -> false,
+                        visits[child].complete -> visit(program, facts, visits, current, remaining - 1),
+                        visits[child].parent != 0 -> false,
+                        _ -> {
+                            visits[child].parent = current;
+                            visit(program, facts, visits, carrier, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine next(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier: u32,
+    cursor: @mutable Visit
+) -> Step {
+    let kind: u8 = |types|::type_kind(@facts.pool, carrier);
+    let owner: u32 = |types|::type_data_a(@facts.pool, carrier);
+    transition {
+        scalar(@facts.pool, carrier) -> Step::Finished,
+        kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_POLICY_INTEGER || kind == |types|::TY_KIND_CONST_INTEGER -> {
+            transition cursor.field == 0 {
+                false -> Step::Finished,
+                true -> {
+                    cursor.field = 1;
+                    Step::Child { carrier: owner }
+                }
+            }
+        },
+        kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> Step::MayCarryReference,
+        kind == |types|::TY_KIND_GENERIC_INSTANCE && !|types|::valid_data_application(facts, carrier) -> Step::MayCarryReference,
+        _ -> {
+            transition |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Fields { first, count } -> field(program, facts, carrier, cursor, first, count),
+                |lpir|::SourceRecord::Cases { first, count } -> {
+                    let index: u64 = (first as u64) + (cursor.variant as u64);
+                    transition {
+                        count == 0 -> Step::MayCarryReference,
+                        cursor.variant >= count -> Step::Finished,
+                        index >= program.case_count || index >= program.cases.length -> Step::MayCarryReference,
+                        _ -> {
+                            let row: |lpir|::SourceCase = program.cases[index];
+                            transition cursor.field >= row.count {
+                                false -> field(program, facts, carrier, cursor, row.first, row.count),
+                                true -> {
+                                    cursor.variant = cursor.variant + 1;
+                                    cursor.field = 0;
+                                    Step::Advance
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> Step::MayCarryReference
+            }
+        }
+    }
+}
+
+machine field(
+    program: @|lpir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier: u32,
+    cursor: @mutable Visit,
+    first: u32,
+    count: u32
+) -> Step {
+    let index: u64 = (first as u64) + (cursor.field as u64);
+    transition {
+        cursor.field >= count -> Step::Finished,
+        index >= program.field_count || index >= program.fields.length -> Step::MayCarryReference,
+        _ -> {
+            let row: |lpir|::SourceField = program.fields[index];
+            let concrete: bool8 = |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_DATA;
+            let applied: u32 = match concrete {
+                true -> row.type_id,
+                false -> |types|::applied_field_type(facts, carrier, row.symbol)
+            };
+            let arguments: u32 = |types|::type_data_c(@facts.pool, carrier);
+            transition {
+                applied != |types|::TYPE_NONE -> {
+                    cursor.field = cursor.field + 1;
+                    Step::Child { carrier: applied }
+                },
+                concrete -> Step::MayCarryReference,
+                arguments == 0 -> {
+                    cursor.field = cursor.field + 1;
+                    Step::Child { carrier: row.type_id }
+                },
+                // Field applications are recorded on use. An unselected
+                // payload can still be a bare parameter. Without a specific
+                // substitution every argument must be safe, once per receiver.
+                |types|::type_kind(@facts.pool, row.type_id) != |types|::TY_KIND_GENERIC_PARAM -> Step::MayCarryReference,
+                cursor.argument >= arguments -> {
+                    cursor.field = cursor.field + 1;
+                    Step::Advance
+                },
+                _ -> {
+                    let arg: u64 = (|types|::type_data_b(@facts.pool, carrier) as u64) + (cursor.argument as u64);
+                    transition arg < facts.pool.args.length && arg < (facts.pool.args_count as u64) {
+                        false -> Step::MayCarryReference,
+                        true -> {
+                            cursor.argument = cursor.argument + 1;
+                            Step::Child { carrier: facts.pool.args[arg] }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use value_storage.omg;
 use field_restoration.omg;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -481,7 +482,7 @@ machine finish_call_borrows(
     let count: u64 = workspace.loan_count;
     transition {
         count == 0 || count > workspace.loans.length || call.imm_u64 == 0 -> {},
-        call.type_id != |lowered_types|::TYPE_UNIT && !scalar_storage(program, facts, call.type_id) -> {},
+        call.type_id != |lowered_types|::TYPE_UNIT && !|value_storage|::reference_free(program, facts, call.type_id) -> {},
         _ -> {
             let released: u64 = temporaries(program, facts, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true, false);
             match released > 0 && released <= count {
@@ -494,293 +495,14 @@ machine finish_call_borrows(
     // With several mutable arguments a callee could store one reference
     // into another referent. Require reference-free value storage (scalars,
     // fixed arrays of value storage, or nested records/sums of value storage).
-    machine scalar_storage(
-        program: @|lpir|::LoweredProgram,
-        facts: @|lowered_types|::LoweredTypes,
-        root_carrier: u32
-    ) -> bool8 {
-        mutable stack: [u32; 64];
-        stack[0] = root_carrier;
-        drain(program, facts, @mutable stack[..], 1u64, 256u64)
-
-        machine drain(
-            program: @|lpir|::LoweredProgram,
-            facts: @|lowered_types|::LoweredTypes,
-            stack: @mutable [u32],
-            top: u64,
-            budget: u64
-        ) -> bool8
-            requires top <= stack.length
-            terminates by budget {
-            transition {
-                top == 0u64 -> true,
-                budget == 0u64 -> false,
-                _ -> {
-                    let carrier: u32 = stack[top - 1u64];
-                    let next_top: u64 = top - 1u64;
-                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
-                    transition {
-                        carrier == |lowered_types|::TYPE_UNIT || |lowered_types|::is_boolean_type(@facts.pool, carrier) || |lowered_types|::is_numeric_type(@facts.pool, carrier) ->
-                            drain(program, facts, stack, next_top, budget - 1u64),
-                        kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER -> {
-                            stack[next_top] = |lowered_types|::type_data_a(@facts.pool, carrier);
-                            drain(program, facts, stack, next_top + 1u64, budget - 1u64)
-                        },
-                        kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> false,
-                        kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE && !|lowered_types|::valid_data_application(facts, carrier) -> false,
-                        _ -> {
-                            let is_instance: bool8 = kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE;
-                            let arg_start: u64 = match is_instance {
-                                true -> |lowered_types|::type_data_b(@facts.pool, carrier) as u64,
-                                false -> 0u64
-                            };
-                            let arg_count: u64 = match is_instance {
-                                true -> |lowered_types|::type_data_c(@facts.pool, carrier) as u64,
-                                false -> 0u64
-                            };
-                            match |lpir|::record_for(program, |lowered_types|::type_data_a(@facts.pool, carrier)) {
-                                |lpir|::SourceRecord::Fields { first, count } -> {
-                                    let pushed: u64 = match is_instance {
-                                        true ->
-                                            push_instance_fields(
-                                                program,
-                                                facts,
-                                                carrier,
-                                                arg_start,
-                                                arg_count,
-                                                first as u64,
-                                                count as u64,
-                                                stack,
-                                                next_top,
-                                                false
-                                            ),
-                                        false -> push_fields(program, first as u64, count as u64, stack, next_top)
-                                    };
-                                    transition pushed <= stack.length {
-                                        true -> drain(program, facts, stack, pushed, budget - 1u64),
-                                        false -> false
-                                    }
-                                },
-                                |lpir|::SourceRecord::Cases { first, count } -> {
-                                    transition count == 0u32 {
-                                        true -> false,
-                                        false -> {
-                                            let pushed: u64 = match is_instance {
-                                                true ->
-                                                    push_instance_cases(
-                                                        program,
-                                                        facts,
-                                                        carrier,
-                                                        arg_start,
-                                                        arg_count,
-                                                        first as u64,
-                                                        count as u64,
-                                                        stack,
-                                                        next_top
-                                                    ),
-                                                false -> push_cases(program, first as u64, count as u64, stack, next_top)
-                                            };
-                                            transition pushed <= stack.length {
-                                                true -> drain(program, facts, stack, pushed, budget - 1u64),
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                },
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        machine push_type_args(
-            facts: @|lowered_types|::LoweredTypes,
-            arg_start: u64,
-            remaining: u64,
-            stack: @mutable [u32],
-            top: u64
-        ) -> u64
-            requires top <= stack.length
-            terminates by remaining {
-            transition {
-                remaining == 0u64 -> top,
-                arg_start >= facts.pool.args.length || arg_start >= (facts.pool.args_count as u64) || top >= stack.length -> stack.length +| 1u64,
-                _ -> {
-                    stack[top] = facts.pool.args[arg_start];
-                    push_type_args(facts, arg_start + 1u64, remaining - 1u64, stack, top + 1u64)
-                }
-            }
-        }
-
-        machine push_instance_fields(
-            program: @|lpir|::LoweredProgram,
-            facts: @|lowered_types|::LoweredTypes,
-            carrier: u32,
-            arg_start: u64,
-            arg_count: u64,
-            first: u64,
-            remaining: u64,
-            stack: @mutable [u32],
-            top: u64,
-            pushed_params: bool8
-        ) -> u64
-            requires top <= stack.length
-            terminates by remaining {
-            transition {
-                remaining == 0u64 -> top,
-                first >= program.fields.length || first >= program.field_count -> stack.length +| 1u64,
-                _ -> {
-                    let field: |lpir|::SourceField = program.fields[first];
-                    let applied: u32 = |lowered_types|::applied_field_type(facts, carrier, field.symbol);
-                    transition {
-                        applied != |lowered_types|::TYPE_NONE -> {
-                            transition top >= stack.length {
-                                true -> stack.length +| 1u64,
-                                false -> {
-                                    stack[top] = applied;
-                                    push_instance_fields(
-                                        program,
-                                        facts,
-                                        carrier,
-                                        arg_start,
-                                        arg_count,
-                                        first + 1u64,
-                                        remaining - 1u64,
-                                        stack,
-                                        top + 1u64,
-                                        pushed_params
-                                    )
-                                }
-                            }
-                        },
-                        arg_count == 0u64 -> {
-                            transition top >= stack.length {
-                                true -> stack.length +| 1u64,
-                                false -> {
-                                    stack[top] = field.type_id;
-                                    push_instance_fields(
-                                        program,
-                                        facts,
-                                        carrier,
-                                        arg_start,
-                                        arg_count,
-                                        first + 1u64,
-                                        remaining - 1u64,
-                                        stack,
-                                        top + 1u64,
-                                        pushed_params
-                                    )
-                                }
-                            }
-                        },
-                        |lowered_types|::type_kind(@facts.pool, field.type_id) == |lowered_types|::TY_KIND_GENERIC_PARAM -> {
-                            let next_top: u64 = match pushed_params {
-                                true -> top,
-                                false -> push_type_args(facts, arg_start, arg_count, stack, top)
-                            };
-                            transition next_top <= stack.length {
-                                true ->
-                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top, true),
-                                false -> stack.length +| 1u64
-                            }
-                        },
-                        _ -> stack.length +| 1u64
-                    }
-                }
-            }
-        }
-
-        machine push_instance_cases(
-            program: @|lpir|::LoweredProgram,
-            facts: @|lowered_types|::LoweredTypes,
-            carrier: u32,
-            arg_start: u64,
-            arg_count: u64,
-            first: u64,
-            remaining: u64,
-            stack: @mutable [u32],
-            top: u64
-        ) -> u64
-            requires top <= stack.length
-            terminates by remaining {
-            transition {
-                remaining == 0u64 -> top,
-                first >= program.cases.length || first >= program.case_count -> stack.length +| 1u64,
-                _ -> {
-                    let variant: |lpir|::SourceCase = program.cases[first];
-                    let next_top: u64 = push_instance_fields(
-                        program,
-                        facts,
-                        carrier,
-                        arg_start,
-                        arg_count,
-                        variant.first as u64,
-                        variant.count as u64,
-                        stack,
-                        top,
-                        false
-                    );
-                    transition next_top <= stack.length {
-                        true -> push_instance_cases(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top),
-                        false -> stack.length +| 1u64
-                    }
-                }
-            }
-        }
-
-        machine push_fields(
-            program: @|lpir|::LoweredProgram,
-            first: u64,
-            remaining: u64,
-            stack: @mutable [u32],
-            top: u64
-        ) -> u64
-            requires top <= stack.length
-            terminates by remaining {
-            transition {
-                remaining == 0u64 -> top,
-                first >= program.fields.length || first >= program.field_count || top >= stack.length -> stack.length +| 1u64,
-                _ -> {
-                    stack[top] = program.fields[first].type_id;
-                    push_fields(program, first + 1u64, remaining - 1u64, stack, top + 1u64)
-                }
-            }
-        }
-
-        machine push_cases(
-            program: @|lpir|::LoweredProgram,
-            first: u64,
-            remaining: u64,
-            stack: @mutable [u32],
-            top: u64
-        ) -> u64
-            requires top <= stack.length
-            terminates by remaining {
-            transition {
-                remaining == 0u64 -> top,
-                first >= program.cases.length || first >= program.case_count -> stack.length +| 1u64,
-                _ -> {
-                    let variant: |lpir|::SourceCase = program.cases[first];
-                    let next_top: u64 = push_fields(program, variant.first as u64, variant.count as u64, stack, top);
-                    transition next_top <= stack.length {
-                        true -> push_cases(program, first + 1u64, remaining - 1u64, stack, next_top),
-                        false -> stack.length +| 1u64
-                    }
-                }
-            }
-        }
-    }
-
     machine referent_is_value_storage(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         referent: u32
     ) -> bool8 {
         match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_SLICE {
-            true -> scalar_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, referent)),
-            false -> scalar_storage(program, facts, referent)
+            true -> |value_storage|::reference_free(program, facts, |lowered_types|::type_data_a(@facts.pool, referent)),
+            false -> |value_storage|::reference_free(program, facts, referent)
         }
     }
 
@@ -823,13 +545,21 @@ machine finish_call_borrows(
                     _ -> {
                         let argument: |lpir|::LoweredInst = program.insts[slot];
                         transition {
-                            argument.op == |lpir|::OP_BORROW -> {
-                                let access: u32 = argument.arg_b;
+                            argument.op == |lpir|::OP_BORROW || argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
+                                let window: bool8 = argument.op == |lpir|::OP_COLLECTION_WINDOW;
+                                let access: u32 = match window {
+                                    true -> |lowered_types|::type_data_b(@facts.pool, argument.type_id),
+                                    false -> argument.arg_b
+                                };
+                                let has_loan: bool8 = active > 0 && active <= workspace.loans.length && workspace.loans[active - 1].instruction == id;
                                 transition {
-                                    active == 0 || active > workspace.loans.length || workspace.loans[active - 1].instruction != id -> 0,
-                                    workspace.first_use[slot] != call_id || formal != argument.type_id || |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE ->
-                                        0,
-                                    access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE || workspace.loans[active - 1].access != access ->
+                                    |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE -> 0,
+                                    access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE -> 0,
+                                    !window && formal != argument.type_id -> 0,
+                                    window && !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) -> 0,
+                                    !has_loan && window && access == |lowered_types|::REF_ACCESS_SHARED && workspace.val_origin_local[slot] == |lpir|::LOCAL_NONE ->
+                                        temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
+                                    !has_loan || active == 0 || active > workspace.loans.length || workspace.first_use[slot] != call_id || workspace.loans[active - 1].access != access ->
                                         0,
                                     _ -> {
                                         let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
@@ -837,6 +567,16 @@ machine finish_call_borrows(
                                             facts,
                                             |lowered_types|::type_data_a(@facts.pool, formal)
                                         );
+                                        let base_id: u32 = argument.arg_a;
+                                        let base_idx: u64 = base_id as u64;
+                                        let peels_base_borrow: bool8 = window && active >= 2 && base_idx > 0 && base_idx < (id as u64) && base_idx <= program.insts.length
+                                            && base_idx <= workspace.first_use.length && program.insts[base_idx - 1].op == |lpir|::OP_BORROW && program.insts[base_idx - 1].arg_b == access
+                                            && workspace.loans[active - 2].instruction == base_id && workspace.loans[active - 2].access == access
+                                            && workspace.first_use[base_idx - 1] == id;
+                                        let next_active: u64 = match peels_base_borrow {
+                                            true -> active - 2,
+                                            false -> active - 1
+                                        };
                                         temporaries(
                                             program,
                                             facts,
@@ -846,61 +586,15 @@ machine finish_call_borrows(
                                             block_idx,
                                             first,
                                             remaining - 1,
-                                            active - 1,
+                                            next_active,
                                             isolated && safe,
                                             has_other_ref
                                         )
                                     }
                                 }
                             },
-                            argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
-                                let access: u32 = |lowered_types|::type_data_b(@facts.pool, argument.type_id);
-                                transition {
-                                    !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) || |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE ->
-                                        0,
-                                    access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE -> 0,
-                                    active > 0 && active <= workspace.loans.length && workspace.loans[active - 1].instruction == id -> {
-                                        transition workspace.first_use[slot] != call_id || workspace.loans[active - 1].access != access {
-                                            true -> 0,
-                                            false -> {
-                                                let safe: bool8 = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
-                                                    program,
-                                                    facts,
-                                                    |lowered_types|::type_data_a(@facts.pool, formal)
-                                                );
-                                                let base_id: u32 = argument.arg_a;
-                                                let base_idx: u64 = base_id as u64;
-                                                let peels_base_borrow: bool8 = active >= 2u64 && base_idx > 0u64 && base_idx < (id as u64) && base_idx <= program.insts.length
-                                                    && base_idx <= workspace.first_use.length && program.insts[base_idx - 1u64].op == |lpir|::OP_BORROW
-                                                    && program.insts[base_idx - 1u64].arg_b == access && workspace.loans[active - 2u64].instruction == base_id
-                                                    && workspace.loans[active - 2u64].access == access && workspace.first_use[base_idx - 1u64] == id;
-                                                let next_active: u64 = match peels_base_borrow {
-                                                    true -> active - 2u64,
-                                                    false -> active - 1u64
-                                                };
-                                                temporaries(
-                                                    program,
-                                                    facts,
-                                                    workspace,
-                                                    call,
-                                                    call_id,
-                                                    block_idx,
-                                                    first,
-                                                    remaining - 1,
-                                                    next_active,
-                                                    isolated && safe,
-                                                    has_other_ref
-                                                )
-                                            }
-                                        }
-                                    },
-                                    access == |lowered_types|::REF_ACCESS_SHARED && workspace.val_origin_local[slot] == |lpir|::LOCAL_NONE ->
-                                        temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
-                                    _ -> 0
-                                }
-                            },
                             !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) -> 0,
-                            scalar_storage(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
+                            |value_storage|::reference_free(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
                                 temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
                             |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
                                 let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);

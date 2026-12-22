@@ -10774,31 +10774,31 @@ public trait LoanRetirementTests {
 public machine test_policy_record_retires_temporary_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, false);
+    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, 1, RecordTail::Value);
 }
 
 public machine test_const_integer_record_retires_temporary_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_record_loan_test(|lowered_types|::TY_KIND_CONST_INTEGER, false);
+    run_record_loan_test(|lowered_types|::TY_KIND_CONST_INTEGER, 1, RecordTail::Value);
 }
 
 public machine test_policy_record_with_ref_keeps_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, true);
+    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, 1, RecordTail::Reference);
 }
 
 public machine test_boolean_record_retires_temporary_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, false);
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, 1, RecordTail::Value);
 }
 
 public machine test_boolean_record_with_reference_keeps_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, true);
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, 1, RecordTail::Reference);
 }
 
 public machine test_window_over_single_use_borrow_retires_both_loans()
@@ -10936,9 +10936,34 @@ machine run_generic_case_loan_test(
     };
 }
 
+public machine test_wide_record_retires_temporary_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, 300, RecordTail::Value);
+}
+
+public machine test_wide_record_with_last_reference_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, 300, RecordTail::Reference);
+}
+
+public machine test_recursive_record_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, 1, RecordTail::Cycle);
+}
+
+data RecordTail [copy] {
+    case Value;
+    case Reference;
+    case Cycle;
+}
+
 machine run_record_loan_test(
     field_kind: u8,
-    include_ref_field: bool8
+    width: u32,
+    tail: RecordTail
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
@@ -10980,22 +11005,22 @@ machine run_record_loan_test(
     );
     program.types.sym_types[0] = outer_ty;
     program.types.sym_types[1] = inner_ty;
-    program.types.sym_types[2] = arr_ty;
-    program.types.sym_types[3] = ref_u64;
 
     |lpir|::init_lowered_program(@mutable program);
-    program.records[0] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
-    program.records[1] = |lpir|::SourceRecord::Fields {
-        first: 1u32,
-        count: match include_ref_field {
-            true -> 2u32,
-            false -> 1u32
-        }
+    let extra: u32 = match tail {
+        RecordTail::Value -> |lowered_types|::TYPE_NONE,
+        RecordTail::Reference -> ref_u64,
+        RecordTail::Cycle -> inner_ty
     };
-    program.fields[0] = |lpir|::SourceField { symbol: 2u32, type_id: inner_ty, .. };
-    program.fields[1] = |lpir|::SourceField { symbol: 3u32, type_id: arr_ty, .. };
-    program.fields[2] = |lpir|::SourceField { symbol: 4u32, type_id: ref_u64, .. };
-    program.field_count = 3u64;
+    let count: u32 = match extra == |lowered_types|::TYPE_NONE {
+        true -> width,
+        false -> width +| 1
+    };
+    program.records[0] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.records[1] = |lpir|::SourceRecord::Fields { first: 1, count: count };
+    program.fields[0] = |lpir|::SourceField { symbol: 2, type_id: inner_ty, .. };
+    fields(@mutable program, arr_ty, extra, width as u64, count as u64);
+    program.field_count = 1 + (count as u64);
 
     let holder_local: u32 = |lpir|::append_local(@mutable program, 10u32, mut_outer, true, false);
     let sibling_local: u32 = |lpir|::append_local(@mutable program, 11u32, mut_u64_ty, true, false);
@@ -11052,10 +11077,34 @@ machine run_record_loan_test(
 
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @mutable verdict);
-    match include_ref_field {
+    match extra != |lowered_types|::TYPE_NONE {
         false -> require_ok(|checker|::is_admitted(@verdict)),
         true -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT)
     };
+
+    machine fields(
+        program: @mutable |lpir|::LoweredProgram,
+        element: u32,
+        extra: u32,
+        width: u64,
+        remaining: u64
+    )
+        terminates by remaining
+        crashes? Trap {
+        transition {
+            remaining == 0 -> {},
+            remaining >= program.fields.length || remaining +| 1 >= program.types.sym_types.length -> require_ok(false),
+            _ -> {
+                let ty: u32 = match remaining > width {
+                    true -> extra,
+                    false -> element
+                };
+                program.types.sym_types[remaining + 1] = ty;
+                program.fields[remaining] = |lpir|::SourceField { symbol: (remaining + 2) as u32, type_id: ty, .. };
+                fields(program, element, extra, width, remaining - 1)
+            }
+        }
+    }
 }
 
 machine run_window_over_borrow_test(
