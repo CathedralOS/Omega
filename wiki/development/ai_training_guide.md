@@ -17,6 +17,14 @@ The axes that actually matter live **outside the closed system**:
   memory bandwidth, L1/L2 cache residency, SIMD lanes, and page faults. A 100%
   verified Omega program can still run 50× slower than lightspeed if its layout
   and loops fight the machine.
+- **Scale and working-set axes:** Extreme corpus sizes (*"1 trillion images"*,
+  *"100 million files"*). Without an explicit scale axis, models default to
+  toy-scale habits—loading all metadata into memory, scanning the full
+  collection on scroll, or growing caches unboundedly. Naming extreme scale
+  upfront forces working-set-bounded architecture: memory and per-frame work
+  must be $O(\text{viewport})$, never $O(N)$, with streaming, hierarchical
+  indexing, and fixed-capacity eviction pulled directly into Omega's
+  `data requires` and bounded `terminates by` contracts.
 
 Models do not follow prose style guides—they match their training corpus and
 whatever the RL verifier rewards. Naive training recipes fail on Omega in two
@@ -97,7 +105,7 @@ and an
 | **Local codegen & mechanical optimizations** | **Omega optimizer** | Handles instruction selection, constant folding, algebraic simplification, register allocation, dead-code elimination, and local loop cleanups once the IR is clean. Do not spend RL compute teaching the model to twist source code for things the optimizer already solves. |
 | **Algorithm choice (GG if wrong)** | **The model (hard)** | Choosing the right asymptotic complexity and work structure (e.g., incremental/tiled decode instead of full-frame re-decode, CSR/heap/prefix-sum instead of $O(N^2)$ scans). No optimizer turns a bad algorithm into a good one. |
 | **Data layout & memory residency (GG if wrong)** | **The model (hard)** | Choosing flat contiguous/aligned `data` layouts, SoA vs. AoS access patterns, and L1/L2-resident caller-owned arenas instead of pointer chasing or whole-frame scratch buffers. Once layout is wrong, the optimizer is stuck with cache misses and gathers. |
-| **Outside-axis invariants & senses (GG if wrong)** | **The model (hard)** | Translating real product and physical goals (*"never show a pixelated photo"*, *"never lag / < 8.3 ms per frame"*) into readiness state machines, `reaches` isolation (keeping disk/decode I/O off the render path), and lightspeed budgets *before* writing hot code—and **building senses** so outside axes are actually observable (headless image/frame rendering to inspect visually, MCP or structured telemetry probes for live state and frame times, and real-data ingestion harnesses for the actual problem). |
+| **Outside-axis invariants & senses (GG if wrong)** | **The model (hard)** | Translating real product, physical, and scale goals (*"never show a pixelated photo"*, *"never lag / < 8.3 ms per frame"*, *"1 trillion images: $O(\text{viewport})$ RAM and frame work, never $O(N)$"*) into readiness state machines, fixed-capacity eviction bounds, `reaches` isolation (keeping disk/decode I/O off the render path), and lightspeed budgets *before* writing hot code—and **building senses** so outside axes are actually observable (headless image/frame rendering to inspect visually, MCP or structured telemetry probes for live state and frame times, and real-data ingestion harnesses for the actual problem). |
 | **Loop invariants, ranks, and hoisted boundaries (GG if wrong)** | **The model (hard)** | Loops are nested tail-recursive `machine`s, and the checker **never infers contracts across machine boundaries**—even for private, single-caller helpers. The model must synthesize the exact inductive `requires`, `terminates by` rank, and placement (`data requires` vs. [`domain`](../language_guide/chapter_8_domains.md) vs. hoisted entry `requires`). If a bounds check, mode switch, or blocking effect is left inside the loop's semantics, the optimizer is legally required to keep it. |
 | **Above-floor predicates & algebraic lemmas** | **The model (hard)** | Authoring pure predicates (`sorted`, heap order) and explicit [identity/equality bridges](../spec/proofs/contracts.md#equality-bridges-and-comparison-facts) when a goal lies above the automatic proof floor. |
 
@@ -248,8 +256,10 @@ instead:
    `Wrapping`/bounds guards.
 3. **Invariant-lowering, senses, & upfront-architecture systems tasks (~25%):** Start
    from a **product-level invariant and hardware budget**—e.g.:
-   - *"Gallery tile pipeline: never present a tile whose decoded resolution is
-     below viewport resolution (`decoded_width >= viewport_width`), and never
+   - *"Gallery tile pipeline at 1-trillion-image scale: never present a tile
+     whose decoded resolution is below viewport resolution
+     (`decoded_width >= viewport_width`), bound resident tiles and per-frame
+     work to $O(\text{viewport})$ rather than total corpus size $N$, and never
      block the render machine on disk/decode I/O (`reaches` isolation, < 8.3 ms
      frame budget)."*
    - Bounded ring buffers, aligned arena/pool allocators, protocol state
