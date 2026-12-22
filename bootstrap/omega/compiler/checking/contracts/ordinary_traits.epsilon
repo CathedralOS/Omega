@@ -9,7 +9,7 @@ machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
     row: OmegaCallableSignatureSyntax, mutable_only: i32, supplier_test: i32) -> i32 {
     return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
         (self.read_requirement_effects(source, row.first_clause, row.clause_count,
-            (supplier_test == 1) && (mutable_only == 0)) >= 0) &&
+            (supplier_test == 1) && (mutable_only == 0), mutable_only == 0) >= 0) &&
         (self.signature_result(source, row) > 0) &&
         (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only, supplier_test == 0) == 1);
 }
@@ -527,14 +527,14 @@ machine OmegaScalarCompiler::optional_effect(@mutable self, source: @[u8], row: 
 }
 
 machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
-    return self.read_requirement_effects(source, first, count, 0);
+    return self.read_requirement_effects(source, first, count, 0, 0);
 }
 
-// A Build can validate a test operation's declared host effects without
-// installing them. The executable scalar and callback profiles still
-// require a supported effect comparison before admitting any body.
+// A Build can validate host effects without installing them. An ordinary
+// requirement can name services (bit 16) or promise empty reach (bit 4).
+// Callback comparisons still accept only the empty ceiling.
 machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u8],
-    first: i32, count: i32, test_declaration: i32) -> i32 {
+    first: i32, count: i32, test_declaration: i32, allow_services: i32) -> i32 {
     transition true { true -> clauses(first, 0) }
     machine clauses(index: i32, flags: i32) {
         transition index < first + count {
@@ -556,8 +556,14 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
         transition test_declaration { 1 -> add(index, flags, 8) _ -> -1 }
     }
     machine reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
-        transition test_declaration {
-            1 -> service_row(index, flags)
+        transition (flags & 20) == 0 {
+            true -> operands(index, flags, row)
+            _ -> -1
+        }
+    }
+    machine operands(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition (test_declaration == 1) || ((allow_services == 1) && (self.parser.single_named_reach(row) == 0)) {
+            true -> service_row(index, flags)
             _ -> scalar_reach(index, flags, row)
         }
     }
@@ -576,6 +582,12 @@ machine OmegaScalarCompiler::read_requirement_effects(@mutable self, source: @[u
     machine ceiling(index: i32, flags: i32, name: OmegaRelativeSpan) {
         transition self.span_equals(source, name.start, name.end, "none") {
             1 -> add(index, flags, 4)
+            _ -> named_reach(index, flags)
+        }
+    }
+    machine named_reach(index: i32, flags: i32) {
+        transition allow_services {
+            1 -> service_row(index, flags)
             _ -> -1
         }
     }
@@ -679,8 +691,19 @@ machine OmegaScalarCompiler::check_ordinary_member(@mutable self, source: @[u8],
     // Resolve all types and effects before returning to the satisfying
     // machine. Only source spans and checked carriers cross this boundary.
     machine requirement(row: OmegaCallableSignatureSyntax) {
-        let effects: i32 = self.requirement_effects(source, row.first_clause, row.clause_count);
-        transition true { true -> restore(row, effects, self.signature_result(source, row)) }
+        let effects: i32 = self.read_requirement_effects(source, row.first_clause, row.clause_count, 0, 1);
+        transition (effects >= 0) && ((effects & 16) == 0) {
+            true -> restore(row, effects, self.signature_result(source, row))
+            _ -> service(row, effects)
+        }
+    }
+    // A named reach bounds both the implementation and calls through
+    // its requirement. Retain it before restoring the body file.
+    machine service(row: OmegaCallableSignatureSyntax, effects: i32) {
+        transition (effects >= 0) && (index == -2) {
+            true -> self.check_service_member(source, item, row)
+            _ -> unsupported(item.start)
+        }
     }
     machine restore(row: OmegaCallableSignatureSyntax, effects: i32, output: i32) {
         transition self.select_construction_unit(source, self.parser.sources.unit_at(item.start)) {

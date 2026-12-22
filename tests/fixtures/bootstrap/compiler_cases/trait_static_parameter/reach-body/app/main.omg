@@ -1,0 +1,20 @@
+use helper.omg;
+Worker satisfies |helper|::File {
+    machine value(
+    ) -> u8
+        reaches |helper|::Power {
+        effect()
+    }
+}
+
+machine main(
+) -> u8
+    reaches |helper|::Power {
+    |helper|::read::<Worker>()
+}
+
+machine effect(
+) -> u8
+    reaches |helper|::Other {
+    42
+}

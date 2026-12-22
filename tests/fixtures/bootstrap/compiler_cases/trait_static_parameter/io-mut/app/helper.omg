@@ -1,0 +1,20 @@
+public boundary trait Power {}
+trait File {
+    machine value(
+        path: @mutable [u8]
+    ) -> u8
+        reaches Power;
+}
+
+machine open<const F: File>(
+) -> u8
+    reaches Power {
+    mutable path: [u8; 2] = [42, 1];
+    F::value(@mutable path[..])
+}
+
+machine read<const F: File>(
+) -> u8
+    reaches Power {
+    open::<F>()
+}
