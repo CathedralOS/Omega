@@ -67,13 +67,27 @@ machine clear_member_prefix(
     }
 }
 
+// Keep each wholesale fallback clear in its own cold helper so `reset` avoids
+// staging and probing 640 KiB of stack space on the prefix-clear fast path.
+machine clear_all_components(
+    scope: @mutable Scope
+) {
+    scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
+}
+
+machine clear_all_members(
+    scope: @mutable Scope
+) {
+    scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+}
+
 public machine reset(
     scope: @mutable Scope
 ) {
     match (scope.component_count != 0 || scope.call_count != 0) && scope.dirty_component_limit == 0 && scope.dirty_member_limit == 0 {
         true -> {
-            scope.components = zero_value::<[Component; MACHINE_LIMIT]>();
-            scope.members = zero_value::<[Member; MACHINE_LIMIT]>();
+            clear_all_components(scope);
+            clear_all_members(scope);
         },
         false -> {
             let comp_limit: u64 = match scope.dirty_component_limit <= scope.components.length {
