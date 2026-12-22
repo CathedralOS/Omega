@@ -2111,25 +2111,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     // Two register moves stage the operands in r10 and rcx. The AddU64
     // form writes r14 directly and uses no stack storage.
     let expected: [u8; 19] = [
-        0x4d,
-        0x89,
-        0xd6,
-        0x49,
-        0xf7,
-        0xd6,
-        0x49,
-        0x39,
-        0xce,
-        0x4c,
-        0x0f,
-        0x42,
-        0xf1,
-        0x49,
-        0x29,
-        0xce,
-        0x49,
-        0xf7,
-        0xd6
+        0x4d, 0x89, 0xd6, 0x49, 0xf7, 0xd6, 0x49, 0x39, 0xce, 0x4c, 0x0f, 0x42, 0xf1, 0x49, 0x29, 0xce, 0x49, 0xf7, 0xd6
     ];
     check_form(@bufs.workspace.text_bytes[6..25], @expected[..], 0);
 
@@ -2328,16 +2310,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     // Block 1 has CMP_RR(r0, r1) + SEL_TERM_FUSED_CMP_BRANCH(taken=3, fallthrough=2);
     // since fallthrough=2 is adjacent, Stage 04 elides the trailing JMP/B and emits only Jcc/B.cond -> block 3.
     let expected_x64_jcc: [u8; 10] = [
-        133u8,
-        132u8,
-        130u8,
-        140u8,
-        131u8,
-        141u8,
-        134u8,
-        135u8,
-        142u8,
-        143u8
+        133u8, 132u8, 130u8, 140u8, 131u8, 141u8, 134u8, 135u8, 142u8, 143u8
     ];
     let expected_arm_cond: [u8; 10] = [1u8, 0u8, 3u8, 11u8, 2u8, 10u8, 9u8, 8u8, 13u8, 12u8];
     verify_all_conds(bufs, @expected_x64_jcc[..], @expected_arm_cond[..], 0u64);
@@ -6066,18 +6039,7 @@ public machine test_direct_result_pair_swaps_and_spills(
     let a: u64 = bufs.workspace.call_patch_offsets[0] +| 4;
     // mov x15,x0 / mov x0,x1 / mov x1,x15
     let a_swap: [u8; 12] = [
-        0xef,
-        0x03,
-        0x00,
-        0xaa,
-        0xe0,
-        0x03,
-        0x01,
-        0xaa,
-        0xe1,
-        0x03,
-        0x0f,
-        0xaa
+        0xef, 0x03, 0x00, 0xaa, 0xe0, 0x03, 0x01, 0xaa, 0xe1, 0x03, 0x0f, 0xaa
     ];
     require_ok(matches(@bufs.workspace.text_bytes[..], a, @a_swap[..], 0));
     bufs.bound.instructions[0].high_result = |bound_ir|::ResultHome {
@@ -7472,4 +7434,74 @@ public machine test_caller_sized_hosted_rows(
             false -> {}
         }
     }
+}
+
+public machine test_nonzero_base_x86_flags_and_call_patch_lookups(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    // Nonzero-base function slice (`first = 2`, block IDs 3, 4, 5, and sparse 10):
+    // block 3 jumps to block 4 (no flag events) -> block 5 (CMP_RR writes flags -> dead = true).
+    // block 10 (slot 5) is reached from a jump in block 4 when switched to a MAT_BOOL reader -> dead = false.
+    bufs.bound.block_count = 6u64;
+    bufs.bound.instruction_count = 3u64;
+    bufs.bound.blocks[2] = |bound_ir|::BoundBlockEntry {
+        block_id: 3u64,
+        instructions_start: 0u64,
+        instructions_len: 0u64
+    };
+    bufs.bound.blocks[3] = |bound_ir|::BoundBlockEntry {
+        block_id: 4u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64
+    };
+    bufs.bound.blocks[4] = |bound_ir|::BoundBlockEntry {
+        block_id: 5u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64
+    };
+    bufs.bound.blocks[5] = |bound_ir|::BoundBlockEntry {
+        block_id: 10u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64
+    };
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry { opcode: |machine_forms|::OP_MOV_IMM64, .. };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry { opcode: |machine_forms|::OP_CMP_RR, .. };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry { opcode: |machine_forms|::OP_MAT_BOOL, .. };
+    bufs.bound.terminators[2] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_JUMP,
+        taken_target_block: 4u64,
+        ..
+    };
+    bufs.bound.terminators[3] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_JUMP,
+        taken_target_block: 5u64,
+        ..
+    };
+    bufs.bound.terminators[4] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, .. };
+    bufs.bound.terminators[5] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, .. };
+    require_ok(|x86_flags|::dead_after(@bufs.bound, 2u64, 4u64, 2u64));
+    mutable cache: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|x86_flags|::dead_after_cached(@bufs.bound, 2u64, 4u64, 2u64, @mutable cache[..]));
+    require_ok(cache[0] == 2u8 && cache[1] == 2u8);
+
+    // Non-contiguous jump target (block_id = 10 at local slot 3) falls back to scan and observes MAT_BOOL read.
+    bufs.bound.terminators[3].taken_target_block = 10u64;
+    require_ok(!|x86_flags|::dead_after(@bufs.bound, 2u64, 4u64, 2u64));
+    cache = [0u8, 0u8, 0u8, 0u8];
+    require_ok(!|x86_flags|::dead_after_cached(@bufs.bound, 2u64, 4u64, 2u64, @mutable cache[..]));
+    require_ok(cache[0] == 1u8 && cache[1] == 1u8);
+
+    // Function offset lookup: sparse IDs fall back to binary search while contiguous IDs hit O(1) direct index.
+    mutable sparse_fns: [|physical|::PhysicalStackFunction; 3];
+    sparse_fns[0] = |hosted_stack|::frame(1u64, 16u64, 0u64);
+    sparse_fns[1] = |hosted_stack|::frame(4u64, 16u64, 0u64);
+    sparse_fns[2] = |hosted_stack|::frame(9u64, 16u64, 0u64);
+    let sparse_offs: [u64; 3] = [100u64, 400u64, 900u64];
+    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 1u64) == 100u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 4u64) == 400u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 9u64) == 900u64);
+    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 2u64) == |text|::INVALID_OFFSET);
+    require_ok(|patches|::find_function_text_offset(@sparse_fns[..], @sparse_offs[..], 3u64, 0u64) == |text|::INVALID_OFFSET);
 }

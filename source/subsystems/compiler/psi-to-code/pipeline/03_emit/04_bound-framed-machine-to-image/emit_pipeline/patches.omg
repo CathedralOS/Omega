@@ -221,7 +221,10 @@ machine find_function_text_offset(
     wanted: u64
 ) -> u64
     requires count <= functions.length && count <= offsets.length {
-    search(functions, offsets, 0, count, wanted)
+    transition wanted > 0u64 && wanted <= count && functions[wanted - 1u64].machine_id == wanted {
+        true -> offsets[wanted - 1u64],
+        false -> search(functions, offsets, 0, count, wanted)
+    }
 
     machine search(
         functions: @[|physical|::PhysicalStackFunction],
