@@ -764,6 +764,7 @@ public data PreparedPage {
     source_id: u64;
     generation: u32;
     module_scope: u32;
+    expr_count: u64;
     expr_const: [|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS];
     calls: [|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS];
 }
@@ -780,6 +781,7 @@ public machine save_page(
     prepared: @|pside|::PreparedSyntaxSideTable,
     page: @mutable PreparedPage
 ) {
+    page.expr_count = prepared.expr_const.length;
     page.expr_const = prepared.expr_const;
     page.calls = prepared.calls;
 }
@@ -790,6 +792,84 @@ public machine load_page(
 ) {
     prepared.expr_const = page.expr_const;
     prepared.calls = page.calls;
+}
+
+// Whole-workspace snapshots above have no syntax domain. During a batch
+// the two columns share a file-local prefix. The work table is empty
+// between visits, so loading a smaller file cannot inherit the last one.
+public machine load_expressions(
+    page: @PreparedPage,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    count: u64
+)
+    requires count <= |pside|::MAX_PREPARED_EXPRS
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            let slot: u64 = count - 1;
+            prepared.expr_const[slot] = page.expr_const[slot];
+            prepared.calls[slot] = page.calls[slot];
+            load_expressions(page, prepared, slot)
+        },
+        false -> {}
+    }
+}
+
+machine publish_expressions(
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    page: @mutable PreparedPage,
+    count: u64
+)
+    requires count <= |pside|::MAX_PREPARED_EXPRS
+    terminates by count {
+    transition count != 0 {
+        true -> {
+            let slot: u64 = count - 1;
+            page.expr_const[slot] = prepared.expr_const[slot];
+            page.calls[slot] = prepared.calls[slot];
+            prepared.expr_const[slot] = zero_value::<|pside|::ConstValue>();
+            prepared.calls[slot] = zero_value::<|pside|::PreparedCall>();
+            publish_expressions(prepared, page, slot)
+        },
+        false -> {}
+    }
+}
+
+public machine clear_expressions(
+    constants: @mutable [|pside|::ConstValue],
+    calls: @mutable [|pside|::PreparedCall],
+    start: u64,
+    end: u64
+)
+    requires end <= constants.length && end <= calls.length
+    terminates by end {
+    transition start < end {
+        true -> {
+            constants[end - 1] = zero_value::<|pside|::ConstValue>();
+            calls[end - 1] = zero_value::<|pside|::PreparedCall>();
+            clear_expressions(constants, calls, start, end - 1)
+        },
+        false -> {}
+    }
+}
+
+// On first use the incoming storage can contain arbitrary scratch.
+// Later visits overwrite the new prefix and retire only the old tail.
+machine resize_page(
+    page: @mutable PreparedPage,
+    count: u64
+) {
+    match page.generation == 0 || page.expr_count > page.calls.length {
+        true -> {
+            page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
+            page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
+        },
+        false -> {
+            let old: u64 = page.expr_count;
+            clear_expressions(@mutable page.expr_const[..], @mutable page.calls[..], count, old);
+        }
+    };
+    page.expr_count = count;
 }
 
 machine visit(
@@ -806,32 +886,44 @@ machine visit(
     page: @mutable PreparedPage
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
+    let count: u64 = roots.tables.expressions.count;
+    let fresh: bool8 = declares(phase) || phase in Pass::Records;
     transition {
+        count > |pside|::MAX_PREPARED_EXPRS -> ModuleResult::Capacity,
+        !fresh && page.expr_count != count -> ModuleResult::InvalidPage { source_id: id },
         roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
-            match phase {
-                _ if declares(phase) || phase in Pass::Records -> {
+            match fresh {
+                true -> {
+                    resize_page(page, count);
                     page.source_id = id;
                     page.generation = binding.generation;
                     page.module_scope = binding.module_scope;
-                    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-                    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
                 },
-                _ -> {}
+                false -> {}
             };
             transition resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE {
-                true -> ModuleResult::Complete,
+                true -> {
+                    match fresh {
+                        true -> publish_expressions(prepared, page, count),
+                        false -> {}
+                    };
+                    ModuleResult::Complete
+                },
                 false -> {
                     |typing|::load_binding(binding, resolved);
                     |typing|::load_page(types, typed);
-                    load_page(page, prepared);
+                    match fresh {
+                        true -> {},
+                        false -> load_expressions(page, prepared, count)
+                    };
                     match phase in Pass::Bodies && coverage.remaining != 0 {
                         true -> |adapter_requests|::seed_page(roots, binding, resolved, typed, requests, coverage, prepared),
                         false -> {}
                     };
                     prepare_page(roots, resolved, typed, @binding.root_syms[..], phase, prepared, progress);
-                    save_page(prepared, page);
+                    publish_expressions(prepared, page, count);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
                         false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
@@ -851,8 +943,6 @@ machine finish(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     |typing|::load_page(prior, typed);
-    prepared.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-    prepared.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
     transition result in ModuleResult::Complete {
         false -> result,
         true -> {
@@ -1386,11 +1476,10 @@ public machine unpack(
             transition {
                 span.start != start || span.len != count || start > 18446744073709551615u64 - count -> false,
                 _ -> {
+                    resize_page(page, count);
                     page.source_id = span.source_id;
                     page.generation = span.generation;
                     page.module_scope = span.module_scope;
-                    page.expr_const = zero_value::<[|pside|::ConstValue; |pside|::MAX_PREPARED_EXPRS]>();
-                    page.calls = zero_value::<[|pside|::PreparedCall; |pside|::MAX_PREPARED_EXPRS]>();
                     read_rows(blocks, page, start, count, 0)
                 }
             }

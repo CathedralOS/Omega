@@ -1169,6 +1169,7 @@ public machine test_prepared_range_crosses_block_boundary()
     };
     blocks[0].expr_const[last] = |prep|::const_uint(47);
     blocks[1].expr_const[0] = |prep|::const_uint(53);
+    blocks[1].calls[0].first_value = 17;
     page.expr_const[2] = |prep|::const_uint(59);
     check(!|prepare|::unpack(@blocks[..1], 1, last, 2, @mutable page));
     check(!|prepare|::unpack(@blocks[..], 1, last, 1, @mutable page));
@@ -1177,6 +1178,14 @@ public machine test_prepared_range_crosses_block_boundary()
     check(page.source_id == 7 && page.generation == 11 && page.module_scope == 19);
     check(page.expr_const[0].u64_val == 47 && page.expr_const[1].u64_val == 53);
     check(page.expr_const[2].kind == |prep|::CONST_NONE);
+    check(page.expr_count == 2 && page.calls[1].first_value == 17);
+    blocks[0].ranges[1].len = 1;
+    check(|prepare|::unpack(@blocks[..], 1, last, 1, @mutable page));
+    check(page.expr_count == 1 && page.expr_const[0].u64_val == 47);
+    check(page.expr_const[1].kind == |prep|::CONST_NONE && page.calls[1].first_value == 0);
+    blocks[0].ranges[1].len = 0;
+    check(|prepare|::unpack(@blocks[..], 1, last, 0, @mutable page));
+    check(page.expr_count == 0 && page.expr_const[0].kind == |prep|::CONST_NONE);
 }
 
 public machine test_cross_page_forward_constants_resolve_after_declarations()
