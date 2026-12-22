@@ -464,6 +464,7 @@ impl BoundaryStorageInputs {
                                 .get_mut(&array)
                                 .ok_or(malformed())?
                                 .install_resident(index, resident)?;
+                            execution.byte_storage_may_have_residents = true;
                             continue;
                         }
                     };

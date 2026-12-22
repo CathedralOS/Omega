@@ -548,6 +548,7 @@ impl TerminalExecution<'_> {
             .commit_cursor(identity_cursor);
         aggregate_payload.publish(self)?;
         self.scalar_array_values = prepared_arguments.scalar_arrays;
+        self.mark_retired_storage_dirty_if_needed();
         self.element_view_values = prepared_arguments.element_views;
         self.live_affine_frontier = callee_affine_frontier;
         self.live_claims = live_claims;

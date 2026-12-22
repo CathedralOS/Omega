@@ -41,6 +41,7 @@ impl PreparedConstructorOperands {
         self,
         execution: &mut TerminalExecution<'_>,
     ) -> Result<(), TerminalInterpretError> {
+        let had_homes = !self.homes.is_empty();
         for (whole_place, retirement) in self.homes {
             execution.prune_subtree(retirement)?;
             if let Some(place) = whole_place {
@@ -49,6 +50,9 @@ impl PreparedConstructorOperands {
         }
         execution.live_affine_frontier = self.frontier;
         execution.live_claims = self.claims;
+        if had_homes {
+            execution.mark_retired_storage_dirty_if_needed();
+        }
         Ok(())
     }
 }
