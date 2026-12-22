@@ -832,3 +832,45 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     ops[2].record_result.place = 2;
     |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
 }
+
+public machine test_linear_place_moves_and_refuses_discard_root()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        count: 2,
+        multiplicity: |tags|::MULTIPLICITY_LINEAR,
+        order: 1,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    locals.ordered = true;
+
+    // Negative twin: DiscardRoot must fail closed on a linear root.
+    mutable actions: [u8; 9];
+    actions[0] = 1;
+    actions[1] = 1;
+    mutable pos: |cursor|::Cursor;
+    let discarded_linear: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    |fixtures|::require_true(!discarded_linear.ok);
+
+    // Positive twin: borrowing preserves a linear root and owned move consumes it.
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_SHARED_BORROW));
+    |fixtures|::require_true(|sets|::contains (locals.roots, 1));
+    |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+    |fixtures|::require_true(|sets|::empty(locals.roots));
+    // Negative twin: moving an already-consumed linear root fails closed.
+    |fixtures|::require_true(!|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_OWNED));
+
+    // Contrast twin: identical affine root still accepts DiscardRoot.
+    locals.slots[0].live = true;
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    locals.roots = |sets|::single(1);
+    locals.plain = locals.roots;
+    pos.offset = 0;
+    let discarded_affine: |homes|::RemainingRoots = |homes|::cleanup(@actions[..], @mutable pos, @mutable locals, 1, false);
+    |fixtures|::require_true(discarded_affine.ok && |sets|::empty(discarded_affine.roots));
+}
