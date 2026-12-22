@@ -39,22 +39,21 @@ impl Capabilities {
         use target::TargetPlatformFamily;
         let local = TargetProfile::host_if_supported() == Some(target);
         let wasi = super::wasm::supports_private_filesystem(target);
-        let psi = match target.platform_family() {
+        use Filesystem::{HostDirectory, Unavailable, Virtual};
+        // Each row describes the two implementations of the same target contract.
+        // Only the local Linux runner can confine a native process to a directory.
+        let (psi, native) = match target.platform_family() {
+            TargetPlatformFamily::Linux if local => (Virtual, HostDirectory),
             TargetPlatformFamily::Linux
             | TargetPlatformFamily::Macos
-            | TargetPlatformFamily::Ios => Filesystem::Virtual,
-            TargetPlatformFamily::Wasm if wasi => Filesystem::Virtual,
-            TargetPlatformFamily::Windows if local => Filesystem::HostDirectory,
+            | TargetPlatformFamily::Ios => (Virtual, Unavailable),
+            TargetPlatformFamily::Wasm if wasi => (Virtual, HostDirectory),
+            TargetPlatformFamily::Windows if local => (HostDirectory, Unavailable),
             TargetPlatformFamily::Windows
             | TargetPlatformFamily::Wasm
             | TargetPlatformFamily::Uefi
             | TargetPlatformFamily::Alpha
-            | TargetPlatformFamily::CompilerAbstract => Filesystem::Unavailable,
-        };
-        let native = if wasi || (local && cfg!(target_os = "linux")) {
-            Filesystem::HostDirectory
-        } else {
-            Filesystem::Unavailable
+            | TargetPlatformFamily::CompilerAbstract => (Unavailable, Unavailable),
         };
         Self {
             psi: Runner {
