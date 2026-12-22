@@ -485,6 +485,10 @@ public const SEALED_INTRINSIC_ACCESS_MOVE_OUT: u64 = 17u64;
 public const SEALED_INTRINSIC_ACCESS_RELOCATE: u64 = 18u64;
 public const SEALED_INTRINSIC_ACCESS_VIEW: u64 = 19u64;
 public const SEALED_INTRINSIC_NUMERIC_PRIMITIVE: u64 = 20u64;
+public const SEALED_INTRINSIC_CORE_RESIDENT_BORROW_SLICE: u64 = 21u64;
+public const SEALED_INTRINSIC_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 22u64;
+public const SEALED_INTRINSIC_CORE_RESIDENT_ADOPT_ZEROED: u64 = 23u64;
+public const SEALED_INTRINSIC_CORE_RESIDENT_RETIRE_PLAIN: u64 = 24u64;
 
 public const BOUNDARY_EXEC_NONE: u64 = 0u64;
 public const BOUNDARY_EXEC_PROVIDER: u64 = 1u64;
@@ -508,6 +512,10 @@ public const BOUNDARY_EXEC_ACCESS_MOVE_OUT: u64 = 18u64;
 public const BOUNDARY_EXEC_ACCESS_RELOCATE: u64 = 19u64;
 public const BOUNDARY_EXEC_ACCESS_VIEW: u64 = 20u64;
 public const BOUNDARY_EXEC_OWNED_ACTIVATION_LEASE_GET_MUTABLE: u64 = 21u64;
+public const BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE: u64 = 22u64;
+public const BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE_MUT: u64 = 23u64;
+public const BOUNDARY_EXEC_CORE_RESIDENT_ADOPT_ZEROED: u64 = 24u64;
+public const BOUNDARY_EXEC_CORE_RESIDENT_RETIRE_PLAIN: u64 = 25u64;
 
 public const ERR_RUN_UNRESOLVED_GENERIC: u64 = 40u64;
 public const ERR_RUN_MISSING_ELEMENT_TYPE: u64 = 41u64;
@@ -610,6 +618,26 @@ public machine classify_sealed_boundary_execution(
                 execution_kind: BOUNDARY_EXEC_LAYOUT_TARGET_FACTS,
                 zeroed_element_id: 0u64
             },
+        21u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE,
+                zeroed_element_id: 0u64
+            },
+        22u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE_MUT,
+                zeroed_element_id: 0u64
+            },
+        23u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_CORE_RESIDENT_ADOPT_ZEROED,
+                zeroed_element_id: 0u64
+            },
+        24u64 -> BoundaryExecutionResult {
+                present: true,
+                execution_kind: BOUNDARY_EXEC_CORE_RESIDENT_RETIRE_PLAIN,
+                zeroed_element_id: 0u64
+            },
         11u64 -> BoundaryExecutionResult {
                 present: true,
                 execution_kind: BOUNDARY_EXEC_STATIC_INTERRUPT_INSTALL,
@@ -668,7 +696,8 @@ public machine boundary_execution_suppresses_reference_outputs(
         || execution_kind == BOUNDARY_EXEC_BYTE_RUN_INIT_ZEROED_BYTES || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_BYTE_RUN || execution_kind == BOUNDARY_EXEC_BYTE_RUN_RETIRE_PLAIN_RUN
         || execution_kind == BOUNDARY_EXEC_ZEROED_RUN || execution_kind == BOUNDARY_EXEC_EMPTY_RUN_RELEASE || execution_kind == BOUNDARY_EXEC_RUN_PARTITION_SPLIT
         || execution_kind == BOUNDARY_EXEC_RUN_PARTITION_MERGE || execution_kind == BOUNDARY_EXEC_ACCESS_VIEW || execution_kind == BOUNDARY_EXEC_ACCESS_INITIALIZE
-        || execution_kind == BOUNDARY_EXEC_ACCESS_MOVE_OUT || execution_kind == BOUNDARY_EXEC_ACCESS_RELOCATE
+        || execution_kind == BOUNDARY_EXEC_ACCESS_MOVE_OUT || execution_kind == BOUNDARY_EXEC_ACCESS_RELOCATE || execution_kind == BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE
+        || execution_kind == BOUNDARY_EXEC_CORE_RESIDENT_BORROW_SLICE_MUT || execution_kind == BOUNDARY_EXEC_CORE_RESIDENT_ADOPT_ZEROED || execution_kind == BOUNDARY_EXEC_CORE_RESIDENT_RETIRE_PLAIN
 }
 
 // Mirrors `register_specialized_generic_boundary_machines` Run custody soundness checks

@@ -50,6 +50,7 @@ use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as fshost;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
 
@@ -964,12 +965,12 @@ machine inspect_source_in_slots(
                     false
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    mutable stage06: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned_stage06;
                     let ok: bool8 = blocks? inspect_source_with_workspaces(
                         inventory,
                         request,
                         @mutable slots[0u64],
-                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06)
+                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06)
                     );
                     |page_slabs|::release_stage06(move stage06);
                     ok

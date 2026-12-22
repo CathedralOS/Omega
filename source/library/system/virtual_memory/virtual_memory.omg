@@ -1,4 +1,5 @@
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 
 // Authority representing operating-system anonymous virtual-memory page mapping
 // (`mmap`/`munmap` on POSIX, `VirtualAlloc`/`VirtualFree` on Windows).
@@ -115,5 +116,51 @@ public SystemOsPageExtentProvider satisfies |extent|::OsPageExtentProvider {
         requires root.base != 0, |extent|::no_wrap(root.base, root.length)
         ensures result in |extent|::Extent::Granted, result in |extent|::Extent::Vacant, result.base == root.base, result.length == root.length {
         root
+    }
+}
+
+// Fresh OS-guaranteed demand-zero anonymous page mapping. Carrying `ZeroFilled`
+// inside the erased `Region` lets callers adopt typed slabs without touching
+// untouched pages or emitting `ZeroBytes`.
+public data ZeroedPage [linear]
+    requires |region|::no_wrap(self.base, self.length), embed(self.base) % 4096 == 0 {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public data ZeroedVirtualMemoryResult {
+    case Ok(page: ZeroedPage);
+    case Failed(code: i32);
+}
+
+public data VacatedPage [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+public boundary trait ZeroedVirtualMemoryHost {
+    machine try_allocate_zeroed(
+        byte_count: u64
+    ) -> ZeroedVirtualMemoryResult
+        reaches OsPageMemory;
+
+    machine deallocate_region(
+        page: VacatedPage
+    )
+        reaches OsPageMemory;
+}
+
+public SystemOsPageZeroedRegionProvider satisfies |region|::OsPageZeroedRegionProvider {
+    machine grant<base: address, length: u64>(
+        runtime_base: address,
+        runtime_length: u64
+    ) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length>
+        reaches none
+        requires runtime_base == base, runtime_length == length, base != 0, |region|::no_wrap(base, length)
+        ensures |region|::no_wrap(base, length), result in |region|::Region::Backed, result in |region|::Region::Vacant {
+        |region|::Region {}
     }
 }

@@ -54,6 +54,12 @@ public const CP_SCALAR_BIT: u8 = 12u8;
 public const CP_BYTE_WORD_ACCESS: u8 = 13u8;
 public const CP_CPU_HINT: u8 = 14u8;
 public const CP_CPU_SUPPORTS: u8 = 15u8;
+public const CP_CORE_RESIDENT: u8 = 16u8;
+
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
 
 // --- Detail codes (`aux` for CompilerPrimitive, `sub` for others) -----------
 
@@ -232,7 +238,7 @@ public machine sealed_intrinsic_specializes_bodyless_header(
 ) -> bool8
     reaches none {
     si.tag == SI_OWNED_ACTIVATION || si.tag == SI_EMPTY_RUN_RELEASE || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_RUN_PARTITION
-        || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_COLLECTION))
+        || si.sub == CP_RUN_SLICE || si.sub == CP_BYTE_RUN || si.sub == CP_ZEROED_RUN || si.sub == CP_CORE_RESIDENT || si.sub == CP_COLLECTION))
 }
 
 public machine alpha_is_target(
@@ -476,6 +482,17 @@ public machine sealed_intrinsic_classify_bundled(
         |files|::BF_CORE_PROVIDER -> {
             transition {
                 bytes_eq(declaration, "Provider") -> found_si(SI_OWNED_PROVIDER_DATA, 0u8, 0u8),
+                _ -> none_si()
+            }
+        },
+        |files|::BF_CORE_RESIDENT -> {
+            transition {
+                bytes_eq(declaration, "borrow_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
+                bytes_eq(declaration, "borrow_slice_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
+                bytes_eq(declaration, "borrow_slice_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
+                bytes_eq(declaration, "borrow_slice_mut_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
+                bytes_eq(declaration, "adopt_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ADOPT_ZEROED),
+                bytes_eq(declaration, "retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RETIRE_PLAIN),
                 _ -> none_si()
             }
         },

@@ -1,4 +1,5 @@
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 use virtual_memory/platforms/wasm/wasm32_freestanding/virtual_memory_impl.omg as wasm32_freestanding_virtual_memory_impl;
 use virtual_memory/platforms/wasm/wasm32_wasi_p2/virtual_memory_impl.omg as wasm32_wasi_p2_virtual_memory_impl;
 use virtual_memory/platforms/wasm/wasm32_wasi/virtual_memory_impl.omg as wasm32_wasi_virtual_memory_impl;
@@ -14,6 +15,11 @@ machine configure(
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, wasm64_wasi);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, wasm64_freestanding);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, wasm32_wasi);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, wasm32_freestanding);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, wasm64_wasi);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, wasm64_freestanding);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, wasm32_wasi_p2);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |wasm32_wasi_virtual_memory_impl|::Wasm32WasiVirtualMemory>(builder, wasm32_wasi);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |wasm32_freestanding_virtual_memory_impl|::Wasm32FreestandingVirtualMemory>(
         builder,
@@ -25,4 +31,18 @@ machine configure(
         wasm64_freestanding
     );
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |wasm32_wasi_p2_virtual_memory_impl|::Wasm32WasiP2VirtualMemory>(builder, wasm32_wasi_p2);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |wasm32_wasi_virtual_memory_impl|::Wasm32WasiZeroedVirtualMemory>(builder, wasm32_wasi);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |wasm32_freestanding_virtual_memory_impl|::Wasm32FreestandingZeroedVirtualMemory>(
+        builder,
+        wasm32_freestanding
+    );
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |wasm64_wasi_virtual_memory_impl|::Wasm64WasiZeroedVirtualMemory>(builder, wasm64_wasi);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |wasm64_freestanding_virtual_memory_impl|::Wasm64FreestandingZeroedVirtualMemory>(
+        builder,
+        wasm64_freestanding
+    );
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |wasm32_wasi_p2_virtual_memory_impl|::Wasm32WasiP2ZeroedVirtualMemory>(
+        builder,
+        wasm32_wasi_p2
+    );
 }

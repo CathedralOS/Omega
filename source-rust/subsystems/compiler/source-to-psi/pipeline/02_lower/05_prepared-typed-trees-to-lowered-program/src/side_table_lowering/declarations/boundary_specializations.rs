@@ -346,6 +346,7 @@ fn validate_core_resident_access(
 fn value_type_is_zero_valid(
     context: &SideTableContext<'_>,
     value_type: &crate::body::ValueType,
+    allow_address_and_sum: bool,
     visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
 ) -> bool {
     match value_type {
@@ -355,7 +356,7 @@ fn value_type_is_zero_valid(
             }
             match scalar {
                 semantic_vocabulary::ScalarType::Integer(int) => {
-                    int.bits().is_some() && !int.is_address()
+                    int.bits().is_some() && (allow_address_and_sum || !int.is_address())
                 }
                 semantic_vocabulary::ScalarType::BooleanBits(_)
                 | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
@@ -366,7 +367,7 @@ fn value_type_is_zero_valid(
             if !qual.domains.is_empty() {
                 return false;
             }
-            record_is_zero_valid(context, *record_id, visiting)
+            record_is_zero_valid(context, *record_id, allow_address_and_sum, visiting)
         }
         crate::body::ValueType::Rigid(_) => false,
     }
@@ -375,6 +376,7 @@ fn value_type_is_zero_valid(
 fn record_is_zero_valid(
     context: &SideTableContext<'_>,
     record_id: semantic_vocabulary::StructuralTypeId,
+    allow_address_and_sum: bool,
     visiting: &mut Vec<semantic_vocabulary::StructuralTypeId>,
 ) -> bool {
     if visiting.contains(&record_id) {
@@ -395,13 +397,21 @@ fn record_is_zero_valid(
     let ok = match &record.shape {
         crate::body::StorageShape::Record(fields) => fields.iter().all(|field| {
             field.byte_predicates.is_empty()
-                && value_type_is_zero_valid(context, &field.value_type, visiting)
+                && value_type_is_zero_valid(
+                    context,
+                    &field.value_type,
+                    allow_address_and_sum,
+                    visiting,
+                )
         }),
         crate::body::StorageShape::FixedArray {
             element,
             qualification,
             ..
-        } => qualification.domains.is_empty() && record_is_zero_valid(context, *element, visiting),
+        } => {
+            qualification.domains.is_empty()
+                && record_is_zero_valid(context, *element, allow_address_and_sum, visiting)
+        }
         crate::body::StorageShape::PrimitiveScalar {
             scalar_type,
             qualification,
@@ -409,12 +419,25 @@ fn record_is_zero_valid(
             qualification.domains.is_empty()
                 && match scalar_type {
                     semantic_vocabulary::ScalarType::Integer(int) => {
-                        int.bits().is_some() && !int.is_address()
+                        int.bits().is_some() && (allow_address_and_sum || !int.is_address())
                     }
                     semantic_vocabulary::ScalarType::BooleanBits(_)
                     | semantic_vocabulary::ScalarType::IeeeFloat(_) => true,
                     semantic_vocabulary::ScalarType::Callable(_) => false,
                 }
+        }
+        crate::body::StorageShape::Sum(cases) if allow_address_and_sum => {
+            cases.iter().all(|case| {
+                case.fields.iter().all(|field| {
+                    field.byte_predicates.is_empty()
+                        && value_type_is_zero_valid(
+                            context,
+                            &field.value_type,
+                            allow_address_and_sum,
+                            visiting,
+                        )
+                })
+            })
         }
         crate::body::StorageShape::Opaque
         | crate::body::StorageShape::BorrowingOpaque { .. }
@@ -435,6 +458,7 @@ fn validate_core_resident_zero_valid_value(
     call_source: crate::SourceOrigin,
     machine_decl: &syntax_trees::item::Machine,
     type_args: &[u32],
+    allow_address_and_sum: bool,
 ) -> Checked<()> {
     let type_params = context
         .syntax
@@ -465,7 +489,12 @@ fn validate_core_resident_zero_valid_value(
             "core memory zero-initialization requires a concrete Value type",
         ));
     };
-    if !value_type_is_zero_valid(context, &lowered_value, &mut Vec::new()) {
+    if !value_type_is_zero_valid(
+        context,
+        &lowered_value,
+        allow_address_and_sum,
+        &mut Vec::new(),
+    ) {
         return Err(crate::reject(
             bootstrap_machine,
             call_source,
@@ -1574,6 +1603,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 call_source,
                                 &machine_decl,
                                 &type_args,
+                                true,
                             )?;
                         }
                         Intrinsic::CoreResidentZeroInitialize => {
@@ -1583,6 +1613,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                                 call_source,
                                 &machine_decl,
                                 &type_args,
+                                false,
                             )?;
                         }
                         Intrinsic::CoreResidentRetirePlain => {

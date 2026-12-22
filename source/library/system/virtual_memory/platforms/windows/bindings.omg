@@ -1,5 +1,6 @@
 use virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/windows/x86_64/virtual_memory.omg as windows_virtual_memory_impl;
 use virtual_memory/virtual_memory.omg;
@@ -9,8 +10,12 @@ machine configure(
 ) {
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, windows_x86_64);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, windows_arm64);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, windows_x86_64);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, windows_arm64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_x86_64);
     Build::select_provider::<|virtual_memory|::VirtualMemoryHost, |windows_virtual_memory_impl|::WindowsVirtualMemory>(builder, windows_arm64);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |windows_virtual_memory_impl|::WindowsZeroedVirtualMemory>(builder, windows_x86_64);
+    Build::select_provider::<|virtual_memory|::ZeroedVirtualMemoryHost, |windows_virtual_memory_impl|::WindowsZeroedVirtualMemory>(builder, windows_arm64);
     Build::bind_native::<|windows_virtual_memory_impl|::WindowsVirtualMemoryIo::virtual_alloc>(
         builder,
         windows_x86_64,

@@ -21,8 +21,8 @@ use {system}/console/stderr.omg as err;
 
 use project_build/host_target.omg as hosted;
 use project_build/project_build.omg as build;
-use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/staged_entry.omg as staged;
 use project_build/build_directory.omg as output;
@@ -503,8 +503,6 @@ data BatchWorkspace {
     path: [u8; 8192];
 }
 
-domain<T> T::ProjectMemory;
-
 machine execute_targets(
     entry: @[u8],
     directory: @[u8],
@@ -517,34 +515,23 @@ machine execute_targets(
     terminates?
     crashes? Trap
     crashes? Abort {
-    let size: u64 = size_of::<BatchWorkspace>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0 {
-        false -> {
-            unavailable();
+    transition |vm_pages|::allocate_zeroed_pages::<BatchWorkspace>(1u64) {
+        |vm_pages|::ZeroedPageAllocation::Failed -> {
+            |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             false
         },
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
-                    false
-                },
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<BatchWorkspace in ProjectMemory, BatchWorkspace> in |run|::Run::Live<BatchWorkspace in ProjectMemory, BatchWorkspace> = |run|::Run::initialize_zeroed::<BatchWorkspace in ProjectMemory, BatchWorkspace>(move extent);
-                    let ok: bool8 = blocks? prepare_targets(
-                        entry,
-                        directory,
-                        targets,
-                        request,
-                        inputs,
-                        |run|::Run::as_mut_slice::<BatchWorkspace in ProjectMemory, BatchWorkspace>(@mutable storage)
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<BatchWorkspace in ProjectMemory, BatchWorkspace>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    ok
-                }
-            }
+        |vm_pages|::ZeroedPageAllocation::Ready { storage as owned_storage } -> {
+            mutable storage: |vm_pages|::ZeroedPageRun<BatchWorkspace> = move owned_storage;
+            let ok: bool8 = blocks? prepare_targets(
+                entry,
+                directory,
+                targets,
+                request,
+                inputs,
+                |vm_pages|::as_zeroed_mut_slice::<BatchWorkspace>(@mutable storage)
+            );
+            |vm_pages|::release_zeroed_pages::<BatchWorkspace>(move storage);
+            ok
         }
     }
 }
@@ -708,7 +695,7 @@ machine prepare_snapshot(
             false
         },
         |page_slabs|::EmissionAllocation::Ready { storage as owned_emission } -> {
-            mutable emission: |run|::Run<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> in |run|::Run::Live<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace> = move owned_emission;
+            mutable emission: |vm_pages|::ZeroedPageRun<|executable|::Workspace> = move owned_emission;
             let ok: bool8 = blocks? prepare_snapshot_with_emission(
                 artifact,
                 ids,
@@ -719,7 +706,7 @@ machine prepare_snapshot(
                 inputs,
                 batch,
                 slabs,
-                |run|::Run::as_mut_slice::<|executable|::Workspace in |page_slabs|::EmissionSlabMemory, |executable|::Workspace>(@mutable emission)
+                |vm_pages|::as_zeroed_mut_slice::<|executable|::Workspace>(@mutable emission)
             );
             |page_slabs|::release_emission(move emission);
             ok
@@ -851,7 +838,7 @@ machine compile_batch(
                     false
                 },
                 |page_slabs|::Stage06Allocation::Ready { storage as owned_stage06 } -> {
-                    mutable stage06: |run|::Run<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> in |run|::Run::Live<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace> = move owned_stage06;
+                    mutable stage06: |vm_pages|::ZeroedPageRun<|frontend|::Stage06Workspace> = move owned_stage06;
                     let ok: bool8 = blocks? compile_batch_with_workspaces(
                         artifact,
                         ids,
@@ -863,7 +850,7 @@ machine compile_batch(
                         request,
                         inputs,
                         project,
-                        |run|::Run::as_mut_slice::<|frontend|::Stage06Workspace in |page_slabs|::Stage06SlabMemory, |frontend|::Stage06Workspace>(@mutable stage06),
+                        |vm_pages|::as_zeroed_mut_slice::<|frontend|::Stage06Workspace>(@mutable stage06),
                         emission,
                         slabs
                     );

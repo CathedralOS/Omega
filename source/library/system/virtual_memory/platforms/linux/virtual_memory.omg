@@ -1,5 +1,6 @@
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 
 // Shared Linux virtual-memory host logic over raw `mmap` and `munmap` syscalls.
 // Each target supplies its own syscall boundary trait and adapter.
@@ -113,4 +114,91 @@ machine do_unmap<const Io: VirtualMemoryIo>(
 
 machine noop()
     reaches none {
+}
+
+public machine try_allocate_zeroed<const Io: VirtualMemoryIo>(
+    byte_count: u64
+) -> |vm|::ZeroedVirtualMemoryResult
+    reaches |vm|::OsPageMemory {
+    let aligned: u64 = |vm|::page_round_up_4k(byte_count);
+    transition aligned == 0u64 {
+        true -> |vm|::ZeroedVirtualMemoryResult::Failed { code: -22i32 },
+        false -> do_map_zeroed::<Io>(aligned)
+    }
+}
+
+machine do_map_zeroed<const Io: VirtualMemoryIo>(
+    aligned: u64
+) -> |vm|::ZeroedVirtualMemoryResult
+    requires aligned >= 4096u64
+    reaches |vm|::OsPageMemory {
+    let raw: i64 = Io::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64);
+    transition raw > 0i64 {
+        true -> check_zeroed_extent::<Io>(raw as u64, aligned),
+        false -> fail_zeroed_code(raw)
+    }
+}
+
+machine fail_zeroed_code(
+    raw: i64
+) -> |vm|::ZeroedVirtualMemoryResult
+    reaches none {
+    transition raw >= -2147483648i64 && raw <= 2147483647i64 {
+        true -> (|vm|::ZeroedVirtualMemoryResult::Failed { code: raw as i32 }),
+        false -> (|vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 })
+    }
+}
+
+machine check_zeroed_extent<const Io: VirtualMemoryIo>(
+    base: u64,
+    aligned: u64
+) -> |vm|::ZeroedVirtualMemoryResult
+    requires base != 0u64, aligned >= 4096u64
+    reaches |vm|::OsPageMemory {
+    transition base <= 18446744073709551615u64 - aligned && (base % 4096u64) == 0u64 {
+        true -> wrap_zeroed_ok::<base as address,
+        aligned>(base as address, aligned), false -> unmap_zeroed_fail::<Io>(base, aligned)
+    }
+}
+
+machine wrap_zeroed_ok<base: address, aligned: u64>(
+    runtime_base: address,
+    runtime_aligned: u64
+) -> |vm|::ZeroedVirtualMemoryResult
+    requires runtime_base == base, runtime_aligned == aligned, base != 0, |region|::no_wrap(base, aligned), embed(base) % 4096 == 0
+    reaches |vm|::OsPageMemory {
+    let reg: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, aligned> in |region|::Region::Backed & |region|::Region::Vacant = |region|::OsPageZeroedRegionProvider::grant::<base, aligned>(
+        runtime_base,
+        runtime_aligned
+    ) as + Backed + Vacant;
+    |vm|::ZeroedVirtualMemoryResult::Ok {
+        page: |vm|::ZeroedPage {
+            base: runtime_base,
+            length: runtime_aligned,
+            region: move reg
+        }
+    }
+}
+
+machine unmap_zeroed_fail<const Io: VirtualMemoryIo>(
+    base: u64,
+    aligned: u64
+) -> |vm|::ZeroedVirtualMemoryResult
+    reaches |vm|::OsPageMemory {
+    let _rc: i64 = Io::munmap(base, aligned);
+    |vm|::ZeroedVirtualMemoryResult::Failed { code: -12i32 }
+}
+
+public machine deallocate_region<const Io: VirtualMemoryIo>(
+    page: |vm|::VacatedPage
+)
+    reaches |vm|::OsPageMemory {
+    let { base, length, region as backing } = move page;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = move backing as - Backed - Vacant;
+    let {} = move raw;
+    let base_addr: u64 = base as u64;
+    transition base_addr != 0u64 && length > 0u64 {
+        true -> do_unmap::<Io>(base_addr, length),
+        false -> noop()
+    }
 }

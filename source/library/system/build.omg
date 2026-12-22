@@ -7,6 +7,7 @@ use network/poll_bindings.omg as socket_poll;
 use random/bindings.omg as os_random;
 use input/bindings.omg as user_input;
 use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/memory/unsafe.omg;
 use {omega}/language/core/process/process_exit.omg as process;
 use arguments/arguments.omg;
@@ -163,4 +164,5 @@ machine configure_bootstrap(
     Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
     Build::select_provider::<|arguments|::ProcessEnvironmentReader, |arguments|::UnsupportedProcessEnvironment>(builder, alpha_bootstrap);
     Build::select_provider::<|extent|::OsPageExtentProvider, |virtual_memory|::SystemOsPageExtentProvider>(builder, alpha_bootstrap);
+    Build::select_provider::<|region|::OsPageZeroedRegionProvider, |virtual_memory|::SystemOsPageZeroedRegionProvider>(builder, alpha_bootstrap);
 }
