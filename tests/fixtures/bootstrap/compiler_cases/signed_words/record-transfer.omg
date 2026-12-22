@@ -1,0 +1,23 @@
+data Packet [copy]
+    requires tag >= 0 && tag <= 1, word >= 0 && word <= 63 {
+    tag: i32;
+    word: i32;
+}
+
+machine main(
+) -> u8 {
+    mutable packet: Packet;
+    packet.tag = 1;
+    packet.word = 42;
+    accept(packet.word)
+}
+
+machine accept(
+    word: i32
+) -> u8
+    requires word >= 0 && word <= 63 {
+    transition word == 42 {
+        true -> 42,
+        _ -> 0
+    }
+}

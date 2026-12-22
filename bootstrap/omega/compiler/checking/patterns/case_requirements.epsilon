@@ -83,7 +83,7 @@ machine OmegaScalarCompiler::check_case_alternative(
     machine mark(slot: i32, restriction: i32) {
         self.case_coverage[slot] = 1;
         transition restriction >= 0 {
-            true -> self.check_case_interval(source, slot, self.parser.expressions[restriction])
+            true -> self.check_field_interval(source, declaration, slot, self.parser.expressions[restriction])
             _ -> 1
         }
     }
@@ -122,10 +122,11 @@ machine OmegaScalarCompiler::required_case(
     }
 }
 
-// The supported interval is spelled self.field >= 0 && self.field <= high.
-// Resolve the field separately on both sides under this particular case.
-machine OmegaScalarCompiler::check_case_interval(
-    @mutable self, source: @[u8], slot: i32, predicate: OmegaExpressionSyntax
+// Both endpoints must resolve to the same i32 field. A record names it
+// directly. A case qualifies it with self and supplies its own payload slot.
+// The zero floor also admits default initialization.
+machine OmegaScalarCompiler::check_field_interval(
+    @mutable self, source: @[u8], declaration: i32, slot: i32, predicate: OmegaExpressionSyntax
 ) -> i32 {
     transition predicate.kind {
         OmegaExpressionKind::Binary -> conjunction(self.parser.binary_expressions[predicate.payload0])
@@ -134,13 +135,13 @@ machine OmegaScalarCompiler::check_case_interval(
     machine conjunction(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::And -> floor_field(
-                self.case_endpoint_field(source, slot, self.parser.expressions[row.left], 1),
-                self.case_endpoint_field(source, slot, self.parser.expressions[row.right], 0))
+                self.interval_endpoint_field(source, declaration, slot, self.parser.expressions[row.left], 1),
+                self.interval_endpoint_field(source, declaration, slot, self.parser.expressions[row.right], 0))
             _ -> 0
         }
     }
     machine floor_field(low: i32, high: i32) {
-        transition (low >= 65536) && (low == high) && (self.field_types[low] == 33) {
+        transition (low >= 0) && (low == high) && (self.field_types[low] == 33) {
             true -> ceiling(low, self.parser.binary_expressions[predicate.payload0])
             _ -> 0
         }
@@ -153,11 +154,17 @@ machine OmegaScalarCompiler::check_case_interval(
             _ -> 0
         }
     }
-    machine retain(field: i32, maximum: i32) { self.field_upper_bounds[field] = maximum; return 1; }
+    machine retain(field: i32, maximum: i32) {
+        transition (self.field_upper_bounds[field] < 0) || (maximum < self.field_upper_bounds[field]) {
+            true -> tighten(field, maximum)
+            _ -> 1
+        }
+    }
+    machine tighten(field: i32, maximum: i32) { self.field_upper_bounds[field] = maximum; return 1; }
 }
 
-machine OmegaScalarCompiler::case_endpoint_field(
-    @mutable self, source: @[u8], slot: i32, predicate: OmegaExpressionSyntax, lower: i32
+machine OmegaScalarCompiler::interval_endpoint_field(
+    @mutable self, source: @[u8], declaration: i32, slot: i32, predicate: OmegaExpressionSyntax, lower: i32
 ) -> i32 {
     transition predicate.kind {
         OmegaExpressionKind::Binary -> relation(self.parser.binary_expressions[predicate.payload0])
@@ -197,6 +204,21 @@ machine OmegaScalarCompiler::case_endpoint_field(
         }
     }
     machine member(left: OmegaExpressionSyntax) {
+        transition slot < 0 {
+            true -> direct(left)
+            _ -> payload(left)
+        }
+    }
+    machine direct(left: OmegaExpressionSyntax) {
+        transition (left.payload2 == 0) && (left.payload1 == 1) {
+            true -> record(self.parser.members[left.payload0])
+            _ -> -1
+        }
+    }
+    machine record(name: OmegaRelativeSpan) {
+        return self.resolve_field(source, declaration, name.start, name.end);
+    }
+    machine payload(left: OmegaExpressionSyntax) {
         transition (left.payload2 == 1) && (left.payload1 == 2) {
             true -> field(self.parser.members[left.payload0 + 1])
             _ -> -1

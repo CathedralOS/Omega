@@ -11026,6 +11026,13 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine predicate(offset: i32, size: i32, expression: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
             OmegaBinaryOperatorKind::LessEqual -> left(offset, size, expression, row)
+            OmegaBinaryOperatorKind::And -> interval(offset, size, expression)
+            _ -> unsupported()
+        }
+    }
+    machine interval(offset: i32, size: i32, expression: i32) {
+        transition self.check_field_interval(source, index, -1, self.parser.expressions[expression]) {
+            1 -> requirements(offset + 1, size)
             _ -> unsupported()
         }
     }
@@ -12105,7 +12112,7 @@ machine OmegaScalarCompiler::check_field_bound(
         }
     }
     machine failed(row: OmegaExpressionSyntax) {
-        transition (field >= 65536) && (self.field_types[field] == 33) {
+        transition self.field_types[field] == 33 {
             true -> signed_literal(row)
             _ -> unsupported()
         }
@@ -14437,13 +14444,13 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine declared() {
-        // Only the current case's checked payload field confers this floor.
-        transition (kind == 33) && (field >= 65536) && (minimum == 0) && (maximum < 0) {
-            true -> signed_payload()
+        // A retained signed interval proves both endpoints for this field.
+        transition (kind == 33) && (field >= 0) && (minimum == 0) && (maximum < 0) {
+            true -> declared_floor()
             _ -> upper_bound()
         }
     }
-    machine signed_payload() {
+    machine declared_floor() {
         transition self.field_upper_bounds[field] >= 0 { true -> 1 _ -> guarded() }
     }
     machine upper_bound() {

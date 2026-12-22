@@ -1861,10 +1861,9 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     @mutable self, source: @[u8], state_index: i32, before: i32, root: i32, offset: i32, field: i32,
     kind: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32, guard: i32, truth: i32
 ) -> i32 {
-    // A pattern captures the selected case's payload by value. Only its
-    // checked i32 interval establishes both zero and a declared ceiling.
-    // Another case may use the same offset with a different field slot.
-    transition (kind == 33) && (root >= 294912) && (field >= 65536) {
+    // A record carries its field interval through all checked writes.
+    // A payload needs the selected case's capture as well as its field slot.
+    transition (kind == 33) && (field >= 0) && ((field < 65536) || (root >= 294912)) {
         true -> payload(self.field_upper_bounds[field])
         _ -> guarded()
     }

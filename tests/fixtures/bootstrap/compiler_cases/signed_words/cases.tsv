@@ -22,3 +22,7 @@ payload-transfer	exit	42
 payload-wrong-case	refuse	2	0	accept(value)
 payload-tighter-floor	refuse	2	0	accept(value)
 payload-tighter-ceiling	refuse	2	0	accept(value)
+record-transfer	exit	42
+record-overflow	refuse	1
+record-negative	refuse	1
+record-mixed-fields	refuse	2
