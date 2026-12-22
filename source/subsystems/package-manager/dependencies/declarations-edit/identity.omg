@@ -902,6 +902,13 @@ machine decode_hash_gitlab(
     }
 }
 
+machine lineage_decode_failure(
+    error_offset: u64
+) -> KeyDecodeResult
+    ensures result.error_offset == error_offset {
+    KeyDecodeResult { ok: false, in_name: false, error_offset: error_offset }
+}
+
 machine decode_hash_git(
     hasher: @mutable |blake3|::Hasher,
     lineage: @[u8]
@@ -909,11 +916,11 @@ machine decode_hash_git(
     requires lineage.length >= 1u64
     ensures result.error_offset <= lineage.length {
     match lineage.length < 2u64 {
-        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
+        true -> lineage_decode_failure(lineage.length),
         false -> {
             let transport: u8 = lineage[1u64];
             match transport > 2u8 {
-                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: 1u64 },
+                true -> lineage_decode_failure(1u64),
                 false -> {
                     hash_field_be(hasher, @TAG_GIT[..]);
                     match transport {
@@ -922,45 +929,54 @@ machine decode_hash_git(
                         _ -> hash_field_be(hasher, @TAG_TRANSPORT_SCP_LIKE[..])
                     };
                     match lineage.length < 3u64 {
-                        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
-                        false -> {
-                            let user_tag: u8 = lineage[2u64];
-                            match user_tag == 0u8 {
-                                true -> {
-                                    |blake3|::update_byte(hasher, 0u8);
-                                    decode_hash_git_host(hasher, lineage, transport, 3u64)
-                                },
-                                false ->
-                                    match user_tag == 1u8 {
-                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: 2u64 },
-                                        true ->
-                                            match transport == 0u8 {
-                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: 2u64 },
-                                                false -> {
-                                                    let user_res: DecodeSpanResult = read_ocreq_span(lineage, 3u64, lineage.length);
-                                                    match !user_res.ok {
-                                                        true -> KeyDecodeResult {
-                                                                ok: false,
-                                                                in_name: false,
-                                                                error_offset: user_res.error_offset
-                                                            },
-                                                        false -> {
-                                                            let user_slice: @[u8] = @lineage[user_res.start..user_res.end];
-                                                            match !is_canonical_ssh_user(user_slice) {
-                                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: user_res.start },
-                                                                false -> {
-                                                                    |blake3|::update_byte(hasher, 1u8);
-                                                                    hash_field_be(hasher, user_slice);
-                                                                    decode_hash_git_host(hasher, lineage, transport, user_res.next_offset)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                        true -> lineage_decode_failure(lineage.length),
+                        false -> decode_optional_user(hasher, lineage, transport)
+                    }
+                }
+            }
+        }
+    }
+
+    // Tag 0 omits the user; tag 1 names one, which HTTPS (transport 0) forbids.
+    machine decode_optional_user(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        transport: u8
+    ) -> KeyDecodeResult
+        requires lineage.length >= 3u64
+        ensures result.error_offset <= lineage.length {
+        let user_tag: u8 = lineage[2u64];
+        match user_tag == 0u8 {
+            true -> {
+                |blake3|::update_byte(hasher, 0u8);
+                decode_hash_git_host(hasher, lineage, transport, 3u64)
+            },
+            false ->
+                match user_tag == 1u8 && transport != 0u8 {
+                    false -> lineage_decode_failure(2u64),
+                    true -> decode_user(hasher, lineage, transport)
+                }
+        }
+    }
+
+    machine decode_user(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        transport: u8
+    ) -> KeyDecodeResult
+        requires lineage.length >= 3u64
+        ensures result.error_offset <= lineage.length {
+        let user_span: DecodeSpanResult = read_ocreq_span(lineage, 3u64, lineage.length);
+        match !user_span.ok {
+            true -> lineage_decode_failure(user_span.error_offset),
+            false -> {
+                let user: @[u8] = @lineage[user_span.start..user_span.end];
+                match !is_canonical_ssh_user(user) {
+                    true -> lineage_decode_failure(user_span.start),
+                    false -> {
+                        |blake3|::update_byte(hasher, 1u8);
+                        hash_field_be(hasher, user);
+                        decode_hash_git_host(hasher, lineage, transport, user_span.next_offset)
                     }
                 }
             }
@@ -976,57 +992,65 @@ machine decode_hash_git_host(
 ) -> KeyDecodeResult
     requires cursor <= lineage.length
     ensures result.error_offset <= lineage.length {
-    let host_res: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
-    match !host_res.ok {
-        true -> KeyDecodeResult {
-                ok: false,
-                in_name: false,
-                error_offset: host_res.error_offset
-            },
+    let host_span: DecodeSpanResult = read_ocreq_span(lineage, cursor, lineage.length);
+    match !host_span.ok {
+        true -> lineage_decode_failure(host_span.error_offset),
         false -> {
-            let host_slice: @[u8] = @lineage[host_res.start..host_res.end];
-            match !is_canonical_git_host(host_slice) {
-                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: host_res.start },
+            let host: @[u8] = @lineage[host_span.start..host_span.end];
+            match !is_canonical_git_host(host) {
+                true -> lineage_decode_failure(host_span.start),
                 false -> {
-                    hash_field_be(hasher, host_slice);
-                    let port_tag_at: u64 = host_res.next_offset;
-                    match port_tag_at >= lineage.length {
-                        true -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
-                        false -> {
-                            let port_tag: u8 = lineage[port_tag_at];
-                            match port_tag == 0u8 {
-                                true -> {
-                                    |blake3|::update_byte(hasher, 0u8);
-                                    decode_hash_git_path(hasher, lineage, port_tag_at + 1u64)
-                                },
-                                false ->
-                                    match port_tag == 1u8 {
-                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_tag_at },
-                                        true ->
-                                            match transport == 2u8 {
-                                                true -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_tag_at },
-                                                false -> {
-                                                    let port_at: u64 = port_tag_at + 1u64;
-                                                    match lineage.length >= 2u64 && port_at <= lineage.length - 2u64 {
-                                                        false -> KeyDecodeResult { ok: false, in_name: false, error_offset: lineage.length },
-                                                        true -> {
-                                                            let port_hi: u64 = port_at + 1u64;
-                                                            let port_val: u64 = (lineage[port_at] as u64) + (lineage[port_hi] as u64) * 256u64;
-                                                            match port_val >= 1u64 && port_val <= 65535u64 {
-                                                                false -> KeyDecodeResult { ok: false, in_name: false, error_offset: port_at },
-                                                                true -> {
-                                                                    |blake3|::update_byte(hasher, 1u8);
-                                                                    hash_port_u16_be(hasher, port_val);
-                                                                    decode_hash_git_path(hasher, lineage, port_at + 2u64)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
+                    hash_field_be(hasher, host);
+                    match host_span.next_offset >= lineage.length {
+                        true -> lineage_decode_failure(lineage.length),
+                        false -> decode_optional_port(hasher, lineage, transport, host_span.next_offset)
+                    }
+                }
+            }
+        }
+    }
+
+    // Tag 0 omits the port; tag 1 names one, which SCP-like (transport 2) forbids.
+    machine decode_optional_port(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        transport: u8,
+        port_tag_at: u64
+    ) -> KeyDecodeResult
+        requires port_tag_at < lineage.length
+        ensures result.error_offset <= lineage.length {
+        let port_tag: u8 = lineage[port_tag_at];
+        match port_tag == 0u8 {
+            true -> {
+                |blake3|::update_byte(hasher, 0u8);
+                decode_hash_git_path(hasher, lineage, port_tag_at + 1u64)
+            },
+            false ->
+                match port_tag == 1u8 && transport != 2u8 {
+                    false -> lineage_decode_failure(port_tag_at),
+                    true -> decode_port(hasher, lineage, port_tag_at + 1u64)
+                }
+        }
+    }
+
+    machine decode_port(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        port_at: u64
+    ) -> KeyDecodeResult
+        requires port_at <= lineage.length
+        ensures result.error_offset <= lineage.length {
+        match lineage.length >= 2u64 && port_at <= lineage.length - 2u64 {
+            false -> lineage_decode_failure(lineage.length),
+            true -> {
+                let port_high_at: u64 = port_at + 1u64;
+                let port: u64 = (lineage[port_at] as u64) + (lineage[port_high_at] as u64) * 256u64;
+                match port >= 1u64 && port <= 65535u64 {
+                    false -> lineage_decode_failure(port_at),
+                    true -> {
+                        |blake3|::update_byte(hasher, 1u8);
+                        hash_port_u16_be(hasher, port);
+                        decode_hash_git_path(hasher, lineage, port_at + 2u64)
                     }
                 }
             }
@@ -1129,6 +1153,92 @@ public machine package_key_identity_from_ocreq_lineage(
     res.ok
 }
 
+machine skipped_through(
+    next_offset: u64
+) -> DecodeU32Result
+    ensures result.next_offset == next_offset {
+    DecodeU32Result {
+        ok: true,
+        value: 0u64,
+        next_offset: next_offset,
+        error_offset: 0u64
+    }
+}
+
+machine skip_failure(
+    cursor: u64,
+    error_offset: u64
+) -> DecodeU32Result
+    ensures result.next_offset == cursor {
+    DecodeU32Result {
+        ok: false,
+        value: 0u64,
+        next_offset: cursor,
+        error_offset: error_offset
+    }
+}
+
+// Skips one snapshot: kind 1 is a path, kind 2 adds an executable flag and
+// contents, and kind 3 adds a link target.
+machine skip_ocreq_snapshot(
+    request: @[u8],
+    cursor: u64,
+    limit: u64
+) -> DecodeU32Result
+    requires cursor <= limit
+    requires limit <= request.length
+    ensures result.next_offset <= limit {
+    let kind: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
+    match {
+        !kind.ok -> skip_failure(cursor, kind.error_offset),
+        kind.value < 1u64 || kind.value > 3u64 -> skip_failure(cursor, cursor),
+        _ -> {
+            let path: DecodeSpanResult = read_ocreq_span(request, kind.next_offset, limit);
+            match {
+                !path.ok -> skip_failure(cursor, path.error_offset),
+                kind.value == 1u64 -> skipped_through(path.next_offset),
+                kind.value == 2u64 -> skip_executable_and_contents(request, cursor, path.next_offset, limit),
+                _ -> skip_trailing_span(request, cursor, path.next_offset, limit)
+            }
+        }
+    }
+
+    machine skip_executable_and_contents(
+        request: @[u8],
+        snapshot_start: u64,
+        executable_at: u64,
+        limit: u64
+    ) -> DecodeU32Result
+        requires snapshot_start <= limit
+        requires executable_at <= limit
+        requires limit <= request.length
+        ensures result.next_offset <= limit {
+        let executable: DecodeU32Result = read_ocreq_u32(request, executable_at, limit);
+        match {
+            !executable.ok -> skip_failure(snapshot_start, executable.error_offset),
+            executable.value > 1u64 -> skip_failure(snapshot_start, executable_at),
+            _ -> skip_trailing_span(request, snapshot_start, executable.next_offset, limit)
+        }
+    }
+
+    machine skip_trailing_span(
+        request: @[u8],
+        snapshot_start: u64,
+        span_at: u64,
+        limit: u64
+    ) -> DecodeU32Result
+        requires snapshot_start <= limit
+        requires span_at <= limit
+        requires limit <= request.length
+        ensures result.next_offset <= limit {
+        let trailing: DecodeSpanResult = read_ocreq_span(request, span_at, limit);
+        match trailing.ok {
+            false -> skip_failure(snapshot_start, trailing.error_offset),
+            true -> skipped_through(trailing.next_offset)
+        }
+    }
+}
+
 machine skip_ocreq_snapshots_loop(
     request: @[u8],
     cursor: u64,
@@ -1140,84 +1250,225 @@ machine skip_ocreq_snapshots_loop(
     ensures result.next_offset <= limit
     terminates by remaining {
     transition remaining == 0u64 {
-        true -> DecodeU32Result {
-                ok: true,
-                value: 0u64,
-                next_offset: cursor,
-                error_offset: 0u64
-            },
+        true -> skipped_through(cursor),
         false -> {
-            let kind_res: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
-            match !kind_res.ok || kind_res.value < 1u64 || kind_res.value > 3u64 {
-                true ->
-                    DecodeU32Result {
-                        ok: false,
-                        value: 0u64,
-                        next_offset: cursor,
-                        error_offset: match !kind_res.ok {
-                            true -> kind_res.error_offset,
-                            false -> cursor
-                        }
-                    },
+            let snapshot: DecodeU32Result = skip_ocreq_snapshot(request, cursor, limit);
+            match snapshot.ok {
+                false -> snapshot,
+                true -> skip_ocreq_snapshots_loop(request, snapshot.next_offset, limit, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Revision, tree, contents and member spans follow a named package's lineage.
+const NAMED_PACKAGE_TRAILING_SPANS: u64 = 4u64;
+
+machine skip_ocreq_spans_loop(
+    request: @[u8],
+    cursor: u64,
+    limit: u64,
+    remaining: u64
+) -> DecodeU32Result
+    requires cursor <= limit
+    requires limit <= request.length
+    ensures result.next_offset <= limit
+    terminates by remaining {
+    transition remaining == 0u64 {
+        true -> skipped_through(cursor),
+        false -> {
+            let span: DecodeSpanResult = read_ocreq_span(request, cursor, limit);
+            match span.ok {
+                false -> skip_failure(cursor, span.error_offset),
+                true -> skip_ocreq_spans_loop(request, span.next_offset, limit, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Skips a package's role (1 or 2) and its counted snapshots.
+machine skip_role_and_snapshots(
+    request: @[u8],
+    cursor: u64,
+    limit: u64
+) -> DecodeU32Result
+    requires cursor <= limit
+    requires limit <= request.length
+    ensures result.next_offset <= limit {
+    let role: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
+    match {
+        !role.ok -> skip_failure(cursor, role.error_offset),
+        role.value != 1u64 && role.value != 2u64 -> skip_failure(cursor, cursor),
+        _ -> {
+            let snapshot_count: DecodeU32Result = read_ocreq_u32(request, role.next_offset, limit);
+            match snapshot_count.ok {
+                false -> skip_failure(cursor, snapshot_count.error_offset),
+                true -> skip_ocreq_snapshots_loop(request, snapshot_count.next_offset, limit, snapshot_count.value)
+            }
+        }
+    }
+}
+
+data PackageRow [copy] {
+    ok: bool8;
+    malformed_offset: u64;
+    is_named: bool8;
+    key: [u8; 32];
+    next_offset: u64;
+}
+
+machine malformed_package_row(
+    malformed_offset: u64
+) -> PackageRow
+    ensures result.next_offset == 0u64 {
+    PackageRow {
+        ok: false,
+        malformed_offset: malformed_offset,
+        is_named: false,
+        key: zero_digest32(),
+        next_offset: 0u64
+    }
+}
+
+machine finished_package_row(
+    is_named: bool8,
+    key: [u8; 32],
+    skipped: DecodeU32Result
+) -> PackageRow
+    ensures result.next_offset == skipped.next_offset {
+    PackageRow {
+        ok: skipped.ok,
+        malformed_offset: skipped.error_offset,
+        is_named: is_named,
+        key: key,
+        next_offset: skipped.next_offset
+    }
+}
+
+// Reads one package row. A named row (owner 1) must follow `prev_key` when
+// `has_prev_key` is set. Nothing may follow the anonymous root (owner 2).
+machine read_package_row(
+    hasher: @mutable |blake3|::Hasher,
+    request: @[u8],
+    row_start: u64,
+    limit: u64,
+    saw_anonymous: bool8,
+    has_prev_key: bool8,
+    prev_key: [u8; 32]
+) -> PackageRow
+    requires row_start <= limit
+    requires limit <= request.length
+    ensures result.next_offset <= limit {
+    let owner: DecodeU32Result = read_ocreq_u32(request, row_start, limit);
+    match !owner.ok || (owner.value != 1u64 && owner.value != 2u64) || saw_anonymous {
+        true -> malformed_package_row(row_start),
+        false -> {
+            let build: DecodeU32Result = read_ocreq_u32(request, owner.next_offset, limit);
+            match !build.ok || (build.value != 1u64 && build.value != 2u64) {
+                true -> malformed_package_row(owner.next_offset),
                 false -> {
-                    let path_res: DecodeSpanResult = read_ocreq_span(request, kind_res.next_offset, limit);
-                    match !path_res.ok {
-                        true -> DecodeU32Result {
-                                ok: false,
-                                value: 0u64,
-                                next_offset: cursor,
-                                error_offset: path_res.error_offset
-                            },
-                        false ->
-                            match kind_res.value == 1u64 {
-                                true -> skip_ocreq_snapshots_loop(request, path_res.next_offset, limit, remaining - 1u64),
-                                false ->
-                                    match kind_res.value == 2u64 {
-                                        true -> {
-                                            let exec_res: DecodeU32Result = read_ocreq_u32(request, path_res.next_offset, limit);
-                                            match !exec_res.ok || exec_res.value > 1u64 {
-                                                true ->
-                                                    DecodeU32Result {
-                                                        ok: false,
-                                                        value: 0u64,
-                                                        next_offset: cursor,
-                                                        error_offset: match !exec_res.ok {
-                                                            true -> exec_res.error_offset,
-                                                            false -> path_res.next_offset
-                                                        }
-                                                    },
-                                                false -> {
-                                                    let content_res: DecodeSpanResult = read_ocreq_span(request, exec_res.next_offset, limit);
-                                                    match !content_res.ok {
-                                                        true ->
-                                                            DecodeU32Result {
-                                                                ok: false,
-                                                                value: 0u64,
-                                                                next_offset: cursor,
-                                                                error_offset: content_res.error_offset
-                                                            },
-                                                        false -> skip_ocreq_snapshots_loop(request, content_res.next_offset, limit, remaining - 1u64)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let target_res: DecodeSpanResult = read_ocreq_span(request, path_res.next_offset, limit);
-                                            match !target_res.ok {
-                                                true -> DecodeU32Result {
-                                                        ok: false,
-                                                        value: 0u64,
-                                                        next_offset: cursor,
-                                                        error_offset: target_res.error_offset
-                                                    },
-                                                false -> skip_ocreq_snapshots_loop(request, target_res.next_offset, limit, remaining - 1u64)
-                                            }
-                                        }
-                                    }
+                    let revision_bytes: u64 = match build.value == 2u64 {
+                        true -> 64u64,
+                        false -> 32u64
+                    };
+                    match limit - build.next_offset < revision_bytes {
+                        true -> malformed_package_row(limit),
+                        false -> {
+                            let after_revision: u64 = build.next_offset + revision_bytes;
+                            match owner.value == 2u64 {
+                                true -> finished_package_row(false, prev_key, skip_role_and_snapshots(request, after_revision, limit)),
+                                false -> read_named_package(hasher, request, row_start, after_revision, limit, has_prev_key, prev_key)
                             }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    machine read_named_package(
+        hasher: @mutable |blake3|::Hasher,
+        request: @[u8],
+        row_start: u64,
+        name_at: u64,
+        limit: u64,
+        has_prev_key: bool8,
+        prev_key: [u8; 32]
+    ) -> PackageRow
+        requires name_at <= limit
+        requires limit <= request.length
+        ensures result.next_offset <= limit {
+        let name: DecodeSpanResult = read_ocreq_span(request, name_at, limit);
+        match name.ok {
+            false -> malformed_package_row(name.error_offset),
+            true -> {
+                let lineage: DecodeSpanResult = read_ocreq_span(request, name.next_offset, limit);
+                match lineage.ok {
+                    false -> malformed_package_row(lineage.error_offset),
+                    true -> check_package_key(hasher, request, row_start, name, lineage, limit, has_prev_key, prev_key)
+                }
+            }
+        }
+    }
+
+    machine check_package_key(
+        hasher: @mutable |blake3|::Hasher,
+        request: @[u8],
+        row_start: u64,
+        name: DecodeSpanResult,
+        lineage: DecodeSpanResult,
+        limit: u64,
+        has_prev_key: bool8,
+        prev_key: [u8; 32]
+    ) -> PackageRow
+        requires limit <= request.length
+        requires name.start <= name.end
+        requires name.end <= limit
+        requires lineage.start <= lineage.end
+        requires lineage.end <= limit
+        requires lineage.next_offset <= limit
+        ensures result.next_offset <= limit {
+        mutable package_key: [u8; 32];
+        let decoded: KeyDecodeResult = decode_and_hash_ocreq_lineage(
+            hasher,
+            @request[name.start..name.end],
+            @request[lineage.start..lineage.end],
+            @mutable package_key
+        );
+        match decoded.ok {
+            false -> {
+                let malformed_offset: u64 = match decoded.in_name {
+                    true -> name.start,
+                    false -> lineage.start + decoded.error_offset
+                };
+                malformed_package_row(malformed_offset)
+            },
+            true -> {
+                let order_ok: bool8 = match has_prev_key {
+                    false -> true,
+                    true -> digest32_strictly_less(@prev_key, @package_key, 0u64)
+                };
+                match order_ok {
+                    false -> malformed_package_row(row_start),
+                    true -> finish_named_package(request, lineage.next_offset, limit, package_key)
+                }
+            }
+        }
+    }
+
+    machine finish_named_package(
+        request: @[u8],
+        cursor: u64,
+        limit: u64,
+        package_key: [u8; 32]
+    ) -> PackageRow
+        requires cursor <= limit
+        requires limit <= request.length
+        ensures result.next_offset <= limit {
+        let spans: DecodeU32Result = skip_ocreq_spans_loop(request, cursor, limit, NAMED_PACKAGE_TRAILING_SPANS);
+        match spans.ok {
+            false -> malformed_package_row(spans.error_offset),
+            true -> finished_package_row(true, package_key, skip_role_and_snapshots(request, spans.next_offset, limit))
         }
     }
 }
@@ -1246,218 +1497,13 @@ machine phase3_packages_loop(
                 last_key: prev_key
             },
         false -> {
-            let row_start: u64 = cursor;
-            let owner_res: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
-            match !owner_res.ok || (owner_res.value != 1u64 && owner_res.value != 2u64) {
-                true -> fail_phase3(row_start, total_count),
-                false ->
-                    match saw_anonymous {
-                        true -> fail_phase3(row_start, total_count),
-                        false -> {
-                            let build_res: DecodeU32Result = read_ocreq_u32(request, owner_res.next_offset, limit);
-                            match !build_res.ok || (build_res.value != 1u64 && build_res.value != 2u64) {
-                                true -> fail_phase3(owner_res.next_offset, total_count),
-                                false -> {
-                                    let rev_bytes: u64 = match build_res.value == 2u64 {
-                                        true -> 64u64,
-                                        false -> 32u64
-                                    };
-                                    match limit - build_res.next_offset < rev_bytes {
-                                        true -> fail_phase3(limit, total_count),
-                                        false -> {
-                                            let after_rev: u64 = build_res.next_offset + rev_bytes;
-                                            match owner_res.value == 2u64 {
-                                                true -> {
-                                                    let role_res: DecodeU32Result = read_ocreq_u32(request, after_rev, limit);
-                                                    match !role_res.ok || (role_res.value != 1u64 && role_res.value != 2u64) {
-                                                        true ->
-                                                            fail_phase3(
-                                                                match !role_res.ok {
-                                                                    true -> role_res.error_offset,
-                                                                    false -> after_rev
-                                                                },
-                                                                total_count
-                                                            ),
-                                                        false -> {
-                                                            let snap_cnt: DecodeU32Result = read_ocreq_u32(request, role_res.next_offset, limit);
-                                                            match !snap_cnt.ok {
-                                                                true -> fail_phase3(snap_cnt.error_offset, total_count),
-                                                                false -> {
-                                                                    let snap_res: DecodeU32Result = skip_ocreq_snapshots_loop(
-                                                                        request,
-                                                                        snap_cnt.next_offset,
-                                                                        limit,
-                                                                        snap_cnt.value
-                                                                    );
-                                                                    match !snap_res.ok {
-                                                                        true -> fail_phase3(snap_res.error_offset, total_count),
-                                                                        false ->
-                                                                            phase3_packages_loop(
-                                                                                hasher,
-                                                                                request,
-                                                                                snap_res.next_offset,
-                                                                                limit,
-                                                                                index + 1u64,
-                                                                                total_count,
-                                                                                named_count,
-                                                                                true,
-                                                                                prev_key
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    let name_res: DecodeSpanResult = read_ocreq_span(request, after_rev, limit);
-                                                    match !name_res.ok {
-                                                        true -> fail_phase3(name_res.error_offset, total_count),
-                                                        false -> {
-                                                            let lin_res: DecodeSpanResult = read_ocreq_span(request, name_res.next_offset, limit);
-                                                            match !lin_res.ok {
-                                                                true -> fail_phase3(lin_res.error_offset, total_count),
-                                                                false -> {
-                                                                    mutable cur_key: [u8; 32];
-                                                                    let key_res: KeyDecodeResult = decode_and_hash_ocreq_lineage(
-                                                                        hasher,
-                                                                        @request[name_res.start..name_res.end],
-                                                                        @request[lin_res.start..lin_res.end],
-                                                                        @mutable cur_key
-                                                                    );
-                                                                    match !key_res.ok {
-                                                                        true -> {
-                                                                            let err_at: u64 = match key_res.in_name {
-                                                                                true -> name_res.start,
-                                                                                false -> lin_res.start + key_res.error_offset
-                                                                            };
-                                                                            fail_phase3(err_at, total_count)
-                                                                        },
-                                                                        false -> {
-                                                                            let order_ok: bool8 = match named_count == 0u64 {
-                                                                                true -> true,
-                                                                                false -> digest32_strictly_less(@prev_key, @cur_key, 0u64)
-                                                                            };
-                                                                            match !order_ok {
-                                                                                true -> fail_phase3(row_start, total_count),
-                                                                                false -> {
-                                                                                    let rev_res: DecodeSpanResult = read_ocreq_span(
-                                                                                        request,
-                                                                                        lin_res.next_offset,
-                                                                                        limit
-                                                                                    );
-                                                                                    match !rev_res.ok {
-                                                                                        true -> fail_phase3(rev_res.error_offset, total_count),
-                                                                                        false -> {
-                                                                                            let tree_res: DecodeSpanResult = read_ocreq_span(
-                                                                                                request,
-                                                                                                rev_res.next_offset,
-                                                                                                limit
-                                                                                            );
-                                                                                            match !tree_res.ok {
-                                                                                                true -> fail_phase3(tree_res.error_offset, total_count),
-                                                                                                false -> {
-                                                                                                    let cont_res: DecodeSpanResult = read_ocreq_span(
-                                                                                                        request,
-                                                                                                        tree_res.next_offset,
-                                                                                                        limit
-                                                                                                    );
-                                                                                                    match !cont_res.ok {
-                                                                                                        true -> fail_phase3(cont_res.error_offset, total_count),
-                                                                                                        false -> {
-                                                                                                            let mem_res: DecodeSpanResult = read_ocreq_span(
-                                                                                                                request,
-                                                                                                                cont_res.next_offset,
-                                                                                                                limit
-                                                                                                            );
-                                                                                                            match !mem_res.ok {
-                                                                                                                true ->
-                                                                                                                    fail_phase3(
-                                                                                                                        mem_res.error_offset,
-                                                                                                                        total_count
-                                                                                                                    ),
-                                                                                                                false -> {
-                                                                                                                    let role_res: DecodeU32Result = read_ocreq_u32(
-                                                                                                                        request,
-                                                                                                                        mem_res.next_offset,
-                                                                                                                        limit
-                                                                                                                    );
-                                                                                                                    match !role_res.ok || (role_res.value != 1u64
-                                                                                                                            && role_res.value != 2u64) {
-                                                                                                                        true ->
-                                                                                                                            fail_phase3(
-                                                                                                                                match !role_res.ok {
-                                                                                                                                    true ->
-                                                                                                                                        role_res.error_offset,
-                                                                                                                                    false -> mem_res.next_offset
-                                                                                                                                },
-                                                                                                                                total_count
-                                                                                                                            ),
-                                                                                                                        false -> {
-                                                                                                                            let snap_cnt: DecodeU32Result = read_ocreq_u32(
-                                                                                                                                request,
-                                                                                                                                role_res.next_offset,
-                                                                                                                                limit
-                                                                                                                            );
-                                                                                                                            match !snap_cnt.ok {
-                                                                                                                                true ->
-                                                                                                                                    fail_phase3(
-                                                                                                                                        snap_cnt.error_offset,
-                                                                                                                                        total_count
-                                                                                                                                    ),
-                                                                                                                                false -> {
-                                                                                                                                    let snap_res: DecodeU32Result = skip_ocreq_snapshots_loop(
-                                                                                                                                        request,
-                                                                                                                                        snap_cnt.next_offset,
-                                                                                                                                        limit,
-                                                                                                                                        snap_cnt.value
-                                                                                                                                    );
-                                                                                                                                    match !snap_res.ok {
-                                                                                                                                        true ->
-                                                                                                                                            fail_phase3(
-                                                                                                                                                snap_res.error_offset,
-                                                                                                                                                total_count
-                                                                                                                                            ),
-                                                                                                                                        false ->
-                                                                                                                                            phase3_packages_loop(
-                                                                                                                                                hasher,
-                                                                                                                                                request,
-                                                                                                                                                snap_res.next_offset,
-                                                                                                                                                limit,
-                                                                                                                                                index + 1u64,
-                                                                                                                                                total_count,
-                                                                                                                                                named_count + 1u64,
-                                                                                                                                                false,
-                                                                                                                                                cur_key
-                                                                                                                                            )
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            let row: PackageRow = read_package_row(hasher, request, cursor, limit, saw_anonymous, named_count > 0u64, prev_key);
+            match row.ok {
+                false -> fail_phase3(row.malformed_offset, total_count),
+                true ->
+                    match row.is_named {
+                        true -> phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1u64, total_count, named_count + 1u64, false, row.key),
+                        false -> phase3_packages_loop(hasher, request, row.next_offset, limit, index + 1u64, total_count, named_count, true, prev_key)
                     }
             }
         }

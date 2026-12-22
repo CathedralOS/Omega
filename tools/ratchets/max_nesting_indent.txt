@@ -1509,7 +1509,6 @@
 80 source/subsystems/interpreter/memory/storage-access/storage_access.omg
 56 source/subsystems/package-manager/dependencies/catalog-and-accepted/accepted_source_admission.omg
 64 source/subsystems/package-manager/dependencies/catalog-and-accepted/catalog_validation.omg
-144 source/subsystems/package-manager/dependencies/declarations-edit/identity.omg
 96 source/subsystems/package-manager/dependencies/declarations-edit/rendering_and_layout.omg
 108 source/subsystems/package-manager/dependencies/declarations-projection/projection_and_policy.omg
 64 source/subsystems/package-manager/dependencies/graph-closure/closure_and_pins.omg
@@ -1526,7 +1525,6 @@
 80 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_validation.omg
 88 source/subsystems/package-manager/dependencies/subject-validation-and-pins/subject_walk.omg
 56 source/subsystems/package-manager/dependencies/workspace-path-and-acceptance/workspace_path_and_acceptance.omg
-148 source/subsystems/package-manager/driver/driver.omg
 96 source/subsystems/package-manager/driver/planning/accepted_graph.omg
 88 source/subsystems/package-manager/driver/planning/cache_policy.omg
 72 source/subsystems/package-manager/driver/review/build_edit.omg
@@ -1538,7 +1536,6 @@
 60 source/subsystems/package-manager/facade/package_manager_facade.omg
 104 source/subsystems/package-manager/facade/source_acquisition_facade.omg
 104 source/subsystems/package-manager/lockfile/compilation-text/compilation_text.omg
-216 source/subsystems/package-manager/lockfile/compilation-text/compilation_wire.omg
 80 source/subsystems/package-manager/lockfile/compilation-text/lockfile_reader.omg
 72 source/subsystems/package-manager/lockfile/decisions/historical_decisions.omg
 56 source/subsystems/package-manager/lockfile/lockfile.omg
@@ -1576,11 +1573,9 @@
 64 source/subsystems/package-manager/review/evidence/encoding/framing_and_permission_acceptance/permission_acceptance_and_locators.omg
 88 source/subsystems/package-manager/review/evidence/encoding/policy/framing_and_operator_policy.omg
 76 source/subsystems/package-manager/review/evidence/encoding/policy/record_contracts_and_expressions.omg
-140 source/subsystems/package-manager/review/evidence/encoding/policy/text_encoder_and_membership.omg
 64 source/subsystems/package-manager/review/evidence/encoding/policy_rows_encoding/policy_rows_encoding.omg
 56 source/subsystems/package-manager/review/evidence/membership-and-acceptance/flat_declaration_uniqueness.omg
 72 source/subsystems/package-manager/review/evidence/membership-and-acceptance/review_evidence_membership_and_acceptance.omg
-136 source/subsystems/package-manager/review/evidence/recovery-framing/review_evidence_recovery_framing.omg
 68 source/subsystems/package-manager/review/evidence/recovery/recovery_calling_and_clauses.omg
 84 source/subsystems/package-manager/review/evidence/recovery/recovery_policy_components.omg
 120 source/subsystems/package-manager/review/evidence/recovery/recovery_reader_and_intrinsics.omg
