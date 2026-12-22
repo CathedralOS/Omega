@@ -3133,15 +3133,22 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length_subrange_upper(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition bound.minimum <= 0 {
             true -> length_subrange_backing(index, bound, argument, sub)
-            _ -> length_subrange_nonempty(index, bound, argument, sub)
+            _ -> length_subrange_floor(index, bound, argument, sub)
         }
     }
-    machine length_subrange_nonempty(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
-        transition (bound.minimum == 1) && (bound.maximum < 0) && (sub.start >= 0) && (sub.end >= 0) &&
-            ((self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1) ||
-             (self.stable_subrange_floor(state_index, before, sub.start, sub.end, 1, guard, truth) == 1)) {
-            true -> requirement(index + 1)
+    machine length_subrange_floor(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (sub.start >= 0) && (sub.end >= 0) &&
+            ((self.stable_subrange_floor(state_index, before, sub.start, sub.end, bound.minimum, guard, truth) == 1) ||
+             ((bound.minimum == 1) &&
+              (self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1))) {
+            true -> length_subrange_floor_cap(index, bound, argument, sub)
             _ -> known(index, bound, self.known_slice_length(source, argument))
+        }
+    }
+    machine length_subrange_floor_cap(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition bound.maximum < 0 {
+            true -> requirement(index + 1)
+            _ -> length_subrange_backing(index, bound, argument, sub)
         }
     }
     machine length_subrange_backing(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
@@ -3152,7 +3159,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine length_subrange_slot(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange, slot: i32) {
         transition self.prove_subrange_backing_interval(source, state_index, before, slot,
-            bound.minimum, bound.maximum, guard, truth, 4) {
+            0, bound.maximum, guard, truth, 4) {
             1 -> requirement(index + 1)
             _ -> length_subrange_end(index, bound, argument, sub)
         }
@@ -3160,6 +3167,15 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length_subrange_end(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition (bound.maximum >= 0) && (sub.end >= 0) &&
             (self.prove_bound(source, state_index, before, sub.end, 0, bound.maximum, guard, truth) == 1) {
+            true -> requirement(index + 1)
+            _ -> length_subrange_diff(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_diff(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (bound.maximum >= 0) && (sub.start >= 0) && (sub.end >= 0) &&
+            (self.stable_predicate(state_index, sub.start) == 1) &&
+            (self.stable_predicate(state_index, sub.end) == 1) &&
+            (self.prove_difference_const(source, state_index, before, sub.end, sub.start, bound.maximum, 0, guard, truth) == 1) {
             true -> requirement(index + 1)
             _ -> known(index, bound, self.known_slice_length(source, argument))
         }
