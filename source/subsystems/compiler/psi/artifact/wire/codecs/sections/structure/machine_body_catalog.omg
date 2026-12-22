@@ -1,3 +1,4 @@
+use codecs/proofs/crash_routes.omg as routes;
 use {wire}/record_views.omg as views;
 // Streaming wire decoder for TerminalMachine header and control-flow blocks
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping
@@ -360,13 +361,6 @@ public machine skip_claim_transfers_pub(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     skip_claim_transfers(reader, bytes, @empty[..0], @mutable sites)
-}
-
-public machine skip_crash_routes_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_crash_routes(reader, bytes)
 }
 
 public machine skip_cleanup_actions_pub(
@@ -1911,7 +1905,7 @@ machine decode_scalar_call(
         false -> erased_proofs_status
     };
     match obligations_status == |codec|::CODEC_OK {
-        true -> skip_crash_routes(reader, bytes),
+        true -> |routes|::read(reader, bytes).status,
         false -> obligations_status
     }
 }
@@ -2079,7 +2073,7 @@ machine read_full_call(
         false -> obligations.status
     };
     transition status == |codec|::CODEC_OK {
-        true -> skip_crash_routes(reader, bytes),
+        true -> |routes|::read(reader, bytes).status,
         false -> status
     }
 
@@ -2154,7 +2148,7 @@ machine decode_call_structural(
         false -> transfers_status
     };
     let routes_status: u8 = match obligations_status == |codec|::CODEC_OK {
-        true -> skip_crash_routes(reader, bytes),
+        true -> |routes|::read(reader, bytes).status,
         false -> obligations_status
     };
     match routes_status == |codec|::CODEC_OK {
@@ -5330,70 +5324,6 @@ machine skip_math_signature_rows(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-machine skip_crash_routes(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    let bucket_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 5u64);
-    match bucket_count.status != |codec|::CODEC_OK {
-        true -> bucket_count.status,
-        false -> skip_crash_route_buckets(reader, bytes, bucket_count.value)
-    }
-}
-
-machine skip_crash_route_buckets(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_buckets: u64
-) -> u8
-    terminates by remaining_buckets {
-    match remaining_buckets == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let cause_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
-                cause_tag.status != |codec|::CODEC_OK -> cause_tag.status,
-                cause_tag.value != 1u8 && cause_tag.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> {
-                    let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    let guards_status: u8 = match guard_count.status == |codec|::CODEC_OK {
-                        true -> skip_crash_route_guards(reader, bytes, guard_count.value),
-                        false -> guard_count.status
-                    };
-                    match guards_status != |codec|::CODEC_OK {
-                        true -> guards_status,
-                        false -> skip_crash_route_buckets(reader, bytes, remaining_buckets - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine skip_crash_route_guards(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_guards: u64
-) -> u8
-    terminates by remaining_guards {
-    match remaining_guards == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            let guard_status: u8 = match {
-                guard_tag.status != |codec|::CODEC_OK -> guard_tag.status,
-                guard_tag.value == 0u8 -> |codec|::CODEC_OK,
-                guard_tag.value == 1u8 -> decode_proposition_stream(reader, bytes),
-                _ -> |codec|::CODEC_ERR_INVALID_TAG
-            };
-            match guard_status != |codec|::CODEC_OK {
-                true -> guard_status,
-                false -> skip_crash_route_guards(reader, bytes, remaining_guards - 1u64)
             }
         }
     }

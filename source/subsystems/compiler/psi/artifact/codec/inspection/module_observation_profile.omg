@@ -11,6 +11,7 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_artifact_wire}/codecs/proofs/crash_routes.omg as routes;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
@@ -769,7 +770,7 @@ machine emit_boundary_crash_routes_loop(
         true -> PROFILE_OK,
         false -> {
             let bucket_start: u64 = cr_reader.offset;
-            let cause: |wire|::ReadU8Result = |access_calling|::skip_one_crash_route_bucket(cr_reader, semantic);
+            let cause: |wire|::ReadU8Result = |routes|::read_bucket(cr_reader, semantic);
             let bucket_end: u64 = cr_reader.offset;
             transition cause.status == |codec|::CODEC_OK && bucket_start < bucket_end && bucket_end <= semantic.length {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
