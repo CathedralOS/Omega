@@ -3639,8 +3639,12 @@ machine rewrite_block_instructions_loop(
                     match mem_status != |selected_ir|::REWRITE_OK {
                         true -> mem_status,
                         false -> {
-                            match constants.rules.stored_loads && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_LOAD_MEM
-                                && |memory|::forward(@constants.memory, program, cursor, constants.rules.scalar) {
+                            match constants.rules.stored_loads && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_LOAD_MEM && |memory|::forward(
+                                    @constants.memory,
+                                    program,
+                                    cursor,
+                                    constants.rules.scalar
+                                ) {
                                 true -> {
                                     program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
                                 },
