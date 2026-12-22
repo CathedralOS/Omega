@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/term_summaries.omg as summary;
 use {psi_mathematical_term_arena}/assumptions.omg;
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
@@ -95,7 +96,9 @@ public machine test_level_folding_arity_and_instantiation()
     len = c3.next_len;
     require_true(|lv|::level_successor(@mutable arena[..], len, c_max.handle).status == |lv|::LEVEL_ERR_OVERFLOW);
 
-    // Constant maximum folds.
+    // Constant maximum folds without reserving another row.
+    require_true(|lv|::level_maximum(@mutable arena[..2], 2, c2.handle, c5.handle).handle == c5.handle);
+    require_true(|lv|::level_maximum(@mutable arena[..2], 3, c2.handle, c5.handle).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
     let m25: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, c3.handle, c5.handle);
     require_true(m25.status == |lv|::LEVEL_OK);
     len = m25.next_len;
@@ -127,7 +130,7 @@ public machine test_level_folding_arity_and_instantiation()
     len = a2.next_len;
     let args: |lv|::Arguments = |lv|::Arguments { first: start, count: 3 };
     let invalid_args: |lv|::Arguments = |lv|::Arguments { first: a1.handle, count: 3 };
-    // The successor appends a row at len. That row is not an argument.
+    // Instantiation cannot extend the argument range beyond the input.
     let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, invalid_args, @mutable level_visits[..], 16);
     require_true(invalid.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
     let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, p0.handle, args, @mutable level_visits[..0], 1);
@@ -139,8 +142,8 @@ public machine test_level_folding_arity_and_instantiation()
     len = inst.next_len;
     require_true(|lv|::compare_levels(@arena[..], len, inst.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
-    // Both arms reuse the same successor. Only the successor and maximum
-    // should be allocated when substituting the shared graph.
+    // Folding the two constant images reuses the existing universe.
+    // With a parameter image both arms must share one rebuilt successor.
     let shared: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, sp0.handle);
     require_true(shared.status == |lv|::LEVEL_OK);
     let once: |lv|::LevelAllocResult = |lv|::level_instantiate(
@@ -152,10 +155,19 @@ public machine test_level_folding_arity_and_instantiation()
         @mutable level_visits[..],
         16
     );
-    require_true(once.status == |lv|::LEVEL_OK && (once.next_len as u64) == (shared.next_len as u64) + 2);
-    len = once.next_len;
-    require_true(|lv|::compare_levels(@arena[..], len, once.handle, c3.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
-
+    require_true(once.status == |lv|::LEVEL_OK && once.next_len == shared.next_len && once.handle == c3.handle);
+    let symbolic: |lv|::Arguments = |lv|::Arguments { first: p2.handle, count: 1 };
+    let rebuilt: |lv|::LevelAllocResult = |lv|::level_instantiate(
+        @mutable arena[..],
+        once.next_len,
+        once.next_len,
+        shared.handle,
+        symbolic,
+        @mutable level_visits[..],
+        16
+    );
+    require_true(rebuilt.status == |lv|::LEVEL_OK && (rebuilt.next_len as u64) == (shared.next_len as u64) + 2);
+    len = rebuilt.next_len;
     // Missing parameter 2 fails closed with unbound_param == 2.
     let short_args: |lv|::Arguments = |lv|::Arguments { first: start, count: 2 };
     let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, len, expr.handle, short_args, @mutable level_visits[..], 16);
@@ -163,6 +175,17 @@ public machine test_level_folding_arity_and_instantiation()
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
     require_true(|lv|::index_level(@arena[..], len, 63u32, @mutable level_visits[..]).status == |lv|::LEVEL_ERR_INVALID_HANDLE);
+
+    let root: u64 = rebuilt.handle as u64;
+    transition root < arena.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let node: |lv|::LevelNode = arena[root];
+            require_true(node.tag == |lv|::LEVEL_MAXIMUM && node.left == node.right && node.left == shared.next_len);
+        }
+    }
 }
 
 public machine test_normal_form_equality_inequality_and_sorts()
@@ -3197,7 +3220,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
+    require_true(conv_dummy.status == |tc|::TYPE_ERR_DUMMY);
 
     let conv_oob: |tc|::JudgmentResult = |tc|::drive_judgment(
         @|tw|::NO_SUMMARIES[..],
@@ -3313,7 +3336,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
+    require_true(conv_bad_sort.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 }
 
 public machine test_remap_strict_inductive_and_closure_fail_closed()
@@ -4611,7 +4634,8 @@ public machine test_levels_unbounded_slices()
     let short: |lv|::LevelCompareResult = |lv|::compare_sorts(@nodes[..], len, sort_a, sort_b, @mutable level_visits[..], @mutable normal_params[..143]);
     require_true(short.status == |lv|::LEVEL_ERR_STACK_OVERFLOW && !short.holds);
     // Conversion must reach the same comparison after the structural fast path misses.
-    mutable terms: [|tw|::TermNode; 3];
+    // Three input universes and the three sorts inferred during conversion.
+    mutable terms: [|tw|::TermNode; 6];
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: fwd_root, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: rev_root, .. };
     terms[2] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: succ_fwd.handle, .. };
@@ -4896,13 +4920,13 @@ public machine test_unbounded_typing_and_conversion_slices()
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
-    mutable arena: [|tw|::TermNode; 320];
+    mutable arena: [|tw|::TermNode; 416];
     mutable levels: [|lv|::LevelNode; 16];
     let lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], 0u32, 0u32);
     require_true(lv0.status == |lv|::LEVEL_OK);
     mutable level_len: u32 = lv0.next_len;
 
-    // Seed handles: 0=Two, 1=TwoZero, 2=TwoOne, 3=Type0, 4=Const(0)->Const(1), 5=Const(1)
+    // Seed handles: 0=Two, 1=TwoZero, 2=TwoOne, 3=Type0, 4=Const(1)->Const(0), 5=Const(0)
     arena[0u64] = |tw|::TermNode {
         tag: |tw|::TERM_TWO,
         payload: 0u32,
@@ -4937,7 +4961,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     };
     arena[4u64] = |tw|::TermNode {
         tag: |tw|::TERM_CONSTANT,
-        payload: 0u32,
+        payload: 1u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
@@ -4945,7 +4969,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     };
     arena[5u64] = |tw|::TermNode {
         tag: |tw|::TERM_CONSTANT,
-        payload: 1u32,
+        payload: 0u32,
         c0: 0u32,
         c1: 0u32,
         c2: 0u32,
@@ -4953,24 +4977,21 @@ public machine test_unbounded_typing_and_conversion_slices()
     };
     mutable term_len: u32 = 6u32;
 
+    // Each head accepts all 72 arguments. The alias names the earlier axiom.
+    let spine: |tw|::TermOpResult = build_pi_chain(@mutable arena[..], term_len, 0, 0, 72);
+    require_true(spine.status == |tw|::KERNEL_OK);
+    term_len = spine.next_len;
     let decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration { ty: spine.handle, kind: |tw|::DeclarationKind::Ordinary, .. },
         |tw|::Declaration {
-            level_arity: 0u32,
-            ty: 0u32,
+            ty: spine.handle,
             has_body: true,
-            body: 5u32,
-            kind: |tw|::DeclarationKind::Ordinary
-        },
-        |tw|::Declaration {
-            level_arity: 0u32,
-            ty: 0u32,
-            has_body: false,
-            body: 0u32,
-            kind: |tw|::DeclarationKind::Ordinary
+            body: 5,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
         }
     ];
 
-    // Build 3 isomorphic / near-isomorphic 72-deep Apply chains (> 64 legacy stack limit):
     // chain_a: 72 applies of head=5 with arg=1
     // chain_b: 72 distinct applies of head=5 with arg=1
     // chain_bad: 1 apply with arg=2 followed by 71 applies with arg=1
@@ -5125,9 +5146,12 @@ public machine test_unbounded_typing_and_conversion_slices()
     mutable big_frames: [|tc|::JudgmentFrame; 96];
     fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
 
-    let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: rdelta.handle, right: ra.handle, shared_type: 3 };
+    mutable summaries: [|tw|::TermSummary; 416];
+    let ready: u64 = |summary|::term_summaries_build(@arena[..], term_len, @mutable summaries[..]);
+    require_true(ready == (term_len as u64));
+    let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: rdelta.handle, right: ra.handle, shared_type: 0 };
     let deep: |tc|::JudgmentResult = |tc|::drive_judgment(
-        @|tw|::NO_SUMMARIES[..],
+        @summaries[..ready],
         @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
@@ -5137,7 +5161,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @empty_ctx[..],
         0,
         conversion,
-        |tw|::Budget { remaining_steps: 2 },
+        |tw|::budget_default(),
         @mutable big_ctx[..],
         @mutable big_frames_types[..],
         @mutable big_frames[..],
@@ -5150,9 +5174,9 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable level_visits[..],
         @mutable normal_params[..]
     );
-    require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps == 0);
+    require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps < |tw|::budget_default().remaining_steps);
     let deep_short: |tc|::JudgmentResult = |tc|::drive_judgment(
-        @|tw|::NO_SUMMARIES[..],
+        @summaries[..ready],
         @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
@@ -5162,7 +5186,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @empty_ctx[..],
         0,
         conversion,
-        |tw|::Budget { remaining_steps: 2 },
+        |tw|::budget_default(),
         @mutable big_ctx[..],
         @mutable big_frames_types[..],
         @mutable big_frames[..],
@@ -6707,6 +6731,15 @@ machine check_with_budget(
     expected: u32,
     budget: |tw|::Budget
 ) -> |tc|::JudgmentResult {
+    judgment_with_budget(terms, length, |tc|::Judgment::Check { term: term, expected: expected }, budget)
+}
+
+machine judgment_with_budget(
+    terms: @mutable [|tw|::TermNode],
+    length: u32,
+    judgment: |tc|::Judgment,
+    budget: |tw|::Budget
+) -> |tc|::JudgmentResult {
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable levels: [|lv|::LevelNode; 128];
     let decls: [|tw|::SignatureEntry; 0] = [];
@@ -6731,7 +6764,7 @@ machine check_with_budget(
         @decls[..],
         @empty[..],
         0,
-        |tc|::Judgment::Check { term: term, expected: expected },
+        judgment,
         budget,
         @mutable ctx[..],
         @mutable frames_types[..],
@@ -6763,8 +6796,8 @@ public machine test_checking_pays_for_judgments_once()
     mutable terms: [|tw|::TermNode; 16];
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    // Check Zero, infer its type, then convert that type to Two.
-    // Returning through the two frames does not start new judgments.
+    // Check Zero, form Two and infer Zero. The types agree structurally.
+    // Returning through the frames does not start new judgments.
     let exact: |tc|::JudgmentResult = check_with_budget(@mutable terms[..], 2, 1, 0, |tw|::Budget { remaining_steps: 3 });
     require_true(exact.status == |tc|::TYPE_OK && exact.budget.remaining_steps == 0);
     let short: |tc|::JudgmentResult = check_with_budget(@mutable terms[..], 2, 1, 0, |tw|::Budget { remaining_steps: 2 });
@@ -6856,6 +6889,30 @@ public machine test_lambda_preserves_dependent_pair_expectation()
     require_true(check_closed(@mutable terms[..], 11, 10, 5) == |tc|::TYPE_ERR_TYPE_MISMATCH);
 }
 
+public machine test_expected_type_must_form_before_conversion()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 128];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 2, c1: 1, .. };
+    require_true(check_closed(@mutable terms[..], 4, 1, 3) == |tc|::TYPE_OK);
+    // Both applications reduce to Two. The second passes a type as
+    // the argument of a function whose domain is Two.
+    terms[3].c1 = 0;
+    require_true(check_closed(@mutable terms[..], 4, 1, 3) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    // A lambda must not skip the same formation premise just because
+    // the expected type reduces to a function type with a matching domain.
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 0, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 4, .. };
+    terms[6] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 5, c1: 1, .. };
+    terms[7] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 1, .. };
+    require_true(check_closed(@mutable terms[..], 8, 7, 6) == |tc|::TYPE_OK);
+    terms[6].c1 = 0;
+    require_true(check_closed(@mutable terms[..], 8, 7, 6) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+}
+
 public machine test_neutral_case_converts_each_branch()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
@@ -6881,4 +6938,44 @@ public machine test_neutral_case_converts_each_branch()
     terms[7].c2 = 2;
     terms[6].c1 = 2;
     require_true(check_closed(@mutable terms[..], 13, 12, 10) == |tc|::TYPE_ERR_TYPE_MISMATCH);
+}
+
+public machine test_conversion_checks_type_and_both_operands_before_comparison()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 64];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
+    let budget: |tw|::Budget = |tw|::budget_default();
+    // Zero is a value, so it cannot serve as a type, even for identical operands.
+    let invalid: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, |tc|::Judgment::Convert { left: 1, right: 1, shared_type: 1 }, budget);
+    require_true(invalid.status == |tc|::TYPE_ERR_NOT_A_SORT);
+    let precedence: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, |tc|::Judgment::Convert { left: 99, right: 99, shared_type: 1 }, budget);
+    require_true(precedence.status == |tc|::TYPE_ERR_NOT_A_SORT);
+    // Strict proof irrelevance applies only to inhabitants of the proposition.
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_SQUASH, c0: 0, .. };
+    let irrelevant: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 4, |tc|::Judgment::Convert { left: 1, right: 2, shared_type: 3 }, budget);
+    require_true(irrelevant.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    let left: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, |tc|::Judgment::Convert { left: 0, right: 1, shared_type: 0 }, budget);
+    require_true(left.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    let right: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, |tc|::Judgment::Convert { left: 1, right: 0, shared_type: 0 }, budget);
+    require_true(right.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    let reflexive: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, |tc|::Judgment::Convert { left: 0, right: 0, shared_type: 0 }, budget);
+    require_true(reflexive.status == |tc|::TYPE_ERR_TYPE_MISMATCH);
+    let query: |tc|::Judgment = |tc|::Judgment::Convert { left: 1, right: 2, shared_type: 0 };
+    let distinct: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, query, budget);
+    require_true(distinct.status == |tc|::TYPE_OK && !distinct.converted);
+    transition budget.remaining_steps > distinct.budget.remaining_steps {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let used: u32 = budget.remaining_steps - distinct.budget.remaining_steps;
+            let short: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, query, |tw|::Budget { remaining_steps: used - 1 });
+            require_true(short.status == |tc|::TYPE_ERR_STEP_CEILING);
+            let exact: |tc|::JudgmentResult = judgment_with_budget(@mutable terms[..], 3, query, |tw|::Budget { remaining_steps: used });
+            require_true(exact.status == |tc|::TYPE_OK && !exact.converted && exact.budget.remaining_steps == 0);
+        }
+    }
 }

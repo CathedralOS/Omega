@@ -72,10 +72,12 @@ const FRAME_ID_MATCH: u8 = 33;
 const FRAME_CASE_SCRUTINEE: u8 = 34;
 const FRAME_MOTIVE: u8 = 35;
 const FRAME_PREMISE: u8 = 36;
-const FRAME_EXPECTED_DOMAIN: u8 = 37;
+const FRAME_EXPECTED_SORT: u8 = 37;
 const FRAME_ANNOTATION: u8 = 38;
 const FRAME_CHECK_BODY: u8 = 39;
 const FRAME_COMPARE_INFERRED: u8 = 40;
+const FRAME_CONVERT_LEFT: u8 = 41;
+const FRAME_CONVERT_RIGHT: u8 = 42;
 
 const VAL_INFERRED: u8 = 0u8;
 const VAL_CHECKED: u8 = 1u8;
@@ -91,6 +93,7 @@ public data JudgmentResult [copy] {
 }
 
 public data SortCheckResult [copy] {
+    handle: u32;
     status: u8;
     sort_kind: u8;
     level: u32;
@@ -99,7 +102,7 @@ public data SortCheckResult [copy] {
 }
 
 public data JudgmentFrame [copy] {
-    inference_key: u64;
+    inference_key: |types|::Key;
     kind: u8;
     flag: u8;
     a: u32;
@@ -121,8 +124,18 @@ data ValueState [copy] {
     flag: bool8;
 }
 
+// The public query has no way to skip a typing premise. Within the
+// driver, CheckFormed and Compare can reuse facts proved by their caller.
+data Operation [copy] {
+    case Infer(term: u32);
+    case Check(term: u32, expected: u32);
+    case CheckFormed(term: u32, expected: u32);
+    case CheckConversion(left: u32, right: u32, shared_type: u32);
+    case Compare(left: u32, right: u32, shared_type: u32);
+}
+
 data Pending [copy] {
-    case Run(judgment: Judgment);
+    case Run(operation: Operation);
     case Resume(value: ValueState);
 }
 
@@ -189,7 +202,7 @@ machine step_value(
 }
 
 machine step_next_operation(
-    operation: Judgment,
+    operation: Operation,
     term_len: u32,
     level_len: u32,
     ctx_len: u64,
@@ -198,7 +211,7 @@ machine step_next_operation(
 ) -> DriverStep
     ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
     DriverStep {
-        outcome: StepOutcome::Next { next: Pending::Run { judgment: operation } },
+        outcome: StepOutcome::Next { next: Pending::Run { operation: operation } },
         next_term_len: term_len,
         next_level_len: level_len,
         next_ctx_len: ctx_len,
@@ -211,7 +224,7 @@ machine push_frame_and_next(
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
     frame: JudgmentFrame,
-    operation: Judgment,
+    operation: Operation,
     term_len: u32,
     level_len: u32,
     ctx_len: u64,
@@ -261,11 +274,13 @@ public machine map_kernel_error(
 }
 
 machine push_node(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     node: |terms_mod|::TermNode
 ) -> PushTermOutcome {
-    let push_result: |terms_mod|::TermOpResult = |terms_mod|::term_push(terms, term_len, node);
+    let push_result: |terms_mod|::TermOpResult = |syntax|::intern(intern_slots, intern_count, terms, term_len, node);
     match push_result.status == |terms_mod|::KERNEL_OK {
         true -> PushTermOutcome {
                 ok: true,
@@ -277,12 +292,27 @@ machine push_node(
 }
 
 machine push_sort_node(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     sort_kind: u8,
     level: u32
 ) -> PushTermOutcome {
-    push_node(terms, term_len, |terms_mod|::TermNode { tag: |terms_mod|::TERM_SORT, payload: sort_kind as u32, c0: level, c1: 0u32, c2: 0u32, c3: 0u32 })
+    push_node(
+        intern_slots,
+        intern_count,
+        terms,
+        term_len,
+        |terms_mod|::TermNode {
+            tag: |terms_mod|::TERM_SORT,
+            payload: sort_kind as u32,
+            c0: level,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    )
 }
 
 // Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
@@ -324,6 +354,7 @@ public machine check_inferred_sort(
     match whnf_result.status != |terms_mod|::KERNEL_OK {
         true ->
             SortCheckResult {
+                handle: 0,
                 status: map_kernel_error(whnf_result.status),
                 sort_kind: 0u8,
                 level: 0u32,
@@ -335,6 +366,7 @@ public machine check_inferred_sort(
             match head_index < (whnf_result.next_len as u64) && head_index < terms.length {
                 false ->
                     SortCheckResult {
+                        handle: 0,
                         status: TYPE_ERR_INVALID_HANDLE,
                         sort_kind: 0u8,
                         level: 0u32,
@@ -349,6 +381,7 @@ public machine check_inferred_sort(
                                 true ->
                                     SortCheckResult {
                                         status: TYPE_OK,
+                                        handle: whnf_result.handle,
                                         sort_kind: match head_node.payload == 0u32 {
                                             true -> |levels_mod|::SORT_TYPE,
                                             _ -> |levels_mod|::SORT_STRICT
@@ -359,6 +392,7 @@ public machine check_inferred_sort(
                                     },
                                 _ ->
                                     SortCheckResult {
+                                        handle: 0,
                                         status: TYPE_ERR_INVALID_HANDLE,
                                         sort_kind: 0u8,
                                         level: 0u32,
@@ -368,6 +402,7 @@ public machine check_inferred_sort(
                             },
                         _ ->
                             SortCheckResult {
+                                handle: 0,
                                 status: TYPE_ERR_NOT_A_SORT,
                                 sort_kind: 0u8,
                                 level: 0u32,
@@ -461,7 +496,14 @@ public machine infer_leaf_type(
                                                 _ -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, succ_level.next_len, budget)
                                             },
                                         _ -> {
-                                            let pushed_sort: PushTermOutcome = push_sort_node(terms, term_len, |levels_mod|::SORT_TYPE, succ_level.handle);
+                                            let pushed_sort: PushTermOutcome = push_sort_node(
+                                                intern_slots,
+                                                intern_count,
+                                                terms,
+                                                term_len,
+                                                |levels_mod|::SORT_TYPE,
+                                                succ_level.handle
+                                            );
                                             match pushed_sort.ok {
                                                 true ->
                                                     JudgmentResult {
@@ -485,7 +527,14 @@ public machine infer_leaf_type(
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
                         _ -> {
-                            let pushed_sort: PushTermOutcome = push_sort_node(terms, term_len, |levels_mod|::SORT_TYPE, level_zero.handle);
+                            let pushed_sort: PushTermOutcome = push_sort_node(
+                                intern_slots,
+                                intern_count,
+                                terms,
+                                term_len,
+                                |levels_mod|::SORT_TYPE,
+                                level_zero.handle
+                            );
                             match pushed_sort.ok {
                                 true ->
                                     JudgmentResult {
@@ -503,6 +552,8 @@ public machine infer_leaf_type(
                 },
                 11u8 -> {
                     let pushed_two: PushTermOutcome = push_node(
+                        intern_slots,
+                        intern_count,
                         terms,
                         term_len,
                         |terms_mod|::TermNode {
@@ -529,6 +580,8 @@ public machine infer_leaf_type(
                 },
                 12u8 -> {
                     let pushed_two: PushTermOutcome = push_node(
+                        intern_slots,
+                        intern_count,
                         terms,
                         term_len,
                         |terms_mod|::TermNode {
@@ -558,7 +611,14 @@ public machine infer_leaf_type(
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
                         _ -> {
-                            let pushed_sort: PushTermOutcome = push_sort_node(terms, term_len, |levels_mod|::SORT_STRICT, level_zero.handle);
+                            let pushed_sort: PushTermOutcome = push_sort_node(
+                                intern_slots,
+                                intern_count,
+                                terms,
+                                term_len,
+                                |levels_mod|::SORT_STRICT,
+                                level_zero.handle
+                            );
                             match pushed_sort.ok {
                                 true ->
                                     JudgmentResult {
@@ -682,7 +742,7 @@ machine compare_cases(
                 frames,
                 next,
                 JudgmentFrame { kind: FRAME_COMPARE_INFERRED, a: left.c0, b: right.c0, .. },
-                Judgment::Infer { term: left.c0 },
+                Operation::Infer { term: left.c0 },
                 count as u32,
                 level_len,
                 ctx_len,
@@ -847,7 +907,7 @@ machine enter_heads_once(
                                             d: shared_type,
                                             ..
                                         },
-                                        Judgment::Convert {
+                                        Operation::Compare {
                                             left: left_node.c0,
                                             right: right_node.c0,
                                             shared_type: shared_type
@@ -869,7 +929,7 @@ machine enter_heads_once(
                                             d: shared_type,
                                             ..
                                         },
-                                        Judgment::Convert {
+                                        Operation::Compare {
                                             left: left_node.c0,
                                             right: right_node.c0,
                                             shared_type: shared_type
@@ -912,7 +972,7 @@ machine enter_heads_once(
                                                         frames,
                                                         frame_top,
                                                         JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
-                                                        Judgment::Convert {
+                                                        Operation::Compare {
                                                             left: left_node.c1,
                                                             right: right_node.c1,
                                                             shared_type: codomain_type
@@ -974,7 +1034,7 @@ machine enter_heads_once(
                                                             d: left_node.c0,
                                                             ..
                                                         },
-                                                        Judgment::Convert {
+                                                        Operation::Compare {
                                                             left: left_node.c0,
                                                             right: right_node.c0,
                                                             shared_type: domain_type
@@ -1010,7 +1070,7 @@ machine enter_heads_once(
                                             d: right_node.c1,
                                             ..
                                         },
-                                        Judgment::Infer { term: left_node.c0 },
+                                        Operation::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1026,7 +1086,7 @@ machine enter_heads_once(
                                             b: right_node.c0,
                                             ..
                                         },
-                                        Judgment::Infer { term: left_node.c0 },
+                                        Operation::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1042,7 +1102,7 @@ machine enter_heads_once(
                                             b: right_node.c0,
                                             ..
                                         },
-                                        Judgment::Infer { term: left_node.c0 },
+                                        Operation::Infer { term: left_node.c0 },
                                         term_len,
                                         level_len,
                                         ctx_len,
@@ -1062,7 +1122,7 @@ machine enter_heads_once(
                                             e: right_node.c2,
                                             ..
                                         },
-                                        Judgment::Convert {
+                                        Operation::Compare {
                                             left: left_node.c0,
                                             right: right_node.c0,
                                             shared_type: shared_type
@@ -1099,7 +1159,7 @@ machine enter_heads_once(
                                                 true -> {
                                                     let carrier_type: u32 = terms[head_index].c0;
                                                     step_next_operation(
-                                                        Judgment::Convert {
+                                                        Operation::Compare {
                                                             left: left_node.c1,
                                                             right: right_node.c1,
                                                             shared_type: carrier_type
@@ -1126,7 +1186,7 @@ machine enter_heads_once(
                                 },
                                 19u8 ->
                                     step_next_operation(
-                                        Judgment::Convert {
+                                        Operation::Compare {
                                             left: left_node.c0,
                                             right: right_node.c0,
                                             shared_type: shared_type
@@ -1139,7 +1199,7 @@ machine enter_heads_once(
                                     ),
                                 22u8 ->
                                     step_next_operation(
-                                        Judgment::Convert {
+                                        Operation::Compare {
                                             left: left_node.c0,
                                             right: right_node.c0,
                                             shared_type: shared_type
@@ -1177,7 +1237,7 @@ machine enter_heads_once(
                                                 true -> {
                                                     let payload_type: u32 = terms[head_index].c0;
                                                     step_next_operation(
-                                                        Judgment::Convert {
+                                                        Operation::Compare {
                                                             left: left_node.c1,
                                                             right: right_node.c1,
                                                             shared_type: payload_type
@@ -1265,6 +1325,8 @@ machine enter_heads_once(
                                                             ),
                                                         _ -> {
                                                             let var_zero: PushTermOutcome = push_node(
+                                                                intern_slots,
+                                                                intern_count,
                                                                 terms,
                                                                 lifted.next_len,
                                                                 |terms_mod|::TermNode {
@@ -1288,6 +1350,8 @@ machine enter_heads_once(
                                                                     ),
                                                                 _ -> {
                                                                     let applied_term: PushTermOutcome = push_node(
+                                                                        intern_slots,
+                                                                        intern_count,
                                                                         terms,
                                                                         var_zero.next_len,
                                                                         |terms_mod|::TermNode {
@@ -1315,7 +1379,7 @@ machine enter_heads_once(
                                                                                 frames,
                                                                                 frame_top,
                                                                                 JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
-                                                                                Judgment::Convert {
+                                                                                Operation::Compare {
                                                                                     left: lambda_body,
                                                                                     right: applied_term.handle,
                                                                                     shared_type: codomain_type
@@ -1394,6 +1458,8 @@ machine enter_heads_once(
                                                                 _ -> left
                                                             };
                                                             let other_fst: PushTermOutcome = push_node(
+                                                                intern_slots,
+                                                                intern_count,
                                                                 terms,
                                                                 whnf_type.next_len,
                                                                 |terms_mod|::TermNode {
@@ -1417,6 +1483,8 @@ machine enter_heads_once(
                                                                     ),
                                                                 _ -> {
                                                                     let other_snd: PushTermOutcome = push_node(
+                                                                        intern_slots,
+                                                                        intern_count,
                                                                         terms,
                                                                         other_fst.next_len,
                                                                         |terms_mod|::TermNode {
@@ -1450,7 +1518,7 @@ machine enter_heads_once(
                                                                                     d: other_fst.handle,
                                                                                     ..
                                                                                 },
-                                                                                Judgment::Convert {
+                                                                                Operation::Compare {
                                                                                     left: pair_first,
                                                                                     right: other_fst.handle,
                                                                                     shared_type: domain_type
@@ -1640,7 +1708,7 @@ machine check_body(
                 frames,
                 top,
                 JudgmentFrame { kind: FRAME_CHECK_SCOPE, a: ctx_len as u32, .. },
-                Judgment::Check { term: body, expected: codomain },
+                Operation::CheckFormed { term: body, expected: codomain },
                 len,
                 level_len,
                 ctx_len + 1,
@@ -1665,7 +1733,7 @@ machine step_op_once(
     level_arity: u32,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
-    operation: Judgment,
+    operation: Operation,
     budget: |terms_mod|::Budget,
     applications: @mutable [|delta|::Application],
     visits: @mutable [|seq_eq|::PairVisit],
@@ -1680,7 +1748,7 @@ machine step_op_once(
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     match operation {
-        Judgment::Infer { term } -> {
+        Operation::Infer { term } -> {
             let term_index: u64 = term as u64;
             match term_index >= (term_len as u64) || term_index >= terms.length {
                 true -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
@@ -1692,7 +1760,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_FORMATION_DOMAIN, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1709,7 +1777,7 @@ machine step_op_once(
                                     b: node.c1,
                                     ..
                                 },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1720,7 +1788,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_LAYER, a: node.c0, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1731,7 +1799,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_LAYER, flag: 1u8, a: node.c0, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1742,7 +1810,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_LAMBDA_DOMAIN, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1753,7 +1821,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_PAIR_FIRST, a: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1764,7 +1832,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_APPLY_FN, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1775,7 +1843,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_PROJECTION, flag: 1u8, a: node.c0, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1786,7 +1854,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_PROJECTION, a: node.c0, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1797,7 +1865,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_ID_DOMAIN, a: node.c0, b: node.c1, c: node.c2, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1808,7 +1876,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_ID_DOMAIN, flag: 1u8, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1819,7 +1887,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_LAYER_DOMAIN, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1836,14 +1904,20 @@ machine step_op_once(
                                     b: node.c1,
                                     ..
                                 },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
                                 budget
                             ),
                         13u8 -> {
-                            let two: PushTermOutcome = push_node(terms, term_len, |terms_mod|::TermNode { tag: |terms_mod|::TERM_TWO,.. });
+                            let two: PushTermOutcome = push_node(
+                                intern_slots,
+                                intern_count,
+                                terms,
+                                term_len,
+                                |terms_mod|::TermNode { tag: |terms_mod|::TERM_TWO, .. }
+                            );
                             match two.ok {
                                 false -> step_error(TYPE_ERR_ARENA_FULL, term_len, level_len, ctx_len, frame_top, budget),
                                 true ->
@@ -1851,7 +1925,7 @@ machine step_op_once(
                                         frames,
                                         frame_top,
                                         JudgmentFrame { kind: FRAME_CASE_SCRUTINEE, a: term, b: two.handle, .. },
-                                        Judgment::Check { term: node.c3, expected: two.handle },
+                                        Operation::CheckFormed { term: node.c3, expected: two.handle },
                                         two.next_len,
                                         level_len,
                                         ctx_len,
@@ -1869,7 +1943,7 @@ machine step_op_once(
                                     flag: |terms_mod|::TERM_SQUASH,
                                     ..
                                 },
-                                Judgment::Infer { term: node.c2 },
+                                Operation::Infer { term: node.c2 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1885,7 +1959,7 @@ machine step_op_once(
                                     flag: |terms_mod|::TERM_BOX,
                                     ..
                                 },
-                                Judgment::Infer { term: node.c2 },
+                                Operation::Infer { term: node.c2 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1901,7 +1975,7 @@ machine step_op_once(
                                     flag: |terms_mod|::TERM_ID,
                                     ..
                                 },
-                                Judgment::Infer { term: node.c3 },
+                                Operation::Infer { term: node.c3 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1912,7 +1986,7 @@ machine step_op_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_EMPTY_TARGET, a: node.c0, b: node.c1, .. },
-                                Judgment::Infer { term: node.c0 },
+                                Operation::Infer { term: node.c0 },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -1955,104 +2029,67 @@ machine step_op_once(
                 }
             }
         },
-        Judgment::Check { term, expected } -> {
-            let index: u64 = term as u64;
-            match {
-                index >= terms.length || term >= term_len -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
-                    let node: |terms_mod|::TermNode = terms[index];
-                    let infer: JudgmentFrame = JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: expected, .. };
-                    let op: Judgment = Judgment::Infer { term: term };
-                    match node.tag == |terms_mod|::TERM_LAMBDA || node.tag == |terms_mod|::TERM_PAIR {
-                        false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
-                        true -> {
-                            let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
-                                term_info,
-                                intern_slots,
-                                intern_count,
-                                terms,
-                                term_len,
-                                levels,
-                                @mutable level_len,
-                                level_visits,
-                                decls,
-                                expected,
-                                budget,
-                                remap_slots,
-                                remap_frames,
-                                reduction_args,
-                                remap_steps
-                            );
-                            let at: u64 = head.handle as u64;
-                            match {
-                                head.status != |terms_mod|::KERNEL_OK ->
-                                    step_error(map_kernel_error(head.status), head.next_len, level_len, ctx_len, frame_top, head.budget),
-                                at >= terms.length || head.handle >= head.next_len ->
-                                    step_error(TYPE_ERR_INVALID_HANDLE, head.next_len, level_len, ctx_len, frame_top, head.budget),
-                                _ -> {
-                                    let target: |terms_mod|::TermNode = terms[at];
-                                    match {
-                                        node.tag == |terms_mod|::TERM_PAIR && target.tag == |terms_mod|::TERM_SIGMA ->
-                                            push_frame_and_next(
-                                                frames,
-                                                frame_top,
-                                                JudgmentFrame {
-                                                    kind: FRAME_CHECK_PAIR_SECOND,
-                                                    a: node.c0,
-                                                    b: node.c1,
-                                                    c: target.c1,
-                                                    ..
-                                                },
-                                                Judgment::Check { term: node.c0, expected: target.c0 },
-                                                head.next_len,
-                                                level_len,
-                                                ctx_len,
-                                                head.budget
-                                            ),
-                                        node.tag == |terms_mod|::TERM_LAMBDA && target.tag == |terms_mod|::TERM_PI ->
-                                            match node.c0 == target.c0 {
-                                                true ->
-                                                    check_body(
-                                                        ctx,
-                                                        ctx_len,
-                                                        frames,
-                                                        frame_top,
-                                                        node.c0,
-                                                        node.c1,
-                                                        target.c1,
-                                                        head.next_len,
-                                                        level_len,
-                                                        head.budget
-                                                    ),
-                                                false ->
-                                                    push_frame_and_next(
-                                                        frames,
-                                                        frame_top,
-                                                        JudgmentFrame {
-                                                            kind: FRAME_EXPECTED_DOMAIN,
-                                                            a: node.c0,
-                                                            b: node.c1,
-                                                            c: target.c0,
-                                                            d: target.c1,
-                                                            ..
-                                                        },
-                                                        Judgment::Infer { term: target.c0 },
-                                                        head.next_len,
-                                                        level_len,
-                                                        ctx_len,
-                                                        head.budget
-                                                    )
-                                            },
-                                        _ -> push_frame_and_next(frames, frame_top, infer, op, head.next_len, level_len, ctx_len, head.budget)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        Judgment::Convert { left, right, shared_type } ->
+        Operation::CheckFormed { term, expected } ->
+            check_formed(
+                term_info,
+                intern_slots,
+                intern_count,
+                terms,
+                term_len,
+                levels,
+                level_len,
+                decls,
+                ctx,
+                ctx_len,
+                frames,
+                frame_top,
+                term,
+                expected,
+                0,
+                false,
+                budget,
+                remap_slots,
+                remap_frames,
+                reduction_args,
+                remap_steps,
+                level_visits
+            ),
+        Operation::Check { term, expected } ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame {
+                    kind: FRAME_EXPECTED_SORT,
+                    flag: FRAME_CHECK_ACTUAL,
+                    a: expected,
+                    b: term,
+                    ..
+                },
+                Operation::Infer { term: expected },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        Operation::CheckConversion { left, right, shared_type } ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame {
+                    kind: FRAME_EXPECTED_SORT,
+                    flag: FRAME_CONVERT_LEFT,
+                    a: shared_type,
+                    b: left,
+                    c: right,
+                    ..
+                },
+                Operation::Infer { term: shared_type },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        Operation::Compare { left, right, shared_type } ->
             match |seq_eq|::structurally_equal(
                     @terms[..],
                     term_len,
@@ -2109,7 +2146,7 @@ machine step_op_once(
                                     c: shared_type,
                                     ..
                                 },
-                                Judgment::Infer { term: shared_type },
+                                Operation::Infer { term: shared_type },
                                 term_len,
                                 level_len,
                                 ctx_len,
@@ -2141,7 +2178,7 @@ machine start_motive(
                 frames,
                 frame_top,
                 JudgmentFrame { kind: FRAME_MOTIVE, a: frame.a, b: frame.b, c: frame.c, .. },
-                Judgment::Infer { term: terms[index].c0 },
+                Operation::Infer { term: terms[index].c0 },
                 term_len,
                 level_len,
                 ctx_len,
@@ -2180,6 +2217,128 @@ machine check_elimination(
 }
 
 // Resume inference, annotation checks, and dependent eliminations.
+machine check_formed(
+    term_info: @[|terms_mod|::TermSummary],
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
+    terms: @mutable [|terms_mod|::TermNode],
+    term_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    initial_level_len: u32,
+    decls: @[|terms_mod|::SignatureEntry],
+    ctx: @mutable [u32],
+    ctx_len: u64,
+    frames: @mutable [JudgmentFrame],
+    frame_top: u64,
+    term: u32,
+    expected: u32,
+    shared: u32,
+    known_sort: bool8,
+    budget: |terms_mod|::Budget,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    reduction_args: @mutable [u32],
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit]
+) -> DriverStep
+    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
+    let index: u64 = term as u64;
+    match {
+        index >= terms.length || term >= term_len -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
+        _ -> {
+            let node: |terms_mod|::TermNode = terms[index];
+            let infer: JudgmentFrame = JudgmentFrame {
+                kind: FRAME_CHECK_ACTUAL,
+                flag: match known_sort {
+                    true -> FRAME_CHECK_CONVERTED,
+                    false -> 0
+                },
+                a: expected,
+                b: shared,
+                ..
+            };
+            let op: Operation = Operation::Infer { term: term };
+            match node.tag == |terms_mod|::TERM_LAMBDA || node.tag == |terms_mod|::TERM_PAIR {
+                false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
+                true -> {
+                    let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                        term_info,
+                        intern_slots,
+                        intern_count,
+                        terms,
+                        term_len,
+                        levels,
+                        @mutable level_len,
+                        level_visits,
+                        decls,
+                        expected,
+                        budget,
+                        remap_slots,
+                        remap_frames,
+                        reduction_args,
+                        remap_steps
+                    );
+                    let at: u64 = head.handle as u64;
+                    match {
+                        head.status != |terms_mod|::KERNEL_OK ->
+                            step_error(map_kernel_error(head.status), head.next_len, level_len, ctx_len, frame_top, head.budget),
+                        at >= terms.length || head.handle >= head.next_len ->
+                            step_error(TYPE_ERR_INVALID_HANDLE, head.next_len, level_len, ctx_len, frame_top, head.budget),
+                        _ -> {
+                            let target: |terms_mod|::TermNode = terms[at];
+                            match {
+                                node.tag == |terms_mod|::TERM_PAIR && target.tag == |terms_mod|::TERM_SIGMA ->
+                                    push_frame_and_next(
+                                        frames,
+                                        frame_top,
+                                        JudgmentFrame {
+                                            kind: FRAME_CHECK_PAIR_SECOND,
+                                            a: node.c0,
+                                            b: node.c1,
+                                            c: target.c1,
+                                            ..
+                                        },
+                                        Operation::CheckFormed { term: node.c0, expected: target.c0 },
+                                        head.next_len,
+                                        level_len,
+                                        ctx_len,
+                                        head.budget
+                                    ),
+                                node.tag == |terms_mod|::TERM_LAMBDA && target.tag == |terms_mod|::TERM_PI ->
+                                    match node.c0 == target.c0 {
+                                        true -> check_body(ctx, ctx_len, frames, frame_top, node.c0, node.c1, target.c1, head.next_len, level_len, head.budget),
+                                        false ->
+                                            push_frame_and_next(
+                                                frames,
+                                                frame_top,
+                                                JudgmentFrame {
+                                                    kind: FRAME_EXPECTED_SORT,
+                                                    flag: FRAME_ANNOTATION,
+                                                    a: node.c0,
+                                                    b: node.c1,
+                                                    c: target.c0,
+                                                    d: target.c1,
+                                                    ..
+                                                },
+                                                Operation::Infer { term: target.c0 },
+                                                head.next_len,
+                                                level_len,
+                                                ctx_len,
+                                                head.budget
+                                            )
+                                    },
+                                _ -> push_frame_and_next(frames, frame_top, infer, op, head.next_len, level_len, ctx_len, head.budget)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine resume_inferred_once(
     term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
@@ -2200,7 +2359,9 @@ machine resume_inferred_once(
     remap_frames: @mutable [|terms_mod|::RemapFrame],
     reduction_args: @mutable [u32],
     remap_steps: u64,
-    level_visits: @mutable [|levels_mod|::LevelVisit]
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    visits: @mutable [|seq_eq|::PairVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -2241,7 +2402,7 @@ machine resume_inferred_once(
                                     c: ctx_len as u32,
                                     ..
                                 },
-                                Judgment::Infer { term: frame.b },
+                                Operation::Infer { term: frame.b },
                                 domain_sort.next_term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -2289,7 +2450,14 @@ machine resume_inferred_once(
                                         _ -> |levels_mod|::SORT_TYPE
                                     }
                             };
-                            let pushed_sort: PushTermOutcome = push_sort_node(terms, codomain_sort.next_term_len, result_sort_kind, max_level.handle);
+                            let pushed_sort: PushTermOutcome = push_sort_node(
+                                intern_slots,
+                                intern_count,
+                                terms,
+                                codomain_sort.next_term_len,
+                                result_sort_kind,
+                                max_level.handle
+                            );
                             match pushed_sort.ok {
                                 true ->
                                     step_value(
@@ -2334,6 +2502,8 @@ machine resume_inferred_once(
                                 true -> step_error(TYPE_ERR_STRICT_SQUASH_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                                 _ -> {
                                     let pushed_sort: PushTermOutcome = push_sort_node(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         domain_sort.next_term_len,
                                         |levels_mod|::SORT_STRICT,
@@ -2358,6 +2528,8 @@ machine resume_inferred_once(
                                 true -> step_error(TYPE_ERR_NON_STRICT_BOX_DOMAIN, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                                 _ -> {
                                     let pushed_sort: PushTermOutcome = push_sort_node(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         domain_sort.next_term_len,
                                         |levels_mod|::SORT_TYPE,
@@ -2408,7 +2580,7 @@ machine resume_inferred_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_LAMBDA_BODY, a: frame.a, b: ctx_len as u32, .. },
-                                Judgment::Infer { term: frame.b },
+                                Operation::Infer { term: frame.b },
                                 domain_sort.next_term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -2425,6 +2597,8 @@ machine resume_inferred_once(
                 _ -> 0u64
             };
             let pushed_pi: PushTermOutcome = push_node(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 |terms_mod|::TermNode {
@@ -2454,7 +2628,7 @@ machine resume_inferred_once(
                 frames,
                 frame_top,
                 JudgmentFrame { kind: FRAME_PAIR_SECOND, a: value_state.term, .. },
-                Judgment::Infer { term: frame.a },
+                Operation::Infer { term: frame.a },
                 term_len,
                 level_len,
                 ctx_len,
@@ -2476,6 +2650,8 @@ machine resume_inferred_once(
                 true -> step_error(map_kernel_error(shifted_second.status), shifted_second.next_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
                     let pushed_sigma: PushTermOutcome = push_node(
+                        intern_slots,
+                        intern_count,
                         terms,
                         shifted_second.next_len,
                         |terms_mod|::TermNode {
@@ -2532,7 +2708,7 @@ machine resume_inferred_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_APPLY_ARG, a: frame.b, b: codomain_type, .. },
-                                Judgment::Check { term: frame.b, expected: domain_type },
+                                Operation::CheckFormed { term: frame.b, expected: domain_type },
                                 whnf_result.next_len,
                                 level_len,
                                 ctx_len,
@@ -2612,6 +2788,8 @@ machine resume_inferred_once(
                                     ),
                                 _ -> {
                                     let fst_node: PushTermOutcome = push_node(
+                                        intern_slots,
+                                        intern_count,
                                         terms,
                                         whnf_result.next_len,
                                         |terms_mod|::TermNode {
@@ -2709,7 +2887,7 @@ machine resume_inferred_once(
                                             c: domain_sort.level,
                                             ..
                                         },
-                                        Judgment::Check { term: frame.b, expected: frame.a },
+                                        Operation::CheckFormed { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -2720,7 +2898,7 @@ machine resume_inferred_once(
                                         frames,
                                         frame_top,
                                         JudgmentFrame { kind: FRAME_REFL_VAL, a: frame.a, b: frame.b, .. },
-                                        Judgment::Check { term: frame.b, expected: frame.a },
+                                        Operation::CheckFormed { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -2735,14 +2913,14 @@ machine resume_inferred_once(
                 frames,
                 frame_top,
                 JudgmentFrame { kind: FRAME_ID_RIGHT, flag: frame.flag, a: frame.c, .. },
-                Judgment::Check { term: frame.b, expected: frame.a },
+                Operation::CheckFormed { term: frame.b, expected: frame.a },
                 term_len,
                 level_len,
                 ctx_len,
                 budget
             ),
         13u8 -> {
-            let pushed_sort: PushTermOutcome = push_sort_node(terms, term_len, frame.flag, frame.a);
+            let pushed_sort: PushTermOutcome = push_sort_node(intern_slots, intern_count, terms, term_len, frame.flag, frame.a);
             match pushed_sort.ok {
                 true ->
                     step_value(
@@ -2758,6 +2936,8 @@ machine resume_inferred_once(
         },
         14u8 -> {
             let pushed_id: PushTermOutcome = push_node(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 |terms_mod|::TermNode {
@@ -2813,7 +2993,7 @@ machine resume_inferred_once(
                                         frames,
                                         frame_top,
                                         JudgmentFrame { kind: FRAME_LAYER_INTRO, flag: frame.flag, a: frame.a, .. },
-                                        Judgment::Check { term: frame.b, expected: frame.a },
+                                        Operation::CheckFormed { term: frame.b, expected: frame.a },
                                         domain_sort.next_term_len,
                                         level_len,
                                         ctx_len,
@@ -2829,6 +3009,8 @@ machine resume_inferred_once(
                 _ -> |terms_mod|::TERM_BOX
             };
             let pushed_layer: PushTermOutcome = push_node(
+                intern_slots,
+                intern_count,
                 terms,
                 term_len,
                 |terms_mod|::TermNode {
@@ -2875,6 +3057,8 @@ machine resume_inferred_once(
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ -> {
                     let pushed_empty: PushTermOutcome = push_node(
+                        intern_slots,
+                        intern_count,
                         terms,
                         domain_sort.next_term_len,
                         |terms_mod|::TermNode {
@@ -2893,7 +3077,7 @@ machine resume_inferred_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_RETURN_TYPE, a: frame.a, .. },
-                                Judgment::Check { term: frame.b, expected: pushed_empty.handle },
+                                Operation::CheckFormed { term: frame.b, expected: pushed_empty.handle },
                                 pushed_empty.next_len,
                                 level_len,
                                 ctx_len,
@@ -2943,7 +3127,7 @@ machine resume_inferred_once(
                             c: payload,
                             ..
                         },
-                        Judgment::Infer { term: motive },
+                        Operation::Infer { term: motive },
                         head.next_len,
                         level_len,
                         ctx_len,
@@ -2965,7 +3149,7 @@ machine resume_inferred_once(
                             e: endpoint,
                             ..
                         },
-                        Judgment::Check { term: endpoint, expected: proof_type.c0 },
+                        Operation::CheckFormed { term: endpoint, expected: proof_type.c0 },
                         head.next_len,
                         level_len,
                         ctx_len,
@@ -2979,7 +3163,7 @@ machine resume_inferred_once(
                 frames,
                 frame_top,
                 JudgmentFrame { kind: FRAME_ID_MATCH, a: frame.a, b: frame.b, c: frame.c, .. },
-                Judgment::Convert { left: frame.d, right: frame.e, shared_type: frame.b },
+                Operation::Compare { left: frame.d, right: frame.e, shared_type: frame.b },
                 term_len,
                 level_len,
                 ctx_len,
@@ -3026,9 +3210,9 @@ machine resume_inferred_once(
                 }
             }
         },
-        36u8 -> step_next_operation(Judgment::Check { term: frame.a, expected: frame.b }, term_len, level_len, ctx_len, frame_top, budget),
-        // Check the annotation before comparing it. Reduction alone can
-        // erase an ill-typed argument. Keep the expected body type throughout.
+        36u8 -> step_next_operation(Operation::Check { term: frame.a, expected: frame.b }, term_len, level_len, ctx_len, frame_top, budget),
+        // Both checking and lambda annotation comparison need the sort
+        // of the expected type. A reduction can erase an ill-typed argument.
         37u8 -> {
             let sort: SortCheckResult = check_inferred_sort(
                 term_info,
@@ -3050,10 +3234,61 @@ machine resume_inferred_once(
             match sort.status == TYPE_OK {
                 false -> step_error(sort.status, sort.next_term_len, level_len, ctx_len, frame_top, sort.budget),
                 true -> {
-                    let shared: PushTermOutcome = push_sort_node(terms, sort.next_term_len, sort.sort_kind, sort.level);
-                    match shared.ok {
-                        false -> step_error(TYPE_ERR_ARENA_FULL, shared.next_len, level_len, ctx_len, frame_top, sort.budget),
-                        true ->
+                    match {
+                        frame.flag == FRAME_CONVERT_LEFT ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame {
+                                    kind: FRAME_CONVERT_LEFT,
+                                    a: frame.a,
+                                    b: frame.b,
+                                    c: frame.c,
+                                    ..
+                                },
+                                Operation::CheckFormed { term: frame.b, expected: frame.a },
+                                sort.next_term_len,
+                                level_len,
+                                ctx_len,
+                                sort.budget
+                            ),
+                        frame.flag == FRAME_CHECK_ACTUAL ->
+                            check_formed(
+                                term_info,
+                                intern_slots,
+                                intern_count,
+                                terms,
+                                sort.next_term_len,
+                                levels,
+                                level_len,
+                                decls,
+                                ctx,
+                                ctx_len,
+                                frames,
+                                frame_top,
+                                frame.b,
+                                frame.a,
+                                sort.handle,
+                                true,
+                                sort.budget,
+                                remap_slots,
+                                remap_frames,
+                                reduction_args,
+                                remap_steps,
+                                level_visits
+                            ),
+                        frame.flag == FRAME_CHECK_CONVERTED ->
+                            push_frame_and_next(
+                                frames,
+                                frame_top,
+                                JudgmentFrame { kind: FRAME_CHECK_CONVERTED, a: frame.a, b: frame.b, .. },
+                                Operation::Compare { left: frame.b, right: frame.a, shared_type: sort.handle },
+                                sort.next_term_len,
+                                level_len,
+                                ctx_len,
+                                sort.budget
+                            ),
+                        frame.flag == FRAME_ANNOTATION ->
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -3063,15 +3298,16 @@ machine resume_inferred_once(
                                     b: frame.b,
                                     c: frame.c,
                                     d: frame.d,
-                                    e: shared.handle,
+                                    e: sort.handle,
                                     ..
                                 },
-                                Judgment::Check { term: frame.a, expected: shared.handle },
-                                shared.next_len,
+                                Operation::CheckFormed { term: frame.a, expected: sort.handle },
+                                sort.next_term_len,
                                 level_len,
                                 ctx_len,
                                 sort.budget
-                            )
+                            ),
+                        _ -> step_error(TYPE_ERR_INVALID_HANDLE, sort.next_term_len, level_len, ctx_len, frame_top, sort.budget)
                     }
                 }
             }
@@ -3087,7 +3323,7 @@ machine resume_inferred_once(
                     d: frame.d,
                     ..
                 },
-                Judgment::Convert { left: frame.a, right: frame.c, shared_type: frame.e },
+                Operation::Compare { left: frame.a, right: frame.c, shared_type: frame.e },
                 term_len,
                 level_len,
                 ctx_len,
@@ -3100,7 +3336,7 @@ machine resume_inferred_once(
             },
         40u8 ->
             step_next_operation(
-                Judgment::Convert { left: frame.a, right: frame.b, shared_type: value_state.term },
+                Operation::Compare { left: frame.a, right: frame.b, shared_type: value_state.term },
                 term_len,
                 level_len,
                 ctx_len,
@@ -3108,41 +3344,62 @@ machine resume_inferred_once(
                 budget
             ),
         18u8 -> step_value(ValueState { kind: VAL_INFERRED, term: frame.a, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
+        41u8 ->
+            push_frame_and_next(
+                frames,
+                frame_top,
+                JudgmentFrame {
+                    kind: FRAME_CONVERT_RIGHT,
+                    a: frame.a,
+                    b: frame.b,
+                    c: frame.c,
+                    ..
+                },
+                Operation::CheckFormed { term: frame.c, expected: frame.a },
+                term_len,
+                level_len,
+                ctx_len,
+                budget
+            ),
+        42u8 -> step_next_operation(Operation::Compare { left: frame.b, right: frame.c, shared_type: frame.a }, term_len, level_len, ctx_len, frame_top, budget),
         19u8 ->
-            match value_state.term == frame.a {
-                true -> step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
-                _ -> {
-                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
-                    match level_zero.status != |levels_mod|::LEVEL_OK {
-                        true -> step_error(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, ctx_len, frame_top, budget),
-                        _ -> {
-                            let pushed_sort: PushTermOutcome = push_sort_node(terms, term_len, |levels_mod|::SORT_TYPE, level_zero.handle);
-                            match !pushed_sort.ok {
-                                true -> step_error(TYPE_ERR_ARENA_FULL, pushed_sort.next_len, level_zero.next_len, ctx_len, frame_top, budget),
-                                _ ->
-                                    push_frame_and_next(
-                                        frames,
-                                        frame_top,
-                                        JudgmentFrame {
-                                            kind: FRAME_CHECK_CONVERTED,
-                                            a: frame.a,
-                                            b: value_state.term,
-                                            ..
-                                        },
-                                        Judgment::Convert {
-                                            left: value_state.term,
-                                            right: frame.a,
-                                            shared_type: pushed_sort.handle
-                                        },
-                                        pushed_sort.next_len,
-                                        level_zero.next_len,
-                                        ctx_len,
-                                        budget
-                                    )
-                            }
-                        }
-                    }
-                }
+            match {
+                value_state.term == frame.a || |seq_eq|::structurally_equal(@terms[..], term_len, @levels[..], level_len, value_state.term, frame.a, |seq_eq|::Comparison::CheckedDag, visits, |seq_eq|::visit_budget(visits.length), level_visits, normal_params) ->
+                    step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
+                frame.flag == FRAME_CHECK_CONVERTED ->
+                    push_frame_and_next(
+                        frames,
+                        frame_top,
+                        JudgmentFrame {
+                            kind: FRAME_CHECK_CONVERTED,
+                            a: frame.a,
+                            b: value_state.term,
+                            ..
+                        },
+                        Operation::Compare { left: value_state.term, right: frame.a, shared_type: frame.b },
+                        term_len,
+                        level_len,
+                        ctx_len,
+                        budget
+                    ),
+                // When only formation was known, recover the sort for conversion.
+                _ ->
+                    push_frame_and_next(
+                        frames,
+                        frame_top,
+                        JudgmentFrame {
+                            kind: FRAME_EXPECTED_SORT,
+                            flag: FRAME_CHECK_CONVERTED,
+                            a: frame.a,
+                            b: value_state.term,
+                            ..
+                        },
+                        Operation::Infer { term: frame.a },
+                        term_len,
+                        level_len,
+                        ctx_len,
+                        budget
+                    )
             },
         _ -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget)
     }
@@ -3208,7 +3465,7 @@ machine resume_conv_once(
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                 _ ->
                     step_next_operation(
-                        Judgment::Check { term: frame.b, expected: substituted_type.handle },
+                        Operation::CheckFormed { term: frame.b, expected: substituted_type.handle },
                         substituted_type.next_len,
                         level_len,
                         ctx_len,
@@ -3282,7 +3539,7 @@ machine resume_conv_once(
             match value_state.flag {
                 true ->
                     step_next_operation(
-                        Judgment::Convert { left: frame.a, right: frame.b, shared_type: frame.c },
+                        Operation::Compare { left: frame.a, right: frame.b, shared_type: frame.c },
                         term_len,
                         level_len,
                         ctx_len,
@@ -3309,7 +3566,7 @@ machine resume_conv_once(
                                 frames,
                                 frame_top,
                                 JudgmentFrame { kind: FRAME_CONV_SCOPE, a: ctx_len as u32, .. },
-                                Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.d },
+                                Operation::Compare { left: frame.b, right: frame.c, shared_type: frame.d },
                                 term_len,
                                 level_len,
                                 ctx_len + 1u64,
@@ -3339,7 +3596,7 @@ machine resume_conv_once(
                         true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                         _ ->
                             step_next_operation(
-                                Judgment::Convert {
+                                Operation::Compare {
                                     left: frame.a,
                                     right: frame.b,
                                     shared_type: substituted_type.handle
@@ -3389,7 +3646,7 @@ machine resume_conv_once(
                                     c: fn_type,
                                     ..
                                 },
-                                Judgment::Convert { left: frame.c, right: frame.d, shared_type: domain_type },
+                                Operation::Compare { left: frame.c, right: frame.d, shared_type: domain_type },
                                 whnf_result.next_len,
                                 level_len,
                                 ctx_len,
@@ -3434,7 +3691,7 @@ machine resume_conv_once(
                     match head_index < (whnf_result.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_SIGMA {
                         true ->
                             step_next_operation(
-                                Judgment::Convert {
+                                Operation::Compare {
                                     left: frame.a,
                                     right: frame.b,
                                     shared_type: whnf_result.handle
@@ -3472,7 +3729,7 @@ machine resume_conv_once(
                             c: frame.a,
                             ..
                         },
-                        Judgment::Convert { left: frame.b, right: frame.c, shared_type: frame.a },
+                        Operation::Compare { left: frame.b, right: frame.c, shared_type: frame.a },
                         term_len,
                         level_len,
                         ctx_len,
@@ -3557,6 +3814,7 @@ public machine infer_sort(
                 remap_steps
             ),
         false -> SortCheckResult {
+                handle: 0,
                 status: inferred.status,
                 next_term_len: inferred.next_term_len,
                 budget: inferred.budget,
@@ -3590,7 +3848,7 @@ public machine drive_judgment(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> JudgmentResult {
     mutable intern_count: u64 = 0;
-    mutable type_count: u64 = 0;
+    mutable type_count: |types|::State;
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         _ -> {
@@ -3611,7 +3869,13 @@ public machine drive_judgment(
                 @mutable type_count,
                 frames,
                 0u64,
-                Pending::Run { judgment: initial_operation },
+                Pending::Run {
+                    operation: match initial_operation {
+                        Judgment::Infer { term } -> Operation::Infer { term: term },
+                        Judgment::Check { term, expected } -> Operation::Check { term: term, expected: expected },
+                        Judgment::Convert { left, right, shared_type } -> Operation::CheckConversion { left: left, right: right, shared_type: shared_type }
+                    }
+                },
                 budget.remaining_steps,
                 0,
                 applications,
@@ -3655,7 +3919,7 @@ public machine drive_judgment(
         ctx_len: u64,
         level_arity: u32,
         type_slots: @mutable [|types|::Slot],
-        type_count: @mutable u64,
+        type_count: @mutable |types|::State,
         frames: @mutable [JudgmentFrame],
         frame_top: u64,
         pending: Pending,
@@ -3675,7 +3939,7 @@ public machine drive_judgment(
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps };
         // A judgment consumes one step. Returning its value through
         // existing frames makes progress by shrinking the continuation.
-        let running: bool8 = pending in Pending::Run;
+        let running: bool8 = !(pending in Pending::Resume);
         transition remaining_steps == 0u32 && running {
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
             _ -> {
@@ -3684,21 +3948,26 @@ public machine drive_judgment(
                     false -> current_budget
                 };
                 let step: DriverStep = match pending {
-                    Pending::Run { judgment } -> {
+                    Pending::Run { operation } -> {
                         // The waiting continuation owns the request. Only a
                         // successful return to this frame can publish a type.
-                        let key: u64 = match judgment {
-                            Judgment::Infer { term } -> |types|::request(type_slots, type_count, @ctx[..ctx_len], term),
-                            _ -> 0
+                        let key: |types|::Key = match operation {
+                            Operation::Infer { term } -> {
+                                // A closed term has the same type under every binder prefix.
+                                // Without a summary keep the whole scope, including for generated terms.
+                                let i: u64 = term as u64;
+                                match i < term_info.length && term_info[i].req_bind == 0 {
+                                    true -> |types|::request(type_slots, type_count, @ctx[..0], term),
+                                    false -> |types|::request(type_slots, type_count, @ctx[..ctx_len], term)
+                                }
+                            },
+                            _ -> |types|::Key { .. }
                         };
-                        match key > 0 && key <= type_slots.length && type_slots[key - 1].inferred {
+                        let answer: |types|::Answer = |types|::lookup_type(@type_slots[..], type_count.results, key);
+                        match answer.found {
                             true ->
                                 step_value(
-                                    ValueState {
-                                        kind: VAL_INFERRED,
-                                        term: type_slots[key - 1].ty,
-                                        flag: false
-                                    },
+                                    ValueState { kind: VAL_INFERRED, term: answer.ty, flag: false },
                                     term_len,
                                     level_len,
                                     ctx_len,
@@ -3726,7 +3995,7 @@ public machine drive_judgment(
                                     level_arity,
                                     frames,
                                     frame_top,
-                                    judgment,
+                                    operation,
                                     step_budget,
                                     applications,
                                     visits,
@@ -3745,15 +4014,13 @@ public machine drive_judgment(
                             false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, step_budget),
                             true -> {
                                 let next_top: u64 = frame_top - 1;
-                                let key: u64 = frames[next_top].inference_key;
-                                match value.kind == VAL_INFERRED && key > 0 && key <= type_slots.length {
+                                match value.kind == VAL_INFERRED {
                                     true -> {
-                                        type_slots[key - 1].ty = value.term;
-                                        type_slots[key - 1].inferred = true;
+                                        |types|::complete(type_slots, type_count, frames[next_top].inference_key, value.term);
                                     },
                                     false -> {}
                                 };
-                                frames[next_top].inference_key = 0;
+                                frames[next_top].inference_key = |types|::Key { .. };
                                 let frame: JudgmentFrame = frames[next_top];
                                 match frame.kind <= FRAME_CHECK_ACTUAL || frame.kind >= FRAME_SCRUTINEE {
                                     true ->
@@ -3777,7 +4044,9 @@ public machine drive_judgment(
                                             remap_frames,
                                             reduction_args,
                                             remap_steps,
-                                            level_visits
+                                            level_visits,
+                                            visits,
+                                            normal_params
                                         ),
                                     false ->
                                         resume_conv_once(

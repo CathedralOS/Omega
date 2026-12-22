@@ -232,31 +232,52 @@ machine uniform_parameters(
             transition sort.status == |tc|::TYPE_OK {
                 false -> sort.status,
                 true -> {
-                    let ty: |tw|::TermOpResult = |tw|::term_push(
+                    let equal: |tc|::JudgmentResult = |tc|::drive_judgment(
+                        term_info,
+                        intern_slots,
                         terms,
                         state.term_len,
-                        |tw|::TermNode {
-                            tag: |tw|::TERM_SORT,
-                            payload: sort.sort_kind as u32,
-                            c0: sort.level,
-                            ..
-                        }
+                        levels,
+                        state.level_len,
+                        signature,
+                        @expected[..i],
+                        arity,
+                        |tc|::Judgment::Convert {
+                            left: actual[i],
+                            right: expected[i],
+                            shared_type: sort.handle
+                        },
+                        state.budget,
+                        ctx,
+                        type_slots,
+                        frames,
+                        applications,
+                        visits,
+                        slots,
+                        work,
+                        reduction_args,
+                        steps,
+                        level_visits,
+                        normal
                     );
-                    transition ty.status == |tw|::KERNEL_OK {
-                        false -> |tc|::map_kernel_error(ty.status),
-                        true -> {
-                            let equal: |tc|::JudgmentResult = |tc|::drive_judgment(
+                    state.term_len = equal.next_term_len;
+                    state.level_len = equal.next_level_len;
+                    state.budget = equal.budget;
+                    transition {
+                        equal.status != |tc|::TYPE_OK -> equal.status,
+                        !equal.converted -> PARAMETER_MISMATCH,
+                        _ ->
+                            uniform_parameters(
                                 term_info,
                                 intern_slots,
+                                state,
                                 terms,
-                                ty.next_len,
                                 levels,
-                                state.level_len,
                                 signature,
-                                @expected[..i],
                                 arity,
-                                |tc|::Judgment::Convert { left: actual[i], right: expected[i], shared_type: ty.handle },
-                                state.budget,
+                                expected,
+                                actual,
+                                i + 1,
                                 ctx,
                                 type_slots,
                                 frames,
@@ -268,39 +289,7 @@ machine uniform_parameters(
                                 steps,
                                 level_visits,
                                 normal
-                            );
-                            state.term_len = equal.next_term_len;
-                            state.level_len = equal.next_level_len;
-                            state.budget = equal.budget;
-                            transition {
-                                equal.status != |tc|::TYPE_OK -> equal.status,
-                                !equal.converted -> PARAMETER_MISMATCH,
-                                _ ->
-                                    uniform_parameters(
-                                        term_info,
-                                        intern_slots,
-                                        state,
-                                        terms,
-                                        levels,
-                                        signature,
-                                        arity,
-                                        expected,
-                                        actual,
-                                        i + 1,
-                                        ctx,
-                                        type_slots,
-                                        frames,
-                                        applications,
-                                        visits,
-                                        slots,
-                                        work,
-                                        reduction_args,
-                                        steps,
-                                        level_visits,
-                                        normal
-                                    )
-                            }
-                        }
+                            )
                     }
                 }
             }
