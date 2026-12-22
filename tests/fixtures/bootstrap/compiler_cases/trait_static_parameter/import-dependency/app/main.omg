@@ -1,0 +1,6 @@
+use {lib}/api.omg;
+
+machine main(
+) -> u8 {
+    |api|::entry()
+}

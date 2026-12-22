@@ -1,0 +1,16 @@
+use helper.omg;
+trait File {
+    machine value(
+    ) -> u8;
+}
+Worker satisfies File {
+    machine value(
+    ) -> u8 {
+        42
+    }
+}
+
+machine main(
+) -> u8 {
+    |helper|::read::<Worker>()
+}

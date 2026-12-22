@@ -60,17 +60,35 @@ machine OmegaScalarCompiler::collect_inline_members(@mutable self, source: @[u8]
     }
     machine block(index: i32, row: OmegaImplementationSyntax) {
         self.construction.member_blocks[implementations + index].end = 0;
-        transition (row.static_parameter_count == 0) && (row.member_count > 0) &&
-            ((self.is_subject_unit(self.parser.sources.unit_at(row.start)) == 1) ||
-             (self.selected_provider_slot(row.name.start, 0) >= 0)) {
-            true -> owner_kind(index, row, self.local_ordinary_requirement(source, row))
+        transition (row.static_parameter_count == 0) && (row.member_count > 0) {
+            true -> classify(index, row, self.selected_provider_slot(row.name.start, 0))
             _ -> candidate(index + 1)
         }
     }
-    machine owner_kind(index: i32, row: OmegaImplementationSyntax, owner: i32) {
-        transition owner < 0 {
-            true -> supply(index, row, owner, self.sealed_provider_targets(source, row))
-            _ -> bodies(index, row, owner)
+    // A selected service keeps its Build binding. Other qualified names
+    // cannot be resolved until the directory contains every source file.
+    machine classify(index: i32, row: OmegaImplementationSyntax, selection: i32) {
+        transition selection >= 0 {
+            true -> supply(index, row, -1, self.sealed_provider_targets(source, row))
+            _ -> declared(index, row, self.parser.type_references[row.trait_type])
+        }
+    }
+    machine declared(index: i32, row: OmegaImplementationSyntax, ty: OmegaTypeReferenceSyntax) {
+        transition ty.kind {
+            OmegaTypeReferenceKind::Named -> named(index, row, ty)
+            _ -> candidate(index + 1)
+        }
+    }
+    machine named(index: i32, row: OmegaImplementationSyntax, ty: OmegaTypeReferenceSyntax) {
+        transition (source[ty.payload0] == '|') || (self.local_ordinary_requirement(source, row) >= 0) {
+            true -> bodies(index, row, implementations + index)
+            _ -> local_service(index, row)
+        }
+    }
+    machine local_service(index: i32, row: OmegaImplementationSyntax) {
+        transition self.is_subject_unit(self.parser.sources.unit_at(row.start)) {
+            1 -> supply(index, row, -1, self.sealed_provider_targets(source, row))
+            _ -> candidate(index + 1)
         }
     }
     machine supply(index: i32, row: OmegaImplementationSyntax, owner: i32, targets: i32) {
@@ -115,14 +133,8 @@ machine OmegaScalarCompiler::collect_requirement_members(@mutable self, source: 
     }
     machine kind(unit: i32) {
         transition owner >= 0 {
-            true -> ordinary(self.parser.ordinary_traits[owner])
-            _ -> provider(unit)
-        }
-    }
-    machine ordinary(item: OmegaTraitSyntax) {
-        transition row.member_count == item.requirement_count {
             true -> operation(OmegaMemberContract::Ordinary(owner), 0)
-            _ -> 0
+            _ -> provider(unit)
         }
     }
     machine provider(unit: i32) {
@@ -242,30 +254,22 @@ machine OmegaScalarCompiler::inline_member(@mutable self, index: i32) -> i32 {
     }
 }
 
-// The contract is retained in the implementation file's syntax. Compare
-// declaration identities in the Product, including for forwarded binders.
-machine OmegaScalarCompiler::implementation_trait(@mutable self, index: i32) -> i32 {
-    let row: OmegaMemberBlock = self.construction.member_blocks[index];
-    transition row.end > 0 {
-        true -> contract(self.construction.member_contracts[row.first])
+// The reference belongs to the implementation file. In staged construction
+// its handle is meaningful only while that file's syntax is installed.
+machine OmegaScalarCompiler::implementation_trait(@mutable self, source: @[u8], index: i32) -> i32 {
+    let caller: i32 = self.parser.unit_index;
+    transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, index)) {
+        1 -> resolve(caller, self.parser.type_references[self.parser.implementations[index].trait_type])
         _ -> -1
     }
-    machine contract(kind: OmegaMemberContract) {
-        transition kind {
-            OmegaMemberContract::Ordinary{owner} -> declaration(owner)
-            _ -> -1
-        }
-    }
-    machine declaration(owner: i32) {
-        transition self.construction.active {
-            1 -> owner + self.construction.units[self.construction.implementations[index].unit].trait_count
-            _ -> owner
-        }
+    machine resolve(unit: i32, ty: OmegaTypeReferenceSyntax) {
+        let owner: i32 = self.resolve_declaration(source, ty.payload0, ty.payload1, OmegaDeclarationKind::OrdinaryTrait);
+        transition self.select_construction_unit(source, unit) { 1 -> owner _ -> -1 }
     }
 }
 
 machine OmegaScalarCompiler::direct_member(@mutable self, index: i32) -> i32 {
-    transition self.construction.member_contracts[index] { OmegaMemberContract::Ordinary{owner} -> 1 _ -> 0 }
+    transition self.construction.member_contracts[index] { OmegaMemberContract::Ordinary{block} -> 1 _ -> 0 }
 }
 
 machine OmegaScalarCompiler::check_inline_member(@mutable self, source: @[u8], index: i32, item: OmegaMachineSyntax) -> i32 {
@@ -275,31 +279,20 @@ machine OmegaScalarCompiler::check_inline_member(@mutable self, source: @[u8], i
     }
     machine owner_kind(kind: OmegaMemberContract) {
         transition kind {
-            OmegaMemberContract::Ordinary{owner} -> contract(self.parser.ordinary_traits[owner])
+            OmegaMemberContract::Ordinary{block} -> ordinary(block, self.implementation_trait(source, block))
             OmegaMemberContract::Service{site, members} -> self.check_provider_operation(source, item, site, members)
             _ -> 0
         }
     }
-    machine contract(owner: OmegaTraitSyntax) {
-        transition self.check_ordinary_trait(source, owner) {
-            1 -> lookup(owner, self.parser.members[item.first_path_member])
-            _ -> 0
+    machine ordinary(block: i32, owner: i32) {
+        let interval: OmegaMemberBlock = self.construction.member_blocks[block];
+        transition owner >= 0 {
+            true -> self.check_ordinary_member(source, item, -2, owner, self.parser.members[item.first_path_member],
+                interval.end - interval.first)
+            _ -> unsupported()
         }
     }
-    machine lookup(owner: OmegaTraitSyntax, name: OmegaRelativeSpan) {
-        transition true { true -> found(self.ordinary_operation(source, owner, name), name.start) }
-    }
-    machine found(signature: i32, site: i32) {
-        transition signature >= 0 {
-            true -> requirement(self.parser.callable_signatures[signature])
-            _ -> reject(site)
-        }
-    }
-    machine requirement(row: OmegaCallableSignatureSyntax) {
-        return self.check_signature_implementation(source, item, -2, row,
-            self.requirement_effects(source, row.first_clause, row.clause_count), self.signature_result(source, row));
-    }
-    machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported() { self.record_incomplete(4, item.start); return 0; }
 }
 
 // The parser stores states in file order. Linking rebases each machine's
@@ -633,20 +626,9 @@ machine OmegaScalarCompiler::check_ordinary_satisfaction(@mutable self, source: 
     }
     machine selected(name: OmegaRelativeSpan, owner: i32) {
         transition owner >= 0 {
-            true -> locate(owner, self.parser.members[self.parser.machine_clauses[index].first_member + 1])
+            true -> self.check_ordinary_member(source, item, index, owner,
+                self.parser.members[self.parser.machine_clauses[index].first_member + 1], -1)
             _ -> absent(name)
-        }
-    }
-    machine locate(owner: i32, member: OmegaRelativeSpan) {
-        transition self.construction.active {
-            1 -> load(owner, self.construction.traits[owner].unit, member)
-            _ -> checked(self.parser.ordinary_traits[owner], member)
-        }
-    }
-    machine load(owner: i32, unit: i32, member: OmegaRelativeSpan) {
-        transition self.select_construction_unit(source, unit) {
-            1 -> checked(self.parser.ordinary_traits[owner - self.construction.units[unit].trait_count], member)
-            _ -> 0
         }
     }
     machine absent(name: OmegaRelativeSpan) {
@@ -658,7 +640,31 @@ machine OmegaScalarCompiler::check_ordinary_satisfaction(@mutable self, source: 
             _ -> unsupported(self.parser.machine_clauses[index].start)
         }
     }
-    machine checked(owner: OmegaTraitSyntax, name: OmegaRelativeSpan) {
+    machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+}
+
+// An inline block must cover the whole trait, whereas a satisfaction
+// clause selects a single requirement. Both use the declaring signature.
+machine OmegaScalarCompiler::check_ordinary_member(@mutable self, source: @[u8], item: OmegaMachineSyntax,
+    index: i32, declaration: i32, member: OmegaRelativeSpan, count: i32) -> i32 {
+    transition self.construction.active {
+        1 -> load(self.construction.traits[declaration].unit)
+        _ -> checked(self.parser.ordinary_traits[declaration])
+    }
+    machine load(unit: i32) {
+        transition self.select_construction_unit(source, unit) {
+            1 -> checked(self.parser.ordinary_traits[declaration - self.construction.units[unit].trait_count])
+            _ -> 0
+        }
+    }
+    machine checked(owner: OmegaTraitSyntax) {
+        transition (count < 0) || (count == owner.requirement_count) {
+            true -> requirement_owner(owner, member)
+            _ -> unsupported(item.start)
+        }
+    }
+    machine requirement_owner(owner: OmegaTraitSyntax, name: OmegaRelativeSpan) {
         transition self.check_ordinary_trait(source, owner) {
             1 -> found(self.ordinary_operation(source, owner, name), name.start)
             _ -> 0

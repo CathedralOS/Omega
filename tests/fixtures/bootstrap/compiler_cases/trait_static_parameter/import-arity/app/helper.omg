@@ -1,0 +1,12 @@
+trait File {
+    machine value(
+    ) -> u8;
+
+    machine other(
+    ) -> u8;
+}
+
+machine read<const F: File>(
+) -> u8 {
+    F::value()
+}
