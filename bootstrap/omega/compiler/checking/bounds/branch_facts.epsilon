@@ -1173,13 +1173,27 @@ machine OmegaScalarCompiler::syntax_call_args_no_mut(
 machine OmegaScalarCompiler::syntax_top_expr_no_mut(
     @mutable self, source: @[u8], state: i32, before: i32, expression: i32
 ) -> i32 {
-    transition expression >= 0 {
-        true -> dispatch(self.parser.expressions[expression])
-        _ -> 1
+    return self.syntax_top_expr_no_mut_depth(source, state, before, expression, 16);
+}
+
+machine OmegaScalarCompiler::syntax_top_expr_no_mut_depth(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32, depth: i32
+) -> i32 {
+    transition expression < 0 {
+        true -> 1
+        _ -> check_depth()
+    }
+    machine check_depth() {
+        transition depth > 0 {
+            true -> dispatch(self.parser.expressions[expression])
+            _ -> 0
+        }
     }
     machine dispatch(row: OmegaExpressionSyntax) {
         transition row.kind {
             OmegaExpressionKind::Call -> top_call(self.parser.call_expressions[row.payload0])
+            OmegaExpressionKind::Match -> top_match(row)
+            OmegaExpressionKind::CaseMatch -> top_case_match(row)
             _ -> self.syntax_no_mut_pass(source, state, before, expression, 0, 64)
         }
     }
@@ -1188,7 +1202,49 @@ machine OmegaScalarCompiler::syntax_top_expr_no_mut(
             ((call.has_receiver == 0) || (self.syntax_no_mut_pass(source, state, before, call.receiver, 0, 64) == 1)) &&
             ((self.syntax_call_args_no_mut(source, state, before, call.first_argument, call.argument_count) == 1) ||
              ((call.has_receiver == 0) && (call.argument_count == 1) &&
-              (self.syntax_top_expr_no_mut(source, state, before, self.parser.call_arguments[call.first_argument]) == 1)));
+              (self.syntax_top_expr_no_mut_depth(source, state, before, self.parser.call_arguments[call.first_argument], depth - 1) == 1)));
+    }
+    machine top_match(row: OmegaExpressionSyntax) {
+        transition ((row.payload2 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, 64) == 1)) &&
+            (row.payload1 >= 0) &&
+            (self.syntax_top_expr_no_mut_depth(source, state, before, row.payload1, depth - 1) == 1) {
+            true -> top_match_arms(row.payload0)
+            _ -> 0
+        }
+    }
+    machine top_match_arms(index: i32) {
+        transition index >= 0 {
+            true -> top_match_arm(self.parser.match_arms[index])
+            _ -> 1
+        }
+    }
+    machine top_match_arm(arm: OmegaValueMatchArm) {
+        transition (self.syntax_no_mut_pass(source, state, before, arm.condition, 0, 64) == 1) &&
+            (self.syntax_top_expr_no_mut_depth(source, state, before, arm.value, depth - 1) == 1) {
+            true -> top_match_arms(arm.next_arm)
+            _ -> 0
+        }
+    }
+    machine top_case_match(row: OmegaExpressionSyntax) {
+        transition (self.syntax_no_mut_pass(source, state, before, row.payload2, 0, 64) == 1) &&
+            ((row.payload5 < 0) || (self.syntax_no_mut_pass(source, state, before, row.payload5, 0, 64) == 1)) &&
+            ((row.payload1 < 0) || (self.syntax_top_expr_no_mut_depth(source, state, before, row.payload1, depth - 1) == 1)) {
+            true -> top_case_arms(row.payload0)
+            _ -> 0
+        }
+    }
+    machine top_case_arms(index: i32) {
+        transition index >= 0 {
+            true -> top_case_arm(self.parser.match_arms[index])
+            _ -> 1
+        }
+    }
+    machine top_case_arm(arm: OmegaValueMatchArm) {
+        transition ((arm.guard < 0) || (self.syntax_no_mut_pass(source, state, before, arm.guard, 0, 64) == 1)) &&
+            (self.syntax_top_expr_no_mut_depth(source, state, before, arm.value, depth - 1) == 1) {
+            true -> top_case_arms(arm.next_arm)
+            _ -> 0
+        }
     }
 }
 
