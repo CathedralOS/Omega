@@ -427,112 +427,11 @@ machine resolve_import_from_page(
     }
 }
 
-data RootEntrySelection [copy] {
-    found: bool8;
-    ambiguous: bool8;
-    machine_id: u32;
-    machine_symbol: u32;
-}
-
-machine find_root_nullary_entry(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    lowered: @|ir|::LoweredProgram,
-    entry_name: @[u8]
-) -> RootEntrySelection
-    reaches none {
-    let machine_count: u64 = lowered.machine_count as u64;
-    transition machine_count == 0u64 || machine_count > lowered.machines.length || entry_name.length == 0u64 {
-        true -> RootEntrySelection {
-                found: false,
-                ambiguous: false,
-                machine_id: 0u32,
-                machine_symbol: 0u32
-            },
-        false -> scan_machines(resolved, lowered, entry_name, 0u64, machine_count, 0u64, 0u32, 0u32)
-    }
-
-    machine scan_machines(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        lowered: @|ir|::LoweredProgram,
-        entry_name: @[u8],
-        slot: u64,
-        count: u64,
-        matches: u64,
-        matched_id: u32,
-        matched_symbol: u32
-    ) -> RootEntrySelection
-        requires slot <= count && count <= lowered.machines.length
-        reaches none
-        terminates by count - slot {
-        transition slot == count {
-            true -> RootEntrySelection {
-                    found: matches == 1u64,
-                    ambiguous: matches > 1u64,
-                    machine_id: matched_id,
-                    machine_symbol: matched_symbol
-                },
-            false -> {
-                let row: |ir|::LoweredMachine = lowered.machines[slot];
-                let sym_id: u32 = row.sym_id;
-                let matches_here: bool8 = match sym_id == 0u32 || row.param_count != 0u32 || row.block_count == 0u32 || slot >= 4294967295u64 {
-                    true -> false,
-                    false -> {
-                        let sym_slot: u64 = (sym_id - 1u32) as u64;
-                        match sym_slot < resolved.symbol_parent.length && sym_slot < resolved.symbol_kind.length && sym_slot < resolved.symbol_name.length {
-                            false -> false,
-                            true ->
-                                resolved.symbol_parent[sym_slot] == |rside|::ROOT_SYMBOL && resolved.symbol_kind[sym_slot] == |rside|::KIND_MACHINE
-                                    && |rside|::name_equals(@resolved.names, resolved.symbol_name[sym_slot], entry_name)
-                        }
-                    }
-                };
-                transition matches_here && slot < 4294967295u64 {
-                    true -> scan_machines(resolved, lowered, entry_name, slot + 1u64, count, matches +| 1u64, (slot + 1u64) as u32, sym_id),
-                    false -> scan_machines(resolved, lowered, entry_name, slot + 1u64, count, matches, matched_id, matched_symbol)
-                }
-            }
-        }
-    }
-}
-
-machine publish_entry_artifact(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    lowered: @|ir|::LoweredProgram,
-    checked: @|verdict|::CheckedProgramVerdict,
-    entry_name: @[u8],
-    publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
-    output: @mutable [u8]
-) -> |stage07|::CanonicalPsiCustodyPublishResult {
-    let pub_custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-    transition entry_name.length == 0u64 {
-        true -> |stage07|::publish_canonical_psiart_with_custody(lowered, checked, @pub_custody, publication, output),
-        false -> {
-            let selected: RootEntrySelection = find_root_nullary_entry(resolved, lowered, entry_name);
-            transition selected.found && !selected.ambiguous {
-                true ->
-                    |stage07|::publish_checked_callable(
-                        lowered,
-                        checked,
-                        @pub_custody,
-                        |stage07|::CallablePurpose::Application,
-                        selected.machine_id,
-                        selected.machine_symbol,
-                        publication,
-                        output
-                    ),
-                false -> |stage07|::publish_for_entry(lowered, checked, @pub_custody, entry_name, publication, output)
-            }
-        }
-    }
-}
-
 public machine compile_multi_file(
     bytes: @[u8],
     files: @[MultiFileEntry],
     edges: @[MultiFileProductEdge],
     entry_index: u64,
-    entry_name: @[u8],
     workspace: @mutable MultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
@@ -563,18 +462,7 @@ public machine compile_multi_file(
             let end: u64 = entry.source_start +| entry.source_len;
             transition entry.source_start <= end && end <= bytes.length {
                 false -> failed_result(MULTI_FILE_ERR_IMPORT),
-                true ->
-                    compile_loaded(
-                        bytes,
-                        @bytes[entry.source_start..end],
-                        make_source_file(entry, 0),
-                        entry_name,
-                        count - 1,
-                        blocks,
-                        imports,
-                        workspace,
-                        output
-                    )
+                true -> compile_loaded(bytes, @bytes[entry.source_start..end], make_source_file(entry, 0), count - 1, blocks, imports, workspace, output)
             }
         }
     }
@@ -584,7 +472,6 @@ machine compile_loaded(
     bytes: @[u8],
     source: @[u8],
     entry: |custody|::SourceFile,
-    entry_name: @[u8],
     count: u64,
     blocks: u64,
     imports: u64,
@@ -622,15 +509,20 @@ machine compile_loaded(
             failed_result(MULTI_FILE_ERR_CHECK),
         _ -> {
             |checking|::check_lowered_program(@lowered, @mutable checked);
-            transition |checking|::is_admitted(@checked) {
-                false -> failed_result(MULTI_FILE_ERR_CHECK),
-                true -> {
-                    let published: |stage07|::CanonicalPsiCustodyPublishResult = publish_entry_artifact(
-                        @w.resolved,
-                        @typed,
+            // The default Build binds the root machine. A library or an
+            // imported declaration cannot substitute for that binding.
+            let selected: u64 = |stage07|::select_entry(@lowered, "main");
+            transition {
+                !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length -> failed_result(MULTI_FILE_ERR_CHECK),
+                _ -> {
+                    let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                    let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_checked_callable(
                         @lowered,
                         @checked,
-                        entry_name,
+                        @custody,
+                        |stage07|::CallablePurpose::Application,
+                        selected as u32,
+                        lowered.machines[selected - 1].sym_id,
                         @mutable publication,
                         output
                     );
