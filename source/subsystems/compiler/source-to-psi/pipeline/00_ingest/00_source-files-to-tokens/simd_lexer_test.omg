@@ -9,6 +9,8 @@ refusal positions.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {source_lexer_literals}/numbers.omg;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {source_lexer_literals}/lexer.omg as lex;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
 use {psi_tokens}/ingest.omg as ing;
@@ -226,6 +228,12 @@ machine simd_lexer_operator_lookahead_across_vectors(
     crashes? Trap {
     // Each operator starts in the last lane of a vector. The final range
     // takes both following bytes from beyond the 64-byte chunk.
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
+    };
     let source: [u8; 72] = "               ==              ..=             /*              ..=      ";
     let masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@source[..], 0u64);
     require_true((masks.operators.pairs & (1u64 <<% 15u64)) != 0u64);
@@ -241,6 +249,12 @@ machine simd_lexer_reuses_chunk_masks(
 )
     satisfies SimdLexerTests::run
     crashes? Trap {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
+    };
     let mixed: [u8; 72] = "0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ :&7 ; 0b1 .9 == ..= // e+ ";
     let blank: [u8; 72] = "                                                                        ";
     mutable masks: |scan|::ChunkMasks = |scan|::classify_chunk64(@mixed[..], 0u64);
@@ -492,19 +506,7 @@ machine check_token_lanes(
     terminates by 12u64 - lane_index {
     // Exercise both sides of each 16-byte lane boundary and the 64-byte chunk edge.
     let offsets: [u64; 13] = [
-        0u64,
-        14u64,
-        15u64,
-        16u64,
-        31u64,
-        32u64,
-        47u64,
-        48u64,
-        61u64,
-        62u64,
-        63u64,
-        64u64,
-        65u64
+        0u64, 14u64, 15u64, 16u64, 31u64, 32u64, 47u64, 48u64, 61u64, 62u64, 63u64, 64u64, 65u64
     ];
     let offset: u64 = offsets[lane_index] % 66u64;
     let end: u64 = offset + spelling.length + 72u64;

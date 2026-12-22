@@ -3,6 +3,8 @@
 // layouts share chunk preparation, with scalar scanning for uncertain spans.
 // lexer.omg owns the parser's psi_tokens compact stream.
 
+use {omega}/language/core/hardware/aarch64.omg as arm;
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 use {source_lexer_literals}/identifiers.omg;
@@ -409,13 +411,55 @@ machine has_split_radix(
     }
 }
 
-machine prepare_chunk64(
-    win: @[u8],
-    m: @mutable |sscan|::ChunkMasks
-) -> PreparedChunk
-    requires win.length == 72u64
+data CountChunk [copy] {
+    starts: u64;
+    bad: u64;
+    radix: u64;
+    last_bit: u64;
+}
+
+machine prepare_count_chunk64(
+    win: @[u8]
+) -> CountChunk
+    requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
     ensures result.last_bit <= 64u64 {
-    |sscan|::classify_chunk64_into(win, 0u64, m);
+    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast(win, 0u64, false);
+    let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
+    let other: u64 = ~(m.ws | m.ident_cont);
+    let starts0: u64 = id_starts | other;
+    let pairs: u64 = m.operators.pairs;
+    let triples: u64 = m.operators.triples;
+    let continuations: u64 = (pairs <<% 1u64) | (triples <<% 2u64);
+    let starts: u64 = starts0 & (~continuations);
+
+    let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
+    let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
+    let digit_starts: u64 = id_starts & m.digit;
+    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
+        true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
+        _ -> 0u64
+    };
+    let last_bit: u64 = match starts != 0u64 {
+        true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
+        _ -> 64u64
+    };
+    let bad: u64 = starts & (m.always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
+    let first_bad: u64 = bad & (0u64 -% bad);
+    let active: u64 = ((first_bad -% 1u64) | first_bad) & 9223372036854775807u64;
+    CountChunk {
+        starts: starts,
+        bad: bad,
+        radix: digit_starts & m.operators.short_radix & active,
+        last_bit: last_bit
+    }
+}
+
+machine prepare_chunk64(
+    win: @[u8]
+) -> PreparedChunk
+    requires win.length == 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
+    ensures result.last_bit <= 64u64 {
+    let m: |sscan|::FastChunkMasks = |sscan|::classify_chunk64_fast(win, 0u64, false);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;
@@ -428,9 +472,8 @@ machine prepare_chunk64(
     // overlaps a later candidate or belongs to the next chunk.
     let overlaps: u64 = pairs & ((pairs >> 1u64) | (triples & (pairs >> 2u64)));
     let crosses: u64 = (pairs & (1u64 <<% 63u64)) | (triples & (1u64 <<% 62u64));
-    let always_complex: u64 = ~(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
     let digit_starts: u64 = id_starts & m.digit;
-    let bad_digits: u64 = match digit_starts != 0u64 && (m.maybe_multi | m.operators.exponents) != 0u64 {
+    let bad_digits: u64 = match digit_starts != 0u64 && (m.possible_first | m.operators.exponents) != 0u64 {
         true -> scan_bad_digits(win, m.ident_cont, m.operators.exponents, digit_starts, 0u64),
         _ -> 0u64
     };
@@ -438,10 +481,10 @@ machine prepare_chunk64(
         true -> 63u64 - (|int_ops|::leading_zeros_u64(starts) % 64u64),
         _ -> 64u64
     };
-    let bad: u64 = starts & (always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
+    let bad: u64 = starts & (m.always_complex | overlaps | crosses | m.operators.comments | m.operators.leading_float | bad_digits);
     // Bytes beyond the first scalar bridge may belong to strings or comments.
     let first_bad: u64 = bad & (0u64 -% bad);
-    let active: u64 = (first_bad -% 1u64) | first_bad;
+    let active: u64 = ((first_bad -% 1u64) | first_bad) & 9223372036854775807u64;
     PreparedChunk {
         starts: starts,
         ident_cont: m.ident_cont,
@@ -597,10 +640,10 @@ public machine cursor_drain_count(
     start: u64,
     end: u64
 ) -> |ing|::TokenCursor {
-    mutable masks: |sscan|::ChunkMasks;
-    transition end > src.length || start > end {
-        true -> cursor_init_range(start, end),
-        _ -> loop_count(@mutable masks, src, start, end, 0u32)
+    transition {
+        end > src.length || start > end -> cursor_init_range(start, end),
+        !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) -> make_err_cursor(start, end, 0u32, start),
+        _ -> loop_count(src, start, end, 0u32)
     }
 
     machine make_ok_cursor(
@@ -643,69 +686,46 @@ public machine cursor_drain_count(
     }
 
     machine loop_count(
-        masks: @mutable |sscan|::ChunkMasks,
         src: @[u8],
         pos: u64,
         end: u64,
         count: u32
     ) -> |ing|::TokenCursor
-        requires pos <= end, end <= src.length
+        requires pos <= end, end <= src.length, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by end - pos {
         match end >= 72u64 && pos <= end - 72u64 {
             true -> {
-                let win: @[u8] = @src[pos..(pos + 72u64)];
-                let ch: PreparedChunk = prepare_chunk64(win, masks);
+                mutable added: u64 = 0u64;
+                mutable is_radix: bool8 = false;
+                let stop_pos: u64 = |sscan|::count_fast_run(src, pos, end, @mutable added, @mutable is_radix);
+                let next_count: u32 = sat_add_u32_u64(count, added);
                 transition {
-                    has_split_radix(src, pos, end, ch.radix) -> tail_count(src, pos, end, count),
-                    ch.last_bit < 64u64 -> {
-                        let p_end: u64 = pos + 72u64;
-                        let has_bad: bool8 = ch.bad != 0u64;
-                        let first_bad: u64 = match has_bad {
-                            true -> (|int_ops|::trailing_zeros_u64(ch.bad) % 64u64),
-                            _ -> 64u64
-                        };
-                        let stop_bit: u64 = match first_bad < ch.last_bit {
-                            true -> first_bad,
-                            _ -> ch.last_bit
-                        };
-                        let prefix_mask: u64 = match stop_bit > 0u64 {
-                            true -> ((1u64 <<% stop_bit) -% 1u64),
-                            _ -> 0u64
-                        };
-                        let added: u64 = |sscan|::popcount_u64(ch.starts & prefix_mask);
-                        let next_count: u32 = sat_add_u32_u64(count, added);
+                    is_radix && stop_pos <= end - 72u64 -> {
+                        let win: @[u8] = @src[stop_pos..(stop_pos + 72u64)];
+                        let ch: CountChunk = prepare_count_chunk64(win);
                         transition {
-                            first_bad < ch.last_bit && first_bad < 64u64 -> {
-                                let spos: u64 = p_end - (72u64 - first_bad);
-                                let st: RawStep = scan_one_raw(src, spos, end);
-                                transition {
-                                    !st.ok -> make_err_cursor(spos, end, next_count, st.next_pos),
-                                    st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
-                                    st.next_pos <= end && end - st.next_pos < end - pos ->
-                                        loop_count(masks, src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
-                                    _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
-                                }
-                            },
-                            ch.last_bit == 0u64 -> {
-                                let st: RawStep = scan_one_raw(src, pos, end);
-                                transition {
-                                    !st.ok -> make_err_cursor(pos, end, next_count, st.next_pos),
-                                    st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
-                                    st.next_pos <= end && end - st.next_pos < end - pos ->
-                                        loop_count(masks, src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
-                                    _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
-                                }
-                            },
+                            ch.radix != 0u64 && has_split_radix(src, stop_pos, end, ch.radix) -> tail_count(src, stop_pos, end, next_count),
                             _ -> {
-                                let next_pos: u64 = p_end - (72u64 - ch.last_bit);
-                                match next_pos <= end && end - next_pos < end - pos {
-                                    true -> loop_count(masks, src, next_pos, end, next_count),
-                                    _ -> make_ok_cursor(end, end, next_count)
+                                let st: RawStep = scan_one_raw(src, stop_pos, end);
+                                transition {
+                                    !st.ok -> make_err_cursor(stop_pos, end, next_count, st.next_pos),
+                                    st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
+                                    st.next_pos <= end && end - st.next_pos < end - pos -> loop_count(src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
+                                    _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
                                 }
                             }
                         }
                     },
-                    _ -> loop_count(masks, src, pos + 64u64, end, count)
+                    stop_pos > end - 72u64 -> tail_count(src, stop_pos, end, next_count),
+                    _ -> {
+                        let st: RawStep = scan_one_raw(src, stop_pos, end);
+                        transition {
+                            !st.ok -> make_err_cursor(stop_pos, end, next_count, st.next_pos),
+                            st.tok.kind == |lex|::TOK_EOF -> make_ok_cursor(st.next_pos, end, next_count),
+                            st.next_pos <= end && end - st.next_pos < end - pos -> loop_count(src, st.next_pos, end, sat_add_u32_u64(next_count, 1u64)),
+                            _ -> make_ok_cursor(end, end, sat_add_u32_u64(next_count, 1u64))
+                        }
+                    }
                 }
             },
             _ -> tail_count(src, pos, end, count)
@@ -750,7 +770,7 @@ public machine lex_compact_soa(
         true -> cap0,
         _ -> lens.length
     };
-    transition end > src.length || start > end {
+    transition end > src.length || start > end || !(|x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)) {
         true -> CompactLexResult { ok: false, count: 0u64, err_pos: start, overflow: false },
         _ -> loop_soa(@mutable masks, src, start, end, kinds, starts, lens, cap, 0u64)
     }
@@ -766,14 +786,15 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+            || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by end - pos {
         match end >= 72u64 && pos <= end - 72u64 {
             true -> {
                 let win: @[u8] = @src[pos..(pos + 72u64)];
-                let ch: PreparedChunk = prepare_chunk64(win, masks);
+                let ch: PreparedChunk = prepare_chunk64(win);
                 transition {
-                    has_split_radix(src, pos, end, ch.radix) -> tail_soa(src, pos, end, kinds, starts, lens, cap, out_len),
+                    ch.radix != 0u64 && has_split_radix(src, pos, end, ch.radix) -> tail_soa(src, pos, end, kinds, starts, lens, cap, out_len),
                     ch.last_bit < 64u64 -> {
                         let has_bad: bool8 = ch.bad != 0u64;
                         let first_bad: u64 = match has_bad {
@@ -920,7 +941,8 @@ public machine lex_compact_soa(
         cap: u64,
         out_len: u64
     ) -> CompactLexResult
-        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap
+        requires pos <= end, end <= src.length, cap <= kinds.length, cap <= starts.length, cap <= lens.length, out_len <= cap, |x86|::cpu_supports(|x86|::Feature::Ssse3)
+            || |arm|::cpu_supports(|arm|::Feature::Neon)
         terminates by end - pos {
         let st: RawStep = scan_one_raw(src, pos, end);
         transition {
@@ -1013,9 +1035,9 @@ public machine lex_compact_soa_packed(
         match end >= 72u64 && pos <= end - 72u64 {
             true -> {
                 let win: @[u8] = @src[pos..(pos + 72u64)];
-                let ch: PreparedChunk = prepare_chunk64(win, masks);
+                let ch: PreparedChunk = prepare_chunk64(win);
                 transition {
-                    has_split_radix(src, pos, end, ch.radix) -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len),
+                    ch.radix != 0u64 && has_split_radix(src, pos, end, ch.radix) -> tail_packed(src, pos, end, kinds, packed_spans, cap, out_len),
                     ch.last_bit < 64u64 -> {
                         let has_bad: bool8 = ch.bad != 0u64;
                         let first_bad: u64 = match has_bad {
