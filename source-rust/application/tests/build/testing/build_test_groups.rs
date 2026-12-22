@@ -1153,15 +1153,26 @@ machine main() reaches |process_exit|::ProcessExit {
     |process_exit|::ProcessExit::exit_process(17);
 }
 "#;
-    let output = run_process_exit_cohort(host.target_name(), "cohort-dormant-exit", app_main);
-    let report = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{report}");
-    assert!(report.contains("cohorts=1 cohort_tests=2"), "{report}");
-    assert_eq!(
-        report.matches("native/Psi comparison agrees").count(),
-        2,
-        "{report}"
-    );
+    let single = app_main.replace("machine second() satisfies Tests::mixed {}", "");
+    for (name, source, count, stats) in [
+        ("single-dormant-exit", single.as_str(), 1, "single_tests=1"),
+        (
+            "cohort-dormant-exit",
+            app_main,
+            2,
+            "cohorts=1 cohort_tests=2",
+        ),
+    ] {
+        let output = run_process_exit_cohort(host.target_name(), name, source);
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+        assert!(report.contains(stats), "{report}");
+        assert_eq!(
+            report.matches("native/Psi comparison agrees").count(),
+            count,
+            "{report}"
+        );
+    }
 }
 
 #[test]

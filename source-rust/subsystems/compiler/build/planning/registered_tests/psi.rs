@@ -126,7 +126,7 @@ pub(super) struct TestInterpreter<'run, 'host, 'program> {
 }
 
 pub(super) fn execute(
-    cohort_entry: Option<semantic_vocabulary::MachineId>,
+    cohort_entry: semantic_vocabulary::MachineId,
     interpreter: TestInterpreter<'_, '_, '_>,
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
@@ -177,24 +177,19 @@ pub(super) fn execute(
         guest_arguments: Vec::new(),
         containment: None,
     };
-    let observation = match cohort_entry {
-        Some(entry_id) => {
-            let entry = terminal_runtime::CohortTestEntry::from_authorized(
-                program.authorized_artifact(),
-                entry_id,
-            )
-            .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
-            if let Some(session) = cohort_session {
-                session.execute_entry(request, entry)
-            } else {
-                terminal_runtime::retained_image::execute_prepared_cohort_entry(
-                    request,
-                    layouts.as_ref(),
-                    entry,
-                )
-            }
-        }
-        None => terminal_runtime::retained_image::execute_prepared(request, layouts.as_ref()),
+    let entry = terminal_runtime::CohortTestEntry::from_authorized(
+        program.authorized_artifact(),
+        cohort_entry,
+    )
+    .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
+    let observation = if let Some(session) = cohort_session {
+        session.execute_entry(request, entry)
+    } else {
+        terminal_runtime::retained_image::execute_prepared_cohort_entry(
+            request,
+            layouts.as_ref(),
+            entry,
+        )
     }
     .map_err(map_runtime_error)?;
     let termination = match observation.status {
