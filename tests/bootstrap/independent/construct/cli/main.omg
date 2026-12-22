@@ -1480,7 +1480,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let json_init: |buffer_lib|::ByteBuffer = open_buffer("");
-        match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, move json_init) {
+        match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, options.purpose, move json_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 1i32
@@ -1753,7 +1753,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let man_init: |buffer_lib|::ByteBuffer = open_buffer("");
-        match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, move man_init) {
+        match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, options.purpose, move man_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 1i32

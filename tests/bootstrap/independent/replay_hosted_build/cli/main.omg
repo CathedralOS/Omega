@@ -1216,7 +1216,7 @@ machine main()
                                 ),
                             false -> {
                                 let json_init: |buffer_lib|::ByteBuffer = open_text("");
-                                match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, move json_init) {
+                                match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, |wire_v2|::PURPOSE_EXECUTABLE, move json_init) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         1i32

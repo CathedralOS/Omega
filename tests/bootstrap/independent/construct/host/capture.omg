@@ -2079,13 +2079,14 @@ machine capture_packet_core(
 public machine format_packet_manifest_json(
     packet: @[u8],
     target_package: @[u8],
+    purpose: u32,
     output: |buffer_lib|::ByteBuffer
 ) -> |buffer_lib|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     let view: |deployment_verify|::PacketView = |deployment_verify|::parse_packet_view(packet);
-    transition view.valid {
+    transition view.valid && purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS && (purpose != |wire_v2|::PURPOSE_EXECUTABLE || view.unit_count > 0u64) {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             mutable active: |buffer_lib|::ByteBuffer = move output;
@@ -2099,7 +2100,7 @@ public machine format_packet_manifest_json(
                             match |buffer_lib|::buffer_push_slice(move step_two, "\",\"purpose\":") {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
-                                    match |buffer_lib|::buffer_push_u64_decimal(move step_three, view.purpose as u64) {
+                                    match |buffer_lib|::buffer_push_u64_decimal(move step_three, purpose as u64) {
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> finish_json_counts(move step_four, view)

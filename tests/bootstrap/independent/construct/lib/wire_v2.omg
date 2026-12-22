@@ -5,6 +5,16 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Pure v1/v2 closed-set deployment packet encoder, build-source validator,
 // source-path/ownership classifiers, and reported-location resolver.
+// Main::frame consumes a reserved zero followed by the version. Capture
+// purposes belong to the host manifest. The embedding chooses the operation.
+public machine valid_frame_header(
+    reserved: u32,
+    version: u32
+) -> bool8
+    reaches none {
+    reserved == 0u32 && (version == 1u32 || version == 2u32)
+}
+
 public const PURPOSE_CHECK: u32 = 0u32;
 public const PURPOSE_EXECUTABLE: u32 = 1u32;
 public const PURPOSE_LIBRARY: u32 = 2u32;
@@ -1437,7 +1447,8 @@ public machine encoder_encode(
     let unit_count: u64 = encoder_unit_count(@encoder);
     let build_source_count: u64 = encoder_build_source_count(@encoder);
     let total_units: u64 = unit_count +| build_source_count;
-    transition encoder.entry_configured && package_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && total_units <= MAX_TOTAL_UNITS && total_units >= unit_count
+    let valid_purpose: bool8 = purpose <= PURPOSE_DEPLOYMENTS && (purpose != PURPOSE_EXECUTABLE || (encoder.entry_unit as u64) < unit_count);
+    transition valid_purpose && encoder.entry_configured && package_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && total_units <= MAX_TOTAL_UNITS && total_units >= unit_count
             && encoder.strings_arena.length <= MAX_WIRE_WORD {
         false -> EncoderStepResult::Failed { encoder: move encoder },
         true -> {
@@ -1445,17 +1456,17 @@ public machine encoder_encode(
                 false -> {
                     transition encoder.build_entry_rows.length == 0u64 && encoder.build_source_rows.length == 0u64 {
                         false -> EncoderStepResult::Failed { encoder: move encoder },
-                        true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+                        true -> finalize_packet(move encoder, package_count, edge_count, unit_count, build_source_count)
                     }
                 },
                 true -> {
                     transition skip_build_validation {
-                        true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count),
+                        true -> finalize_packet(move encoder, package_count, edge_count, unit_count, build_source_count),
                         false -> {
                             let valid_build: bool8 = encoder_validate_build_sources(@encoder);
                             transition valid_build {
                                 false -> EncoderStepResult::Failed { encoder: move encoder },
-                                true -> finalize_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+                                true -> finalize_packet(move encoder, package_count, edge_count, unit_count, build_source_count)
                             }
                         }
                     }
@@ -1466,7 +1477,6 @@ public machine encoder_encode(
 
     machine finalize_packet(
         encoder: DeploymentEncoder,
-        purpose: u32,
         package_count: u64,
         edge_count: u64,
         unit_count: u64,
@@ -1478,13 +1488,12 @@ public machine encoder_encode(
         transition package_count <= MAX_PACKAGES && edge_count <= MAX_EDGES && unit_count <= MAX_TOTAL_UNITS && build_source_count <= MAX_TOTAL_UNITS
                 && encoder.strings_arena.length <= MAX_WIRE_WORD {
             false -> EncoderStepResult::Failed { encoder: move encoder },
-            true -> build_final_packet(move encoder, purpose, package_count, edge_count, unit_count, build_source_count)
+            true -> build_final_packet(move encoder, package_count, edge_count, unit_count, build_source_count)
         }
     }
 
     machine build_final_packet(
         encoder: DeploymentEncoder,
-        purpose: u32,
         package_count: u64,
         edge_count: u64,
         unit_count: u64,
@@ -1519,7 +1528,7 @@ public machine encoder_encode(
         mutable packet: |buffer_lib|::ByteBuffer = move packet_buffer;
         |buffer_lib|::buffer_clear(@mutable packet);
         let arena_length_word: u32 = strings_arena.length as u32;
-        transition push_four_u32(move packet, purpose, version, package_count as u32, edge_count as u32) {
+        transition push_four_u32(move packet, 0u32, version, package_count as u32, edge_count as u32) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packet } ->
                 EncoderStepResult::Failed {
                     encoder: DeploymentEncoder {
