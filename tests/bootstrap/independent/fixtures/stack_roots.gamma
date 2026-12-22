@@ -2,20 +2,24 @@
 ; trigger collection while both children are on the value stack. Reuse
 ; the entire nursery before reading those children through their parent.
 (def fill ((remaining Int)) Int
-  (if remaining
-    (let discarded Int (pair remaining remaining)
-      (fill (- remaining 1)))
-    0))
+  (let count Int remaining
+    (if count
+      (let discarded Int (pair count remaining)
+        (fill (- count 1)))
+      0)))
 
 (def main () Int
   (let ((before Int (fill 262142))
         (root Int (pair (pair 9 10) (pair 11 12)))
-        (after Int (fill 262144)))
+        ; Aliases on either side of the collection must see the moved root.
+        (saved Int root)
+        (after Int (fill 262144))
+        (again Int saved))
     ; A sum alone would miss a swap of either two fields or two children.
     (if (eq (first (first root)) 9)
-      (if (eq (second (first root)) 10)
+      (if (eq (second (first saved)) 10)
         (if (eq (first (second root)) 11)
-          (if (eq (second (second root)) 12) 42 4)
+          (if (eq (second (second again)) 12) 42 4)
           3)
         2)
       1)))
