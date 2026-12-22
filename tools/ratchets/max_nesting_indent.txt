@@ -759,7 +759,6 @@
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 92 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg
 60 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
-92 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/order_and_domains/proposition_order_and_crash_routes.omg
 84 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/quotients.omg
 76 source/subsystems/compiler/psi/artifact/declaration-encoding/wire.omg
 52 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg

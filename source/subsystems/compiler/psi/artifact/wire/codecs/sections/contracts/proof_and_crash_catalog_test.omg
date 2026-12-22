@@ -1161,3 +1161,24 @@ public machine test_crash_guard_rejects_reversed_equality()
     let result: |wire|::ReadU64Result = |routes|::read(@mutable reader, "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x02\x01\x01\0\0\0\x02\0");
     require_true(result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
 }
+
+public machine test_crash_bucket_requires_nonempty_exclusive_guards()
+    satisfies ProofAndCrashCatalogTests::run
+    crashes? Trap {
+    check("\x01\0\0\0\x01\x01\0\0\0\0", |codec|::CODEC_OK);
+    check("\x01\0\0\0\x01\0\0\0\0", |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x01\0\0\0\x01\x02\0\0\0\0\x01\x01\0\0\0\x01", |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x01\0\0\0\x01\x02\0\0\0\x01\x01\0\0\0\x01\0", |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x02\0\0\0\x02\x01\0\0\0\0\x01\x01\0\0\0\0", |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+    check("\x02\0\0\0\x01\x01\0\0\0\0\x01\x01\0\0\0\0", |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
+
+    machine check(
+        bytes: @[u8],
+        expected: u8
+    )
+        crashes? Trap {
+        mutable reader: |wire|::WireReader = |wire|::reader_new();
+        require_true(|routes|::read(@mutable reader, bytes).status == expected);
+        require_true(expected != |codec|::CODEC_OK || reader.offset == bytes.length);
+    }
+}
