@@ -59,11 +59,59 @@ machine push_stub_decls_step(
     }
 }
 
+public machine test_column_arithmetic_against_small_integers()
+    satisfies BinaryAndDivLawsTests::run
+    crashes? Trap {
+    check_pairs(0);
+    mutable nodes: [|bn|::BinPosNode; 4];
+    mutable bits: [u8; 4];
+    nodes[0] = |bn|::BinPosNode { tag: |badl|::BIN_POS_ONE, .. };
+    nodes[1] = |bn|::BinPosNode { tag: |badl|::BIN_POS_X1, inner: 1 };
+    require_true(!|badl|::pos_mul(@mutable nodes[..], 0, 1, 2, @mutable bits[..]).succeeded);
+    require_true(!|badl|::pos_add(@mutable nodes[..], 0, 2, 2, @mutable bits[..]).succeeded);
+    nodes[1] = |bn|::BinPosNode { tag: |badl|::BIN_POS_X1, inner: 0 };
+    nodes[2] = |bn|::BinPosNode { tag: 77, .. };
+    let short: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable nodes[..], 1, 1, 2, @mutable bits[..]);
+    require_true(!short.succeeded && short.next_slot == 2 && nodes[2].tag == 77);
+
+    machine check_pairs(
+        pair: u64
+    )
+        requires pair <= 225
+        terminates by 225 - pair
+        crashes? Trap {
+        transition pair < 225 {
+            false -> {},
+            true -> {
+                mutable arena: [|bn|::BinPosNode; 16];
+                mutable scratch: [u8; 8];
+                let a: u64 = (pair % 15) + 1;
+                let b: u64 = (pair / 15) + 1;
+                let lhs: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(a, @mutable arena[..], 0);
+                let rhs: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(b, @mutable arena[..], lhs.next_slot);
+                require_true(lhs.ok && rhs.ok);
+                let product: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable arena[..], lhs.root, rhs.root, rhs.next_slot, @mutable scratch[..]);
+                require_true(product.succeeded && |bn|::eval_bin_pos(@arena[..], product.root) == a * b);
+                let sum: |badl|::BinPosOpResult = |badl|::pos_add_carry(@mutable arena[..], lhs.root, rhs.root, rhs.next_slot, @mutable scratch[..]);
+                require_true(sum.succeeded && |bn|::eval_bin_pos(@arena[..], sum.root) == a + b + 1);
+                let diff: |badl|::BinIntOpResult = |badl|::pos_sub_nonneg(@mutable arena[..], lhs.root, rhs.root, 1, rhs.next_slot, @mutable scratch[..]);
+                require_true(diff.succeeded == (a > b));
+                match a > b {
+                    true -> require_true(|badl|::eval_bin_int_signed(@arena[..], diff.value).value == ((a - b - 1) as i64)),
+                    false -> {}
+                };
+                check_pairs(pair + 1)
+            }
+        }
+    }
+}
+
 public machine test_executable_binary_arith_and_order_parity()
     satisfies BinaryAndDivLawsTests::run
     crashes? Trap {
     mutable storage: BinaryAndDivTestBufs;
     let bufs: @mutable BinaryAndDivTestBufs = @mutable storage;
+    mutable bits: [u8; 16];
     let lit1: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(1u64, @mutable bufs.bin_nodes[..], 0u64);
     let lit6: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(6u64, @mutable bufs.bin_nodes[..], lit1.next_slot);
     let lit13: |bn|::BinPosBuildResult = |bn|::build_bin_pos_literal(13u64, @mutable bufs.bin_nodes[..], lit6.next_slot);
@@ -71,14 +119,14 @@ public machine test_executable_binary_arith_and_order_parity()
     require_true(lit1.ok && lit6.ok && lit13.ok && lit42.ok);
 
     // pos_succ, pos_pred_double, pos_pred_int
-    let succ_1: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit1.root, lit42.next_slot);
-    let succ_13: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit13.root, succ_1.next_slot);
-    let pd_1: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit1.root, succ_13.next_slot);
-    let pd_6: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit6.root, pd_1.next_slot);
-    let pd_13: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit13.root, pd_6.next_slot);
-    let pred_1: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit1.root, pd_13.next_slot);
-    let pred_6: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit6.root, pred_1.next_slot);
-    let pred_13: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit13.root, pred_6.next_slot);
+    let succ_1: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit1.root, lit42.next_slot, @mutable bits[..]);
+    let succ_13: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable bufs.bin_nodes[..], lit13.root, succ_1.next_slot, @mutable bits[..]);
+    let pd_1: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit1.root, succ_13.next_slot, @mutable bits[..]);
+    let pd_6: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit6.root, pd_1.next_slot, @mutable bits[..]);
+    let pd_13: |badl|::BinPosOpResult = |badl|::pos_pred_double(@mutable bufs.bin_nodes[..], lit13.root, pd_6.next_slot, @mutable bits[..]);
+    let pred_1: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit1.root, pd_13.next_slot, @mutable bits[..]);
+    let pred_6: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit6.root, pred_1.next_slot, @mutable bits[..]);
+    let pred_13: |badl|::BinIntOpResult = |badl|::pos_pred_int(@mutable bufs.bin_nodes[..], lit13.root, pred_6.next_slot, @mutable bits[..]);
     require_true(succ_1.succeeded && succ_13.succeeded && pd_1.succeeded && pd_6.succeeded && pd_13.succeeded);
     require_true(pred_1.succeeded && pred_6.succeeded && pred_13.succeeded);
     require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], succ_1.root) == 2u64);
@@ -91,15 +139,15 @@ public machine test_executable_binary_arith_and_order_parity()
     require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], pred_13.value).value == 12i64);
 
     // pos_add, pos_add_carry, pos_sub_int, pos_sub_minus_one, pos_sub_pos cancellation, pos_mul
-    let add_6_13: |badl|::BinPosOpResult = |badl|::pos_add(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, pred_13.next_slot);
-    let carry_6_13: |badl|::BinPosOpResult = |badl|::pos_add_carry(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, add_6_13.next_slot);
-    let cancel_6: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], add_6_13.root, lit13.root, carry_6_13.next_slot);
-    let clamp_one: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, cancel_6.next_slot);
-    let sub_neg: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, clamp_one.next_slot);
-    let sub_zero: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_neg.next_slot);
-    let subm1_eq: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_zero.next_slot);
-    let subm1_gt: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit6.root, subm1_eq.next_slot);
-    let mul_6_13: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, subm1_gt.next_slot);
+    let add_6_13: |badl|::BinPosOpResult = |badl|::pos_add(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, pred_13.next_slot, @mutable bits[..]);
+    let carry_6_13: |badl|::BinPosOpResult = |badl|::pos_add_carry(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, add_6_13.next_slot, @mutable bits[..]);
+    let cancel_6: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], add_6_13.root, lit13.root, carry_6_13.next_slot, @mutable bits[..]);
+    let clamp_one: |badl|::BinPosOpResult = |badl|::pos_sub_pos(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, cancel_6.next_slot, @mutable bits[..]);
+    let sub_neg: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, clamp_one.next_slot, @mutable bits[..]);
+    let sub_zero: |badl|::BinIntOpResult = |badl|::pos_sub_int(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_neg.next_slot, @mutable bits[..]);
+    let subm1_eq: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit13.root, sub_zero.next_slot, @mutable bits[..]);
+    let subm1_gt: |badl|::BinIntOpResult = |badl|::pos_sub_minus_one(@mutable bufs.bin_nodes[..], lit13.root, lit6.root, subm1_eq.next_slot, @mutable bits[..]);
+    let mul_6_13: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable bufs.bin_nodes[..], lit6.root, lit13.root, subm1_gt.next_slot, @mutable bits[..]);
     require_true(add_6_13.succeeded && carry_6_13.succeeded && cancel_6.succeeded && clamp_one.succeeded);
     require_true(sub_neg.succeeded && sub_zero.succeeded && subm1_eq.succeeded && subm1_gt.succeeded && mul_6_13.succeeded);
     require_true(|bn|::eval_bin_pos(@bufs.bin_nodes[..], add_6_13.root) == 19u64);
@@ -117,13 +165,13 @@ public machine test_executable_binary_arith_and_order_parity()
     let pos6: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_POS, pos_root: lit6.root };
     let neg6: |bn|::BinIntVal = |badl|::bin_neg(pos6);
     let pos13: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_POS, pos_root: lit13.root };
-    let odd_neg6: |badl|::BinIntOpResult = |badl|::bin_odd(@mutable bufs.bin_nodes[..], neg6, mul_6_13.next_slot);
-    let oddm1_pos6: |badl|::BinIntOpResult = |badl|::bin_odd_minus_one(@mutable bufs.bin_nodes[..], pos6, odd_neg6.next_slot);
-    let badd_res: |badl|::BinIntOpResult = |badl|::bin_add(@mutable bufs.bin_nodes[..], neg6, pos13, oddm1_pos6.next_slot);
-    let bsub_res: |badl|::BinIntOpResult = |badl|::bin_sub(@mutable bufs.bin_nodes[..], pos6, pos13, badd_res.next_slot);
-    let bmul_res: |badl|::BinIntOpResult = |badl|::bin_mul(@mutable bufs.bin_nodes[..], neg6, pos13, bsub_res.next_slot);
-    let bsucc_neg6: |badl|::BinIntOpResult = |badl|::bin_succ(@mutable bufs.bin_nodes[..], neg6, bmul_res.next_slot);
-    let bpred_zero: |badl|::BinIntOpResult = |badl|::bin_pred(@mutable bufs.bin_nodes[..], zero_val, bsucc_neg6.next_slot);
+    let odd_neg6: |badl|::BinIntOpResult = |badl|::bin_odd(@mutable bufs.bin_nodes[..], neg6, mul_6_13.next_slot, @mutable bits[..]);
+    let oddm1_pos6: |badl|::BinIntOpResult = |badl|::bin_odd_minus_one(@mutable bufs.bin_nodes[..], pos6, odd_neg6.next_slot, @mutable bits[..]);
+    let badd_res: |badl|::BinIntOpResult = |badl|::bin_add(@mutable bufs.bin_nodes[..], neg6, pos13, oddm1_pos6.next_slot, @mutable bits[..]);
+    let bsub_res: |badl|::BinIntOpResult = |badl|::bin_sub(@mutable bufs.bin_nodes[..], pos6, pos13, badd_res.next_slot, @mutable bits[..]);
+    let bmul_res: |badl|::BinIntOpResult = |badl|::bin_mul(@mutable bufs.bin_nodes[..], neg6, pos13, bsub_res.next_slot, @mutable bits[..]);
+    let bsucc_neg6: |badl|::BinIntOpResult = |badl|::bin_succ(@mutable bufs.bin_nodes[..], neg6, bmul_res.next_slot, @mutable bits[..]);
+    let bpred_zero: |badl|::BinIntOpResult = |badl|::bin_pred(@mutable bufs.bin_nodes[..], zero_val, bsucc_neg6.next_slot, @mutable bits[..]);
     require_true(odd_neg6.succeeded && oddm1_pos6.succeeded && badd_res.succeeded && bsub_res.succeeded && bmul_res.succeeded);
     require_true(bsucc_neg6.succeeded && bpred_zero.succeeded);
     require_true(|badl|::eval_bin_int_signed(@bufs.bin_nodes[..], odd_neg6.value).value == -11i64);
@@ -141,7 +189,7 @@ public machine test_executable_binary_arith_and_order_parity()
 
     // Negative capacity check: 1-slot buffer must fail closed on pos_succ
     mutable tiny_nodes: [|bn|::BinPosNode; 1] = [|bn|::BinPosNode { tag: 0u8, inner: 0u32 }];
-    require_true(!|badl|::pos_succ(@mutable tiny_nodes[..], 0u32, 1u64).succeeded);
+    require_true(!|badl|::pos_succ(@mutable tiny_nodes[..], 0u32, 1u64, @mutable bits[..]).succeeded);
 }
 
 public machine test_executable_trunc_wrap_and_floor_div_laws()
@@ -460,101 +508,51 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     let all_ones_140: u32 = built_all_ones.root;
     mutable next_slot: u64 = built_all_ones.next_slot;
 
-    // Legacy 128-bit wrappers refuse 140-bit inputs fail-closed.
-    require_true(!|badl|::pos_succ(@mutable wide_nodes[..], all_ones_140, next_slot).succeeded);
-    require_true(!|badl|::pos_add(@mutable wide_nodes[..], all_ones_140, one_root, next_slot).succeeded);
-    require_true(!|badl|::pos_mul(@mutable wide_nodes[..], three_root, all_ones_140, next_slot).succeeded);
-
-    // Caller-owned 256-bit scratch succeeds for `succ(2^140 - 1) = 2^140` (141 bits).
-    mutable b0: [u8; 256];
-    mutable b1: [u8; 256];
-    mutable b2: [u8; 256];
-    mutable b3: [u8; 256];
-    let succ_res: |badl|::BinPosOpResult = |badl|::pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable b0[..], @mutable b1[..]);
+    // One scratch bit per result bit, reused across operations.
+    mutable bits: [u8; 142];
+    let succ_res: |badl|::BinPosOpResult = |badl|::pos_succ(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable bits[..141]);
     require_true(succ_res.succeeded);
     let pow2_140: u32 = succ_res.root;
     next_slot = succ_res.next_slot;
     require_true(count_pos_bits(@wide_nodes[..], pow2_140, 0u64, 256u64) == 141u64);
 
-    // `pos_add_into((2^140 - 1), 1) == 2^140` (agrees with `succ_res`).
-    let add_res: |badl|::BinPosOpResult = |badl|::pos_add_into(
-        @mutable wide_nodes[..],
-        all_ones_140,
-        one_root,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable b2[..]
-    );
+    // `pos_add((2^140 - 1), 1) == 2^140` (agrees with `succ_res`).
+    let add_res: |badl|::BinPosOpResult = |badl|::pos_add(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable bits[..141]);
     require_true(add_res.succeeded);
     require_true(|bn|::pos_cmp(@wide_nodes[..], add_res.root, pow2_140) == |badl|::CMP3_EQ);
     next_slot = add_res.next_slot;
 
-    // `pos_add_carry_into((2^140 - 1), 1) == 2^140 + 1` (> 2^140) through entrypoint facade.
-    let add_carry_res: |badl|::BinPosOpResult = |badl|::pos_add_carry_into(
-        @mutable wide_nodes[..],
-        all_ones_140,
-        one_root,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable b2[..]
-    );
+    // `pos_add_carry((2^140 - 1), 1) == 2^140 + 1` (> 2^140).
+    let add_carry_res: |badl|::BinPosOpResult = |badl|::pos_add_carry(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable bits[..141]);
     require_true(add_carry_res.succeeded && |bn|::pos_cmp(@wide_nodes[..], add_carry_res.root, pow2_140) == |badl|::CMP3_GT);
     next_slot = add_carry_res.next_slot;
 
-    // `pos_sub_nonneg_into(2^140, 1) == 2^140 - 1`.
-    let sub_res: |badl|::BinIntOpResult = |badl|::pos_sub_nonneg_into(
-        @mutable wide_nodes[..],
-        pow2_140,
-        one_root,
-        0u8,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable b2[..]
-    );
+    // `pos_sub_nonneg(2^140, 1) == 2^140 - 1`.
+    let sub_res: |badl|::BinIntOpResult = |badl|::pos_sub_nonneg(@mutable wide_nodes[..], pow2_140, one_root, 0u8, next_slot, @mutable bits[..141]);
     require_true(sub_res.succeeded && sub_res.value.tag == |badl|::BIN_INT_POS);
     require_true(|bn|::pos_cmp(@wide_nodes[..], sub_res.value.pos_root, all_ones_140) == |badl|::CMP3_EQ);
     next_slot = sub_res.next_slot;
 
-    // `pos_mul_into(3, 2^140) == 2^141 + 2^140` (142 bits > 128!).
-    let mul_res: |badl|::BinPosOpResult = |badl|::pos_mul_into(
-        @mutable wide_nodes[..],
-        three_root,
-        pow2_140,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable b2[..],
-        @mutable b3[..]
-    );
+    // `pos_mul(3, 2^140) == 2^141 + 2^140` (142 bits > 128!).
+    let mul_res: |badl|::BinPosOpResult = |badl|::pos_mul(@mutable wide_nodes[..], three_root, pow2_140, next_slot, @mutable bits[..]);
     require_true(mul_res.succeeded && count_pos_bits(@wide_nodes[..], mul_res.root, 0u64, 256u64) == 142u64);
     next_slot = mul_res.next_slot;
 
-    // Negative twin: undersized 64-bit scratch fails closed on 140-bit inputs.
-    mutable tiny_bits: [u8; 64];
-    require_true(!|badl|::pos_succ_into(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable tiny_bits[..], @mutable b1[..]).succeeded);
-    require_true(!|badl|::pos_add_into(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable b0[..], @mutable b1[..], @mutable tiny_bits[..]).succeeded);
-    require_true(!|badl|::pos_add_carry_into(
-        @mutable wide_nodes[..],
-        all_ones_140,
-        one_root,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable tiny_bits[..]
-    ).succeeded);
-    require_true(!|badl|::pos_mul_into(
-        @mutable wide_nodes[..],
-        three_root,
-        pow2_140,
-        next_slot,
-        @mutable b0[..],
-        @mutable b1[..],
-        @mutable b2[..],
-        @mutable tiny_bits[..]
-    ).succeeded);
+    // An exact-width product allocates only its final spine.
+    require_true(mul_res.next_slot == sub_res.next_slot +| 142);
+    require_true(!|badl|::pos_succ(@mutable wide_nodes[..], all_ones_140, next_slot, @mutable bits[..140]).succeeded);
+    require_true(!|badl|::pos_add(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable bits[..140]).succeeded);
+    require_true(!|badl|::pos_add_carry(@mutable wide_nodes[..], all_ones_140, one_root, next_slot, @mutable bits[..140]).succeeded);
+    require_true(!|badl|::pos_mul(@mutable wide_nodes[..], three_root, pow2_140, next_slot, @mutable bits[..141]).succeeded);
+    require_true(!|badl|::pos_sub_nonneg(@mutable wide_nodes[..], one_root, three_root, 0, next_slot, @mutable bits[..]).succeeded);
+    let pos: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_POS, pos_root: all_ones_140 };
+    let neg: |bn|::BinIntVal = |bn|::BinIntVal { tag: |badl|::BIN_INT_NEG, pos_root: one_root };
+    let signed_sum: |badl|::BinIntOpResult = |badl|::bin_sub(@mutable wide_nodes[..], pos, neg, next_slot, @mutable bits[..141]);
+    require_true(signed_sum.succeeded && signed_sum.value.tag == |badl|::BIN_INT_POS);
+    require_true(|bn|::pos_cmp(@wide_nodes[..], signed_sum.value.pos_root, pow2_140) == |badl|::CMP3_EQ);
+    let signed_product: |badl|::BinIntOpResult = |badl|::bin_mul(@mutable wide_nodes[..], neg, pos, signed_sum.next_slot, @mutable bits[..140]);
+    require_true(signed_product.succeeded && signed_product.value.tag == |badl|::BIN_INT_NEG);
+    require_true(|bn|::pos_cmp(@wide_nodes[..], signed_product.value.pos_root, all_ones_140) == |badl|::CMP3_EQ);
 
     // 2. Build a 150-deep right-nested Apply chain ending in `Var(0)` (requires work_stack > 128!).
     mutable state: |badl|::ProofArenaState = |badl|::proof_arena_state_empty();
@@ -601,7 +599,7 @@ public machine test_unbounded_wide_binpos_and_deep_proof_shift_into()
     );
     require_true(!fail_state.succeeded);
 
-    // 3. Direct proof_apply_slice positive and undersized-arena fail-closed twins through entrypoint facade.
+    // 3. Direct proof_apply_slice positive and undersized-arena fail-closed twins.
     let slice_args: [u32; 3] = [var0, type0, var0];
     let applied_root: u32 = |badl|::proof_apply_slice(@mutable bufs.terms[..], @mutable state, type0, @slice_args[..]);
     require_true(state.succeeded && (applied_root as u64) < state.term_count && (applied_root as u64) < 16384u64);
