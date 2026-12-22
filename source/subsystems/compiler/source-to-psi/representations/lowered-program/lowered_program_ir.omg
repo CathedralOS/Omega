@@ -132,6 +132,9 @@ public const OP_ATOMIC_OP: u8 = 52u8;
 public const OP_STORAGE_ALIGNMENT: u8 = 53u8;
 // address_of(reference). arg_a names the checked loan, never a raw address.
 public const OP_STORAGE_ADDRESS: u8 = 54u8;
+// ByteSequencePredicate reads the byte view in arg_a. arg_b holds the
+// language-core predicate index. The result is a plain boolean.
+public const OP_BYTE_PREDICATE: u8 = 55u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;

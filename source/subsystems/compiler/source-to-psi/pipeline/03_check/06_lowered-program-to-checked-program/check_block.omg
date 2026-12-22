@@ -297,7 +297,8 @@ machine check_block(
             true -> {
                 let op: u8 = program.insts[ibase + offset].op;
                 match op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_INDIRECT_CALL || op == |lpir|::OP_AUTHORED_ASSEMBLY
-                        || op == |lpir|::OP_ATOMIC_OP || op == |lpir|::OP_BORROW || op == |lpir|::OP_COLLECTION_WINDOW || op == |lpir|::OP_STORE_LOCAL {
+                        || op == |lpir|::OP_ATOMIC_OP || op == |lpir|::OP_BYTE_PREDICATE || op == |lpir|::OP_BORROW || op == |lpir|::OP_COLLECTION_WINDOW
+                        || op == |lpir|::OP_STORE_LOCAL {
                     true -> |field_restoration|::finish(@workspace.pending_fields, machine_idx, block_id, verdict),
                     false -> {}
                 };
