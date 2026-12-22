@@ -341,10 +341,7 @@ public machine test_assumption_closure_and_binding_position()
     mutable decl_marks: [u64; 1];
     mutable pending_terms: [u32; 16];
     mutable pending_decls: [u32; 8];
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -483,9 +480,7 @@ public machine test_assumption_closure_and_binding_position()
         c0.handle,
         0,
         |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -2835,10 +2830,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable decl_marks: [u64; 1];
     mutable pending_terms: [u32; 16];
     mutable pending_decls: [u32; 8];
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable arena: [|tw|::TermNode; 32];
     zero_terms(@mutable arena[..], 0u64);
@@ -2909,9 +2901,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         29u32,
         0,
         |tw|::Remapping::Relocate { offset: 0u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -2925,9 +2915,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         r_c0_lv.handle,
         0,
         |tw|::Remapping::Relocate { offset: 3u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -3595,22 +3583,12 @@ public machine test_remap_memo_distinguishes_scopes()
     crashes? Trap {
     let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
     let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 4];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 2];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
-    |rm|::rm_begin(@mutable memo_header, @mutable memo_slots[..]);
-    require_true(|rm|::rm_put(
-        @mutable memo_header,
-        @mutable memo_slots[..],
-        @mutable memo_overflow[..],
-        term_ok,
-        |rm|::Scope { depth: 1u32, lift: 0 },
-        mapped_ok
-    ) == |rm|::RM_OK);
-    let hit: |rm|::RemapLookup = |rm|::rm_get(memo_header, @memo_slots[..], @memo_overflow[..], term_ok, |rm|::Scope { depth: 1u32, lift: 0 });
+    mutable used: u64 = 0;
+    require_true(|rm|::rm_put(@mutable used, @mutable memo_slots[..], term_ok, |rm|::Scope { depth: 1u32, lift: 0 }, mapped_ok) == |rm|::RM_OK);
+    let hit: |rm|::RemapLookup = |rm|::rm_get(used, @memo_slots[..], term_ok, |rm|::Scope { depth: 1u32, lift: 0 });
     require_true(hit.found && hit.result.index == mapped_ok.index && hit.result.generation == mapped_ok.generation);
-    let miss: |rm|::RemapLookup = |rm|::rm_get(memo_header, @memo_slots[..], @memo_overflow[..], term_ok, |rm|::Scope { depth: 2u32, lift: 0 });
+    let miss: |rm|::RemapLookup = |rm|::rm_get(used, @memo_slots[..], term_ok, |rm|::Scope { depth: 2u32, lift: 0 });
     require_true(!miss.found);
 }
 

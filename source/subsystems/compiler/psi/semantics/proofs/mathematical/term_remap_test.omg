@@ -29,38 +29,11 @@ public machine shift_preserves_shared_pairs()
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
     // One slot per level, independent of the number of pending siblings.
     mutable work: [|tw|::RemapFrame; 6];
-    mutable memo: |rm|::RemapMemoHeader;
     mutable slots: [|rm|::RemapSlot; 6];
-    mutable spill: [|rm|::RemapOverflowEntry; 1];
-    |rm|::rm_init(@mutable memo, @mutable slots[..]);
     let shift: |tw|::Remapping = |tw|::Remapping::Shift { amount: 1 };
-    let short: |tw|::TermOpResult = |tw|::remap_term(
-        @|tw|::NO_SUMMARIES[..],
-        @mutable nodes[..],
-        6,
-        5,
-        0,
-        shift,
-        @mutable memo,
-        @mutable slots[..],
-        @mutable spill[..],
-        @mutable work[..5],
-        16
-    );
+    let short: |tw|::TermOpResult = |tw|::remap_term(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, shift, @mutable slots[..], @mutable work[..5], 16);
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW && short.next_len == 6);
-    let result: |tw|::TermOpResult = |tw|::remap_term(
-        @|tw|::NO_SUMMARIES[..],
-        @mutable nodes[..],
-        6,
-        5,
-        0,
-        shift,
-        @mutable memo,
-        @mutable slots[..],
-        @mutable spill[..],
-        @mutable work[..],
-        16
-    );
+    let result: |tw|::TermOpResult = |tw|::remap_term(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 6, 5, 0, shift, @mutable slots[..], @mutable work[..], 16);
     match result.status == |tw|::KERNEL_OK && result.next_len == 12 && result.handle == 11 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 1 {
         true -> {},
         false -> {
@@ -79,10 +52,7 @@ public machine substitute_shared_argument_under_binder()
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
     nodes[6] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 1, .. };
     nodes[7] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 6, .. };
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 16];
     let bad: |tw|::TermOpResult = |tw|::remap_term(
         @|tw|::NO_SUMMARIES[..],
@@ -91,9 +61,7 @@ public machine substitute_shared_argument_under_binder()
         0,
         0,
         |tw|::Remapping::Substitute { argument: 8 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         1
     );
@@ -106,9 +74,7 @@ public machine substitute_shared_argument_under_binder()
         7,
         0,
         |tw|::Remapping::Substitute { argument: 5 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         3
     );
@@ -125,9 +91,7 @@ public machine substitute_shared_argument_under_binder()
         7,
         0,
         |tw|::Remapping::Substitute { argument: 5 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         100
     );
@@ -143,10 +107,7 @@ public machine substitute_shared_argument_under_binder()
 public machine relocation_preserves_shared_pairs()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
@@ -157,9 +118,7 @@ public machine relocation_preserves_shared_pairs()
         5u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -191,10 +150,7 @@ public machine substitution_preserves_shared_pairs()
 public machine unchanged_graph_needs_no_slots()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 6];
     seed(@mutable nodes[..]);
@@ -206,9 +162,7 @@ public machine unchanged_graph_needs_no_slots()
         5u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -239,10 +193,7 @@ public machine substitution_distinguishes_binder_depth()
 public machine relocation_is_local_to_query()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 3];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
@@ -253,9 +204,7 @@ public machine relocation_is_local_to_query()
         0u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -266,9 +215,7 @@ public machine relocation_is_local_to_query()
         0u32,
         0,
         |tw|::Remapping::Relocate { offset: 2u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -284,10 +231,7 @@ public machine relocation_is_local_to_query()
 public machine relocation_refuses_overflow()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 2];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
@@ -298,9 +242,7 @@ public machine relocation_refuses_overflow()
         0u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -315,10 +257,7 @@ public machine relocation_refuses_overflow()
 public machine appended_rows_cannot_validate_bad_input_edges()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 16];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable remap_work: [|tw|::RemapFrame; 16];
     mutable nodes: [|tw|::TermNode; 6];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
@@ -331,9 +270,7 @@ public machine appended_rows_cannot_validate_bad_input_edges()
         1u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         4096
     );
@@ -345,13 +282,10 @@ public machine appended_rows_cannot_validate_bad_input_edges()
     }
 }
 
-public machine relocation_continues_when_memo_overflow_is_full()
+public machine relocation_shares_high_handles_in_a_small_table()
     satisfies TermRemapTests::run
     crashes? Trap {
-    mutable memo_header: |rm|::RemapMemoHeader;
-    mutable memo_slots: [|rm|::RemapSlot; 100];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
+    mutable memo_slots: [|rm|::RemapSlot; 35];
     mutable remap_work: [|tw|::RemapFrame; 37];
     mutable nodes: [|tw|::TermNode; 136];
     nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
@@ -363,9 +297,7 @@ public machine relocation_continues_when_memo_overflow_is_full()
         98u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
-        @mutable memo_slots[0..64],
-        @mutable memo_overflow[..],
+        @mutable memo_slots[..8],
         @mutable remap_work[..],
         4096
     );
@@ -376,7 +308,7 @@ public machine relocation_continues_when_memo_overflow_is_full()
         }
     };
 
-    // Two edges to handle 98 must share one copy of the entire chain.
+    // All 35 keys are above the table capacity. Two edges to handle 98 must share one chain.
     // The arena fits precisely the 35 new rows and their shared parent.
     nodes[99] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 98, c1: 98, .. };
     let shared: |tw|::TermOpResult = |tw|::remap_term(
@@ -386,9 +318,7 @@ public machine relocation_continues_when_memo_overflow_is_full()
         99,
         0,
         |tw|::Remapping::Relocate { offset: 1 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable remap_work[..],
         100
     );
@@ -545,10 +475,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
 
-        mutable memo_header: |rm|::RemapMemoHeader;
         mutable memo_slots: [|rm|::RemapSlot; 256];
-        mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-        |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable w_work: [|tw|::RemapFrame; 256];
         dirty_frames(@mutable w_work[..], 99u32, 0u64);
 
@@ -559,9 +486,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             80,
             0,
             |tw|::Remapping::Shift { amount: 5 },
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable w_work[..80],
             65536
         );
@@ -573,9 +498,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             80u32,
             0u32,
             |tw|::Remapping::Shift { amount: 5u32 },
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable w_work[..],
             65536u64
         );
@@ -594,9 +517,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             80u32,
             0,
             |tw|::Remapping::Relocate { offset: 3u32 },
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable w_work[..],
             65536u64
         );
@@ -618,10 +539,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         nodes[162] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 161u32, .. };
 
         // Undersized scratch (100 slots): fits body depth (81), fails closed on nested 80-deep argument shift.
-        mutable memo_header: |rm|::RemapMemoHeader;
         mutable memo_slots: [|rm|::RemapSlot; 256];
-        mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-        |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable small_work: [|tw|::RemapFrame; 100];
         let tight: |tw|::TermOpResult = |tw|::remap_term(
             @|tw|::NO_SUMMARIES[..],
@@ -630,9 +548,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             162u32,
             0,
             |tw|::Remapping::Substitute { argument: 81u32 },
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable small_work[..],
             65536u64
         );
@@ -648,9 +564,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             162u32,
             0,
             |tw|::Remapping::Substitute { argument: 81u32 },
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable w_work[..],
             65536u64
         );
@@ -686,10 +600,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         };
 
         mutable f_parent: [u32; 128];
-        mutable memo_header: |rm|::RemapMemoHeader;
         mutable memo_slots: [|rm|::RemapSlot; 32];
-        mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-        |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
         mutable subst_work: [|tw|::RemapFrame; 32];
         fill_u32(@mutable f_parent[..], 666666u32, 0u64);
 
@@ -700,9 +611,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             161u32,
             |tw|::budget_default(),
             @mutable f_parent[..],
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable subst_work[..],
             65536u64
         );
@@ -716,9 +625,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             161u32,
             |tw|::budget_default(),
             @mutable f_parent[..32],
-            @mutable memo_header,
             @mutable memo_slots[..],
-            @mutable memo_overflow[..],
             @mutable subst_work[..],
             65536u64
         );
@@ -919,10 +826,7 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0, c1: 0, .. };
     mutable summaries: [|tw|::TermSummary; 2];
     require_true(|summary|::term_summaries_build(@nodes[..], 2, @mutable summaries[..]) == 2);
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 4];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 4];
     let result: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[..],
@@ -931,9 +835,7 @@ public machine test_incomplete_summary_cannot_hide_bad_edges()
         1,
         0,
         |tw|::Remapping::Relocate { offset: 1 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         16
     );
@@ -945,10 +847,7 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
     crashes? Trap {
     mutable nodes: [|tw|::TermNode; 32];
     mutable summaries: [|tw|::TermSummary; 32];
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 8];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 8];
 
     // 0: Sort(0)
@@ -1016,9 +915,7 @@ public machine test_remapping_skips_closed_and_memoizes_diamonds()
         5u32,
         0u32,
         |tw|::Remapping::Shift { amount: 3u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         7
     );
@@ -1039,10 +936,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
     crashes? Trap {
     mutable nodes: [|tw|::TermNode; 32];
     mutable summaries: [|tw|::TermSummary; 32];
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 8];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 8];
 
     // 0: Sort(0) (no constants)
@@ -1124,9 +1018,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         2u32,
         0,
         |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         1
     );
@@ -1141,9 +1033,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         5u32,
         0,
         |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         7
     );
@@ -1163,9 +1053,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         6u32,
         0,
         |tw|::Remapping::Relocate { offset: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         1
     );
@@ -1179,9 +1067,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
         99u32,
         0,
         |tw|::Remapping::Relocate { offset: 1u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         1
     );
@@ -1224,10 +1110,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true((len as u64) == summaries.length);
     require_true(|summary|::term_summaries_build(@nodes[..], len, @mutable summaries[..]) == (len as u64));
 
-    mutable memo_header: |rm|::RemapMemoHeader;
     mutable memo_slots: [|rm|::RemapSlot; 96];
-    mutable memo_overflow: [|rm|::RemapOverflowEntry; 8];
-    |rm|::rm_init(@mutable memo_header, @mutable memo_slots[..]);
     mutable work: [|tw|::RemapFrame; 96];
     let shift_ok: |tw|::TermOpResult = |tw|::remap_term(
         @summaries[..],
@@ -1236,9 +1119,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         var_chain.handle,
         0u32,
         |tw|::Remapping::Shift { amount: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         4096u64
     );
@@ -1255,9 +1136,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         var_chain.handle,
         0u32,
         |tw|::Remapping::Shift { amount: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[0..0],
         4096u64
     );
@@ -1269,9 +1148,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         var_chain.handle,
         0u32,
         |tw|::Remapping::Shift { amount: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[0..32],
         4096u64
     );
@@ -1283,9 +1160,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         var_chain.handle,
         0u32,
         |tw|::Remapping::Shift { amount: 5u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         0u64
     );
@@ -1299,9 +1174,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         const_chain.handle,
         0,
         |tw|::Remapping::Relocate { offset: 10u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         4096u64
     );
@@ -1318,9 +1191,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         const_chain.handle,
         0,
         |tw|::Remapping::Relocate { offset: 10u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[0..0],
         4096u64
     );
@@ -1332,9 +1203,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         const_chain.handle,
         0,
         |tw|::Remapping::Relocate { offset: 10u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[0..32],
         4096u64
     );
@@ -1346,9 +1215,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         const_chain.handle,
         0,
         |tw|::Remapping::Relocate { offset: 10u32 },
-        @mutable memo_header,
         @mutable memo_slots[..],
-        @mutable memo_overflow[..],
         @mutable work[..],
         0u64
     );

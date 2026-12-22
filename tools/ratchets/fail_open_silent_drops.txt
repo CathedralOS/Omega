@@ -679,7 +679,6 @@
 1 source/subsystems/compiler/psi/semantics/proofs/claims/fixed-index-symmetry/fixed_index_symmetry.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_and_proof_evidence.omg
 7 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_tables.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/remap_memo.omg
 6 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/batch_and_abstraction.omg
 8 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/levels.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/terms_and_whnf.omg
