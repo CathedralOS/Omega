@@ -2166,7 +2166,7 @@ machine lower_array(
             let result: u32 = |lpir|::append_inst(program, block, |lpir|::OP_ARRAY_INIT, row.ty, row.args, row.count as u32, row.count);
             transition {
                 dest == 0 && root > 0 && root <= values.values.length -> {
-                    values.values[root - 1] = result;
+                    set_expression_value(values, root - 1, result);
                 },
                 dest > 0 && dest <= program.args.length -> {
                     program.args[dest - 1] = result;
