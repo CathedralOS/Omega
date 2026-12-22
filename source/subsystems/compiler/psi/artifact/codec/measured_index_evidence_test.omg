@@ -48,21 +48,53 @@ machine read_value(
     |fixtures|::require_ok(|wire|::read_u16(reader, bytes).value == 64);
 }
 
+machine read_math_value(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    id: u64
+)
+    crashes? Trap {
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 2);
+    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == |places|::INT_WIRE_UNSIGNED);
+    |fixtures|::require_ok(|wire|::read_u16(reader, bytes).value == 64);
+    |fixtures|::require_ok(|wire|::read_id(reader, bytes).value == id);
+}
+
 machine read_goal(
     reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
+    bytes: @[u8],
+    access: u64
 )
     crashes? Trap {
     |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
-    |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 5);
-    read_value(reader, bytes, 4294967301);
-    read_value(reader, bytes, 4294967302);
+    match access == 1 {
+        true -> {
+            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 5);
+            read_value(reader, bytes, 4294967301);
+            read_value(reader, bytes, 4294967302);
+        },
+        false -> {
+            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 16);
+            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 3);
+            read_math_value(reader, bytes, 4294967301);
+            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 1);
+            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 0);
+            |fixtures|::require_ok(|wire|::read_u64(reader, bytes).value == access);
+            |fixtures|::require_ok(|wire|::read_u64(reader, bytes).value == 0);
+            |fixtures|::require_ok(|wire|::read_u8(reader, bytes).value == 3);
+            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 0);
+            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+            |fixtures|::require_ok(|wire|::read_u32(reader, bytes).value == 1);
+            read_math_value(reader, bytes, 4294967302);
+        }
+    };
 }
 
 machine round_trip(
     input: @|publish|::CanonicalPublishInput,
     expected_assumptions: u64,
-    expected_axioms: u64
+    expected_axioms: u64,
+    access: u64
 )
     crashes? Trap {
     |fixtures|::require_ok(input.evidence_seal_count == 1);
@@ -72,7 +104,7 @@ machine round_trip(
     |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
     let bytes: @[u8] = @input.evidence_payload_bytes[..size];
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    read_goal(@mutable reader, bytes);
+    read_goal(@mutable reader, bytes, access);
     let width: u64 = reader.offset;
     reader.offset = 0;
     |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK && reader.offset == width);
@@ -81,13 +113,21 @@ machine round_trip(
     |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == expected_assumptions);
     |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == expected_axioms);
     |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
-    // The final node concludes the same goal from children 2 and 3.
+    // A bounded word selector has an extra order translation node.
+    let left: u32 = match access > 1 && expected_axioms == 0 {
+        true -> 3,
+        false -> 2
+    };
+    let rule: u8 = match access == 1 {
+        true -> 21,
+        false -> 20
+    };
     |fixtures|::require_ok(size >= 9 && width <= size - 9);
     reader.offset = size - 9 - width;
-    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == 21);
-    read_goal(@mutable reader, bytes);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 2);
-    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == 3 && reader.offset == size);
+    |fixtures|::require_ok(|wire|::read_u8(@mutable reader, bytes).value == rule);
+    read_goal(@mutable reader, bytes, access);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == left);
+    |fixtures|::require_ok(|wire|::read_u32(@mutable reader, bytes).value == left +% 1 && reader.offset == size);
 }
 
 public machine test_native_measured_goal_keeps_both_value_ids(
@@ -106,7 +146,7 @@ public machine test_native_measured_goal_keeps_both_value_ids(
     };
     |fixtures|::require_ok(|measured|::encode_goal(@mutable payload, index));
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-    read_goal(@mutable reader, @payload.bytes[..]);
+    read_goal(@mutable reader, @payload.bytes[..], 1);
     |fixtures|::require_ok(reader.offset == payload.cursor.next_pos);
 
     index.extent = 4;
@@ -131,10 +171,10 @@ public machine test_live_length_not_literal_extent(
     let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(|measured|::push(@mutable buffers.input, 9, goal(8), literal, length));
-    round_trip(@buffers.input, 1, 1);
+    round_trip(@buffers.input, 1, 1, 1);
     |publish|::reset_publish_input(@mutable buffers.input);
     |fixtures|::require_ok(|measured|::push(@mutable buffers.input, 9, goal(8), bounded, length));
-    round_trip(@buffers.input, 2, 0);
+    round_trip(@buffers.input, 2, 0, 1);
 }
 
 public machine test_refuse_missing_measurement_or_unproved_separation(
@@ -197,4 +237,26 @@ public machine test_codec_root_entrypoints_wiring(
     |fixtures|::require_ok(|entry|::push_subslice_suffix_evidence(@mutable buffers.input, 9, 17, 100, 101, offset, length));
     |fixtures|::require_ok(buffers.input.evidence_seal_count == 1u64);
     |fixtures|::require_ok(!|entry|::push_subslice_suffix_evidence(@mutable buffers.input, 9, 17, 100, 100, offset, length));
+}
+
+public machine test_measured_words_bound_the_whole_operation(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies MeasuredIndexTests::run
+    crashes? Trap {
+    let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 3, .. };
+    let bounded: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, hi_mag: 3, .. };
+    let high: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 18446744073709551612, .. };
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 7, literal, 4, 0));
+    round_trip(@buffers.input, 1, 1, 4);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(|entry|::prove_measured_access(@mutable buffers.input, 9, 4294967301, 17, 4294967302, 11, bounded, 8, 0));
+    round_trip(@buffers.input, 2, 0, 8);
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 10, bounded, 8, 0));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 6, literal, 4, 2));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 18446744073709551615, high, 8, 0));
+    |fixtures|::require_ok(!|entry|::prove_measured_access(@mutable buffers.input, 9, 1, 17, 2, 7, literal, 2, 0));
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
 }

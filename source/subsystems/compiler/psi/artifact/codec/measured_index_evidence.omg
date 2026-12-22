@@ -27,9 +27,8 @@ public machine copy_element(
     let first: u64 = input.path_seg_count;
     let seals: u64 = input.evidence_seal_count;
     let used: u64 = input.evidence_payload_len;
-    let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
     transition {
-        first >= input.path_segs.length || !push_read(input, machine_id, goal, selector, extent, guarded_length) -> 0,
+        first >= input.path_segs.length || !seal_access(input, machine_id, obligation, index, length, selector, extent, 1, guarded_length) -> 0,
         _ -> {
             input.path_segs[first] = |publish|::PublishedPathSeg {
                 tag: |tags|::SEG_RUNTIME_INDEX,
@@ -52,8 +51,6 @@ public machine copy_element(
     }
 }
 
-// A one-byte read needs a strict bound on this selector. A wider load
-// would need to prove the complete width of the access.
 public machine prove_element(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
@@ -64,14 +61,29 @@ public machine prove_element(
     selector: |integer|::OperandFact,
     guarded_length: u64
 ) -> bool8 {
-    let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
+    prove_access(input, machine_id, index, obligation, length, minimum, selector, 1, guarded_length)
+}
+
+// A strict comparison guard covers a single element only. Wider
+// operations need the offset and full access width to fit together.
+public machine prove_access(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    index: u64,
+    obligation: u64,
+    length: u64,
+    minimum: u64,
+    selector: |integer|::OperandFact,
+    width: u64,
+    guarded_length: u64
+) -> bool8 {
     let extent: |integer|::OperandFact = |integer|::OperandFact {
         has_bounds: true,
         lo_mag: minimum,
         hi_mag: 18446744073709551615,
         ..
     };
-    (minimum > 0 || guarded_length != 0) && push_read(input, machine_id, goal, selector, extent, guarded_length)
+    seal_access(input, machine_id, obligation, index, length, selector, extent, width, guarded_length)
 }
 
 // Both operands are u64 values in the measured-index goal. The facts
@@ -83,7 +95,10 @@ public machine push(
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> bool8 {
-    push_read(input, machine_id, goal, selector, extent, 0)
+    transition goal {
+        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> seal_access(input, machine_id, obligation, index, length, selector, extent, 1, 0),
+        _ -> false
+    }
 }
 
 // Reconstruct the precise question sealed by the publisher. Do not
@@ -104,42 +119,41 @@ public machine encode_goal(
     }
 }
 
-machine push_read(
+machine seal_access(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
-    goal: |place|::MeasuredIndexGoal,
+    obligation: u64,
+    index: u64,
+    length: u64,
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact,
+    width: u64,
     guarded_length: u64
 ) -> bool8 {
-    transition goal {
-        |place|::MeasuredIndexGoal::LessThan { obligation, index, length } -> {
-            let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
-            let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-            transition {
-                machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
-                input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
-                guarded_length != 0 && guarded_length != length -> false,
-                guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint >= lower.endpoint) -> false,
-                _ -> {
-                    mutable payload: |integer|::Payload;
-                    payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
-                    payload.carrier = |scalar|::unsigned_type(64);
-                    payload.left = index;
-                    payload.right = length;
-                    match guarded_length != 0 {
-                        true -> from_guard(@mutable payload, input.evidence_seal_count + 1),
-                        false -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint)
-                    };
-                    let used: u64 = payload.cursor.next_pos;
-                    transition payload.cursor.ok && used <= payload.bytes.length {
-                        true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
-                        false -> false
-                    }
-                }
+    let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
+    let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
+    transition {
+        machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
+        input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        width != 1 && width != 4 && width != 8 -> false,
+        guarded_length != 0 && (guarded_length != length || width != 1) -> false,
+        guarded_length == 0 && (!upper.known || !lower.known || lower.constant || upper.endpoint +| (width as i128) > lower.endpoint) -> false,
+        _ -> {
+            mutable payload: |integer|::Payload;
+            payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+            payload.carrier = |scalar|::unsigned_type(64);
+            payload.left = index;
+            payload.right = length;
+            match guarded_length != 0 {
+                true -> from_guard(@mutable payload, input.evidence_seal_count + 1),
+                false -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint, width)
+            };
+            let used: u64 = payload.cursor.next_pos;
+            transition payload.cursor.ok && used <= payload.bytes.length {
+                true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
+                false -> false
             }
-        },
-        _ -> false
+        }
     }
 }
 
@@ -182,17 +196,85 @@ machine relation(
     |integer|::term(payload, right, right_literal);
 }
 
+// IntegerMathLessOrEqual uses unbounded addition. Neither the
+// measured value nor the selector is replaced by an interval endpoint.
+machine math_term(
+    payload: @mutable |integer|::Payload,
+    id: u64,
+    value: i128,
+    width: u64
+) {
+    |integer|::count(
+        payload,
+        match width == 0 {
+            true -> 1,
+            false -> 3
+        }
+    );
+    |integer|::operand(payload, id, value, id == 0);
+    match width != 0 {
+        true -> {
+            |integer|::literal(payload, width as i128);
+            |integer|::tag(payload, 3); // Add
+            |integer|::count(payload, 0);
+            |integer|::count(payload, 1);
+        },
+        false -> {}
+    };
+}
+
+// The access goal is strict for a single element. For words, use
+// a non-strict comparison of the exclusive end. Context bounds
+// compare their own endpoints, without adding the access width.
+machine comparison(
+    payload: @mutable |integer|::Payload,
+    width: u64,
+    access: bool8,
+    left: u64,
+    left_literal: i128,
+    right: u64,
+    right_literal: i128
+) {
+    match width == 1 {
+        true -> relation(payload, access, left, left_literal, right, right_literal),
+        false -> {
+            |integer|::count(payload, 1);
+            |integer|::tag(payload, 16);
+            math_term(
+                payload,
+                left,
+                left_literal,
+                match access {
+                    true -> width,
+                    false -> 0
+                }
+            );
+            math_term(payload, right, right_literal, 0);
+        }
+    };
+}
+
 // Use a semantic definition only for a literal selector. A measured
 // length always takes its bound from the checked context.
 machine encode(
     payload: @mutable |integer|::Payload,
     identity: u64,
     upper: |integer|::Witness,
-    minimum: i128
+    minimum: i128,
+    width: u64
 ) {
     let index: u64 = payload.left;
     let length: u64 = payload.right;
-    relation(payload, true, index, 0, length, 0);
+    let transitive: u8 = match width == 1 {
+        true -> 21,
+        false -> 20
+    };
+    let translate: bool8 = !upper.constant && width != 1;
+    let extra: u32 = match translate {
+        true -> 1,
+        false -> 0
+    };
+    comparison(payload, width, true, index, 0, length, 0);
     match upper.constant {
         true -> {
             |integer|::count(payload, 1);
@@ -208,21 +290,34 @@ machine encode(
         }
     };
     |integer|::begin_proof(payload, identity);
-    |integer|::count(payload, 5);
+    |integer|::count(payload, 5 +% extra);
 
-    // Prove index < minimum by equality transport for a definition,
-    // or by strict transitivity from index <= upper and upper < minimum.
+    // Translate index <= upper by the same width on both sides,
+    // then compose with the closed upper + width <= minimum.
+    // A literal index instead uses equality transport directly.
     match !upper.constant {
         true -> {
             |integer|::tag(payload, 4);
             |integer|::word(payload, 0);
-            relation(payload, false, index, 0, 0, upper.endpoint);
+            comparison(payload, width, false, index, 0, 0, upper.endpoint);
+        },
+        false -> {}
+    };
+    match translate {
+        true -> {
+            |integer|::tag(payload, 15); // IntegerMathOrderTranslation
+            math_term(payload, 0, width as i128, 0);
+            |integer|::count(payload, 1);
+            |integer|::tag(payload, 16);
+            math_term(payload, index, 0, width);
+            math_term(payload, 0, upper.endpoint, width);
+            |integer|::count(payload, 0);
         },
         false -> {}
     };
     |integer|::tag(payload, 2);
     |integer|::tag(payload, 2);
-    relation(payload, true, 0, upper.endpoint, 0, minimum);
+    comparison(payload, width, true, 0, upper.endpoint, 0, minimum);
     match upper.constant {
         true -> {
             |integer|::tag(payload, 3);
@@ -231,13 +326,13 @@ machine encode(
             |integer|::tag(payload, 0);
             |integer|::count(payload, 1);
         },
-        false -> |integer|::tag(payload, 21)
+        false -> |integer|::tag(payload, transitive)
     };
-    relation(payload, true, index, 0, 0, minimum);
-    |integer|::count(payload, 0);
-    |integer|::count(payload, 1);
+    comparison(payload, width, true, index, 0, 0, minimum);
+    |integer|::count(payload, extra);
+    |integer|::count(payload, 1 +% extra);
 
-    // The second strict transitivity step restores the live extent.
+    // The second transitivity step restores the live extent.
     |integer|::tag(payload, 4);
     |integer|::word(
         payload,
@@ -246,9 +341,9 @@ machine encode(
             false -> 1
         }
     );
-    relation(payload, false, 0, minimum, length, 0);
-    |integer|::tag(payload, 21);
-    relation(payload, true, index, 0, length, 0);
-    |integer|::count(payload, 2);
-    |integer|::count(payload, 3);
+    comparison(payload, width, false, 0, minimum, length, 0);
+    |integer|::tag(payload, transitive);
+    comparison(payload, width, true, index, 0, length, 0);
+    |integer|::count(payload, 2 +% extra);
+    |integer|::count(payload, 3 +% extra);
 }

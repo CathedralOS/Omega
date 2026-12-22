@@ -85,7 +85,7 @@ public machine push_measured_index_evidence(
     |measured|::push(input, machine_id, g, selector, extent)
 }
 
-public machine prove_measured_element(
+public machine prove_measured_access(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
     index: u64,
@@ -93,9 +93,10 @@ public machine prove_measured_element(
     length: u64,
     minimum: u64,
     selector: |integer|::OperandFact,
+    width: u64,
     guarded_length: u64
 ) -> bool8 {
-    |measured|::prove_element(input, machine_id, index, obligation, length, minimum, selector, guarded_length)
+    |measured|::prove_access(input, machine_id, index, obligation, length, minimum, selector, width, guarded_length)
 }
 
 // 4. subslice_evidence.omg
