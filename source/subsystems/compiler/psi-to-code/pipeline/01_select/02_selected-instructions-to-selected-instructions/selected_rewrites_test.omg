@@ -16,7 +16,6 @@ use {cleanup_passes}/cleanup_passes.omg;
 use {cleanup}/cleanup.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
-use {dead_compare_admission}/dead_compare_admission.omg as dead_compare;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as encoded;
 use {external_coalescing}/external_coalescing.omg as coalescing;
 use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
@@ -463,8 +462,6 @@ machine check_lfdc_sides_equal(
 
 public machine test_address_and_condition_queries()
     crashes? Trap {
-    let flag_defs: [u64; 1] = [1u64];
-    let flag_clobbers: [u64; 1] = [2u64];
     let dom_bits: [u64; 2] = [1u64, 3u64];
     let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
 
@@ -477,7 +474,6 @@ public machine test_address_and_condition_queries()
     require_ok(|ccmp|::cond_invert(0u8) == 1u8);
     require_ok(|flags|::cond_invert(0u8) == 1u8);
     require_ok(|flag_ccmp|::aarch64_nzcv_true(0u8) == 4u8);
-    require_ok(|dead_compare|::count_published_flag_units(@flag_defs[..], @flag_clobbers[..]) == 2u64);
     require_ok(|dominators|::dominates_flat(@dom_bits[..], 0u64, 0u64));
     require_ok(|literals|::partition_point_u32(@sorted_u32[..], 20u32) == 1u64);
     require_ok(|immediates|::is_power_of_two_u64(64u64));

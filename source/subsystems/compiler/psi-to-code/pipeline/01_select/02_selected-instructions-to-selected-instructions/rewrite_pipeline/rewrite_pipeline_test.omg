@@ -1337,6 +1337,127 @@ public machine test_reaching_compares_require_agreement_on_every_path(
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_CMP_RR && bufs.selected_program.instructions[2].reads_flags);
 }
 
+// Exercise the selected graph beyond one bitmap word. Block 76 branches
+// to 77 and 78, which meet at a flag reader in 79 and loop back to 76.
+public machine test_compare_liveness_across_long_diamond(
+    bufs: @mutable RewriteTestBufs
+)
+    crashes? Trap {
+    let dead: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL)
+    };
+    let exact: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_REDUNDANT_COMPARE_REMOVAL)
+    };
+    let cmp: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        register_class: |selected_ir|::SEL_REG_CLASS_FLAGS,
+        source_left_vreg: 1,
+        writes_flags: true,
+        ..
+    };
+    let copy: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        destination_vreg: 2,
+        source_left_vreg: 3,
+        ..
+    };
+    let read: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_vreg: 2,
+        reads_flags: true,
+        ..
+    };
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    single_function(@mutable bufs.selected_program, 10, 80);
+    connect(@mutable bufs.selected_program, 0);
+    bufs.selected_program.instructions[0] = cmp;
+    bufs.selected_program.instructions[1] = cmp;
+    bufs.selected_program.instructions[2] = copy;
+    bufs.selected_program.instructions[3] = read;
+    // One path to the reader preserves the entry flags.
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 1 && bufs.selected_program.published_flag_units == 2);
+    // Both paths now overwrite the flags before the reader.
+    bufs.selected_program.instructions[2] = cmp;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.blocks[0].instructions_len == 0 && bufs.selected_program.published_flag_units == 2);
+    require_ok(bufs.selected_program.instruction_count == 3 && bufs.selected_program.instructions[2].reads_flags);
+
+    // A late operand definition invalidates a reaching comparison at the join.
+    connect(@mutable bufs.selected_program, 0);
+    bufs.selected_program.instruction_count = 5;
+    bufs.selected_program.blocks[79].instructions_len = 2;
+    bufs.selected_program.instructions[0] = cmp;
+    bufs.selected_program.instructions[1] = copy;
+    bufs.selected_program.instructions[2] = copy;
+    bufs.selected_program.instructions[2].destination_vreg = 1;
+    bufs.selected_program.instructions[3] = cmp;
+    bufs.selected_program.instructions[4] = read;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, exact) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.blocks[79].instructions_len == 2);
+    bufs.selected_program.instructions[2] = copy;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, exact) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.blocks[79].instructions_len == 1 && bufs.selected_program.published_flag_units == 1);
+    bufs.selected_program.terminators[78].taken_target_block = 90;
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, dead) == |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN);
+
+    machine connect(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        local: u64
+    )
+        requires local <= 80
+        terminates by 80 - local {
+        transition local < 80 {
+            false -> {},
+            true -> {
+                let first: u64 = match {
+                    local == 0 -> 0,
+                    local >= 77 -> local - 76,
+                    _ -> 1
+                };
+                let len: u64 = match local == 0 || local >= 77 {
+                    true -> 1,
+                    false -> 0
+                };
+                program.blocks[local] = |selected_ir|::SelectedBlockEntry {
+                    block_id: local + 10,
+                    instructions_start: first,
+                    instructions_len: len,
+                    ..
+                };
+                program.terminators[local] = match local {
+                    76 ->
+                        |selected_ir|::SelectedTerminatorEntry {
+                            terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+                            condition_vreg: 3,
+                            branch_condition_kind: 2,
+                            taken_target_block: 87,
+                            fallthrough_target_block: 88,
+                            ..
+                        },
+                    77 -> |selected_ir|::SelectedTerminatorEntry {
+                            terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                            taken_target_block: 89,
+                            ..
+                        },
+                    79 -> |selected_ir|::SelectedTerminatorEntry {
+                            terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                            taken_target_block: 86,
+                            ..
+                        },
+                    _ -> |selected_ir|::SelectedTerminatorEntry {
+                            terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                            taken_target_block: local + 11,
+                            ..
+                        }
+                };
+                connect(program, local + 1)
+            }
+        }
+    }
+}
+
 public machine test_compare_liveness_after_branch_folding(
     bufs: @mutable RewriteTestBufs
 )
@@ -7501,6 +7622,7 @@ public machine test_rewrite_pipeline_cases(
     run_rewrite_subtest::<test_local_value_numbering_cse_commutative_and_invalidation>();
     run_rewrite_subtest::<test_jump_threading_signed_shr_fold_and_absorbing_identities>();
     run_rewrite_subtest::<test_reaching_compares_require_agreement_on_every_path>();
+    run_rewrite_subtest::<test_compare_liveness_across_long_diamond>();
     run_rewrite_subtest::<test_compare_liveness_after_branch_folding>();
     run_rewrite_subtest::<test_folds_constant_cmp_mat_bool_and_fused_cmp_branch>();
     run_rewrite_subtest::<test_reassociates_imm_chains_and_cancels_inverse_pairs>();
