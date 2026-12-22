@@ -32,19 +32,25 @@ public machine writes_destination(
         && opcode != |selected_ir|::SEL_OP_CMP_ZERO && opcode != |selected_ir|::SEL_OP_TEST_RR && opcode != |selected_ir|::SEL_OP_TEST_RI
 }
 
+public machine reusable_expression(
+    opcode: u8
+) -> bool8 {
+    opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR
+        || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_AND_RR
+        || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG
+        || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX || opcode == |selected_ir|::SEL_OP_SBFX
+        || opcode == |selected_ir|::SEL_OP_BIT_OP
+}
+
 machine opcode_is_pure_dce_candidate(
     opcode: u8
 ) -> bool8 {
-    opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD || opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64
-        || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI
-        || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_MNEG || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_AND_RI
-        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR
-        || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR
-        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
-        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
-        || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI || opcode == |selected_ir|::SEL_OP_UBFX
-        || opcode == |selected_ir|::SEL_OP_SBFX || opcode == |selected_ir|::SEL_OP_BIT_OP || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+    reusable_expression(opcode) || opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64 || opcode == |selected_ir|::SEL_OP_AND_MASK
+        || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
         || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RR || opcode == |selected_ir|::SEL_OP_ALPHA_COMPARE_RI || opcode == |selected_ir|::SEL_OP_ALPHA_BOOL_NOT
         || opcode == |selected_ir|::SEL_OP_ALPHA_MIN_MAX
 }

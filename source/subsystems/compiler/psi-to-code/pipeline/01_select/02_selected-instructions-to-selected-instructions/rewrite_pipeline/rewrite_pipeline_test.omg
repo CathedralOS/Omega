@@ -8239,3 +8239,145 @@ public machine test_variable_shift_uses_only_legal_immediate_counts(
         }
     }
 }
+
+public machine test_word_expression_width_and_sign(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 7;
+    bufs.selected_program.blocks[0].instructions_len = 7;
+    bufs.selected_program.vreg_count = 8;
+    let first: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1,
+        source_left_vreg: 0,
+        word_extension: |arithmetic|::IntegerWordExtension { bits: 24, signed: true },
+        ..
+    };
+    bufs.selected_program.instructions[0] = first;
+    bufs.selected_program.instructions[1] = first;
+    bufs.selected_program.instructions[1].destination_vreg = 2;
+    bufs.selected_program.instructions[1].word_extension.bits = 25;
+    bufs.selected_program.instructions[2] = first;
+    bufs.selected_program.instructions[2].destination_vreg = 3;
+    bufs.selected_program.instructions[2].word_extension.signed = false;
+    bufs.selected_program.instructions[3] = first;
+    bufs.selected_program.instructions[3].destination_vreg = 4;
+    bufs.selected_program.instructions[3].source_right_vreg = 6;
+    bufs.selected_program.instructions[4] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5,
+        source_left_vreg: 1,
+        source_right_vreg: 4,
+        ..
+    };
+    bufs.selected_program.instructions[5] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6,
+        source_left_vreg: 2,
+        source_right_vreg: 3,
+        ..
+    };
+    bufs.selected_program.instructions[6] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7,
+        source_left_vreg: 5,
+        source_right_vreg: 6,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 7,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 6);
+    require_ok(bufs.selected_program.instructions[1].word_extension.bits == 25 && !bufs.selected_program.instructions[2].word_extension.signed);
+    let op: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[3];
+    require_ok(op.opcode == |selected_ir|::SEL_OP_MUL_RR && op.source_left_vreg == 1 && op.source_right_vreg == 1);
+}
+
+machine fill_redefinitions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    i: u64,
+    end: u64
+)
+    requires i <= end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by end - i {
+    transition i < end {
+        false -> {},
+        true -> {
+            let odd: bool8 = (i & 1) == 1;
+            program.instructions[i] = |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_MUL_RR,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: match odd {
+                    true -> 3,
+                    false -> 2
+                },
+                source_left_vreg: match odd {
+                    true -> 2,
+                    false -> 3
+                },
+                source_right_vreg: 4,
+                ..
+            };
+            fill_redefinitions(program, i + 1, end)
+        }
+    }
+}
+
+public machine test_expression_reuse_past_register_count(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    // Repeated definitions use only three registers. The next expression
+    // must still be available to the following commuted addition.
+    let n: u64 = |selected_ir|::MAX_SELECTED_VREGS + 1;
+    require_ok(n + 3 <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS);
+    bufs.selected_program.instruction_count = n + 3;
+    bufs.selected_program.blocks[0].instructions_len = n + 3;
+    bufs.selected_program.vreg_count = 8;
+    fill_redefinitions(@mutable bufs.selected_program, 0, n);
+    bufs.selected_program.instructions[n] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5,
+        source_left_vreg: 0,
+        source_right_vreg: 1,
+        ..
+    };
+    bufs.selected_program.instructions[n + 1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6,
+        source_left_vreg: 1,
+        source_right_vreg: 0,
+        ..
+    };
+    bufs.selected_program.instructions[n + 2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7,
+        source_left_vreg: 5,
+        source_right_vreg: 6,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 7,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, scalar_cleanup()) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instruction_count == 2);
+    let product: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[1];
+    require_ok(product.opcode == |selected_ir|::SEL_OP_MUL_RR && product.source_left_vreg == 5 && product.source_right_vreg == 5);
+}
