@@ -1,12 +1,33 @@
-use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public data Run<P, T> [linear] {
+    count: u64;
+}
+
+public RunLiveAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+        reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })
+    }
+}
+
+public domain<P, T> Run<P, T>::Live<P, T> access RunLiveAccess;
+
+public boundary machine ViewRun::as_slice<'backing, P, T>(
+    run: @'backing Run<P, T> in Run::Live<P, T>
+) -> @'backing [T]
+    reaches none
+    ensures result.length == run.count;
 
 public data Entry {
     index: u64;
 }
 public domain<T> T::Inbox;
 public domain<T> T::Outbox;
-public data Incoming = |run|::Run<Entry in Inbox, Entry> in |run|::Run::Live<Entry in Inbox, Entry>;
-public data Outgoing = |run|::Run<Entry in Outbox, Entry> in |run|::Run::Live<Entry in Outbox, Entry>;
+public data Incoming = Run<Entry in Inbox, Entry> in Run::Live<Entry in Inbox, Entry>;
+public data Outgoing = Run<Entry in Outbox, Entry> in Run::Live<Entry in Outbox, Entry>;
 
 public data Delivery {
     case Received(items: Incoming);
@@ -17,7 +38,7 @@ public machine main(
     delivery: @Delivery
 ) -> u64 {
     match delivery {
-        Delivery::Received { items } -> |run|::Run::as_slice(@items).length,
-        Delivery::Sent { items } -> |run|::Run::as_slice(@items).length
+        Delivery::Received { items } -> ViewRun::as_slice(@items).length,
+        Delivery::Sent { items } -> ViewRun::as_slice(@items).length
     }
 }

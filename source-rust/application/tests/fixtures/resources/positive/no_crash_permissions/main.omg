@@ -1,14 +1,23 @@
-use {omega}/language/core/memory/allocator.omg;
-use {omega}/language/core/hardware/device.omg;
-use {omega}/language/core/memory/extent.omg;
+use {allocation}/allocator.omg;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/hardware/assembly.omg;
 use {omega}/language/core/hardware/interrupt.omg;
 
-public machine finish(
-    loan: |device|::DeviceLoan
-) -> |device|::DeviceCompletionAttempt
-    reaches |device|::DeviceLoanProvider {
-    |device|::DeviceLoanProvider::complete(move loan)
+public data BackingRole {}
+public data BackingHost {}
+public data BackingRequest {
+    bytes: u64;
+}
+public data BackingTicket [linear] {}
+public data BackingFailure {}
+
+public machine acquire(
+    host: @mutable BackingHost,
+    request: BackingRequest
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, BackingFailure>
+    reaches none {
+    |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, BackingFailure>::acquire(host, request)
 }
 
 public machine mask()
@@ -17,11 +26,11 @@ public machine mask()
     |interrupt|::InterruptMaskRestore::restore(move guard);
 }
 
-public machine transfer(
-    storage: |extent|::Extent in |extent|::Extent::Granted
-) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    reaches |extent|::VacantContentTransfer {
-    |extent|::VacantContentTransfer::transfer(move storage) as + |extent|::Extent::Granted + |extent|::Extent::Vacant
+public machine forget<base: address, length: u64>(
+    storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+    reaches none {
+    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move storage)
 }
 
 public data Backing {}

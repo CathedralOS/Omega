@@ -1,24 +1,33 @@
-use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/measure.omg as content;
 use {omega}/language/core/math/nat.omg as nat;
 
-data Pieces {
-    low: |extent|::Extent in |extent|::Extent::Granted;
-    middle: |extent|::Extent in |extent|::Extent::Granted;
-    high: |extent|::Extent in |extent|::Extent::Granted;
+data Span [linear] { base: address; length: u64; }
+domain Span::Granted;
+machine Granted::measure(subject: @Span) -> |content|::IntervalSet<|nat|::Nat>
+satisfies |content|::Measure<Span, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet {
+        start: embed(subject.base) as |nat|::Nat,
+        end: (embed(subject.base) + embed(subject.length)) as |nat|::Nat
+    }
 }
-machine cut(whole: |extent|::Extent in |extent|::Extent::Granted) -> Pieces
+
+data Pieces {
+    low: Span in Span::Granted;
+    middle: Span in Span::Granted;
+    high: Span in Span::Granted;
+}
+machine cut(whole: Span in Span::Granted) -> Pieces
 requires whole.base == 0, whole.length == 8u64
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),
-    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))
+    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),
+    separate(Granted::measure(@result.low), Granted::measure(@result.high)))
 {
     let { base as start, length as previous_length } = whole;
     Pieces {
-        low: |extent|::Extent { base: start, length: 2u64 } as + |extent|::Extent::Granted,
-        middle: |extent|::Extent { base: 2, length: 4u64 } as + |extent|::Extent::Granted,
-        high: |extent|::Extent { base: 6, length: 2u64 } as + |extent|::Extent::Granted,
+        low: Span { base: start, length: 2u64 } as + Span::Granted,
+        middle: Span { base: 2, length: 4u64 } as + Span::Granted,
+        high: Span { base: 6, length: 2u64 } as + Span::Granted,
     }
 }
 machine main() {}

@@ -1,8 +1,16 @@
-use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/region.omg as region;
 
-data Placement {}
+data Storage [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed;
+}
+
+domain Storage::Occupied;
+
 data Owner<T> [linear] {
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<Placement, T>;
+    storage: Storage in Storage::Occupied;
     provider: u64;
 }
 
@@ -20,7 +28,7 @@ machine settle(job: Job) -> Receipt reaches none {
 }
 
 machine complete(
-    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<Placement, u8>,
+    storage: Storage in Storage::Occupied,
     provider: u64
 ) -> Receipt reaches none {
     let owner: Owner<u8> = Owner { storage: move storage, provider: provider };

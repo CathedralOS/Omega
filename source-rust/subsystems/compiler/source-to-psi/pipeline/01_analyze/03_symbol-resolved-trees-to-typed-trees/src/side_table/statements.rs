@@ -793,7 +793,8 @@ impl<'input> SideTableTyper<'input> {
             );
             return;
         }
-        if let Some(row) = self.typed.type_pool.row(carrier)
+        let peeled_carrier = self.typed.type_pool.peel_references(carrier);
+        if let Some(row) = self.typed.type_pool.row(peeled_carrier)
             && row.kind == TypeKind::GenericInstance
         {
             let unwrap_to_generic = |mut r: TypeReferenceHandle| {

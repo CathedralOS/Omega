@@ -1,4 +1,12 @@
-machine invalid(live: |run|::Run<Token in Placement, Token> in |run|::Run::Live<Token in Placement, Token>) -> |layout|::AccessExtraction<Vacant, Token>
-requires live.count == 0
-{ |run|::extract_cell::<Token in Placement, Token, RwMemory>(live) }
-machine main() {}
+machine invalid(
+    live: CellRun<Token>
+) -> CellExtraction<Token>
+    requires live.count == 0 {
+    extract_cell::<Token>(live)
+}
+
+machine main()
+    crashes? Trap
+    crashes? Abort {
+    discard_vacant(acquire_vacant(8));
+}

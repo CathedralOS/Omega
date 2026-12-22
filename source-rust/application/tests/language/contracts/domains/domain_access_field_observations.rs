@@ -364,54 +364,35 @@ fn placed_access_view_refuses_disallowed_operations() {
 }
 
 const RESIDENT_LIFECYCLE_BUILD: &str = r#"use main.omg as app;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/process/external_binding.omg as binding;
-use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/process/process_exit.omg as process;
-use {omega}/language/core/memory/layout.omg as layout;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "resident_lifecycle" };
-    Build::accept_boundary::<|app|::MemorySupply>(builder);
-    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
-    Build::accept_boundary::<|app|::TestRoots>(builder);
-    Build::accept_boundary::<|app|::TestVacant>(builder);
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, linux_x86_64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, linux_x86_64);
+    Build::accept_boundary::<|app|::TestBacking>(builder);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, linux_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5" } });
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, linux_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, linux_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, linux_arm64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, linux_arm64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, linux_arm64);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.17" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, linux_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "exit", version: "GLIBC_2.17" } });
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_arm64);
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, macos_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, macos_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, macos_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, macos_x86_64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, macos_arm64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, macos_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, macos_arm64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, macos_x86_64);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, macos_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_calloc" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, macos_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" } });
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_x86_64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_x86_64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, windows_x86_64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, windows_x86_64);
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, macos_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol { install_name: "libSystem.B.dylib", symbol: "_exit" } });
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_x86_64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
-    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, windows_arm64);
-    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, windows_arm64);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, windows_arm64);
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, windows_arm64);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, windows_arm64);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
     Build::bind_native::<|app|::NativeAllocation::allocate>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "msvcrt.dll", export: "calloc" } });
     Build::bind_native::<|process|::ProcessExit::exit_process>(builder, windows_arm64, |binding|::ForeignBinding::DllImport { import: |binding|::DllImport::PeByName { library: "kernel32.dll", export: "ExitProcess" } });
@@ -419,19 +400,28 @@ machine build(builder: @mutable BuildPlan) {
 "#;
 
 const RESIDENT_LIFECYCLE_MAIN: &str = r#"use {omega}/language/core/process/process_exit.omg as process;
-use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/measure.omg as content;
-use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/memory/access.omg as access;
 use {omega}/language/core/types/reflect.omg as reflect;
 
-data TestMemory {}
 public data Word { prefix: u64; value: u64; suffix: u64; }
 public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
 public domain Word::Placed access WordAccess;
-public data WordPlacement = Word in Word::Placed;
+
+public data BackingRole {}
+public data BackingHost {}
+public data BackingTicket [copy] {}
+public data BackingRequest { base: address; length: u64; }
+
+public data BackingWindow [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
 
 public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
@@ -458,151 +448,141 @@ public WordAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none
-    {
-        let services: [u64; 32];
-        mutable regions: [|layout|::ResourceRegion; 32];
-        regions[0] = |layout|::ResourceRegion {
-            range: |layout|::RelativeRange { offset: 0, length: storage.length },
-            peer: |layout|::PeerWritability::Exclusive,
-            stable: |layout|::StableCapability::ReadWrite,
-            external: |layout|::ExternalCapability::None,
-            atomic: |layout|::AtomicCapability::None,
-            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
-        };
-        |layout|::ResourceProfile { regions: regions, region_count: 1 }
-    }
-}
-
 boundary trait NativeAllocation {
     machine allocate(count: u64, width: u64) -> address reaches none;
 }
 
-TestRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent
-    reaches none
-    ensures |extent|::no_wrap(result.base, result.length)
-    crashes? Trap
-    {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject_wrap(root)
+public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64> {
+    machine acquire(
+        host: @mutable BackingHost,
+        request: BackingRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64>
+    reaches none {
+        let _host: @mutable BackingHost = host;
+        let { base, length } = request;
+        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: BackingTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
-        machine ok(root: |extent|::Extent) -> |extent|::Extent
-        requires root.length <= 1048576, root.base <= 18446744073708503039
-        ensures |extent|::no_wrap(result.base, result.length)
-        { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
-TestVacant satisfies |extent|::VacantContentTransfer {
-    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-    reaches none
-    ensures result in |extent|::Extent::Granted,
-        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-            |extent|::Granted::measure(old(@storage)),
-            |extent|::Granted::measure(@result)
-        )
-    { storage as - |extent|::Extent::Granted }
+machine discard_window(window: BackingWindow) reaches none {
+    let { base, length, region as r } = move window;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw;
 }
 
-const CAPACITY: u64 = 64;
-const MAX_BASE: address = 18446744073709551551;
+const CAPACITY: u64 = 64u64;
+const WORD_SIZE: u64 = 24u64;
 
 machine main() crashes? Trap crashes? Abort {
-    let addr: address = NativeAllocation::allocate(1, CAPACITY);
-    transition addr != 0 && addr <= MAX_BASE {
+    let addr: address = NativeAllocation::allocate(1u64, CAPACITY);
+    let word_size: u64 = size_of::<Word>();
+    let word_align: u64 = align_of::<Word>();
+    transition addr != 0 && word_size == WORD_SIZE && word_align > 0u64 && (addr as u64) % word_align == 0u64 {
         true -> allocated(addr),
         false -> bad()
     }
-    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE crashes? Trap crashes? Abort {
-        let granted: |extent|::Extent in |extent|::Extent::Granted =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: CAPACITY })
-                as + |extent|::Extent::Granted;
-        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |extent|::VacantContentTransfer::transfer(granted)
-                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
-        transition vacant.length == CAPACITY { true -> partition(vacant), false -> bad() }
-    }
-    machine partition(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
-        let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
-        let first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = exercise(parts.taken);
-        let second: |extent|::Extent in |extent|::Extent::Granted = exercise_borrow(parts.rest as = |extent|::Extent::Granted - |extent|::Extent::Vacant);
-        transition first.length == 32 && second.length == 32 {
-            true -> done(first, second),
-            false -> bad()
+    machine allocated(addr: address)
+    requires addr != 0, embed(WORD_SIZE) == embed(size_of::<Word>()), embed(addr) % embed(align_of::<Word>()) == 0
+    crashes? Trap crashes? Abort {
+        mutable host: BackingHost = BackingHost {};
+        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+            @mutable host,
+            BackingRequest { base: addr, length: CAPACITY }
+        ) {
+            |backing|::BackingOutcome::Acquired { mapping } -> {
+                let { base, length, region as r, ticket as _ } = move mapping;
+                let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move r };
+                transition vacant.base == addr && vacant.length == CAPACITY {
+                    true -> partition(move vacant, addr),
+                    false -> { discard_window(move vacant); bad() }
+                }
+            },
+            |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+                let { base, length, region as zeroed, ticket as _ } = move mapping;
+                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
+                transition vacant.base == addr && vacant.length == CAPACITY {
+                    true -> partition(move vacant, addr),
+                    false -> { discard_window(move vacant); bad() }
+                }
+            },
+            |backing|::BackingOutcome::Failed { reason as _ } -> bad()
         }
     }
-    machine done(first: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, second: |extent|::Extent in |extent|::Extent::Granted) { |process|::ProcessExit::exit_process(0); }
+    machine partition(vacant: BackingWindow, addr: address)
+    requires vacant.base == addr, vacant.length == CAPACITY, embed(WORD_SIZE) == embed(size_of::<Word>()), embed(vacant.base) % embed(align_of::<Word>()) == 0
+    crashes? Trap {
+        let { base, length, region as r } = move vacant;
+        let left_length: u64 = WORD_SIZE;
+        let right_length: u64 = 40u64;
+        let right_base: address = base + left_length;
+        let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, left_length, right_base, right_length> =
+            |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, left_length, right_base, right_length>(move r);
+        let { left, right } = move parts;
+        let first: BackingWindow = exercise(BackingWindow { base: base, length: left_length, region: move left });
+        let second: BackingWindow = BackingWindow { base: right_base, length: right_length, region: move right };
+        transition first.length == WORD_SIZE && second.length == 40u64 {
+            true -> done(move first, move second),
+            false -> { discard_window(move first); discard_window(move second); bad() }
+        }
+    }
+    machine done(first: BackingWindow, second: BackingWindow) {
+        discard_window(move first);
+        discard_window(move second);
+        |process|::ProcessExit::exit_process(0);
+    }
     machine bad() crashes Trap { crash Trap; }
 }
 
-machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
-    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+machine exercise(vacant: BackingWindow) -> BackingWindow
+requires vacant.length == WORD_SIZE, embed(WORD_SIZE) == embed(size_of::<Word>()), embed(vacant.base) % embed(align_of::<Word>()) == 0
+ensures result.base == vacant.base, result.length == vacant.length
 crashes? Trap {
-    transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
-        |layout|::AccessOutcome::Ready { view } -> extract(view),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
+    let { base, length, region as r } = move vacant;
+    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+        |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move r, Word { prefix: 101, value: 17, suffix: 103 });
+    let extracted: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
+        |resident|::move_out::<Word, base, length>(base, move seeded);
+    let { value as word_in_slot, vacated } = move extracted;
+    mutable retained: Word = move word_in_slot;
+    let before: u64 = update_placed(@mutable retained);
+    let restored: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+        |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move vacated, move retained);
+    let final_out: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
+        |resident|::move_out::<Word, base, length>(base, move restored);
+    let { value, vacated as final_region } = move final_out;
+    let storage: BackingWindow = BackingWindow { base: base, length: length, region: move final_region };
+    transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
+        true -> move storage,
+        false -> { discard_window(move storage); bad(base, length) }
     }
 
-    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
-        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    crashes? Trap {
-        mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
+    machine update_placed(target: @mutable Word) -> u64 {
         let view: @mutable WordStorage in Word::Placed =
-            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+            |access|::view_mut::<Word, WordStorage in Word::Placed>(target);
         let before: u64 = view.value;
         view.value = 29u64;
-        let released: |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, Word> =
-            |access|::move_out_owned::<WordPlacement, Word>(retained);
-        transition { _ -> finish(released.source, released.custody, before) }
+        before
     }
 
-    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: Word, before: u64)
-        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    crashes? Trap {
-        transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
-            true -> storage,
-            false -> bad()
-        }
-    }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
-}
-
-machine write_through(storage: @mutable |extent|::Extent in |extent|::Extent::Granted) -> bool8 {
-    transition |access|::view_extent_mut::<WordStorage in Word::Placed, TestMemory>(storage) {
-        |layout|::AccessOutcome::Ready { view } -> write_ok(view),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
-    }
-    machine write_ok(view: @mutable WordStorage in Word::Placed) -> bool8 {
-        view.prefix = 7u64;
-        view.value = 55u64;
-        view.suffix = 9u64;
-        true
-    }
-}
-
-machine read_through(storage: @|extent|::Extent in |extent|::Extent::Granted) -> bool8 {
-    transition |access|::view_extent::<WordStorage in Word::Placed, TestMemory>(storage) {
-        |layout|::AccessOutcome::Ready { view } -> (view.prefix == 7u64 && view.value == 55u64 && view.suffix == 9u64),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> (false)
-    }
-}
-
-machine exercise_borrow(granted: |extent|::Extent in |extent|::Extent::Granted)
-    -> |extent|::Extent in |extent|::Extent::Granted
-crashes? Trap {
-    mutable kept: |extent|::Extent in |extent|::Extent::Granted = granted;
-    let written: bool8 = write_through(@mutable kept);
-    let read_ok: bool8 = read_through(@kept);
-    transition written && read_ok {
-        true -> kept,
-        false -> bad()
-    }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted crashes Trap { crash Trap; }
+    machine bad(base: address, length: u64) -> BackingWindow
+    ensures result.base == base, result.length == length
+    crashes Trap { crash Trap; }
 }
 "#;
 
@@ -703,16 +683,16 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
     ];
     let cases = [
         (
-            "forged Extent::Vacant cast",
-            "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            |extent|::VacantContentTransfer::transfer(granted)\n                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;",
-            "        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n            granted as = |extent|::Extent::Granted + |extent|::Extent::Vacant;",
-            "fresh content needs an authorized introduction: this cast adds `Extent::Vacant`, which carries content, and no conservation law of this machine transfers it",
+            "forged Region::Backed cast",
+            "        mutable host: BackingHost = BackingHost {};\n        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
+            "        let cap: u64 = CAPACITY;\n        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = |region|::Region {};\n        let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;\n        let _discard: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = forged as - |region|::Region::Backed - |region|::Region::Vacant;\n        let {} = _discard;\n        mutable host: BackingHost = BackingHost {};\n        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
+            "fresh content needs an authorized introduction: this cast adds",
         ),
         (
-            "unproved Extent::Granted no_wrap in ExtentRootProvider",
-            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent\n    reaches none\n    ensures |extent|::no_wrap(result.base, result.length)\n    crashes? Trap\n    {\n        transition root.length <= 1048576 && root.base <= 18446744073708503039 {\n            true -> ok(root),\n            false -> reject_wrap(root)\n        }\n        machine ok(root: |extent|::Extent) -> |extent|::Extent\n        requires root.length <= 1048576, root.base <= 18446744073708503039\n        ensures |extent|::no_wrap(result.base, result.length)\n        { root }\n        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }\n    }\n}",
-            "TestRoots satisfies |extent|::ExtentRootProvider {\n    machine grant(root: |extent|::Extent) -> |extent|::Extent { root }\n}",
-            "cannot prove ensures contract for exit from TestRoots::grant",
+            "unproved Region::Backed no_wrap in BackingAcquisition",
+            "        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {",
+            "        transition base != 0 {",
+            "cannot prove",
         ),
     ];
     for (name, original, changed, expected) in cases {

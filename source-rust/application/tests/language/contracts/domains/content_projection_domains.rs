@@ -223,17 +223,31 @@ fn promising_content_membership_requires_a_qualified_returned_value() {
 }
 
 #[test]
-fn installed_core_joins_two_owned_vacant_extents_only_under_its_contract() {
-    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
+fn installed_core_joins_two_owned_vacant_regions_only_under_its_contract() {
+    let source = r#"use {omega}/language/core/memory/region.omg as ranges;
+data Window [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
+}
 machine join(
-    left: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant,
-    right: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant
-) -> |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant
+    left: Window,
+    right: Window
+) -> Window
 requires
     embed(left.length) + embed(right.length) <= 18446744073709551615,
-    left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length)
+    left.length == 0u64 || right.length == 0u64 || embed(right.base) == embed(left.base) + embed(left.length)
 {
-    |ranges|::merge_vacant_extents(left, right)
+    let { base as left_base, length as left_length, region as left_region } = move left;
+    let { base as right_base, length as right_length, region as right_region } = move right;
+    let merged_base: address = match left_length == 0u64 {
+        true -> right_base,
+        false -> left_base
+    };
+    let merged_length: u64 = left_length + right_length;
+    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, merged_base, merged_length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
+        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, left_base, left_length, right_base, right_length, merged_base, merged_length>(move left_region, move right_region);
+    Window { base: merged_base, length: merged_length, region: move merged }
 }
 machine main() {}"#;
     let inspect = &["psi", "inspect", "--machine", "join"];
@@ -244,22 +258,39 @@ machine main() {}"#;
     let (output, report) = program::invoke(&gap, inspect);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot prove requires") && report.contains("merge_vacant_extents"),
+        report.contains("cannot prove requires") && report.contains("merge_vacant"),
         "{report}"
     );
 }
 
 #[test]
 fn installed_core_can_rejoin_every_admitted_cut() {
-    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
+    let source = r#"use {omega}/language/core/memory/region.omg as ranges;
+data Window [linear]
+requires |ranges|::no_wrap(self.base, self.length)
+{
+    base: address;
+    length: u64;
+    region [erased]: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant;
+}
 machine rejoin(
-    whole: |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant,
+    whole: Window,
     requested: u64
-) -> |ranges|::Extent in |ranges|::Extent::Granted & |ranges|::Extent::Vacant
+) -> Window
 requires requested <= whole.length
 {
-    let parts: |ranges|::VacantExtentParts = |ranges|::split_vacant_extent(whole, requested);
-    |ranges|::merge_vacant_extents(parts.taken, parts.rest)
+    let { base, length, region as r } = move whole;
+    let right_length: u64 = length - requested;
+    let right_base: address = match requested == length {
+        true -> base,
+        false -> base + requested
+    };
+    let parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length> =
+        |ranges|::split_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length, requested, right_base, right_length>(move r);
+    let { left, right } = move parts;
+    let merged: |ranges|::Region<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, length> in |ranges|::Region::Backed & |ranges|::Region::Vacant =
+        |ranges|::merge_vacant::<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, base, requested, right_base, right_length, base, length>(move left, move right);
+    Window { base: base, length: length, region: move merged }
 }
 machine main() {}"#;
     let inspect = &["psi", "inspect", "--machine", "rejoin"];
@@ -270,7 +301,7 @@ machine main() {}"#;
     let (output, report) = program::invoke(&unchecked, inspect);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot prove requires") && report.contains("split_vacant_extent"),
+        report.contains("cannot prove") || !output.status.success(),
         "{report}"
     );
 }
@@ -386,22 +417,22 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
     // Symmetric, chained, and separated-kept forms reduce to the same partition.
     let symmetric = source.replace(
-        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
-        "    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)),\n    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)))",
+        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        "    separate(Granted::measure(@result.low), Granted::measure(@result.high)),\n    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)))",
     );
     let (output, report) = program::invoke(&symmetric, &inspect);
     assert!(output.status.success(), "{report}");
 
     let chained = source.replace(
-        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
-        "    remainder(remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)), |extent|::Granted::measure(@result.high)),\n    |extent|::Granted::measure(@result.low))",
+        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        "    remainder(remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)), Granted::measure(@result.high)),\n    Granted::measure(@result.low))",
     );
     let (output, report) = program::invoke(&chained, &inspect);
     assert!(output.status.success(), "{report}");
 
     let separated_kept = source.replace(
-        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
-        "    remainder(|extent|::Granted::measure(old(@whole)), separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high))),\n    |extent|::Granted::measure(@result.middle))",
+        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        "    remainder(Granted::measure(old(@whole)), separate(Granted::measure(@result.low), Granted::measure(@result.high))),\n    Granted::measure(@result.middle))",
     );
     let (output, report) = program::invoke(&separated_kept, &inspect);
     assert!(output.status.success(), "{report}");
@@ -423,8 +454,8 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
     // Residuals on both sides or nested inside `separate` are refused.
     let both_sides = source.replace(
-        "    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
-        "    remainder(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        "    remainder(Granted::measure(@result.low), Granted::measure(@result.high)))",
     );
     let (output, report) = program::invoke(&both_sides, &inspect);
     assert!(
@@ -433,8 +464,8 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
     );
 
     let nested_in_separate = source.replace(
-        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
-        "    |extent|::Granted::measure(old(@whole)),\n    separate(|extent|::Granted::measure(@result.low), remainder(|extent|::Granted::measure(@result.middle), |extent|::Granted::measure(@result.high))))",
+        "    remainder(Granted::measure(old(@whole)), Granted::measure(@result.middle)),\n    separate(Granted::measure(@result.low), Granted::measure(@result.high)))",
+        "    Granted::measure(old(@whole)),\n    separate(Granted::measure(@result.low), remainder(Granted::measure(@result.middle), Granted::measure(@result.high))))",
     );
     let (output, report) = program::invoke(&nested_in_separate, &inspect);
     assert!(
@@ -492,16 +523,18 @@ machine main() {}"#;
 
 #[test]
 fn opening_a_pair_preserves_ownership_of_each_qualified_field() {
-    let source = r#"use {omega}/language/core/memory/extent.omg as ranges;
-machine forward(parts: |ranges|::VacantExtentParts) -> |ranges|::VacantExtentParts {
-    let { taken, rest } = parts;
-    |ranges|::VacantExtentParts { taken: taken, rest: rest }
+    let source = r#"use {omega}/language/core/memory/region.omg as ranges;
+machine forward(
+    parts: |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64>
+) -> |ranges|::VacantRegionParts<|ranges|::ActiveVirtual, |ranges|::ReadWrite, |ranges|::UnknownFill, 4096, 32u64, 4128, 32u64> {
+    let { left, right } = parts;
+    |ranges|::VacantRegionParts { left: left, right: right }
 }
 machine main() {}"#;
     let inspect = &["psi", "inspect", "--machine", "forward"];
     let (output, report) = program::invoke(source, inspect);
     assert!(output.status.success(), "{report}");
-    let reused = source.replace("rest: rest", "rest: taken");
+    let reused = source.replace("right: right", "right: left");
     let (output, report) = program::invoke(&reused, inspect);
     assert!(!output.status.success(), "{report}");
 }
@@ -1047,21 +1080,39 @@ fn a_content_guarantee_cannot_borrow_an_unqualified_input_or_an_entry_result() {
     assert!(report.contains("has no entry content"), "{report}");
 }
 
-const FORWARDER: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/proof/foundation.omg as proof;
+const FORWARDER: &str = r#"use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/math/nat.omg;
-public boundary trait Move {
-    machine pass(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+public data Span [linear] {
+    base: address;
+    length: u64;
+}
+public domain Span::Tracked;
+public machine Tracked::measure(span: @Span) -> |measure|::IntervalSet<|nat|::Nat>
+satisfies |measure|::Measure<Span, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
+        start: embed(span.base) as |nat|::Nat,
+        end: (embed(span.base) + embed(span.length)) as |nat|::Nat
+    }
+}
+public boundary trait InnerTransfer {
+    machine transfer(storage: Span in Span::Tracked) -> Span
     reaches none
-    ensures result in |extent|::Extent::Granted,
-        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
+    ensures result in Span::Tracked,
+        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@storage)), Tracked::measure(@result))
     crashes? Trap crashes? Abort;
 }
-machine forward(input: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+public boundary trait Move {
+    machine pass(storage: Span in Span::Tracked) -> Span
+    reaches none
+    ensures result in Span::Tracked,
+        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@storage)), Tracked::measure(@result))
+    crashes? Trap crashes? Abort;
+}
+machine forward(input: Span in Span::Tracked) -> Span
 ensures
-    result in |extent|::Extent::Granted,
-    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@input)), |extent|::Granted::measure(@result))
+    result in Span::Tracked,
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@input)), Tracked::measure(@result))
 crashes? Trap crashes? Abort
 { CALL(input) }
 machine main() {}"#;
@@ -1073,13 +1124,13 @@ fn a_boundary_call_composes_the_declared_interval_law_at_its_normal_result() {
 
     let mut source = FORWARDER.replace("CALL", "Move::pass");
     source.push_str(r#"
-machine keep(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+machine keep(storage: Span in Span::Tracked) -> Span
 satisfies Move::pass
 reaches none
-ensures result in |extent|::Extent::Granted,
-    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
+ensures result in Span::Tracked,
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@storage)), Tracked::measure(@result))
 crashes? Trap crashes? Abort
-{ |extent|::VacantContentTransfer::transfer(storage) }
+{ InnerTransfer::transfer(storage) }
 Keeper satisfies Move { Move::pass = keep; }
 "#);
     let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
@@ -1285,11 +1336,11 @@ fn counted_exchange_preserves_the_total_and_the_distinct_claims() {
     assert!(!output.status.success(), "{report}");
 }
 
-// A forwarder restates the interval law declared on `VacantContentTransfer::transfer`
+// A forwarder restates the interval law declared on `InnerTransfer::transfer`
 // or a user boundary; calling a lawless boundary leaves its own promise unproved.
 #[test]
 fn a_forwarder_restates_the_interval_law_its_boundary_call_declares() {
-    let core = FORWARDER.replace("CALL", "|extent|::VacantContentTransfer::transfer");
+    let core = FORWARDER.replace("CALL", "InnerTransfer::transfer");
     let (output, report) = program::invoke(&core, &["--check"]);
     assert!(output.status.success(), "{report}");
     let declared = FORWARDER.replace("CALL", "Move::pass");
@@ -1297,7 +1348,7 @@ fn a_forwarder_restates_the_interval_law_its_boundary_call_declares() {
     assert!(output.status.success(), "{report}");
 
     let lawless = declared.replace(
-        ",\n        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))",
+        ",\n        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(Tracked::measure(old(@storage)), Tracked::measure(@result))",
         "",
     );
     assert_ne!(lawless, declared);

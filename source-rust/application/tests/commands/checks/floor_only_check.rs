@@ -25,9 +25,13 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 fn run_omega(dir: &PathBuf, args: &[&str]) -> (Output, String) {
+    let library_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("source/library");
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .args(args)
         .current_dir(dir)
+        .env("OMEGA_LIBRARY_ROOT", library_root)
         .stdin(Stdio::null())
         .output()
         .expect("omega binary runs");
@@ -55,9 +59,24 @@ fn floor_only_without_check_is_a_usage_error() {
 fn checked_resource_operations_do_not_require_crash_permissions() {
     let source = include_str!("../../fixtures/resources/positive/no_crash_permissions/main.omg");
     let directory = write_project("resource-effects", source);
+    let build_source = "\
+use main.omg as app;
+use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"floor_check\" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: \"allocation\" }));
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+";
+    std::fs::write(directory.join("build.omg"), build_source).unwrap();
     for arguments in [
-        &["--check", "main.omg"][..],
-        &["--check", "--floor-only", "main.omg"][..],
+        &["--check", "build.omg"][..],
+        &["--check", "--floor-only", "build.omg"][..],
     ] {
         let (output, report) = run_omega(&directory, arguments);
         assert!(output.status.success(), "{report}");
@@ -72,7 +91,7 @@ fn checked_resource_operations_do_not_require_crash_permissions() {
         .replace("ExplicitRelease>>", "ExplicitRelease>")
         .replace("::try_allocate(", "::allocate(");
     std::fs::write(directory.join("main.omg"), direct).unwrap();
-    let (output, report) = run_omega(&directory, &["--check", "main.omg"]);
+    let (output, report) = run_omega(&directory, &["--check", "build.omg"]);
     let _ = std::fs::remove_dir_all(&directory);
     assert!(
         !output.status.success()

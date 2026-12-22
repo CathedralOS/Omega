@@ -703,40 +703,53 @@ machine build(builder: @mutable BuildPlan) {{
 }
 
 #[test]
-fn a_resident_index_alias_preserves_its_imported_value_type() {
+fn a_resident_backing_provider_selection_admits_the_sample_contract() {
     let Some(host) = target::TargetProfile::host_if_supported() else {
         return;
     };
-    // Exercise the original sample's layout, domain and resource profile in a
-    // selected provider, ahead of the independent vacancy and loan judgments
-    // in the sample's allocating entry.
     let sample =
         support::repository_root().join("samples/spec/resources/resident_backing/local/main.omg");
     let sample = std::fs::read_to_string(sample).unwrap();
-    let (definitions, _) = sample
-        .split_once("\nboundary trait NativeAllocation {")
-        .unwrap();
-    let program = format!("{definitions}\nmachine storage_probe() {{}}\n");
+    let (definitions, _) = sample.split_once("\n// Place: local.").unwrap();
+    let program = format!(
+        r#"{definitions}
+machine storage_probe() {{
+    mutable host: BackingHost = BackingHost {{}};
+    match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+        @mutable host,
+        BackingRequest {{ base: 0, length: 0u64 }}
+    ) {{
+        |backing|::BackingOutcome::Acquired {{ mapping }} -> {{
+            let {{ base, length, region as r, ticket as _ }} = move mapping;
+            let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+            let {{}} = raw;
+        }},
+        |backing|::BackingOutcome::AcquiredZeroed {{ mapping }} -> {{
+            let {{ base, length, region as r, ticket as _ }} = move mapping;
+            let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+            let {{}} = raw;
+        }},
+        |backing|::BackingOutcome::Failed {{ reason as _ }} -> {{}}
+    }}
+}}
+"#
+    );
     let target = host.target_name();
     let build = format!(
         r#"use main.omg as app;
-use {{omega}}/language/core/memory/layout.omg as layout;
+use {{omega}}/language/core/memory/backing.omg as backing;
+use {{omega}}/language/core/memory/region.omg as region;
 machine build(builder: @mutable BuildPlan) {{
     builder.product = BuildProduct::Application {{ name: "storage_probe" }};
-    Build::accept_boundary::<|app|::MemorySupply>(builder);
-    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
-    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, {target});
-    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, {target});
+    Build::accept_boundary::<|app|::TestBacking>(builder);
+    Build::select_provider::<|backing|::BackingAcquisition<|app|::BackingRole, |region|::ActiveVirtual, |app|::BackingHost, |app|::BackingRequest, |app|::BackingTicket, u64>, |app|::TestBacking>(builder, {target});
     Build::bind(builder, {target}::ProgramEntry, |app|::storage_probe);
 }}"#
     );
     for invocation in [Invocation::Interpret, Invocation::BuildAndRun] {
-        let (status, report) = run_fixture(invocation, "matching_resident_index", &program, &build);
-        if status.success() {
-            assert_normal_return(invocation, (status, report));
-        } else {
-            assert!(report.contains("resident placement needs evaluated layout, access policy, live content and the selected resource profile for this grant"), "{report}");
-        }
+        let (status, report) =
+            run_fixture(invocation, "matching_resident_backing", &program, &build);
+        assert_normal_return(invocation, (status, report));
     }
 }
 

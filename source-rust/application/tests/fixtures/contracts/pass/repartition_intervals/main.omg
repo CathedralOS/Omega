@@ -1,25 +1,40 @@
-use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/measure.omg as content;
-use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/math/nat.omg;
+
+data Span [linear] {
+    base: address;
+    length: u64;
+}
+domain Span::Granted;
+
+machine Granted::measure(
+    subject: @Span
+) -> |content|::IntervalSet<|nat|::Nat> satisfies |content|::Measure<Span, |content|::IntervalSet<|nat|::Nat>>::project {
+    |content|::IntervalSet {
+        start: embed(subject.base) as |nat|::Nat,
+        end: (embed(subject.base) + embed(subject.length)) as |nat|::Nat
+    }
+}
 
 data Pieces {
-    low: |extent|::Extent in |extent|::Extent::Granted;
-    high: |extent|::Extent in |extent|::Extent::Granted;
+    low: Span in Span::Granted;
+    high: Span in Span::Granted;
 }
-machine redistribute(left: |extent|::Extent in |extent|::Extent::Granted, right: |extent|::Extent in |extent|::Extent::Granted) -> Pieces
-requires
-    left.base == 0, left.length == 4u64,
-    right.base == 4, right.length == 4u64
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-    separate(|extent|::Granted::measure(old(@left)), |extent|::Granted::measure(old(@right))),
-    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))
-{
+
+machine redistribute(
+    left: Span in Span::Granted,
+    right: Span in Span::Granted
+) -> Pieces
+    requires left.base == 0, left.length == 4u64, right.base == 4, right.length == 4u64
+    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(separate(Granted::measure(old(@left)), Granted::measure(old(@right))), separate(Granted::measure(@result.low), Granted::measure(@result.high))) {
     let { base as left_base, length as left_length } = left;
     let { base as right_base, length as right_length } = right;
     Pieces {
-        low: |extent|::Extent { base: left_base, length: 2u64 } as + |extent|::Extent::Granted,
-        high: |extent|::Extent { base: 2, length: 6u64 } as + |extent|::Extent::Granted,
+        low: Span { base: left_base, length: 2u64 } as + Span::Granted,
+        high: Span { base: 2, length: 6u64 } as + Span::Granted
     }
 }
-machine main() {}
+
+machine main() {
+}

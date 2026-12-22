@@ -1,28 +1,44 @@
 use {omega}/language/core/process/process_exit.omg as process;
-use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/extent.omg as extent;
-use {omega}/language/core/memory/measure.omg as content;
-use {omega}/language/core/math/nat.omg as nat;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
+use {omega}/language/core/memory/resident.omg as resident;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/memory/access.omg as access;
 use {omega}/language/core/types/reflect.omg as reflect;
 
-data TestMemory {}
 public data Token [linear] access |layout|::DroppedBy<|reflect|::callable(retire_token)> { id: u64; guard: u64; }
 machine retire_token(token: Token) { let Token { id as _, guard as _ } = move token; }
 
 public data Word { prefix: u64; value: Token; suffix: u64; }
 public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
 public domain Word::Placed access WordAccess;
-public data WordPlacement = Word in Word::Placed;
+
+public data BackingRole {}
+public data BackingHost {}
+public data BackingTicket [copy] {}
+public data BackingRequest { base: address; length: u64; }
+
+public data BackingWindow [linear]
+    requires |region|::no_wrap(self.base, self.length) {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+data Extracted [linear] {
+    assembled: Word;
+    original: Token;
+    displaced: Token;
+    inspected_length: u64;
+}
 
 public WordLayout satisfies |layout|::Layout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 24 } };
-        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
-        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 24 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 32, size_is_dynamic: false, align: 8 }
     }
 }
@@ -41,114 +57,138 @@ public WordAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none
-    {
-        let services: [u64; 32];
-        mutable regions: [|layout|::ResourceRegion; 32];
-        regions[0] = |layout|::ResourceRegion {
-            range: |layout|::RelativeRange { offset: 0, length: storage.length },
-            peer: |layout|::PeerWritability::Exclusive,
-            stable: |layout|::StableCapability::ReadWrite,
-            external: |layout|::ExternalCapability::None,
-            atomic: |layout|::AtomicCapability::None,
-            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
-        };
-        |layout|::ResourceProfile { regions: regions, region_count: 1 }
-    }
-}
-
 boundary trait NativeAllocation {
     machine allocate(count: u64, width: u64) -> address reaches none;
 }
 
-TestRoots satisfies |extent|::ExtentRootProvider {
-    machine grant(root: |extent|::Extent) -> |extent|::Extent
-    reaches none
-    ensures |extent|::no_wrap(result.base, result.length)
-    crashes? Trap
-    {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject_wrap(root)
+public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64> {
+    machine acquire(
+        host: @mutable BackingHost,
+        request: BackingRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64>
+    reaches none {
+        let _host: @mutable BackingHost = host;
+        let { base, length } = request;
+        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: BackingTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
-        machine ok(root: |extent|::Extent) -> |extent|::Extent
-        requires root.length <= 1048576, root.base <= 18446744073708503039
-        ensures |extent|::no_wrap(result.base, result.length)
-        { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
-TestVacant satisfies |extent|::VacantContentTransfer {
-    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-    reaches none
-    ensures result in |extent|::Extent::Granted,
-        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-            |extent|::Granted::measure(old(@storage)),
-            |extent|::Granted::measure(@result)
-        )
-    { storage as - |extent|::Extent::Granted }
+machine discard_window(window: BackingWindow) reaches none {
+    let { base, length, region as r } = move window;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw;
 }
 
-const CAPACITY: u64 = 32;
-const MAX_BASE: address = 18446744073709551583;
+const CAPACITY: u64 = 32u64;
 
 machine main() crashes? Trap crashes? Abort {
-    let addr: address = NativeAllocation::allocate(1, CAPACITY);
-    transition addr != 0 && addr <= MAX_BASE {
+    let addr: address = NativeAllocation::allocate(1u64, CAPACITY);
+    let word_size: u64 = size_of::<Word>();
+    let word_align: u64 = align_of::<Word>();
+    transition addr != 0 && word_size == CAPACITY && word_align > 0u64 && (addr as u64) % word_align == 0u64 {
         true -> allocated(addr),
         false -> bad()
     }
-    machine allocated(addr: address) requires addr != 0, addr <= MAX_BASE crashes? Trap crashes? Abort {
-        let granted: |extent|::Extent in |extent|::Extent::Granted =
-            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: addr, length: CAPACITY })
-                as + |extent|::Extent::Granted;
-        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
-            |extent|::VacantContentTransfer::transfer(granted)
-                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
-        let returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = exercise(vacant);
-        transition returned.base == addr && returned.length == CAPACITY {
-            true -> done(returned), false -> bad()
+    machine allocated(addr: address)
+    requires addr != 0, embed(CAPACITY) == embed(size_of::<Word>()), embed(addr) % embed(align_of::<Word>()) == 0
+    crashes? Trap crashes? Abort {
+        mutable host: BackingHost = BackingHost {};
+        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+            @mutable host,
+            BackingRequest { base: addr, length: CAPACITY }
+        ) {
+            |backing|::BackingOutcome::Acquired { mapping } -> {
+                let { base, length, region as r, ticket as _ } = move mapping;
+                let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move r };
+                transition vacant.base == addr && vacant.length == CAPACITY {
+                    true -> run_exercise(move vacant, addr),
+                    false -> {
+                        discard_window(move vacant);
+                        bad()
+                    }
+                }
+            },
+            |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
+                let { base, length, region as zeroed, ticket as _ } = move mapping;
+                let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+                let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
+                transition vacant.base == addr && vacant.length == CAPACITY {
+                    true -> run_exercise(move vacant, addr),
+                    false -> {
+                        discard_window(move vacant);
+                        bad()
+                    }
+                }
+            },
+            |backing|::BackingOutcome::Failed { reason as _ } -> bad()
         }
     }
-    machine done(returned: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) {
+    machine run_exercise(vacant: BackingWindow, addr: address)
+    requires vacant.base == addr, vacant.length == CAPACITY, embed(CAPACITY) == embed(size_of::<Word>()), embed(vacant.base) % embed(align_of::<Word>()) == 0
+    crashes? Trap crashes? Abort {
+        let returned: BackingWindow = exercise(move vacant);
+        done(move returned)
+    }
+    machine done(returned: BackingWindow) {
+        discard_window(move returned);
         |process|::ProcessExit::exit_process(0);
     }
     machine bad() crashes Trap { crash Trap; }
 }
 
-machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
-    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+machine exercise(vacant: BackingWindow) -> BackingWindow
+requires vacant.length == CAPACITY, embed(CAPACITY) == embed(size_of::<Word>()), embed(vacant.base) % embed(align_of::<Word>()) == 0
+ensures result.base == vacant.base, result.length == vacant.length
 crashes? Trap {
+    let { base, length, region as r } = move vacant;
     let initial: Word = Word { prefix: 11, value: Token { id: 17, guard: 101 }, suffix: 13 };
-    transition |access|::initialize_owned::<WordPlacement, Word>(vacant, initial) {
-        |layout|::AccessOutcome::Ready { view } -> extract(view),
-        |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
-    }
-    machine extract(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>)
-        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    crashes? Trap {
-        mutable retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = storage;
-        let view: @mutable WordStorage in Word::Placed =
-            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+    let seeded: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+        |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move r, initial);
+    let moved_in: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
+        |resident|::move_out::<Word, base, length>(base, move seeded);
+    let { value as staged_word, vacated as staged_vacant } = move moved_in;
+    let transferred: Extracted = extract(move staged_word, length);
+    let { assembled as updated_word, original, displaced, inspected_length } = move transferred;
+    let stored: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, Word, base> in |resident|::Resident::Live<|resident|::Movable> =
+        |resident|::initialize::<|region|::UnknownFill, Word, base, length>(base, move staged_vacant, move updated_word);
+    let extracted: |resident|::MovedOut<|region|::ActiveVirtual, Word, base, length> =
+        |resident|::move_out::<Word, base, length>(base, move stored);
+    let { value as assembled, vacated } = move extracted;
+    let restored: BackingWindow = BackingWindow { base: base, length: length, region: move vacated };
+    finish(move restored, move assembled, move original, move displaced, inspected_length)
+
+    machine extract(storage: Word, slot_length: u64) -> Extracted
+    requires slot_length == CAPACITY {
+        mutable retained: Word = move storage;
+        let view: @mutable WordStorage in Word::Placed = |access|::view_mut::<Word, WordStorage in Word::Placed>(@mutable retained);
         let removed_prefix: u64 = |layout|::take::<|layout|::Accessor<u64>, u64>(@mutable view.prefix);
         let original: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable view.value);
         |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable view.value, Token { id: 29, guard: 202 });
         view.prefix = removed_prefix ^ 64u64;
-        let inspected_length: u64 = inspect_length(@retained);
-        let reopened: @mutable WordStorage in Word::Placed =
-            |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable retained);
+        let inspected_length: u64 = inspect_length(slot_length, @retained);
+        let reopened: @mutable WordStorage in Word::Placed = |access|::view_mut::<Word, WordStorage in Word::Placed>(@mutable retained);
         let recovered: Token = |layout|::take::<|layout|::Accessor<Token>, Token>(@mutable reopened.value);
         |layout|::write::<|layout|::Accessor<Token>, Token>(@mutable reopened.value, recovered);
         let displaced: Token = exchange(reopened, Token { id: 43, guard: 303 });
-        let released: |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, Word> =
-            |access|::move_out_owned::<WordPlacement, Word>(retained);
-        transition { _ -> finish(released.source, released.custody, original, displaced, inspected_length) }
+        Extracted { assembled: move retained, original: move original, displaced: move displaced, inspected_length: inspected_length }
     }
-    machine finish(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, assembled: Word, original: Token, displaced: Token, inspected_length: u64)
-        -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    machine finish(storage: BackingWindow, assembled: Word, original: Token, displaced: Token, inspected_length: u64) -> BackingWindow
+    ensures result.base == storage.base, result.length == storage.length
     crashes? Trap {
         let Word { prefix, value as installed, suffix } = move assembled;
         let correct: bool8 = original.id == 17 && original.guard == 101
@@ -158,15 +198,22 @@ crashes? Trap {
         retire_token(original);
         retire_token(displaced);
         retire_token(installed);
-        transition correct { true -> storage, false -> bad() }
+        transition correct {
+            true -> move storage,
+            false -> {
+                discard_window(move storage);
+                bad()
+            }
+        }
     }
-    machine bad() -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { crash Trap; }
+    machine bad() -> BackingWindow crashes Trap ensures false { crash Trap; }
 }
 
 machine exchange(view: @mutable WordStorage in Word::Placed, replacement: Token) -> Token {
     |layout|::swap::<|layout|::Accessor<Token>, Token>(@mutable view.value, replacement)
 }
 
-machine inspect_length(storage: @|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word>) -> u64 {
-    storage.length
+machine inspect_length(slot_length: u64, storage: @Word) -> u64 {
+    let _storage: @Word = storage;
+    slot_length
 }

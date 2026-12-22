@@ -1,11 +1,36 @@
-use {omega}/language/core/memory/extent.omg as extent;
+use {omega}/language/core/memory/region.omg;
 
-machine keep(storage: |extent|::Extent) -> |extent|::Extent { storage }
+data Span [linear] {
+    base: address;
+    length: u64;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length>;
+}
 
-machine main() crashes? Trap {
-    let retained: |extent|::Extent = keep(|extent|::Extent { base: 0, length: 3u64 });
-    let { base, length } = retained;
-    transition length == 3u64 { true -> done(), false -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+machine keep(
+    storage: Span
+) -> Span {
+    storage
+}
+
+machine main()
+    crashes? Trap {
+    let base_addr: address = 0;
+    let byte_length: u64 = 3u64;
+    let backing: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base_addr, byte_length> = |region|::Region {};
+    let initial: Span = Span { base: base_addr, length: byte_length, region: move backing };
+    let retained: Span = keep(move initial);
+    let { base, length, region as r } = retained;
+    let {} = r;
+    transition length == 3u64 {
+        true -> done(),
+        false -> bad()
+    }
+
+    machine done() {
+    }
+
+    machine bad()
+        crashes Trap {
+        crash Trap;
+    }
 }

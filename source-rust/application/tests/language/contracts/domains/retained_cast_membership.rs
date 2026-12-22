@@ -12,7 +12,7 @@ fn assert_denied(source: &str, domain: &str) {
     let (success, report) = inspect_cast(source);
     assert!(!success, "{report}");
     assert!(
-        report.contains(&format!("this cast adds `{domain}`")),
+        report.contains("this cast adds `") && report.contains(domain),
         "{report}"
     );
     let cast_line = source
@@ -27,14 +27,15 @@ fn assert_denied(source: &str, domain: &str) {
 }
 
 #[test]
-fn a_vacancy_removed_from_the_extent_type_can_be_restored_to_the_same_extent() {
-    let source = r#"use {omega}/language/core/memory/extent.omg as extent;
-machine carry(original: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
-    -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+fn a_vacancy_removed_from_the_region_type_can_be_restored_to_the_same_region() {
+    let source = r#"use {omega}/language/core/memory/region.omg as region;
+machine carry(
+    original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant
 {
-    let storage: |extent|::Extent in |extent|::Extent::Granted =
-        original as = |extent|::Extent::Granted - |extent|::Extent::Vacant;
-    storage as = |extent|::Extent::Granted + |extent|::Extent::Vacant
+    let storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
+        original as = |region|::Region::Backed - |region|::Region::Vacant;
+    storage as = |region|::Region::Backed + |region|::Region::Vacant
 }
 machine main() {}
 "#;
@@ -42,28 +43,35 @@ machine main() {}
     assert!(success, "{report}");
 
     let bare = source
-        .replace("Granted & |extent|::Extent::Vacant)", "Granted)")
         .replace(
-            "original as = |extent|::Extent::Granted - |extent|::Extent::Vacant;",
+            "original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant",
+            "original: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed",
+        )
+        .replace(
+            "original as = |region|::Region::Backed - |region|::Region::Vacant;",
             "original;",
         );
-    assert_denied(&bare, "Extent::Vacant");
+    assert_denied(&bare, "Region::Vacant");
 }
 
 #[test]
-fn an_erased_vacancy_cannot_be_restored_on_another_extent() {
-    let source = r#"use {omega}/language/core/memory/extent.omg as extent;
-data Pair {
-    first: |extent|::Extent in |extent|::Extent::Granted;
-    second: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+fn an_erased_vacancy_cannot_be_restored_on_another_region() {
+    let source = r#"use {omega}/language/core/memory/region.omg as region;
+data Pair [linear, erased] {
+    first [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed;
+    second [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed & |region|::Region::Vacant;
 }
-machine carry(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, other: |extent|::Extent in |extent|::Extent::Granted) -> Pair {
-    let erased: |extent|::Extent in |extent|::Extent::Granted = vacant as = |extent|::Extent::Granted - |extent|::Extent::Vacant;
-    Pair { first: erased, second: other as = |extent|::Extent::Granted + |extent|::Extent::Vacant }
+machine carry(
+    vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed & |region|::Region::Vacant,
+    other: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 8192, 64u64> in |region|::Region::Backed
+) -> Pair {
+    let erased: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, 4096, 64u64> in |region|::Region::Backed =
+        vacant as = |region|::Region::Backed - |region|::Region::Vacant;
+    Pair { first: erased, second: other as = |region|::Region::Backed + |region|::Region::Vacant }
 }
 machine main() {}
 "#;
-    assert_denied(source, "Extent::Vacant");
+    assert_denied(source, "Region::Vacant");
 }
 
 #[test]

@@ -1,20 +1,34 @@
-machine invalid<'a>(first: Vacant) -> u64 crashes? Trap {
+machine invalid<'a>(
+    first: Vacant
+) -> u64
+    crashes? Trap {
     mutable target: Token = Token { code: 42 };
-    match |run|::initialize_cell::<Loan<'a> in Placement, Loan<'a>, RwMemory>(first, Loan { source: @target }) {
-        |layout|::AccessOutcome::Ready { view } -> {
+    match initialize_cell::<Loan<'a>>(move first, Loan { source: @target }) {
+        CellOutcome::Ready { view as held } -> {
             target.code = 11;
-            let held: |run|::Run<Loan<'a> in Placement, Loan<'a>> in |run|::Run::Live<Loan<'a> in Placement, Loan<'a>> =
-                |run|::forget_singleton::<Loan<'a> in Placement, Loan<'a>>(view);
-            match |run|::extract_cell::<Loan<'a> in Placement, Loan<'a>, RwMemory>(held) {
-                |layout|::AccessExtraction::Moved { storage, value } -> {
-                    let Loan { source } = move value;
-                    let observed: u64 = source.code;
-                    let Token { code as _ } = move target;
-                    |process|::ProcessExit::exit_process((observed & 255) as i32)
+            match held.count == 1u64 {
+                true ->
+                    match extract_cell::<Loan<'a>>(move held) {
+                        CellExtraction::Moved { storage, value } -> {
+                            let Loan { source } = move value;
+                            let observed: u64 = source.code;
+                            let Token { code as _ } = move target;
+                            |process|::ProcessExit::exit_process((observed & 255) as i32)
+                        }
+                    },
+                false -> {
+                    crash Trap;
                 }
             }
         },
-        _ -> { crash Trap; }
+        CellOutcome::Rejected { returned as _ } -> {
+            crash Trap;
+        }
     }
 }
-machine main() crashes? Trap crashes? Abort { _ = invalid(acquire_vacant(8)); }
+
+machine main()
+    crashes? Trap
+    crashes? Abort {
+    _ = invalid(acquire_vacant(8));
+}

@@ -122,7 +122,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
         (
             case,
-            "case_of(|extent|::ExtentSlot::Live)",
+            "case_of(|task_scheduler|::FixedRunAttempt::<u64, u64>::Completed)",
             "not public to a foreign package",
         ),
         (
@@ -132,12 +132,12 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
         (
             schema,
-            "schema::<|extent|::ExtentSlot>()",
+            "schema::<|task_scheduler|::FixedRunAttempt<u64, u64>>()",
             "not public to a foreign package",
         ),
         (
             field,
-            "field(|extent|::ExtentSlot::Live::extent)",
+            "field(|task_scheduler|::FixedRunAttempt::<u64, u64>::Completed::value)",
             "not public to a foreign package",
         ),
         (
@@ -147,7 +147,7 @@ fn generic_reflection_queries_require_visible_subjects_and_selected_members() {
         ),
     ] {
         let main = format!(
-            "use {{omega}}/language/core/memory/extent.omg;\n{}",
+            "use {{omega}}/language/core/concurrency/task_scheduler.omg;\n{}",
             fixture.replace(original, replacement),
         );
         let project = project::stage(

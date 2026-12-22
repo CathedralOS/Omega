@@ -134,6 +134,12 @@ pub(crate) fn lower(
                 first_runtime_field_geometry(result.structural_type, site, invalid)?;
             let result_shape = structural_shape(result.structural_type, site.types)?;
             let result_home = site.establish_home(*psi_operation, result)?;
+            crate::target_lowering::control_flow::references::boundary_result_references(
+                site.function,
+                site.types,
+                result,
+                site.live,
+            )?;
             site.operations.push(TargetUnitOperation::CoreResidentLoad {
                 psi_operation: *psi_operation,
                 result_home,

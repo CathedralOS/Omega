@@ -1,2 +1,7 @@
-machine invalid(live: |run|::Run<Token in Placement, Token> in |run|::Run::Live<Token in Placement, Token>) {}
-machine main() {}
+machine invalid(
+    live: CellRun<Token>
+) {
+}
+
+machine main() {
+}

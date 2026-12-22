@@ -8,8 +8,10 @@ mod support;
 use std::process::{Command, Stdio};
 
 const BUILD: &str = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "allocator_contract" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "allocation" }));
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
@@ -44,8 +46,7 @@ fn inspect(name: &str, machine: &str, source: &str) -> (bool, String, String) {
 
 #[test]
 fn allocator_publishes_qualified_geometry_and_rejects_mismatched_claims() {
-    let source = r#"use {omega}/language/core/memory/allocator.omg as alloc;
-use {omega}/language/core/memory/extent.omg as extent;
+    let source = r#"use {allocation}/allocator.omg as alloc;
 
 data RamBacking {}
 data DeviceBacking {}
@@ -83,7 +84,7 @@ machine main() {}
     );
 
     // Negative: incompatible backing cannot be merged.
-    let bad_backing = r#"use {omega}/language/core/memory/allocator.omg as alloc;
+    let bad_backing = r#"use {allocation}/allocator.omg as alloc;
 data RamBacking {}
 data DeviceBacking {}
 machine bad_merge<'a>(
@@ -117,7 +118,7 @@ machine main() {}
 
 #[test]
 fn distinct_origins_alone_do_not_invalidate_compatible_claims() {
-    let source = r#"use {omega}/language/core/memory/allocator.omg as alloc;
+    let source = r#"use {allocation}/allocator.omg as alloc;
 
 data RamBacking {}
 
@@ -160,7 +161,7 @@ machine main() {}
 
 #[test]
 fn implicit_reclamation_must_finish_infallibly_without_blocking_or_suspending() {
-    let base = r#"use {omega}/language/core/memory/allocator.omg as alloc;
+    let base = r#"use {allocation}/allocator.omg as alloc;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
@@ -256,7 +257,7 @@ machine main() crashes? Trap {
 
 #[test]
 fn allocator_boundary_service_publishes_reach_size_alignment_and_distinct_origins() {
-    let source = r#"use {omega}/language/core/memory/allocator.omg as alloc;
+    let source = r#"use {allocation}/allocator.omg as alloc;
 
 data RamBacking {}
 
