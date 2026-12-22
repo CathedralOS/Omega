@@ -8,6 +8,10 @@ use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {checked_program_to_psi}/production/boundary_identity.omg as identities;
+use {checked_program_to_psi}/production/storage_types.omg as storage;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as field;
 use publish_canonical_psiart_test.omg as fixtures;
 
 public trait BoundaryIdentityTests {
@@ -161,4 +165,98 @@ public machine test_shared_literal_requires_a_resolved_byte_domain_owner()
     program.literal_bytes[0] = 255;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     |fixtures|::require_ok(!|stage|::publish_canonical_psiart(@program, @verdict, @mutable buffers.workspace, @mutable buffers.out_bytes[..]).ok);
+}
+
+// The one locator parameter contains a wide record sharing a deep array.
+// Both the width and the path exceed the old fixed traversal limits.
+public machine test_native_commit_admits_only_host_readable_children()
+    satisfies BoundaryIdentityTests::run
+    crashes? Trap {
+    mutable input: |codec|::CanonicalPublishInput;
+    mutable map: |storage|::TypeMap;
+    |codec|::reset_publish_input(@mutable input);
+    map.ids[0] = 69;
+    input.boundary_machine_count = 1;
+    input.boundary_machines[0] = |codec|::PublishedBoundaryMachineSpec { id: 1, struct_param_count: 1, .. };
+    input.boundary_struct_param_count = 1;
+    input.boundary_struct_params[0] = |codec|::PublishedBoundaryStructuralParam { structural_type: 69, access: |tags|::ACCESS_OWNED, .. };
+    input.structural_type_count = 69;
+    input.structural_types[0] = |codec|::PublishedStructuralTypeSpec { id: 1, shape_tag: |wire|::TAG_PRIMITIVE_SCALAR, .. };
+    fill(@mutable input, 66);
+    input.structural_types[67] = |codec|::PublishedStructuralTypeSpec {
+        id: 68,
+        shape_tag: |wire|::TAG_RECORD_PACKED,
+        field_count: 66,
+        ..
+    };
+    input.structural_types[68] = |codec|::PublishedStructuralTypeSpec { id: 69, shape_tag: |wire|::TAG_SUM, case_count: 1, .. };
+    input.structural_case_count = 1;
+    input.structural_cases[0] = |codec|::PublishedStructuralCase { id: 1, first_field: 66, field_count: 1, .. };
+    input.structural_field_count = 67;
+    input.structural_fields[66] = |codec|::PublishedStructuralField {
+        id: 67,
+        relevance: |field|::TAG_RELEVANCE_RELEVANT,
+        field_type: |field|::FieldType::Structural { type_id: 68 },
+        ..
+    };
+    |fixtures|::require_ok(|storage|::independent_structural(@input, 69));
+    |fixtures|::require_ok(commit(@input, @map) == 69);
+    input.structural_types[1].target_type = 68;
+    |fixtures|::require_ok(!|storage|::independent_structural(@input, 69));
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+    input.structural_types[1].target_type = 1;
+    input.structural_types[0].owns_linear_claim = true;
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+    input.structural_types[0].owns_linear_claim = false;
+    input.structural_types[0].shape_tag = |wire|::TAG_OPAQUE;
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+    |fixtures|::require_ok(|storage|::independent_structural(@input, 69));
+    input.structural_types[0].shape_tag = |wire|::TAG_BYTE_SEQUENCE;
+    input.structural_types[0].has_target_access = true;
+    input.structural_types[0].target_access = |field|::TAG_ACCESS_SHARED_BORROW;
+    |fixtures|::require_ok(commit(@input, @map) == 69);
+    |fixtures|::require_ok(!|storage|::independent_structural(@input, 69));
+    input.structural_types[0].target_access = |field|::TAG_ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+    input.structural_types[0].shape_tag = |wire|::TAG_PRIMITIVE_SCALAR;
+    input.structural_types[0].has_target_access = false;
+    input.structural_fields[65].relevance = |field|::TAG_RELEVANCE_ERASED;
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+    input.structural_fields[65].relevance = |field|::TAG_RELEVANCE_RELEVANT;
+    input.structural_field_count = 66;
+    |fixtures|::require_ok(commit(@input, @map) == 0);
+
+    machine commit(
+        input: @|codec|::CanonicalPublishInput,
+        map: @|storage|::TypeMap
+    ) -> u64 {
+        |native|::declared_storage(input, 1, map, 1, |native|::Locator::Import { object_length: 12, symbol_length: 5, version_length: 0 })
+    }
+
+    machine fill(
+        input: @mutable |codec|::CanonicalPublishInput,
+        count: u64
+    )
+        requires count <= 66
+        terminates by count {
+        transition {
+            count == 0 -> {},
+            _ -> {
+                input.structural_types[count] = |codec|::PublishedStructuralTypeSpec {
+                    id: count + 1,
+                    shape_tag: |wire|::TAG_FIXED_ARRAY,
+                    target_type: count,
+                    array_length: 1,
+                    ..
+                };
+                input.structural_fields[count - 1] = |codec|::PublishedStructuralField {
+                    id: count,
+                    relevance: |field|::TAG_RELEVANCE_RELEVANT,
+                    field_type: |field|::FieldType::Structural { type_id: 67 },
+                    ..
+                };
+                fill(input, count - 1)
+            }
+        }
+    }
 }
