@@ -1699,6 +1699,65 @@ machine installed_target(
     }
 }
 
+machine argument_value(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    index: u32
+) -> u32 {
+    let first: u64 = arguments.start.arena_index as u64;
+    let at: u64 = first + (index as u64);
+    transition first > 0 && index < arguments.count && at <= tables.expressions.expression_handles.length {
+        true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
+        false -> |lpir|::VALUE_NONE
+    }
+}
+
+// Sealed word operations index bytes, even when the result is wider.
+// Keep the view and offset independent so the checker can prove that
+// the complete access fits the selected view.
+machine emit_byte_word(
+    tables: @|trees|::SyntaxTreeTables,
+    arguments: |rel|::PageHandleSpan,
+    val_map: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    access: u8,
+    result: u32,
+    start: u64,
+    end: u64
+) -> u32 {
+    let word: u32 = match {
+        access == |sealed|::BYTE_WORD_LOAD_U32_LE || access == |sealed|::BYTE_WORD_STORE_U32_LE -> |tside|::TYPE_U32,
+        access == |sealed|::BYTE_WORD_LOAD_U64_LE || access == |sealed|::BYTE_WORD_STORE_U64_LE -> |tside|::TYPE_U64,
+        _ -> |tside|::TYPE_NONE
+    };
+    let store: bool8 = access == |sealed|::BYTE_WORD_STORE_U32_LE || access == |sealed|::BYTE_WORD_STORE_U64_LE;
+    let view: u32 = argument_value(tables, arguments, val_map, 0);
+    let offset: u32 = argument_value(tables, arguments, val_map, 1);
+    let value: u64 = argument_value(tables, arguments, val_map, 2) as u64;
+    transition {
+        word != |tside|::TYPE_NONE && view != |lpir|::VALUE_NONE && offset != |lpir|::VALUE_NONE -> {
+            transition {
+                !store && arguments.count == 2 && result == word -> |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_READ, result, view, offset, 0),
+                store && arguments.count == 3 && result == |tside|::TYPE_UNIT && value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length && program.insts[value - 1].type_id == word ->
+                    |lpir|::append_inst(program, block, |lpir|::OP_BYTE_WORD_WRITE, result, view, offset, value),
+                _ -> invalid(program, start, end)
+            }
+        },
+        _ -> invalid(program, start, end)
+    }
+
+    machine invalid(
+        program: @mutable |lpir|::LoweredProgram,
+        start: u64,
+        end: u64
+    ) -> u32 {
+        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, start, end, 0);
+        |lpir|::VALUE_NONE
+    }
+}
+
 machine emit_observation(
     tables: @|trees|::SyntaxTreeTables,
     arguments: |rel|::PageHandleSpan,
@@ -1711,9 +1770,8 @@ machine emit_observation(
     span_start: u64,
     span_end: u64
 ) -> u32 {
-    let at: u64 = arguments.start.arena_index as u64;
-    let subject: u32 = match arguments.count == 1 && at > 0 && at <= tables.expressions.expression_handles.length {
-        true -> get_expr_val(val_map, tables.expressions.expression_handles[at - 1]),
+    let subject: u32 = match arguments.count == 1 {
+        true -> argument_value(tables, arguments, val_map, 0),
         false -> |lpir|::VALUE_NONE
     };
     transition subject == |lpir|::VALUE_NONE {
@@ -3121,6 +3179,18 @@ machine finish_lower_expr(
                                     let target: |pside|::CallTarget = selected_target(prepared, val_map.owner_spec, slot);
                                     let installed: |sealed|::SealedIntrinsicResult = installed_target(resolved, prepared, target);
                                     match target {
+                                        |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_WORD_ACCESS ->
+                                            emit_byte_word(
+                                                tables,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                installed.intrinsic.aux,
+                                                expr_ty,
+                                                span_start,
+                                                span_end
+                                            ),
                                         |pside|::CallTarget::Machine { .. } if installed.found && installed.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && installed.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION ->
                                             emit_observation(
                                                 tables,
