@@ -9725,7 +9725,20 @@ machine OmegaScalarCompiler::record_has_qualified_linear_field(
     let row: OmegaDataSyntax = self.parser.data_items[index];
     transition row.multiplicity {
         OmegaDataMultiplicity::Linear -> scan(row.first_field, row.first_field + row.field_count)
+        OmegaDataMultiplicity::Affine -> supplier(row)
         _ -> 0
+    }
+    machine supplier(row: OmegaDataSyntax) {
+        transition (self.data_is_lifetime_only(index) == 1) && (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
+            true -> loan(row)
+            _ -> 0
+        }
+    }
+    machine loan(row: OmegaDataSyntax) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> scan(row.first_field, row.first_field + row.field_count)
+            _ -> 0
+        }
     }
     machine scan(slot: i32, limit: i32) {
         transition slot < limit {
@@ -9793,6 +9806,12 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
     machine path_expr(row: OmegaExpressionSyntax) {
         transition (row.payload1 >= 2) && (row.payload2 == 1) {
             true -> path_root(row, self.parser.members[row.payload0])
+            _ -> bare_field(row)
+        }
+    }
+    machine bare_field(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> path_field(self.parser.members[row.payload0])
             _ -> 0
         }
     }
@@ -9840,6 +9859,103 @@ machine OmegaScalarCompiler::qualified_linear_field_extent(
     return self.qualified_linear_ref_extent(source, owner, self.parser.data_fields[slot].type_reference);
 }
 
+// A dependent loan may carry a protected value or a thin pointer into
+// a constrained array. Neither shape exposes the field as a plain value.
+data OmegaLoanCarrier {
+    case Word(kind: i32);
+    case ArrayView(element: i32, count: i32);
+}
+
+// The element comparison is an obligation of the supplier. Check the
+// indexed operand and its bound without authorizing creation or indexing
+// through the enclosing loan. The array itself occupies no inline storage.
+machine OmegaScalarCompiler::array_loan_extent(
+    @mutable self, source: @[u8], domain: OmegaDomainSyntax, element: i32, count: i32
+) -> i32 {
+    transition (domain.carrier >= 0) && (domain.application < 0) && (domain.static_parameter_count == 0) &&
+        (domain.access_policy < 0) && (domain.requirement_count == 1) {
+        true -> carrier(self.parser.type_references[domain.carrier])
+        _ -> 0
+    }
+    machine carrier(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::FixedArray -> length(row)
+            _ -> 0
+        }
+    }
+    machine length(row: OmegaTypeReferenceSyntax) {
+        transition self.evaluate_array_length_expr(source, row.payload1, row.payload2) == count {
+            true -> item(self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine item(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Named -> named(row)
+            _ -> 0
+        }
+    }
+    machine named(row: OmegaTypeReferenceSyntax) {
+        transition self.integer_carrier(source, row.payload0, row.payload1) == element {
+            true -> predicate(self.parser.expressions[self.parser.requirements[domain.first_requirement].expression])
+            _ -> 0
+        }
+    }
+    machine predicate(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> compare(self.parser.binary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine compare(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> operands(self.parser.expressions[row.left], self.parser.expressions[row.right])
+            _ -> 0
+        }
+    }
+    machine operands(left: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition left.kind {
+            OmegaExpressionKind::Indexed -> indexed(self.parser.indexed_expressions[left.payload0], right)
+            _ -> 0
+        }
+    }
+    machine indexed(row: OmegaIndexedExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition self.parser.expressions[row.base].kind {
+            OmegaExpressionKind::Path -> base(row, right)
+            _ -> 0
+        }
+    }
+    machine base(row: OmegaIndexedExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition self.parser.expressions[row.base].path_kind {
+            OmegaPathExpressionKind::SelfValue -> position(self.parser.expressions[row.index], right)
+            _ -> 0
+        }
+    }
+    machine position(index: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        transition index.kind {
+            OmegaExpressionKind::Integer -> bound(index, right)
+            _ -> 0
+        }
+    }
+    machine bound(index: OmegaExpressionSyntax, right: OmegaExpressionSyntax) {
+        self.scan_integer(source, index, 64);
+        transition (self.literal_status == 1) && (self.literal_value >= 0) && (self.literal_value < count) {
+            true -> value(right)
+            _ -> 0
+        }
+    }
+    machine value(right: OmegaExpressionSyntax) {
+        transition right.kind {
+            OmegaExpressionKind::Integer -> literal(right)
+            _ -> 0
+        }
+    }
+    machine literal(right: OmegaExpressionSyntax) {
+        self.scan_integer(source, right, element);
+        transition self.literal_status { 1 -> 8 _ -> 0 }
+    }
+}
+
 machine OmegaScalarCompiler::qualified_linear_ref_extent(
     @mutable self, source: @[u8], owner: i32, type_reference: i32
 ) -> i32 {
@@ -9849,7 +9965,39 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     }
     machine inspect_ref(row: OmegaTypeReferenceSyntax) {
         transition row.kind {
+            OmegaTypeReferenceKind::Reference -> view(row)
             OmegaTypeReferenceKind::Constrained -> unwrap_base(row.payload0, row.payload1, 0)
+            _ -> 0
+        }
+    }
+    machine view(row: OmegaTypeReferenceSyntax) {
+        transition (row.payload1 == 0) && (row.payload2 == 1) && (self.data_is_lifetime_only(owner) == 1) {
+            true -> referent(self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine referent(row: OmegaTypeReferenceSyntax) {
+        transition row.kind {
+            OmegaTypeReferenceKind::Constrained -> array_shape(self.parser.type_references[row.payload0], row.payload1)
+            _ -> 0
+        }
+    }
+    machine array_shape(row: OmegaTypeReferenceSyntax, domain: i32) {
+        transition row.kind {
+            OmegaTypeReferenceKind::FixedArray -> element(row, domain, self.parser.type_references[row.payload0])
+            _ -> 0
+        }
+    }
+    machine element(row: OmegaTypeReferenceSyntax, domain: i32, item: OmegaTypeReferenceSyntax) {
+        transition item.kind {
+            OmegaTypeReferenceKind::Named -> array_view(domain, self.integer_carrier(source, item.payload0, item.payload1),
+                self.evaluate_array_length_expr(source, row.payload1, row.payload2))
+            _ -> 0
+        }
+    }
+    machine array_view(domain: i32, kind: i32, count: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (count > 0) {
+            true -> qualified(OmegaLoanCarrier::ArrayView(kind, count), domain, 0)
             _ -> 0
         }
     }
@@ -9864,46 +10012,52 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
     machine named_base(base_row: OmegaTypeReferenceSyntax, domain_index: i32, applied_steps: i32) {
         let word: i32 = self.integer_carrier(source, base_row.payload0, base_row.payload1);
         transition word > 0 {
-            true -> guarded_word(word, domain_index, applied_steps)
+            true -> qualified(OmegaLoanCarrier::Word(word), domain_index, applied_steps)
             _ -> resolve_base(base_row, domain_index, applied_steps)
         }
     }
     // Only measure an existing affine loan. No owned field kind, predicate
     // fact or permission to issue the supplier's value follows from its size.
-    machine guarded_word(word: i32, domain_index: i32, applied_steps: i32) {
+    machine qualified(shape: OmegaLoanCarrier, domain_index: i32, applied_steps: i32) {
         transition self.parser.data_items[owner].multiplicity {
-            OmegaDataMultiplicity::Affine -> word_shape(word, domain_index, applied_steps)
+            OmegaDataMultiplicity::Affine -> domain_shape(shape, domain_index, applied_steps)
             _ -> 0
         }
     }
-    machine word_shape(word: i32, domain_index: i32, applied_steps: i32) {
+    machine domain_shape(shape: OmegaLoanCarrier, domain_index: i32, applied_steps: i32) {
         transition (applied_steps == 0) && (domain_index >= 0) {
-            true -> word_term(word, self.parser.type_domains[domain_index])
+            true -> domain_term(shape, self.parser.type_domains[domain_index])
             _ -> 0
         }
     }
-    machine word_term(word: i32, term: OmegaTypeDomainSyntax) {
+    machine domain_term(shape: OmegaLoanCarrier, term: OmegaTypeDomainSyntax) {
         transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
-            true -> word_domain(word, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
+            true -> domain_slot(shape, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
             _ -> 0
         }
     }
-    machine word_domain(word: i32, index: i32) {
+    machine domain_slot(shape: OmegaLoanCarrier, index: i32) {
         transition index >= 0 {
-            true -> supplier(word, index, self.declaration_unit(OmegaDeclarationKind::Domain, index))
+            true -> supplier(shape, index, self.declaration_unit(OmegaDeclarationKind::Domain, index))
             _ -> 0
         }
     }
-    machine supplier(word: i32, index: i32, unit: i32) {
+    machine supplier(shape: OmegaLoanCarrier, index: i32, unit: i32) {
         transition self.is_subject_unit(unit) {
-            0 -> inspect_supplier(word, index, unit)
+            0 -> inspect_supplier(shape, index, unit)
             _ -> 0
         }
     }
-    machine inspect_supplier(word: i32, index: i32, unit: i32) {
+    machine inspect_supplier(shape: OmegaLoanCarrier, index: i32, unit: i32) {
         transition self.select_construction_unit(source, unit) {
-            1 -> check_policy(word, self.parser.domains[self.local_domain_row(unit, index)])
+            1 -> check_carrier_shape(shape, self.parser.domains[self.local_domain_row(unit, index)])
             _ -> restore(0)
+        }
+    }
+    machine check_carrier_shape(shape: OmegaLoanCarrier, domain: OmegaDomainSyntax) {
+        transition shape {
+            OmegaLoanCarrier::Word{kind} -> check_policy(kind, domain)
+            OmegaLoanCarrier::ArrayView{element, count} -> restore(self.array_loan_extent(source, domain, element, count))
         }
     }
     machine check_policy(word: i32, domain: OmegaDomainSyntax) {

@@ -1,0 +1,8 @@
+use {lib}/limits.omg;
+
+data Name<'scope> {
+    length: u16;
+    buffer: @'scope mutable [u16; 4] in |limits|::Component;
+}
+
+machine main() -> u8 { |limits|::test() }

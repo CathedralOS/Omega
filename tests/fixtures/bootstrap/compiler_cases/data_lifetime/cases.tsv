@@ -8,3 +8,9 @@ omitted-field-lifetimes	refuse	1	1	|
 scalar-with-field-lifetimes	refuse	1	1	bool8
 undeclared-reference-lifetime	refuse	1	1	missing
 duplicate-data-lifetime	refuse	1	1	a>
+array-loan	exit	42
+array-oob	refuse	2
+array-count	refuse	2
+array-width	refuse	2
+array-mutable	refuse	2
+array-copy	refuse	2
