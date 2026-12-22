@@ -364,6 +364,65 @@ fn check_stage_target(
         violations.push(format!(
             "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not reach back into legacy monolith `{root_file}`"
         ));
+        return;
+    }
+    check_stage_representation_boundaries(
+        rel,
+        line_no,
+        owner_idx,
+        owner_phase,
+        owner_stage,
+        resolved,
+        spec,
+        violations,
+    );
+}
+
+fn check_stage_representation_boundaries(
+    rel: &str,
+    line_no: Site,
+    owner_idx: usize,
+    owner_phase: &str,
+    owner_stage: &str,
+    resolved: &str,
+    spec: &CompilerHalfSpec,
+    violations: &mut Vec<String>,
+) {
+    if spec.root == SOURCE_TO_PSI_ROOT && owner_idx >= 6 {
+        for retired in [
+            "representations/syntax-trees",
+            "representations/symbol-resolved-trees/symbol-table",
+            "representations/typed-trees",
+            "representations/tokens",
+        ] {
+            if is_under_subdir(resolved, SOURCE_TO_PSI_ROOT, retired) {
+                violations.push(format!(
+                    "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `{retired}`; source-free checking and publication consume lowered/checked representations"
+                ));
+                return;
+            }
+        }
+    }
+    if spec.root == PSI_TO_NATIVE_ROOT {
+        if owner_idx == 2 && super::under(resolved, &["source/subsystems/compiler/psi"]) {
+            violations.push(format!(
+                "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `source/subsystems/compiler/psi`; selected-instruction optimization reads selected representations"
+            ));
+            return;
+        }
+        if owner_idx == 4 {
+            for retired in [
+                "representations/selected-instructions",
+                "representations/target-vocabulary",
+            ] {
+                if is_under_subdir(resolved, PSI_TO_NATIVE_ROOT, retired) {
+                    violations.push(format!(
+                        "{rel}:{line_no}: stage `{owner_phase}/{owner_stage}` must not depend on `{retired}`; image emission reads bound-framed-machine and object-file representations"
+                    ));
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -384,14 +443,30 @@ fn check_reader_target(
     ));
 }
 
-/// Enforce `source-syntax` reader boundaries on `{package}/...` imports too,
-/// closing the loophole where cross-package imports bypassed `check_reader_target`.
+/// Enforce `source-syntax` reader boundaries and per-stage representation
+/// boundaries on `{package}/...` imports too, closing the loophole where
+/// cross-package imports bypassed same-package stage checks.
 pub(super) fn check_package_import(
     file: &str,
     line: usize,
     provider_directory: &str,
     violations: &mut Vec<String>,
 ) {
+    for spec in COMPILER_HALVES {
+        if let Some(owner_idx) = stage_index_of(file, spec) {
+            let (owner_phase, owner_stage) = stage_parts(spec.stages[owner_idx]);
+            check_stage_representation_boundaries(
+                file,
+                Site::Line(line),
+                owner_idx,
+                owner_phase,
+                owner_stage,
+                provider_directory,
+                spec,
+                violations,
+            );
+        }
+    }
     if !is_under_subdir(file, SOURCE_TO_PSI_ROOT, "source-syntax") {
         return;
     }
@@ -1406,5 +1481,86 @@ mod tests {
         assert_eq!(violations.len(), 2, "expected 2 rejections: {violations:?}");
         assert!(violations[0].contains("driver/parse_source_batch"));
         assert!(violations[1].contains("05_prepared-typed-trees-to-lowered-program"));
+    }
+
+    #[test]
+    fn stage_representation_boundaries_lock_source_and_native_stages() {
+        let stage06 = format!(
+            "{SOURCE_TO_PSI_ROOT}/pipeline/03_check/06_lowered-program-to-checked-program/check.omg"
+        );
+        let stage07 =
+            format!("{SOURCE_TO_PSI_ROOT}/pipeline/03_check/07_checked-program-to-psi/publish.omg");
+        let native_stage02 = format!(
+            "{PSI_TO_NATIVE_ROOT}/pipeline/01_select/02_selected-instructions-to-selected-instructions/opt.omg"
+        );
+        let native_stage04 = format!(
+            "{PSI_TO_NATIVE_ROOT}/pipeline/03_emit/04_bound-framed-machine-to-image/emit.omg"
+        );
+
+        let mut violations = Vec::new();
+        for file in [&stage06, &stage07] {
+            for forbidden in [
+                format!("{SOURCE_TO_PSI_ROOT}/representations/syntax-trees"),
+                format!("{SOURCE_TO_PSI_ROOT}/representations/symbol-resolved-trees/symbol-table"),
+                format!(
+                    "{SOURCE_TO_PSI_ROOT}/representations/typed-trees/type_records/type_system_indices"
+                ),
+                format!("{SOURCE_TO_PSI_ROOT}/representations/tokens"),
+            ] {
+                check_package_import(file, 1, &forbidden, &mut violations);
+            }
+        }
+        assert_eq!(
+            violations.len(),
+            8,
+            "expected 8 source stage06/07 rejections: {violations:?}"
+        );
+
+        violations.clear();
+        check_package_import(
+            &native_stage02,
+            1,
+            "source/subsystems/compiler/psi/artifact/wire",
+            &mut violations,
+        );
+        check_package_import(
+            &native_stage02,
+            2,
+            &format!("{PSI_TO_NATIVE_ROOT}/representations/selected-instructions"),
+            &mut violations,
+        );
+        assert_eq!(
+            violations.len(),
+            1,
+            "expected only psi/ rejection in stage 02: {violations:?}"
+        );
+        assert!(violations[0].contains("source/subsystems/compiler/psi"));
+
+        violations.clear();
+        check_package_import(
+            &native_stage04,
+            1,
+            &format!("{PSI_TO_NATIVE_ROOT}/representations/selected-instructions"),
+            &mut violations,
+        );
+        check_package_import(
+            &native_stage04,
+            2,
+            &format!("{PSI_TO_NATIVE_ROOT}/representations/target-vocabulary"),
+            &mut violations,
+        );
+        check_package_import(
+            &native_stage04,
+            3,
+            &format!("{PSI_TO_NATIVE_ROOT}/representations/bound-framed-machine"),
+            &mut violations,
+        );
+        assert_eq!(
+            violations.len(),
+            2,
+            "expected 2 stage 04 rejections: {violations:?}"
+        );
+        assert!(violations[0].contains("representations/selected-instructions"));
+        assert!(violations[1].contains("representations/target-vocabulary"));
     }
 }

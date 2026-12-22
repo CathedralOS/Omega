@@ -283,12 +283,14 @@ fn forbidden_frontend(start: &str, dependency: &str) -> bool {
     // Frozen syntax trees and resolved side-tables flow through lowering (stage 05)
     // and drop at the translation cliff before checking (stage 06); downstream
     // representation crates and shared declaration/symbol-table subcrates never
-    // reach back into them.
+    // reach back into them. Stages 06 and 07 also never depend on `source-symbol-table`.
     let retired_tree = under(dependency, &[syntax]) || dependency == SYMBOL_RESOLVED_TREES;
-    retired_tree
+    (retired_tree
         && (owner_stage.is_some_and(|owner| owner >= 6)
             || owner_repr.is_some_and(|owner| owner >= 3)
-            || under(start, &[SOURCE_DECLARATIONS, SOURCE_SYMBOL_TABLE]))
+            || under(start, &[SOURCE_DECLARATIONS, SOURCE_SYMBOL_TABLE])))
+        || (owner_stage.is_some_and(|owner| owner >= 6)
+            && under(dependency, &[SOURCE_SYMBOL_TABLE]))
 }
 
 /// A module included from the driver need not be a Cargo package. Check the
@@ -1255,6 +1257,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stage06_and_stage07_forbid_syntax_trees_and_source_symbol_table() {
+        for owner in [PSI_STAGES[6], PSI_STAGES[7]] {
+            for dependency in [FRONTEND[3], SOURCE_SYMBOL_TABLE] {
+                assert!(
+                    forbidden_frontend(owner, dependency),
+                    "expected {owner} to refuse {dependency}"
+                );
+            }
+        }
+        assert!(!forbidden_frontend(PSI_STAGES[7], CHECKED_PROGRAM));
+        assert!(!forbidden_frontend(
+            PSI_STAGES[7],
+            PUBLISHED_SOURCE_INVOCATION
+        ));
     }
 
     #[test]
