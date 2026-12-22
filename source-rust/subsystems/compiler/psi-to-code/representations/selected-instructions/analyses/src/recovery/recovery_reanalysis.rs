@@ -89,9 +89,20 @@ impl PartialLegalityRecoveryFacts {
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
-        let previous_evex = (!cached_legality.is_empty())
-            .then(|| allocation_legality::compute::EvexVl::new(prev_plan));
-        let evex = allocation_legality::compute::EvexVl::new(next_plan);
+        let (previous_evex, evex) =
+            if !cached_legality.is_empty() && count > 1 && worker_budget::current_workers() > 1 {
+                let (prev, next) = worker_budget::join(
+                    || allocation_legality::compute::EvexVl::new(prev_plan),
+                    || allocation_legality::compute::EvexVl::new(next_plan),
+                );
+                (Some(prev), next)
+            } else {
+                (
+                    (!cached_legality.is_empty())
+                        .then(|| allocation_legality::compute::EvexVl::new(prev_plan)),
+                    allocation_legality::compute::EvexVl::new(next_plan),
+                )
+            };
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -192,6 +203,7 @@ impl PartialLegalityRecoveryFacts {
             });
             let mut indexed: Vec<_> = order
                 .into_par_iter()
+                .with_max_len(1)
                 .map(|index| (index, analyze(index)))
                 .collect();
             indexed.sort_unstable_by_key(|(index, _)| *index);
@@ -402,7 +414,17 @@ impl UnsealedRecoveryFacts {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = self.availability == availability.receipt().identity();
-        let previous_evex = allocation_legality::compute::EvexVl::new(prev_plan);
+        let (previous_evex, evex) = if count > 1 && worker_budget::current_workers() > 1 {
+            worker_budget::join(
+                || allocation_legality::compute::EvexVl::new(prev_plan),
+                || allocation_legality::compute::EvexVl::new(next_plan),
+            )
+        } else {
+            (
+                allocation_legality::compute::EvexVl::new(prev_plan),
+                allocation_legality::compute::EvexVl::new(next_plan),
+            )
+        };
         let mut next = Self {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
@@ -411,7 +433,6 @@ impl UnsealedRecoveryFacts {
             range_functions: Vec::with_capacity(count),
             legality_functions: Vec::with_capacity(count),
         };
-        let evex = allocation_legality::compute::EvexVl::new(next_plan);
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -478,7 +499,28 @@ impl UnsealedRecoveryFacts {
         };
         let functions: Vec<_> = if count > 1 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            (0..count).into_par_iter().map(analyze).collect()
+            let mut order: Vec<usize> = (0..count).collect();
+            order.sort_unstable_by(|&left, &right| {
+                let left_fn = &next_plan.functions[left];
+                let right_fn = &next_plan.functions[right];
+                (
+                    right_fn.virtual_registers.len(),
+                    right_fn.blocks.len(),
+                    left,
+                )
+                    .cmp(&(
+                        left_fn.virtual_registers.len(),
+                        left_fn.blocks.len(),
+                        right,
+                    ))
+            });
+            let mut indexed: Vec<_> = order
+                .into_par_iter()
+                .with_max_len(1)
+                .map(|index| (index, analyze(index)))
+                .collect();
+            indexed.sort_unstable_by_key(|(index, _)| *index);
+            indexed.into_iter().map(|(_, result)| result).collect()
         } else {
             (0..count).map(analyze).collect()
         };
@@ -579,6 +621,35 @@ impl UnsealedRecoveryFacts {
             selected,
             availability,
             register_environment,
+            true,
+        )
+    }
+
+    pub fn seal_with_liveness(
+        self,
+        anchor_selected: &impl SelectedProgramView,
+        anchor_ranges: &ValidatedLiveRanges,
+        anchor_legality: &ValidatedAllocationLegality,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+        materialize_liveness: bool,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        self.seal_inner(
+            anchor_selected,
+            anchor_ranges,
+            Some(anchor_legality),
+            selected,
+            availability,
+            register_environment,
+            materialize_liveness,
         )
     }
 
@@ -604,6 +675,34 @@ impl UnsealedRecoveryFacts {
             selected,
             availability,
             register_environment,
+            true,
+        )
+    }
+
+    pub fn seal_from_live_ranges_with_liveness(
+        self,
+        anchor_selected: &impl SelectedProgramView,
+        anchor_ranges: &ValidatedLiveRanges,
+        selected: &impl SelectedProgramView,
+        availability: &ValidatedAllocatorAvailability,
+        register_environment: register_model::TargetRegisterEnvironmentIdentity,
+        materialize_liveness: bool,
+    ) -> Result<
+        (
+            ValidatedLiveness,
+            ValidatedLiveRanges,
+            ValidatedAllocationLegality,
+        ),
+        AllocationLegalityError,
+    > {
+        self.seal_inner(
+            anchor_selected,
+            anchor_ranges,
+            None,
+            selected,
+            availability,
+            register_environment,
+            materialize_liveness,
         )
     }
 
@@ -615,6 +714,7 @@ impl UnsealedRecoveryFacts {
         selected: &impl SelectedProgramView,
         availability: &ValidatedAllocatorAvailability,
         register_environment: register_model::TargetRegisterEnvironmentIdentity,
+        materialize_liveness: bool,
     ) -> Result<
         (
             ValidatedLiveness,
@@ -632,27 +732,48 @@ impl UnsealedRecoveryFacts {
         let anchor_plan = anchor_selected.selected_plan();
         let next_plan = selected.selected_plan();
         let mut liveness_functions = self.liveness_functions;
-        let unmaterialized: Vec<usize> = self
-            .liveness_materialized
-            .iter()
-            .enumerate()
-            .filter_map(|(index, &materialized)| (!materialized).then_some(index))
-            .collect();
-        if !unmaterialized.is_empty() {
-            let compute_one = |index: usize| {
-                liveness::compute::compute_function(index, &next_plan.functions[index])
-                    .map(|live| (index, Arc::new(live)))
-            };
-            let computed: Vec<_> =
-                if unmaterialized.len() > 1 && worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    unmaterialized.into_par_iter().map(compute_one).collect()
-                } else {
-                    unmaterialized.into_iter().map(compute_one).collect()
+        if materialize_liveness {
+            let mut unmaterialized: Vec<usize> = self
+                .liveness_materialized
+                .iter()
+                .enumerate()
+                .filter_map(|(index, &materialized)| (!materialized).then_some(index))
+                .collect();
+            if !unmaterialized.is_empty() {
+                let compute_one = |index: usize| {
+                    liveness::compute::compute_function(index, &next_plan.functions[index])
+                        .map(|live| (index, Arc::new(live)))
                 };
-            for result in computed {
-                let (index, live) = result.map_err(|_| AllocationLegalityError::RootMismatch)?;
-                liveness_functions[index] = live;
+                let computed: Vec<_> =
+                    if unmaterialized.len() > 1 && worker_budget::current_workers() > 1 {
+                        use worker_budget::prelude::*;
+                        unmaterialized.sort_unstable_by(|&left, &right| {
+                            let left_fn = &next_plan.functions[left];
+                            let right_fn = &next_plan.functions[right];
+                            (
+                                right_fn.virtual_registers.len(),
+                                right_fn.blocks.len(),
+                                left,
+                            )
+                                .cmp(&(
+                                    left_fn.virtual_registers.len(),
+                                    left_fn.blocks.len(),
+                                    right,
+                                ))
+                        });
+                        unmaterialized
+                            .into_par_iter()
+                            .with_max_len(1)
+                            .map(compute_one)
+                            .collect()
+                    } else {
+                        unmaterialized.into_iter().map(compute_one).collect()
+                    };
+                for result in computed {
+                    let (index, live) =
+                        result.map_err(|_| AllocationLegalityError::RootMismatch)?;
+                    liveness_functions[index] = live;
+                }
             }
         }
         // A function whose body and range rows are unchanged keeps the
@@ -689,11 +810,6 @@ impl UnsealedRecoveryFacts {
             target: next_plan.target,
             functions: self.range_functions,
         };
-        let validated_ranges = live_ranges::validate::admit(
-            range_plan,
-            &range_carried,
-            &anchor_ranges.function_counts,
-        );
         let legality_plan = register_homes::AllocationLegalityPlan {
             selected: selected.shared_selected_plan(),
             register_environment,
@@ -723,8 +839,38 @@ impl UnsealedRecoveryFacts {
             }
             None => (Vec::new(), &[][..]),
         };
-        let validated_legality =
-            allocation_legality::validate::admit(legality_plan, &legality_carried, anchor_counts)?;
+        let (validated_ranges, validated_legality) =
+            if next_plan.functions.len() > 1 && worker_budget::current_workers() > 1 {
+                let (ranges, legality) = worker_budget::join(
+                    || {
+                        live_ranges::validate::admit(
+                            range_plan,
+                            &range_carried,
+                            &anchor_ranges.function_counts,
+                        )
+                    },
+                    || {
+                        allocation_legality::validate::admit(
+                            legality_plan,
+                            &legality_carried,
+                            anchor_counts,
+                        )
+                    },
+                );
+                (ranges, legality?)
+            } else {
+                let ranges = live_ranges::validate::admit(
+                    range_plan,
+                    &range_carried,
+                    &anchor_ranges.function_counts,
+                );
+                let legality = allocation_legality::validate::admit(
+                    legality_plan,
+                    &legality_carried,
+                    anchor_counts,
+                )?;
+                (ranges, legality)
+            };
         Ok((validated_liveness, validated_ranges, validated_legality))
     }
 }
