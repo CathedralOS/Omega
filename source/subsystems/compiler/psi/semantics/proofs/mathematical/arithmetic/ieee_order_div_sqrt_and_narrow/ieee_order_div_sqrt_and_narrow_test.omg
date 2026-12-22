@@ -1,16 +1,16 @@
-// Comprehensive 1:1 unit and negative-twin tests for `ieee_order_div_sqrt_and_narrow`.
-// Ports:
-// - `ieee_order_laws_check_without_assumptions`
-// - `ieee_basic_ops_and_narrow_widen_32_check_without_assumptions`
-// - `ieee_div_and_sqrt_witness_verified_match_ieee754`
-// from `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
-
+// Generated signature structure and executable arithmetic examples.
 use ieee_order_and_narrow_proofs.omg as ionp;
 use ieee_div_sqrt_and_bitlist_eval.omg as idse;
-use ieee_order_div_sqrt_and_narrow_entrypoints.omg as entrypoints;
+use {psi_mathematical_term_arena}/builder.omg;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+use {psi_mathematical_term_arena}/prefix.omg;
 
 public data IeeeProofTestBufs {
-    arena: |ionp|::IeeeProofArena;
+    terms: [|tw|::TermNode; 4096];
+    declarations: [|shape|::Entry; 256];
+    work: [|prefix|::PendingTerm; 512];
+    arena: |shape|::State;
     theory: |ionp|::IeeeProofTheory;
 }
 
@@ -42,69 +42,104 @@ machine require_true(
     }
 }
 
-public machine test_ieee_order_narrow_and_div_sqrt_proof_layers_zero_assumptions(
+public machine test_ieee_declaration_scope_and_conclusions(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    |ionp|::ieee_arena_init(@mutable buffers.arena);
+    buffers.arena = |shape|::State { .. };
     |ionp|::ieee_theory_reset(@mutable buffers.theory);
 
     // 1. `IeeeOps` (base 16 + ops 18 = 34 declarations), lazy isolation.
-    require_true(|ionp|::ensure_ieee_ops(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_ops(@mutable buffers.arena, @mutable buffers.declarations[..], @mutable buffers.terms[..], @mutable buffers.theory));
     require_true(buffers.theory.has_base && buffers.theory.has_ieee_ops);
     require_true(!buffers.theory.has_ieee_order_laws && !buffers.theory.has_narrow_widen_law && !buffers.theory.has_ieee_div_sqrt);
     require_true(buffers.arena.declaration_count == 34u64);
 
     // 2. `IeeeOrderLaws` (+10 theorem declarations -> 44).
-    require_true(|ionp|::ensure_ieee_order_laws(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_order_laws(@mutable buffers.arena, @mutable buffers.declarations[..], @mutable buffers.terms[..], @mutable buffers.theory));
     require_true(buffers.theory.has_ieee_order_laws);
     require_true(buffers.arena.declaration_count == 44u64);
 
     // 3. `IeeeNarrowWidenLaw` (+5 bitlist/roundtrip declarations -> 49).
-    require_true(|ionp|::ensure_ieee_narrow_widen_law(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_narrow_widen_law(
+        @mutable buffers.arena,
+        @mutable buffers.declarations[..],
+        @mutable buffers.terms[..],
+        @mutable buffers.theory
+    ));
     require_true(buffers.theory.has_narrow_widen_law);
     require_true(buffers.arena.declaration_count == 49u64);
 
     // 4. `IeeeDivSqrtOps` (+10 declarations -> 59).
-    require_true(|ionp|::ensure_ieee_div_sqrt_ops(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_div_sqrt_ops(
+        @mutable buffers.arena,
+        @mutable buffers.declarations[..],
+        @mutable buffers.terms[..],
+        @mutable buffers.theory
+    ));
     require_true(buffers.theory.has_ieee_div_sqrt);
     let total_decls: u64 = buffers.arena.declaration_count;
     let total_terms: u64 = buffers.arena.term_count;
     require_true(total_decls == 59u64);
-    require_true(total_terms > 0u64 && total_terms < |ionp|::IEEE_TERM_CAPACITY);
+    require_true(total_terms > 0u64 && total_terms < buffers.terms.length);
 
     // Idempotence across all 4 layers.
-    require_true(|ionp|::ensure_ieee_ops(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ionp|::ensure_ieee_order_laws(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ionp|::ensure_ieee_narrow_widen_law(@mutable buffers.arena, @mutable buffers.theory));
-    require_true(|ionp|::ensure_ieee_div_sqrt_ops(@mutable buffers.arena, @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_ops(@mutable buffers.arena, @mutable buffers.declarations[..], @mutable buffers.terms[..], @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_order_laws(@mutable buffers.arena, @mutable buffers.declarations[..], @mutable buffers.terms[..], @mutable buffers.theory));
+    require_true(|ionp|::ensure_ieee_narrow_widen_law(
+        @mutable buffers.arena,
+        @mutable buffers.declarations[..],
+        @mutable buffers.terms[..],
+        @mutable buffers.theory
+    ));
+    require_true(|ionp|::ensure_ieee_div_sqrt_ops(
+        @mutable buffers.arena,
+        @mutable buffers.declarations[..],
+        @mutable buffers.terms[..],
+        @mutable buffers.theory
+    ));
     require_true(buffers.arena.declaration_count == total_decls);
     require_true(buffers.arena.term_count == total_terms);
 
-    // Full verification: zero assumptions, closed de Bruijn terms, exact binder arities & conclusion kinds.
-    let report: |ionp|::IeeeVerifyReport = |ionp|::verify_ieee_proof_signature(@buffers.arena, @buffers.theory);
-    require_true(report.status == |ionp|::IEEE_STATUS_OK);
+    // Check scope, binder arity and conclusion shape for each declaration.
+    let report: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..], @mutable buffers.work[..], 4096);
+    require_true(report.status == |tw|::KERNEL_OK);
     require_true(report.checked_declarations == 59u64);
-    require_true(report.assumption_count == 0u64);
 
     // Spot-check Pi arity and conclusion classification on representative theorems.
-    let nw_decl: |ionp|::IeeeDeclaration = |ionp|::ieee_get_decl(@buffers.arena, buffers.theory.narrow_widen_law.ieee_narrow_widen_32);
-    let nw_pi: |ionp|::IeeePiStripResult = |ionp|::ieee_peel_pi_binders(@buffers.arena, nw_decl.type_term);
-    require_true(nw_pi.valid && nw_pi.binder_count == 1u8);
-    require_true(|ionp|::classify_ieee_conclusion(@buffers.arena, @buffers.theory, nw_pi.conclusion_term) == |ionp|::ICONCL_ID_MEANING);
+    let nw_decl_index: u64 = buffers.theory.narrow_widen_law.ieee_narrow_widen_32 as u64;
+    let nw_decl: |tw|::Declaration = match nw_decl_index < buffers.declarations.length {
+        true -> buffers.declarations[nw_decl_index].declaration,
+        false -> {
+            crash Trap;
+        }
+    };
+    let nw_pi: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, nw_decl.ty);
+    require_true(nw_pi.valid && nw_pi.binder_count == 1u64);
+    require_true(|shape|::matches_conclusion(
+        @buffers.terms[..],
+        nw_pi.conclusion_term,
+        |shape|::Conclusion::Identity { declaration: buffers.theory.ieee_ops.ieee_meaning }
+    ));
 
-    let lt_trans_decl: |ionp|::IeeeDeclaration = |ionp|::ieee_get_decl(@buffers.arena, buffers.theory.ieee_order_laws.ieee_lt_trans);
-    let lt_trans_pi: |ionp|::IeeePiStripResult = |ionp|::ieee_peel_pi_binders(@buffers.arena, lt_trans_decl.type_term);
-    require_true(lt_trans_pi.valid && lt_trans_pi.binder_count == 5u8);
-    require_true(|ionp|::classify_ieee_conclusion(@buffers.arena, @buffers.theory, lt_trans_pi.conclusion_term) == |ionp|::ICONCL_ID_TWO);
+    let lt_trans_decl_index: u64 = buffers.theory.ieee_order_laws.ieee_lt_trans as u64;
+    let lt_trans_decl: |tw|::Declaration = match lt_trans_decl_index < buffers.declarations.length {
+        true -> buffers.declarations[lt_trans_decl_index].declaration,
+        false -> {
+            crash Trap;
+        }
+    };
+    let lt_trans_pi: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, lt_trans_decl.ty);
+    require_true(lt_trans_pi.valid && lt_trans_pi.binder_count == 5u64);
+    require_true(|shape|::matches_conclusion(@buffers.terms[..], lt_trans_pi.conclusion_term, |shape|::Conclusion::TwoIdentity));
 
     // Negative twin: forged forward reference rejected cleanly.
-    let bad_ref: u32 = |ionp|::iterm_const0(@mutable buffers.arena, 200u32);
-    let m_term: u32 = |ionp|::iterm_const0(@mutable buffers.arena, buffers.theory.ieee_ops.ieee_meaning);
-    let bad_decl: u32 = |ionp|::ipush_def(@mutable buffers.arena, m_term, bad_ref, |ionp|::ILAYER_IEEE_DIV_SQRT, 0u8, |ionp|::ICONCL_VALUE_TYPE);
-    let bad_report: |ionp|::IeeeVerifyReport = |ionp|::verify_ieee_proof_signature(@buffers.arena, @buffers.theory);
-    require_true(bad_report.status == |ionp|::IEEE_STATUS_UNBOUND_REFERENCE && bad_report.failing_declaration == bad_decl);
+    let bad_ref: u32 = |builder|::constant(@mutable buffers.arena, @mutable buffers.terms[..], 200u32);
+    let m_term: u32 = |builder|::constant(@mutable buffers.arena, @mutable buffers.terms[..], buffers.theory.ieee_ops.ieee_meaning);
+    let bad_decl: u32 = |builder|::definition(@mutable buffers.arena, @mutable buffers.declarations[..], m_term, bad_ref, 0u8, |shape|::Conclusion::Value);
+    let bad_report: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..], @mutable buffers.work[..], 4096);
+    require_true(bad_report.status == |tw|::KERNEL_ERR_UNBOUND_REFERENCE && bad_report.failing_declaration == bad_decl);
 }
 
 public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics(
@@ -112,7 +147,7 @@ public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics(
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    |ionp|::ieee_arena_init(@mutable buffers.arena);
+    buffers.arena = |shape|::State { .. };
 
     let nan_val: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9221120237041090560u64);
     let neg_inf: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(18442240474082181120u64);
@@ -148,7 +183,7 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification(
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    |ionp|::ieee_arena_init(@mutable buffers.arena);
+    buffers.arena = |shape|::State { .. };
 
     let pos_zero_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(0u64);
     let neg_zero_64: |idse|::IeeeMeaningVal = |idse|::ieee_val_from_f64_bits(9223372036854775808u64);
@@ -238,138 +273,92 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification(
     require_true(|idse|::ieee_val_to_f32_bits(sqrt_2_32) == 1068827891u32);
 }
 
-public machine test_wired_all_ieee_order_div_sqrt_and_narrow_entrypoints(
+public machine test_ieee_base_and_bitlist_construction(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    let w: |idse|::Uint128 = |entrypoints|::ieee_div_sqrt_narrow_u128_from_u64(42u64);
+    let w: |idse|::Uint128 = |idse|::u128_from_u64(42u64);
     require_true(w.low_word == 42u64 && w.high_word == 0u64);
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_bitlist_roundtrip(305419896u64, 16u8));
+    require_true(|idse|::verify_bitlist_split_prepend_roundtrip(305419896u64, 16u8));
 
-    |entrypoints|::ieee_div_sqrt_narrow_init_arena(@mutable buffers.arena);
-    |entrypoints|::ieee_div_sqrt_narrow_reset_theory(@mutable buffers.theory);
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_ensure_base_handles(@mutable buffers.arena, @mutable buffers.theory));
+    buffers.arena = |shape|::State { .. };
+    |ionp|::ieee_theory_reset(@mutable buffers.theory);
+    require_true(|ionp|::ensure_ieee_base_handles(
+        @mutable buffers.arena,
+        @mutable buffers.declarations[..],
+        @mutable buffers.terms[..],
+        @mutable buffers.theory
+    ));
 }
 
-public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
+public machine test_ieee_builder_storage_and_deep_signature(
     buffers: @mutable IeeeProofTestBufs
 )
     satisfies IeeeOrderDivSqrtNarrowTests::run
     crashes? Trap {
-    |ionp|::ieee_arena_init(@mutable buffers.arena);
+    buffers.arena = |shape|::State { .. };
     |ionp|::ieee_theory_reset(@mutable buffers.theory);
-    let type0: u32 = |ionp|::iterm_sort(@mutable buffers.arena, 0u32);
-    let two: u32 = |ionp|::ieee_push_term(
+    let type0: u32 = |builder|::type_at(@mutable buffers.arena, @mutable buffers.terms[..], 0u32);
+    let two: u32 = |shape|::push_term(
         @mutable buffers.arena,
-        |ionp|::IeeeTermNode {
-            tag: |ionp|::ITERM_TWO,
+        @mutable buffers.terms[..],
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
             payload: 0u32,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
         }
     );
 
-    // 1. 140-binder Pi chain (> 64!) peels cleanly via `ieee_peel_pi_binders`.
-    let pi_140: u32 = push_ieee_pi_chain(@mutable buffers.arena, type0, two, 140u64);
-    let peeled: |ionp|::IeeePiStripResult = |ionp|::ieee_peel_pi_binders(@buffers.arena, pi_140);
-    require_true(peeled.valid && peeled.binder_count == 140u8 && peeled.conclusion_term == two);
+    let pi_300: u32 = push_ieee_pi_chain(@mutable buffers.arena, @mutable buffers.terms[..], type0, two, 300u64);
+    let peeled: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, pi_300);
+    require_true(peeled.valid && peeled.binder_count == 300u64 && peeled.conclusion_term == two);
 
-    // 2. 150-deep right-nested Apply chain inside 1 Pi binder drives DFS stack depth to 151 (> 128!).
-    let v0: u32 = |ionp|::iterm_var(@mutable buffers.arena, 0u32);
-    let deep_apply_v0: u32 = push_ieee_apply_chain(@mutable buffers.arena, two, v0, 150u64);
-    let closed_root: u32 = |ionp|::iterm_pi(@mutable buffers.arena, type0, deep_apply_v0);
+    // One Pi and 150 applications require 152 pending occurrences.
+    let v0: u32 = |builder|::variable(@mutable buffers.arena, @mutable buffers.terms[..], 0u32);
+    let deep_apply_v0: u32 = push_ieee_apply_chain(@mutable buffers.arena, @mutable buffers.terms[..], two, v0, 150u64);
+    let closed_root: u32 = |builder|::pi(@mutable buffers.arena, @mutable buffers.terms[..], type0, deep_apply_v0);
 
-    // Legacy 128-slot wrapper overflows its fixed work stack.
-    require_true(|ionp|::ieee_verify_term_closed(@buffers.arena, closed_root, 0u32) == |ionp|::IEEE_STATUS_STACK_OVERFLOW);
+    require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, closed_root, 0, @mutable buffers.work[..152], 303) == |tw|::KERNEL_OK);
+    require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, deep_apply_v0, 0, @mutable buffers.work[..], 4096) == |tw|::KERNEL_ERR_UNBOUND_REFERENCE);
+    require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, closed_root, 0, @mutable buffers.work[..151], 303) == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, closed_root, 0, @mutable buffers.work[..152], 302) == |tw|::KERNEL_ERR_STEP_CEILING);
 
-    // Caller-owned 256-slot scratch verifies cleanly.
-    mutable work_h: [u32; 256];
-    mutable work_d: [u32; 256];
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_term_closed_into(
-        @buffers.arena,
-        closed_root,
-        0u32,
-        @mutable work_h[..],
-        @mutable work_d[..],
-        4096u64
-    ) == |ionp|::IEEE_STATUS_OK);
-
-    // Negative twin 1: unbound variable at depth 150 fails closed.
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_term_closed_into(
-        @buffers.arena,
-        deep_apply_v0,
-        0u32,
-        @mutable work_h[..],
-        @mutable work_d[..],
-        4096u64
-    ) == |ionp|::IEEE_STATUS_UNBOUND_REFERENCE);
-
-    // Negative twin 2: undersized `work_handles` (< 3) or shorter `work_depths` fails closed.
-    mutable tiny_h: [u32; 2];
-    mutable tiny_d: [u32; 2];
-    mutable short_d: [u32; 16];
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_term_closed_into(
-        @buffers.arena,
-        closed_root,
-        0u32,
-        @mutable tiny_h[..],
-        @mutable tiny_d[..],
-        4096u64
-    ) == |ionp|::IEEE_STATUS_STACK_OVERFLOW);
-    require_true(|entrypoints|::ieee_div_sqrt_narrow_verify_term_closed_into(
-        @buffers.arena,
-        closed_root,
-        0u32,
-        @mutable work_h[..],
-        @mutable short_d[..],
-        4096u64
-    ) == |ionp|::IEEE_STATUS_STACK_OVERFLOW);
-
-    // 3. Signature verification with a declaration carrying the 140-binder type and 150-deep body.
-    let deep_decl: u32 = |ionp|::ieee_push_decl(
+    let deep_decl: u32 = |shape|::push(
         @mutable buffers.arena,
-        |ionp|::IeeeDeclaration {
-            level_arity: 0u32,
-            type_term: pi_140,
-            has_body: true,
-            body_term: closed_root,
-            kind: |ionp|::IDECL_DEFINITION,
-            layer_tag: |ionp|::ILAYER_BASE,
-            expected_binder_count: 140u8,
-            conclusion_kind: |ionp|::ICONCL_VALUE_TYPE
+        @mutable buffers.declarations[..],
+        |shape|::Entry {
+            declaration: |tw|::Declaration {
+                level_arity: 0u32,
+                ty: pi_300,
+                has_body: true,
+                body: closed_root,
+                kind: |tw|::DECL_ORDINARY
+            },
+            binders: (300u64 as u64),
+            conclusion: |shape|::Conclusion::Value
         }
     );
     require_true(deep_decl == 0u32);
 
-    // Legacy 128-slot signature verifier overflows on `closed_root`.
-    let legacy_sig: |ionp|::IeeeVerifyReport = |ionp|::verify_ieee_proof_signature(@buffers.arena, @buffers.theory);
-    require_true(legacy_sig.status == |ionp|::IEEE_STATUS_STACK_OVERFLOW && legacy_sig.failing_declaration == 0u32);
-
-    // Caller-owned 256-slot signature verifier succeeds with 0 assumptions.
-    let ok_sig: |ionp|::IeeeVerifyReport = |entrypoints|::ieee_div_sqrt_narrow_verify_signature_into(
-        @buffers.arena,
-        @buffers.theory,
-        @mutable work_h[..],
-        @mutable work_d[..],
-        4096u64
-    );
-    require_true(ok_sig.status == |ionp|::IEEE_STATUS_OK && ok_sig.checked_declarations == 1u64 && ok_sig.assumption_count == 0u64);
-
-    // Negative twin: undersized scratch fails closed on signature verification.
-    let tiny_sig: |ionp|::IeeeVerifyReport = |entrypoints|::ieee_div_sqrt_narrow_verify_signature_into(
-        @buffers.arena,
-        @buffers.theory,
-        @mutable tiny_h[..],
-        @mutable tiny_d[..],
-        4096u64
-    );
-    require_true(tiny_sig.status == |ionp|::IEEE_STATUS_STACK_OVERFLOW);
+    let ok_sig: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..1], @mutable buffers.work[..], 4096);
+    require_true(ok_sig.status == |tw|::KERNEL_OK && ok_sig.checked_declarations == 1);
+    let short: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..1], @mutable buffers.work[..16], 4096);
+    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW && short.failing_declaration == 0);
+    let missing: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..0], @mutable buffers.work[..], 4096);
+    require_true(missing.status == |shape|::DECL_FULL && missing.checked_declarations == 0);
+    let count: u64 = buffers.arena.term_count;
+    let too_short: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..1], @buffers.declarations[..], @mutable buffers.work[..], 4096);
+    require_true(too_short.status == |tw|::KERNEL_ERR_ARENA_FULL && too_short.checked_declarations == 0);
+    _ = |shape|::push_term(@mutable buffers.arena, @mutable buffers.terms[..1], |tw|::TermNode { tag: |tw|::TERM_TWO,.. });
+    require_true(buffers.arena.status == |tw|::KERNEL_ERR_ARENA_FULL && buffers.arena.term_count == count);
 
     machine push_ieee_pi_chain(
-        arena: @mutable |ionp|::IeeeProofArena,
+        arena: @mutable |shape|::State,
+        terms: @mutable [|tw|::TermNode],
         dom: u32,
         cur: u32,
         rem: u64
@@ -378,14 +367,15 @@ public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
         transition rem == 0u64 {
             true -> cur,
             false -> {
-                let next: u32 = |ionp|::iterm_pi(arena, dom, cur);
-                push_ieee_pi_chain(arena, dom, next, rem - 1u64)
+                let next: u32 = |builder|::pi(arena, terms, dom, cur);
+                push_ieee_pi_chain(arena, terms, dom, next, rem - 1u64)
             }
         }
     }
 
     machine push_ieee_apply_chain(
-        arena: @mutable |ionp|::IeeeProofArena,
+        arena: @mutable |shape|::State,
+        terms: @mutable [|tw|::TermNode],
         fn_term: u32,
         cur: u32,
         rem: u64
@@ -394,8 +384,8 @@ public machine test_ieee_proof_arena_unbounded_scratch_and_pi_peel(
         transition rem == 0u64 {
             true -> cur,
             false -> {
-                let next: u32 = |ionp|::iterm_app(arena, fn_term, cur);
-                push_ieee_apply_chain(arena, fn_term, next, rem - 1u64)
+                let next: u32 = |builder|::apply(arena, terms, fn_term, cur);
+                push_ieee_apply_chain(arena, terms, fn_term, next, rem - 1u64)
             }
         }
     }

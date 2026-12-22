@@ -1,0 +1,289 @@
+// Constructors for generated kernel terms and declaration shapes.
+use terms_and_whnf.omg as tw;
+use signature_shape.omg as shape;
+use levels.omg;
+
+public machine variable(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    index: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index,.. })
+}
+
+public machine type_at(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    level: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_SORT, payload: |levels|::SORT_TYPE as u32, c0: level,.. })
+}
+
+public machine constant(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    decl_index: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index,.. })
+}
+
+public machine constant_at(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    decl_index: u32,
+    level_value: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: decl_index, c0: level_value, c1: 1u32,.. })
+}
+
+public machine pi(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    domain: u32,
+    codomain: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_PI, payload: 0u32, c0: domain, c1: codomain,.. })
+}
+
+public machine lambda(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    domain: u32,
+    body: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_LAMBDA, payload: 0u32, c0: domain, c1: body,.. })
+}
+
+public machine apply(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    func_term: u32,
+    arg_term: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_APPLY, payload: 0u32, c0: func_term, c1: arg_term,.. })
+}
+
+public machine apply_constant(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    decl_index: u32,
+    arg1: u32
+) -> u32 {
+    let head: u32 = constant(arena, terms, decl_index);
+    apply(arena, terms, head, arg1)
+}
+
+public machine apply_binary(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    decl_index: u32,
+    arg1: u32,
+    arg2: u32
+) -> u32 {
+    let partial: u32 = apply_constant(arena, terms, decl_index, arg1);
+    apply(arena, terms, partial, arg2)
+}
+
+public machine apply_many(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    head: u32,
+    arguments: @[u32]
+) -> u32 {
+    step(arena, terms, head, arguments, 0)
+
+    machine step(
+        arena: @mutable |shape|::State,
+        terms: @mutable [|tw|::TermNode],
+        current: u32,
+        arguments: @[u32],
+        cursor: u64
+    ) -> u32
+        requires cursor <= arguments.length
+        terminates by arguments.length - cursor {
+        transition {
+            cursor == arguments.length || arena.status != |tw|::KERNEL_OK -> current,
+            _ -> {
+                let next: u32 = apply(arena, terms, current, arguments[cursor]);
+                step(arena, terms, next, arguments, cursor + 1)
+            }
+        }
+    }
+}
+
+public machine two(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode]
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO,.. })
+}
+
+public machine two_zero(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode]
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO,.. })
+}
+
+public machine two_one(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode]
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_TWO_ONE,.. })
+}
+
+public machine case_two(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    motive: u32,
+    zero_branch: u32,
+    one_branch: u32,
+    scrutinee: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_CASE_TWO, payload: 0u32, c0: motive, c1: zero_branch, c2: one_branch, c3: scrutinee })
+}
+
+public machine identity(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    carrier: u32,
+    left_term: u32,
+    right_term: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_ID, payload: 0u32, c0: carrier, c1: left_term, c2: right_term,.. })
+}
+
+public machine reflexivity(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    carrier: u32,
+    value_term: u32
+) -> u32 {
+    |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_REFL, payload: 0u32, c0: carrier, c1: value_term,.. })
+}
+
+public machine wrap_pis(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    domain: u32,
+    body: u32,
+    count: u8
+) -> u32
+    terminates by count {
+    match count == 0u8 {
+        true -> body,
+        false -> {
+            let next_body: u32 = pi(arena, terms, domain, body);
+            wrap_pis(arena, terms, domain, next_body, count - 1u8)
+        }
+    }
+}
+
+public machine wrap_lambdas(
+    arena: @mutable |shape|::State,
+    terms: @mutable [|tw|::TermNode],
+    domain: u32,
+    body: u32,
+    count: u8
+) -> u32
+    terminates by count {
+    match count == 0u8 {
+        true -> body,
+        false -> {
+            let next_body: u32 = lambda(arena, terms, domain, body);
+            wrap_lambdas(arena, terms, domain, next_body, count - 1u8)
+        }
+    }
+}
+
+public machine inductive(
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    type_zero: u32
+) -> u32 {
+    |shape|::push(
+        arena,
+        declarations,
+        |shape|::Entry {
+            declaration: |tw|::Declaration {
+                level_arity: 0u32,
+                ty: type_zero,
+                has_body: false,
+                body: 0u32,
+                kind: |tw|::DECL_INDUCTIVE
+            },
+            binders: (0u8 as u64),
+            conclusion: |shape|::Conclusion::Value
+        }
+    )
+}
+
+public machine constructor(
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    type_term: u32,
+    binders: u8
+) -> u32 {
+    |shape|::push(
+        arena,
+        declarations,
+        |shape|::Entry {
+            declaration: |tw|::Declaration {
+                level_arity: 0u32,
+                ty: type_term,
+                has_body: false,
+                body: 0u32,
+                kind: |tw|::DECL_CONSTRUCTOR
+            },
+            binders: (binders as u64),
+            conclusion: |shape|::Conclusion::Value
+        }
+    )
+}
+
+public machine recursor(
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    type_zero: u32
+) -> u32 {
+    |shape|::push(
+        arena,
+        declarations,
+        |shape|::Entry {
+            declaration: |tw|::Declaration {
+                level_arity: 1u32,
+                ty: type_zero,
+                has_body: false,
+                body: 0u32,
+                kind: |tw|::DECL_RECURSOR
+            },
+            binders: (0u8 as u64),
+            conclusion: |shape|::Conclusion::Value
+        }
+    )
+}
+
+public machine definition(
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    type_term: u32,
+    body_term: u32,
+    binders: u8,
+    concl_kind: |shape|::Conclusion
+) -> u32 {
+    |shape|::push(
+        arena,
+        declarations,
+        |shape|::Entry {
+            declaration: |tw|::Declaration {
+                level_arity: 0u32,
+                ty: type_term,
+                has_body: true,
+                body: body_term,
+                kind: |tw|::DECL_ORDINARY
+            },
+            binders: (binders as u64),
+            conclusion: concl_kind
+        }
+    )
+}

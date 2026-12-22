@@ -1,8 +1,4 @@
-// Pure Omega 1:1 port of the Mathematical Proof Kernel two's-complement
-// bitwise operations (`IntegerBitwiseOps`, 12 declarations) and bitwise law
-// theorems (`IntegerBitwiseLaws`, 39 declarations), plus shared proof-term
-// arena and exact executable bitwise semantics.
-//
+// Two's-complement evaluation and construction of bitwise signatures.
 // Mirrors:
 // - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise.rs`
 // - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise/laws/comm_zero.rs`
@@ -10,91 +6,16 @@
 // - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise/laws/order_pow2.rs`
 // - `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/bitwise/laws/split_signed.rs`
 
-public const BRIDGE_STATUS_OK: u8 = 0u8;
-public const BRIDGE_STATUS_ARENA_FULL: u8 = 1u8;
-public const BRIDGE_STATUS_DECL_FULL: u8 = 2u8;
-public const BRIDGE_STATUS_INVALID_HANDLE: u8 = 3u8;
-public const BRIDGE_STATUS_SHAPE_MISMATCH: u8 = 4u8;
-public const BRIDGE_STATUS_UNBOUND_REFERENCE: u8 = 5u8;
-public const BRIDGE_STATUS_STACK_OVERFLOW: u8 = 6u8;
-
-public const BRIDGE_TERM_CAPACITY: u64 = 4096u64;
-public const BRIDGE_DECL_CAPACITY: u64 = 256u64;
-public const BRIDGE_WORK_STACK_CAPACITY: u64 = 128u64;
-public const BRIDGE_U32_SENTINEL: u32 = 4294967295u32;
+use {psi_mathematical_term_arena}/builder.omg;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 
 const SAFE_BITWISE_I64_LIMIT: i64 = 4611686018427387903i64;
-
-// Proof-term AST tags matching mathematical-kernel `Term` variants 1:1.
-public const TERM_DUMMY: u8 = 0u8;
-public const TERM_VARIABLE: u8 = 1u8;
-public const TERM_SORT_TYPE: u8 = 2u8;
-public const TERM_PI: u8 = 3u8;
-public const TERM_LAMBDA: u8 = 4u8;
-public const TERM_APPLY: u8 = 5u8;
-public const TERM_TWO: u8 = 10u8;
-public const TERM_TWO_ZERO: u8 = 11u8;
-public const TERM_TWO_ONE: u8 = 12u8;
-public const TERM_CASE_TWO: u8 = 13u8;
-public const TERM_ID: u8 = 14u8;
-public const TERM_REFL: u8 = 15u8;
-public const TERM_CONSTANT: u8 = 21u8;
-
-// Declaration kind tags.
-public const DECL_DEFINITION: u8 = 0u8;
-public const DECL_INDUCTIVE: u8 = 1u8;
-public const DECL_CONSTRUCTOR: u8 = 2u8;
-public const DECL_RECURSOR: u8 = 3u8;
-public const DECL_ASSUMPTION: u8 = 4u8;
-
-// Layer tags.
-public const LAYER_BASE: u8 = 1u8;
-public const LAYER_BITWISE_OPS: u8 = 2u8;
-public const LAYER_BITWISE_LAWS: u8 = 3u8;
-public const LAYER_BINARY_INT_BRIDGE: u8 = 4u8;
-public const LAYER_BINARY_DIV_SQRT: u8 = 5u8;
-
-// Conclusion shape tags.
-public const CONCL_VALUE_TYPE: u8 = 0u8;
-public const CONCL_INT_LE: u8 = 1u8;
-public const CONCL_INT_LT: u8 = 2u8;
-public const CONCL_ID_INT: u8 = 3u8;
-public const CONCL_ID_BIN_INT: u8 = 4u8;
-public const CONCL_ID_BIN_DIV_REM: u8 = 5u8;
-public const CONCL_GENERIC: u8 = 6u8;
 
 // Boolean bitwise gate selectors matching `bitwise.rs`.
 public const BOOL_OP_AND: u8 = 0u8;
 public const BOOL_OP_OR: u8 = 1u8;
 public const BOOL_OP_AND_NOT: u8 = 2u8;
-
-public data BridgeTermNode [copy] {
-    tag: u8;
-    payload: u32;
-    first_child: u32;
-    second_child: u32;
-    third_child: u32;
-    fourth_child: u32;
-}
-
-public data BridgeDeclaration [copy] {
-    level_arity: u32;
-    type_term: u32;
-    has_body: bool8;
-    body_term: u32;
-    kind: u8;
-    layer_tag: u8;
-    expected_binder_count: u8;
-    conclusion_kind: u8;
-}
-
-public data BitwiseBridgeArena {
-    terms: [BridgeTermNode; 4096];
-    term_count: u64;
-    declarations: [BridgeDeclaration; 256];
-    declaration_count: u64;
-    status: u8;
-}
 
 public data BitwiseBridgeBase [copy] {
     nat: u32;
@@ -242,29 +163,6 @@ public data CheckedSignedResult [copy] {
     value: i64;
 }
 
-public data BridgePiStripResult [copy] {
-    valid: bool8;
-    binder_count: u8;
-    conclusion_term: u32;
-}
-
-public data BridgeVerifyReport [copy] {
-    status: u8;
-    checked_declarations: u64;
-    assumption_count: u64;
-    failing_declaration: u32;
-}
-
-// --- Arena Operations ---
-
-public machine bridge_arena_init(
-    arena: @mutable BitwiseBridgeArena
-) {
-    arena.term_count = 0u64;
-    arena.declaration_count = 0u64;
-    arena.status = BRIDGE_STATUS_OK;
-}
-
 public machine bridge_theory_reset(
     theory: @mutable BitwiseBridgeTheory
 ) {
@@ -275,346 +173,7 @@ public machine bridge_theory_reset(
     theory.has_binary_div_sqrt = false;
 }
 
-public machine bridge_push_term(
-    arena: @mutable BitwiseBridgeArena,
-    node: BridgeTermNode
-) -> u32 {
-    match arena.status == BRIDGE_STATUS_OK {
-        false -> BRIDGE_U32_SENTINEL,
-        true ->
-            match arena.term_count >= BRIDGE_TERM_CAPACITY {
-                true -> {
-                    arena.status = BRIDGE_STATUS_ARENA_FULL;
-                    BRIDGE_U32_SENTINEL
-                },
-                false -> {
-                    let slot: u64 = arena.term_count;
-                    arena.terms[slot] = node;
-                    arena.term_count = slot + 1u64;
-                    slot as u32
-                }
-            }
-    }
-}
-
-public machine bridge_push_decl(
-    arena: @mutable BitwiseBridgeArena,
-    declaration: BridgeDeclaration
-) -> u32 {
-    match arena.status == BRIDGE_STATUS_OK {
-        false -> BRIDGE_U32_SENTINEL,
-        true ->
-            match arena.declaration_count >= BRIDGE_DECL_CAPACITY {
-                true -> {
-                    arena.status = BRIDGE_STATUS_DECL_FULL;
-                    BRIDGE_U32_SENTINEL
-                },
-                false -> {
-                    let slot: u64 = arena.declaration_count;
-                    arena.declarations[slot] = declaration;
-                    arena.declaration_count = slot + 1u64;
-                    slot as u32
-                }
-            }
-    }
-}
-
-public machine bridge_get_term(
-    arena: @BitwiseBridgeArena,
-    handle: u32
-) -> BridgeTermNode {
-    let slot: u64 = handle as u64;
-    match slot < arena.term_count && slot < BRIDGE_TERM_CAPACITY {
-        true -> arena.terms[slot],
-        false -> BridgeTermNode {
-                tag: TERM_DUMMY,
-                payload: 0u32,
-                first_child: 0u32,
-                second_child: 0u32,
-                third_child: 0u32,
-                fourth_child: 0u32
-            }
-    }
-}
-
-public machine bridge_get_decl(
-    arena: @BitwiseBridgeArena,
-    declaration_index: u32
-) -> BridgeDeclaration {
-    let slot: u64 = declaration_index as u64;
-    match slot < arena.declaration_count && slot < BRIDGE_DECL_CAPACITY {
-        true -> arena.declarations[slot],
-        false ->
-            BridgeDeclaration {
-                level_arity: 0u32,
-                type_term: BRIDGE_U32_SENTINEL,
-                has_body: false,
-                body_term: BRIDGE_U32_SENTINEL,
-                kind: DECL_ASSUMPTION,
-                layer_tag: 0u8,
-                expected_binder_count: 0u8,
-                conclusion_kind: CONCL_GENERIC
-            }
-    }
-}
-
-public machine bterm_var(
-    arena: @mutable BitwiseBridgeArena,
-    index: u32
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_VARIABLE, payload: index, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_sort(
-    arena: @mutable BitwiseBridgeArena,
-    level: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_SORT_TYPE,
-            payload: level,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bterm_const0(
-    arena: @mutable BitwiseBridgeArena,
-    decl_index: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_CONSTANT,
-            payload: decl_index,
-            first_child: 0u32,
-            second_child: 0u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bterm_const_lvl(
-    arena: @mutable BitwiseBridgeArena,
-    decl_index: u32,
-    level_value: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_CONSTANT,
-            payload: decl_index,
-            first_child: level_value,
-            second_child: 1u32,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bterm_pi(
-    arena: @mutable BitwiseBridgeArena,
-    domain: u32,
-    codomain: u32
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_PI, payload: 0u32, first_child: domain, second_child: codomain, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_lam(
-    arena: @mutable BitwiseBridgeArena,
-    domain: u32,
-    body: u32
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_LAMBDA, payload: 0u32, first_child: domain, second_child: body, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_app(
-    arena: @mutable BitwiseBridgeArena,
-    func_term: u32,
-    arg_term: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_APPLY,
-            payload: 0u32,
-            first_child: func_term,
-            second_child: arg_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bterm_app1(
-    arena: @mutable BitwiseBridgeArena,
-    decl_index: u32,
-    arg1: u32
-) -> u32 {
-    let head: u32 = bterm_const0(arena, decl_index);
-    bterm_app(arena, head, arg1)
-}
-
-public machine bterm_app2(
-    arena: @mutable BitwiseBridgeArena,
-    decl_index: u32,
-    arg1: u32,
-    arg2: u32
-) -> u32 {
-    let partial: u32 = bterm_app1(arena, decl_index, arg1);
-    bterm_app(arena, partial, arg2)
-}
-
-public machine bterm_app4(
-    arena: @mutable BitwiseBridgeArena,
-    head_term: u32,
-    arg1: u32,
-    arg2: u32,
-    arg3: u32,
-    arg4: u32
-) -> u32 {
-    let step1: u32 = bterm_app(arena, head_term, arg1);
-    let step2: u32 = bterm_app(arena, step1, arg2);
-    let step3: u32 = bterm_app(arena, step2, arg3);
-    bterm_app(arena, step3, arg4)
-}
-
-public machine bterm_two(
-    arena: @mutable BitwiseBridgeArena
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_TWO, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_two_zero(
-    arena: @mutable BitwiseBridgeArena
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_TWO_ZERO, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_two_one(
-    arena: @mutable BitwiseBridgeArena
-) -> u32 {
-    bridge_push_term(arena, BridgeTermNode { tag: TERM_TWO_ONE, payload: 0u32, first_child: 0u32, second_child: 0u32, third_child: 0u32, fourth_child: 0u32 })
-}
-
-public machine bterm_case_two(
-    arena: @mutable BitwiseBridgeArena,
-    motive: u32,
-    zero_branch: u32,
-    one_branch: u32,
-    scrutinee: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_CASE_TWO,
-            payload: 0u32,
-            first_child: motive,
-            second_child: zero_branch,
-            third_child: one_branch,
-            fourth_child: scrutinee
-        }
-    )
-}
-
-public machine bterm_id(
-    arena: @mutable BitwiseBridgeArena,
-    carrier: u32,
-    left_term: u32,
-    right_term: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_ID,
-            payload: 0u32,
-            first_child: carrier,
-            second_child: left_term,
-            third_child: right_term,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bterm_refl(
-    arena: @mutable BitwiseBridgeArena,
-    carrier: u32,
-    value_term: u32
-) -> u32 {
-    bridge_push_term(
-        arena,
-        BridgeTermNode {
-            tag: TERM_REFL,
-            payload: 0u32,
-            first_child: carrier,
-            second_child: value_term,
-            third_child: 0u32,
-            fourth_child: 0u32
-        }
-    )
-}
-
-public machine bwrap_pis(
-    arena: @mutable BitwiseBridgeArena,
-    domain: u32,
-    body: u32,
-    count: u8
-) -> u32
-    terminates by count {
-    match count == 0u8 {
-        true -> body,
-        false -> {
-            let next_body: u32 = bterm_pi(arena, domain, body);
-            bwrap_pis(arena, domain, next_body, count - 1u8)
-        }
-    }
-}
-
-public machine bwrap_lams(
-    arena: @mutable BitwiseBridgeArena,
-    domain: u32,
-    body: u32,
-    count: u8
-) -> u32
-    terminates by count {
-    match count == 0u8 {
-        true -> body,
-        false -> {
-            let next_body: u32 = bterm_lam(arena, domain, body);
-            bwrap_lams(arena, domain, next_body, count - 1u8)
-        }
-    }
-}
-
-public machine bpush_checked_def(
-    arena: @mutable BitwiseBridgeArena,
-    type_term: u32,
-    body_term: u32,
-    layer_tag: u8,
-    expected_binders: u8,
-    conclusion_kind: u8
-) -> u32 {
-    bridge_push_decl(
-        arena,
-        BridgeDeclaration {
-            level_arity: 0u32,
-            type_term: type_term,
-            has_body: true,
-            body_term: body_term,
-            kind: DECL_DEFINITION,
-            layer_tag: layer_tag,
-            expected_binder_count: expected_binders,
-            conclusion_kind: conclusion_kind
-        }
-    )
-}
-
-// --- Executable Two's-Complement Bitwise Operations (1:1 with `bitwise.rs`) ---
+// --- Executable Two's-Complement Bitwise Operations (`bitwise.rs`) ---
 
 public machine eval_bool_bit_op(
     op_selector: u8,
@@ -872,163 +431,107 @@ public machine verify_bitwise_split_pow2(
 
 // --- Base Declaration Seeding & `IntegerBitwiseOps` (12 decls) + `IntegerBitwiseLaws` (39 decls) ---
 
-machine push_base_ind(
-    arena: @mutable BitwiseBridgeArena,
-    type_zero: u32
-) -> u32 {
-    bridge_push_decl(
-        arena,
-        BridgeDeclaration {
-            level_arity: 0u32,
-            type_term: type_zero,
-            has_body: false,
-            body_term: 0u32,
-            kind: DECL_INDUCTIVE,
-            layer_tag: LAYER_BASE,
-            expected_binder_count: 0u8,
-            conclusion_kind: CONCL_VALUE_TYPE
-        }
-    )
-}
-
-machine push_base_ctor(
-    arena: @mutable BitwiseBridgeArena,
-    type_term: u32,
-    binders: u8
-) -> u32 {
-    bridge_push_decl(
-        arena,
-        BridgeDeclaration {
-            level_arity: 0u32,
-            type_term: type_term,
-            has_body: false,
-            body_term: 0u32,
-            kind: DECL_CONSTRUCTOR,
-            layer_tag: LAYER_BASE,
-            expected_binder_count: binders,
-            conclusion_kind: CONCL_VALUE_TYPE
-        }
-    )
-}
-
-machine push_base_rec(
-    arena: @mutable BitwiseBridgeArena,
-    type_zero: u32
-) -> u32 {
-    bridge_push_decl(
-        arena,
-        BridgeDeclaration {
-            level_arity: 1u32,
-            type_term: type_zero,
-            has_body: false,
-            body_term: 0u32,
-            kind: DECL_RECURSOR,
-            layer_tag: LAYER_BASE,
-            expected_binder_count: 0u8,
-            conclusion_kind: CONCL_VALUE_TYPE
-        }
-    )
-}
-
 public machine ensure_bitwise_bridge_base(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     theory: @mutable BitwiseBridgeTheory
 ) -> bool8 {
     match theory.has_base {
-        true -> arena.status == BRIDGE_STATUS_OK,
+        true -> arena.status == |tw|::KERNEL_OK,
         false -> {
-            let type_zero: u32 = bterm_sort(arena, 0u32);
-            let two_type: u32 = bterm_two(arena);
-            let two_one: u32 = bterm_two_one(arena);
-            let var_zero: u32 = bterm_var(arena, 0u32);
+            let type_zero: u32 = |builder|::type_at(arena, terms, 0u32);
+            let two_type: u32 = |builder|::two(arena, terms);
+            let two_one: u32 = |builder|::two_one(arena, terms);
+            let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
 
-            let nat_decl: u32 = push_base_ind(arena, type_zero);
-            let nat_term: u32 = bterm_const0(arena, nat_decl);
-            let nat_zero_decl: u32 = push_base_ctor(arena, nat_term, 0u8);
-            let nat_zero_term: u32 = bterm_const0(arena, nat_zero_decl);
-            let nat_to_nat: u32 = bterm_pi(arena, nat_term, nat_term);
-            let nat_succ_decl: u32 = push_base_ctor(arena, nat_to_nat, 1u8);
-            let nat_rec_decl: u32 = push_base_rec(arena, type_zero);
-            let nat_bin_ty: u32 = bterm_pi(arena, nat_term, nat_to_nat);
-            let nat_bin_body: u32 = bwrap_lams(arena, nat_term, var_zero, 2u8);
-            let nat_un_body: u32 = bterm_lam(arena, nat_term, var_zero);
-            let nat_add_decl: u32 = bpush_checked_def(arena, nat_bin_ty, nat_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let nat_double_decl: u32 = bpush_checked_def(arena, nat_to_nat, nat_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
+            let nat_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let nat_term: u32 = |builder|::constant(arena, terms, nat_decl);
+            let nat_zero_decl: u32 = |builder|::constructor(arena, declarations, nat_term, 0u8);
+            let nat_zero_term: u32 = |builder|::constant(arena, terms, nat_zero_decl);
+            let nat_to_nat: u32 = |builder|::pi(arena, terms, nat_term, nat_term);
+            let nat_succ_decl: u32 = |builder|::constructor(arena, declarations, nat_to_nat, 1u8);
+            let nat_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let nat_bin_ty: u32 = |builder|::pi(arena, terms, nat_term, nat_to_nat);
+            let nat_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, var_zero, 2u8);
+            let nat_un_body: u32 = |builder|::lambda(arena, terms, nat_term, var_zero);
+            let nat_add_decl: u32 = |builder|::definition(arena, declarations, nat_bin_ty, nat_bin_body, 2u8, |shape|::Conclusion::Value);
+            let nat_double_decl: u32 = |builder|::definition(arena, declarations, nat_to_nat, nat_un_body, 1u8, |shape|::Conclusion::Value);
 
-            let int_decl: u32 = push_base_ind(arena, type_zero);
-            let int_term: u32 = bterm_const0(arena, int_decl);
-            let nat_to_int: u32 = bterm_pi(arena, nat_term, int_term);
-            let int_nonneg_decl: u32 = push_base_ctor(arena, nat_to_int, 1u8);
-            let int_negsucc_decl: u32 = push_base_ctor(arena, nat_to_int, 1u8);
-            let int_rec_decl: u32 = push_base_rec(arena, type_zero);
+            let int_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let int_term: u32 = |builder|::constant(arena, terms, int_decl);
+            let nat_to_int: u32 = |builder|::pi(arena, terms, nat_term, int_term);
+            let int_nonneg_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8);
+            let int_negsucc_decl: u32 = |builder|::constructor(arena, declarations, nat_to_int, 1u8);
+            let int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
 
-            let int_zero_body: u32 = bterm_app1(arena, int_nonneg_decl, nat_zero_term);
-            let int_zero_decl: u32 = bpush_checked_def(arena, int_term, int_zero_body, LAYER_BASE, 0u8, CONCL_VALUE_TYPE);
-            let nat_one_term: u32 = bterm_app1(arena, nat_succ_decl, nat_zero_term);
-            let int_one_body: u32 = bterm_app1(arena, int_nonneg_decl, nat_one_term);
-            let int_one_decl: u32 = bpush_checked_def(arena, int_term, int_one_body, LAYER_BASE, 0u8, CONCL_VALUE_TYPE);
-            let int_neg_one_body: u32 = bterm_app1(arena, int_negsucc_decl, nat_zero_term);
-            let int_neg_one_decl: u32 = bpush_checked_def(arena, int_term, int_neg_one_body, LAYER_BASE, 0u8, CONCL_VALUE_TYPE);
+            let int_zero_body: u32 = |builder|::apply_constant(arena, terms, int_nonneg_decl, nat_zero_term);
+            let int_zero_decl: u32 = |builder|::definition(arena, declarations, int_term, int_zero_body, 0u8, |shape|::Conclusion::Value);
+            let nat_one_term: u32 = |builder|::apply_constant(arena, terms, nat_succ_decl, nat_zero_term);
+            let int_one_body: u32 = |builder|::apply_constant(arena, terms, int_nonneg_decl, nat_one_term);
+            let int_one_decl: u32 = |builder|::definition(arena, declarations, int_term, int_one_body, 0u8, |shape|::Conclusion::Value);
+            let int_neg_one_body: u32 = |builder|::apply_constant(arena, terms, int_negsucc_decl, nat_zero_term);
+            let int_neg_one_decl: u32 = |builder|::definition(arena, declarations, int_term, int_neg_one_body, 0u8, |shape|::Conclusion::Value);
 
-            let nat_pow2_body: u32 = bterm_lam(arena, nat_term, int_one_body);
-            let nat_pow2_decl: u32 = bpush_checked_def(arena, nat_to_int, nat_pow2_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
+            let nat_pow2_body: u32 = |builder|::lambda(arena, terms, nat_term, int_one_body);
+            let nat_pow2_decl: u32 = |builder|::definition(arena, declarations, nat_to_int, nat_pow2_body, 1u8, |shape|::Conclusion::Value);
 
-            let int_to_int: u32 = bterm_pi(arena, int_term, int_term);
-            let int_un_body: u32 = bterm_lam(arena, int_term, var_zero);
-            let int_bin_ty: u32 = bterm_pi(arena, int_term, int_to_int);
-            let int_bin_body: u32 = bwrap_lams(arena, int_term, var_zero, 2u8);
-            let int_to_type: u32 = bterm_pi(arena, int_term, type_zero);
-            let int_rel_ty: u32 = bterm_pi(arena, int_term, int_to_type);
-            let int_rel_body: u32 = bwrap_lams(arena, int_term, type_zero, 2u8);
+            let int_to_int: u32 = |builder|::pi(arena, terms, int_term, int_term);
+            let int_un_body: u32 = |builder|::lambda(arena, terms, int_term, var_zero);
+            let int_bin_ty: u32 = |builder|::pi(arena, terms, int_term, int_to_int);
+            let int_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, int_term, var_zero, 2u8);
+            let int_to_type: u32 = |builder|::pi(arena, terms, int_term, type_zero);
+            let int_rel_ty: u32 = |builder|::pi(arena, terms, int_term, int_to_type);
+            let int_rel_body: u32 = |builder|::wrap_lambdas(arena, terms, int_term, type_zero, 2u8);
 
-            let int_succ_decl: u32 = bpush_checked_def(arena, int_to_int, int_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let int_neg_decl: u32 = bpush_checked_def(arena, int_to_int, int_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let int_add_decl: u32 = bpush_checked_def(arena, int_bin_ty, int_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let int_sub_decl: u32 = bpush_checked_def(arena, int_bin_ty, int_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let int_mul_decl: u32 = bpush_checked_def(arena, int_bin_ty, int_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let int_double_decl: u32 = bpush_checked_def(arena, int_to_int, int_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let int_odd_decl: u32 = bpush_checked_def(arena, int_to_int, int_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let int_le_decl: u32 = bpush_checked_def(arena, int_rel_ty, int_rel_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let int_lt_decl: u32 = bpush_checked_def(arena, int_rel_ty, int_rel_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let int_pow2_decl: u32 = bpush_checked_def(arena, int_to_int, int_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
+            let int_succ_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
+            let int_neg_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
+            let int_add_decl: u32 = |builder|::definition(arena, declarations, int_bin_ty, int_bin_body, 2u8, |shape|::Conclusion::Value);
+            let int_sub_decl: u32 = |builder|::definition(arena, declarations, int_bin_ty, int_bin_body, 2u8, |shape|::Conclusion::Value);
+            let int_mul_decl: u32 = |builder|::definition(arena, declarations, int_bin_ty, int_bin_body, 2u8, |shape|::Conclusion::Value);
+            let int_double_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
+            let int_odd_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
+            let int_le_decl: u32 = |builder|::definition(arena, declarations, int_rel_ty, int_rel_body, 2u8, |shape|::Conclusion::Value);
+            let int_lt_decl: u32 = |builder|::definition(arena, declarations, int_rel_ty, int_rel_body, 2u8, |shape|::Conclusion::Value);
+            let int_pow2_decl: u32 = |builder|::definition(arena, declarations, int_to_int, int_un_body, 1u8, |shape|::Conclusion::Value);
 
-            let bin_pos_decl: u32 = push_base_ind(arena, type_zero);
-            let pos_term: u32 = bterm_const0(arena, bin_pos_decl);
-            let pos_one_decl: u32 = push_base_ctor(arena, pos_term, 0u8);
-            let pos_to_pos: u32 = bterm_pi(arena, pos_term, pos_term);
-            let pos_x0_decl: u32 = push_base_ctor(arena, pos_to_pos, 1u8);
-            let pos_x1_decl: u32 = push_base_ctor(arena, pos_to_pos, 1u8);
-            let pos_rec_decl: u32 = push_base_rec(arena, type_zero);
-            let pos_to_two: u32 = bterm_pi(arena, pos_term, two_type);
-            let pos_cmp_ty: u32 = bterm_pi(arena, pos_term, pos_to_two);
-            let pos_cmp_body: u32 = bwrap_lams(arena, pos_term, two_one, 2u8);
-            let pos_lt_decl: u32 = bpush_checked_def(arena, pos_cmp_ty, pos_cmp_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let pos_bin_ty: u32 = bterm_pi(arena, pos_term, pos_to_pos);
-            let pos_bin_body: u32 = bwrap_lams(arena, pos_term, var_zero, 2u8);
-            let pos_mul_decl: u32 = bpush_checked_def(arena, pos_bin_ty, pos_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
+            let bin_pos_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let pos_term: u32 = |builder|::constant(arena, terms, bin_pos_decl);
+            let pos_one_decl: u32 = |builder|::constructor(arena, declarations, pos_term, 0u8);
+            let pos_to_pos: u32 = |builder|::pi(arena, terms, pos_term, pos_term);
+            let pos_x0_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8);
+            let pos_x1_decl: u32 = |builder|::constructor(arena, declarations, pos_to_pos, 1u8);
+            let pos_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
+            let pos_to_two: u32 = |builder|::pi(arena, terms, pos_term, two_type);
+            let pos_cmp_ty: u32 = |builder|::pi(arena, terms, pos_term, pos_to_two);
+            let pos_cmp_body: u32 = |builder|::wrap_lambdas(arena, terms, pos_term, two_one, 2u8);
+            let pos_lt_decl: u32 = |builder|::definition(arena, declarations, pos_cmp_ty, pos_cmp_body, 2u8, |shape|::Conclusion::Value);
+            let pos_bin_ty: u32 = |builder|::pi(arena, terms, pos_term, pos_to_pos);
+            let pos_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, pos_term, var_zero, 2u8);
+            let pos_mul_decl: u32 = |builder|::definition(arena, declarations, pos_bin_ty, pos_bin_body, 2u8, |shape|::Conclusion::Value);
 
-            let bin_int_decl: u32 = push_base_ind(arena, type_zero);
-            let bin_term: u32 = bterm_const0(arena, bin_int_decl);
-            let bin_zero_decl: u32 = push_base_ctor(arena, bin_term, 0u8);
-            let pos_to_bin: u32 = bterm_pi(arena, pos_term, bin_term);
-            let bin_pos_ctor_decl: u32 = push_base_ctor(arena, pos_to_bin, 1u8);
-            let bin_neg_ctor_decl: u32 = push_base_ctor(arena, pos_to_bin, 1u8);
-            let bin_int_rec_decl: u32 = push_base_rec(arena, type_zero);
+            let bin_int_decl: u32 = |builder|::inductive(arena, declarations, type_zero);
+            let bin_term: u32 = |builder|::constant(arena, terms, bin_int_decl);
+            let bin_zero_decl: u32 = |builder|::constructor(arena, declarations, bin_term, 0u8);
+            let pos_to_bin: u32 = |builder|::pi(arena, terms, pos_term, bin_term);
+            let bin_pos_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8);
+            let bin_neg_ctor_decl: u32 = |builder|::constructor(arena, declarations, pos_to_bin, 1u8);
+            let bin_int_rec_decl: u32 = |builder|::recursor(arena, declarations, type_zero);
 
-            let bin_to_bin: u32 = bterm_pi(arena, bin_term, bin_term);
-            let bin_un_body: u32 = bterm_lam(arena, bin_term, var_zero);
-            let bin_bin_ty: u32 = bterm_pi(arena, bin_term, bin_to_bin);
-            let bin_bin_body: u32 = bwrap_lams(arena, bin_term, var_zero, 2u8);
-            let bin_to_two: u32 = bterm_pi(arena, bin_term, two_type);
-            let bin_cmp_ty: u32 = bterm_pi(arena, bin_term, bin_to_two);
-            let bin_cmp_body: u32 = bwrap_lams(arena, bin_term, two_one, 2u8);
+            let bin_to_bin: u32 = |builder|::pi(arena, terms, bin_term, bin_term);
+            let bin_un_body: u32 = |builder|::lambda(arena, terms, bin_term, var_zero);
+            let bin_bin_ty: u32 = |builder|::pi(arena, terms, bin_term, bin_to_bin);
+            let bin_bin_body: u32 = |builder|::wrap_lambdas(arena, terms, bin_term, var_zero, 2u8);
+            let bin_to_two: u32 = |builder|::pi(arena, terms, bin_term, two_type);
+            let bin_cmp_ty: u32 = |builder|::pi(arena, terms, bin_term, bin_to_two);
+            let bin_cmp_body: u32 = |builder|::wrap_lambdas(arena, terms, bin_term, two_one, 2u8);
 
-            let bin_neg_decl: u32 = bpush_checked_def(arena, bin_to_bin, bin_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let bin_double_decl: u32 = bpush_checked_def(arena, bin_to_bin, bin_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let bin_odd_decl: u32 = bpush_checked_def(arena, bin_to_bin, bin_un_body, LAYER_BASE, 1u8, CONCL_VALUE_TYPE);
-            let bin_add_decl: u32 = bpush_checked_def(arena, bin_bin_ty, bin_bin_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let bin_lt_decl: u32 = bpush_checked_def(arena, bin_cmp_ty, bin_cmp_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
-            let bin_le_decl: u32 = bpush_checked_def(arena, bin_cmp_ty, bin_cmp_body, LAYER_BASE, 2u8, CONCL_VALUE_TYPE);
+            let bin_neg_decl: u32 = |builder|::definition(arena, declarations, bin_to_bin, bin_un_body, 1u8, |shape|::Conclusion::Value);
+            let bin_double_decl: u32 = |builder|::definition(arena, declarations, bin_to_bin, bin_un_body, 1u8, |shape|::Conclusion::Value);
+            let bin_odd_decl: u32 = |builder|::definition(arena, declarations, bin_to_bin, bin_un_body, 1u8, |shape|::Conclusion::Value);
+            let bin_add_decl: u32 = |builder|::definition(arena, declarations, bin_bin_ty, bin_bin_body, 2u8, |shape|::Conclusion::Value);
+            let bin_lt_decl: u32 = |builder|::definition(arena, declarations, bin_cmp_ty, bin_cmp_body, 2u8, |shape|::Conclusion::Value);
+            let bin_le_decl: u32 = |builder|::definition(arena, declarations, bin_cmp_ty, bin_cmp_body, 2u8, |shape|::Conclusion::Value);
 
             theory.base = BitwiseBridgeBase {
                 nat: nat_decl,
@@ -1074,170 +577,184 @@ public machine ensure_bitwise_bridge_base(
                 bin_lt: bin_lt_decl,
                 bin_le: bin_le_decl
             };
-            let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
+            let ok: bool8 = arena.status == |tw|::KERNEL_OK;
             theory.has_base = ok;
             ok
         }
     }
 }
 
-// --- Layer 1: `IntegerBitwiseOps` (1:1 with `bitwise.rs::emit_bitwise_ops`, 12 declarations) ---
+// --- Layer 1: `IntegerBitwiseOps` (`bitwise.rs::emit_bitwise_ops`, 12 declarations) ---
 
 public machine ensure_integer_bitwise_ops(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     theory: @mutable BitwiseBridgeTheory
 ) -> bool8 {
-    match ensure_bitwise_bridge_base(arena, theory) {
+    match ensure_bitwise_bridge_base(arena, declarations, terms, theory) {
         false -> false,
         true ->
             match theory.has_bitwise_ops {
-                true -> arena.status == BRIDGE_STATUS_OK,
+                true -> arena.status == |tw|::KERNEL_OK,
                 false -> {
                     let base: BitwiseBridgeBase = theory.base;
-                    let nat_term: u32 = bterm_const0(arena, base.nat);
-                    let int_term: u32 = bterm_const0(arena, base.int_type);
-                    let two_type: u32 = bterm_two(arena);
-                    let two_zero: u32 = bterm_two_zero(arena);
-                    let two_one: u32 = bterm_two_one(arena);
-                    let nat_zero_term: u32 = bterm_const0(arena, base.nat_zero);
-                    let nat_rec_term: u32 = bterm_const_lvl(arena, base.nat_rec, 0u32);
-                    let int_rec_term: u32 = bterm_const_lvl(arena, base.int_rec, 0u32);
-                    let var_zero: u32 = bterm_var(arena, 0u32);
-                    let var_one: u32 = bterm_var(arena, 1u32);
-                    let var_two: u32 = bterm_var(arena, 2u32);
-                    let var_three: u32 = bterm_var(arena, 3u32);
+                    let nat_term: u32 = |builder|::constant(arena, terms, base.nat);
+                    let int_term: u32 = |builder|::constant(arena, terms, base.int_type);
+                    let two_type: u32 = |builder|::two(arena, terms);
+                    let two_zero: u32 = |builder|::two_zero(arena, terms);
+                    let two_one: u32 = |builder|::two_one(arena, terms);
+                    let nat_zero_term: u32 = |builder|::constant(arena, terms, base.nat_zero);
+                    let nat_rec_term: u32 = |builder|::constant_at(arena, terms, base.nat_rec, 0u32);
+                    let int_rec_term: u32 = |builder|::constant_at(arena, terms, base.int_rec, 0u32);
+                    let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
+                    let var_one: u32 = |builder|::variable(arena, terms, 1u32);
+                    let var_two: u32 = |builder|::variable(arena, terms, 2u32);
+                    let var_three: u32 = |builder|::variable(arena, terms, 3u32);
 
                     // 1. nat_lsb : Nat -> Two
-                    let nat_to_two: u32 = bterm_pi(arena, nat_term, two_type);
-                    let lsb_motive: u32 = bterm_lam(arena, nat_term, two_type);
-                    let two_motive: u32 = bterm_lam(arena, two_type, two_type);
-                    let lsb_flip: u32 = bterm_case_two(arena, two_motive, two_one, two_zero, var_zero);
-                    let lsb_step_in: u32 = bterm_lam(arena, two_type, lsb_flip);
-                    let lsb_step: u32 = bterm_lam(arena, nat_term, lsb_step_in);
-                    let lsb_app: u32 = bterm_app4(arena, nat_rec_term, lsb_motive, two_zero, lsb_step, var_zero);
-                    let nat_lsb_body: u32 = bterm_lam(arena, nat_term, lsb_app);
-                    let nat_lsb_decl: u32 = bpush_checked_def(arena, nat_to_two, nat_lsb_body, LAYER_BITWISE_OPS, 1u8, CONCL_VALUE_TYPE);
+                    let nat_to_two: u32 = |builder|::pi(arena, terms, nat_term, two_type);
+                    let lsb_motive: u32 = |builder|::lambda(arena, terms, nat_term, two_type);
+                    let two_motive: u32 = |builder|::lambda(arena, terms, two_type, two_type);
+                    let lsb_flip: u32 = |builder|::case_two(arena, terms, two_motive, two_one, two_zero, var_zero);
+                    let lsb_step_in: u32 = |builder|::lambda(arena, terms, two_type, lsb_flip);
+                    let lsb_step: u32 = |builder|::lambda(arena, terms, nat_term, lsb_step_in);
+                    let lsb_app_arguments: [u32; 4] = [lsb_motive, two_zero, lsb_step, var_zero];
+                    let lsb_app: u32 = |builder|::apply_many(arena, terms, nat_rec_term, @lsb_app_arguments[..]);
+                    let nat_lsb_body: u32 = |builder|::lambda(arena, terms, nat_term, lsb_app);
+                    let nat_lsb_decl: u32 = |builder|::definition(arena, declarations, nat_to_two, nat_lsb_body, 1u8, |shape|::Conclusion::Value);
 
                     // 2. nat_half : Nat -> Nat
-                    let nat_to_nat: u32 = bterm_pi(arena, nat_term, nat_term);
-                    let nat_motive: u32 = bterm_lam(arena, nat_term, nat_term);
-                    let two_to_nat_motive: u32 = bterm_lam(arena, two_type, nat_term);
-                    let lsb_v1: u32 = bterm_app1(arena, nat_lsb_decl, var_one);
-                    let succ_v0: u32 = bterm_app1(arena, base.nat_succ, var_zero);
-                    let half_case: u32 = bterm_case_two(arena, two_to_nat_motive, var_zero, succ_v0, lsb_v1);
-                    let half_step_in: u32 = bterm_lam(arena, nat_term, half_case);
-                    let half_step: u32 = bterm_lam(arena, nat_term, half_step_in);
-                    let half_app: u32 = bterm_app4(arena, nat_rec_term, nat_motive, nat_zero_term, half_step, var_zero);
-                    let nat_half_body: u32 = bterm_lam(arena, nat_term, half_app);
-                    let nat_half_decl: u32 = bpush_checked_def(arena, nat_to_nat, nat_half_body, LAYER_BITWISE_OPS, 1u8, CONCL_VALUE_TYPE);
+                    let nat_to_nat: u32 = |builder|::pi(arena, terms, nat_term, nat_term);
+                    let nat_motive: u32 = |builder|::lambda(arena, terms, nat_term, nat_term);
+                    let two_to_nat_motive: u32 = |builder|::lambda(arena, terms, two_type, nat_term);
+                    let lsb_v1: u32 = |builder|::apply_constant(arena, terms, nat_lsb_decl, var_one);
+                    let succ_v0: u32 = |builder|::apply_constant(arena, terms, base.nat_succ, var_zero);
+                    let half_case: u32 = |builder|::case_two(arena, terms, two_to_nat_motive, var_zero, succ_v0, lsb_v1);
+                    let half_step_in: u32 = |builder|::lambda(arena, terms, nat_term, half_case);
+                    let half_step: u32 = |builder|::lambda(arena, terms, nat_term, half_step_in);
+                    let half_app_arguments: [u32; 4] = [nat_motive, nat_zero_term, half_step, var_zero];
+                    let half_app: u32 = |builder|::apply_many(arena, terms, nat_rec_term, @half_app_arguments[..]);
+                    let nat_half_body: u32 = |builder|::lambda(arena, terms, nat_term, half_app);
+                    let nat_half_decl: u32 = |builder|::definition(arena, declarations, nat_to_nat, nat_half_body, 1u8, |shape|::Conclusion::Value);
 
                     // 3. nat_bit_cons : Two -> Nat -> Nat
-                    let bit_cons_ty: u32 = bterm_pi(arena, two_type, nat_to_nat);
-                    let dbl_v0: u32 = bterm_app1(arena, base.nat_double, var_zero);
-                    let succ_dbl_v0: u32 = bterm_app1(arena, base.nat_succ, dbl_v0);
-                    let bit_cons_case: u32 = bterm_case_two(arena, two_to_nat_motive, dbl_v0, succ_dbl_v0, var_one);
-                    let bit_cons_in: u32 = bterm_lam(arena, nat_term, bit_cons_case);
-                    let nat_bit_cons_body: u32 = bterm_lam(arena, two_type, bit_cons_in);
-                    let nat_bit_cons_decl: u32 = bpush_checked_def(arena, bit_cons_ty, nat_bit_cons_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let bit_cons_ty: u32 = |builder|::pi(arena, terms, two_type, nat_to_nat);
+                    let dbl_v0: u32 = |builder|::apply_constant(arena, terms, base.nat_double, var_zero);
+                    let succ_dbl_v0: u32 = |builder|::apply_constant(arena, terms, base.nat_succ, dbl_v0);
+                    let bit_cons_case: u32 = |builder|::case_two(arena, terms, two_to_nat_motive, dbl_v0, succ_dbl_v0, var_one);
+                    let bit_cons_in: u32 = |builder|::lambda(arena, terms, nat_term, bit_cons_case);
+                    let nat_bit_cons_body: u32 = |builder|::lambda(arena, terms, two_type, bit_cons_in);
+                    let nat_bit_cons_decl: u32 = |builder|::definition(arena, declarations, bit_cons_ty, nat_bit_cons_body, 2u8, |shape|::Conclusion::Value);
 
                     // 4. nat_bit_op : (Two -> Two -> Two) -> Nat -> Nat -> Nat -> Nat
-                    let two_to_two: u32 = bterm_pi(arena, two_type, two_type);
-                    let op_ty: u32 = bterm_pi(arena, two_type, two_to_two);
-                    let nat_bin_ty: u32 = bterm_pi(arena, nat_term, nat_to_nat);
-                    let nat_tri_ty: u32 = bterm_pi(arena, nat_term, nat_bin_ty);
-                    let nat_bit_op_ty: u32 = bterm_pi(arena, op_ty, nat_tri_ty);
-                    let z_inner: u32 = bwrap_lams(arena, nat_term, nat_zero_term, 2u8);
-                    let bit_op_motive: u32 = bterm_lam(arena, nat_term, nat_bin_ty);
-                    let lsb_a: u32 = bterm_app1(arena, nat_lsb_decl, var_one);
-                    let lsb_y: u32 = bterm_app1(arena, nat_lsb_decl, var_zero);
-                    let var_five: u32 = bterm_var(arena, 5u32);
-                    let op_a: u32 = bterm_app(arena, var_five, lsb_a);
-                    let op_bit: u32 = bterm_app(arena, op_a, lsb_y);
-                    let half_a: u32 = bterm_app1(arena, nat_half_decl, var_one);
-                    let half_y: u32 = bterm_app1(arena, nat_half_decl, var_zero);
-                    let ih_a: u32 = bterm_app(arena, var_two, half_a);
-                    let ih_hi: u32 = bterm_app(arena, ih_a, half_y);
-                    let cons_res: u32 = bterm_app2(arena, nat_bit_cons_decl, op_bit, ih_hi);
-                    let step_l2: u32 = bwrap_lams(arena, nat_term, cons_res, 2u8);
-                    let step_ih: u32 = bterm_lam(arena, nat_bin_ty, step_l2);
-                    let step_f: u32 = bterm_lam(arena, nat_term, step_ih);
-                    let bop_app: u32 = bterm_app4(arena, nat_rec_term, bit_op_motive, z_inner, step_f, var_zero);
-                    let bop_fuel: u32 = bterm_lam(arena, nat_term, bop_app);
-                    let nat_bit_op_body: u32 = bterm_lam(arena, op_ty, bop_fuel);
-                    let nat_bit_op_decl: u32 = bpush_checked_def(arena, nat_bit_op_ty, nat_bit_op_body, LAYER_BITWISE_OPS, 4u8, CONCL_VALUE_TYPE);
+                    let two_to_two: u32 = |builder|::pi(arena, terms, two_type, two_type);
+                    let op_ty: u32 = |builder|::pi(arena, terms, two_type, two_to_two);
+                    let nat_bin_ty: u32 = |builder|::pi(arena, terms, nat_term, nat_to_nat);
+                    let nat_tri_ty: u32 = |builder|::pi(arena, terms, nat_term, nat_bin_ty);
+                    let nat_bit_op_ty: u32 = |builder|::pi(arena, terms, op_ty, nat_tri_ty);
+                    let z_inner: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, nat_zero_term, 2u8);
+                    let bit_op_motive: u32 = |builder|::lambda(arena, terms, nat_term, nat_bin_ty);
+                    let lsb_a: u32 = |builder|::apply_constant(arena, terms, nat_lsb_decl, var_one);
+                    let lsb_y: u32 = |builder|::apply_constant(arena, terms, nat_lsb_decl, var_zero);
+                    let var_five: u32 = |builder|::variable(arena, terms, 5u32);
+                    let op_a: u32 = |builder|::apply(arena, terms, var_five, lsb_a);
+                    let op_bit: u32 = |builder|::apply(arena, terms, op_a, lsb_y);
+                    let half_a: u32 = |builder|::apply_constant(arena, terms, nat_half_decl, var_one);
+                    let half_y: u32 = |builder|::apply_constant(arena, terms, nat_half_decl, var_zero);
+                    let ih_a: u32 = |builder|::apply(arena, terms, var_two, half_a);
+                    let ih_hi: u32 = |builder|::apply(arena, terms, ih_a, half_y);
+                    let cons_res: u32 = |builder|::apply_binary(arena, terms, nat_bit_cons_decl, op_bit, ih_hi);
+                    let step_l2: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, cons_res, 2u8);
+                    let step_ih: u32 = |builder|::lambda(arena, terms, nat_bin_ty, step_l2);
+                    let step_f: u32 = |builder|::lambda(arena, terms, nat_term, step_ih);
+                    let bop_app_arguments: [u32; 4] = [bit_op_motive, z_inner, step_f, var_zero];
+                    let bop_app: u32 = |builder|::apply_many(arena, terms, nat_rec_term, @bop_app_arguments[..]);
+                    let bop_fuel: u32 = |builder|::lambda(arena, terms, nat_term, bop_app);
+                    let nat_bit_op_body: u32 = |builder|::lambda(arena, terms, op_ty, bop_fuel);
+                    let nat_bit_op_decl: u32 = |builder|::definition(arena, declarations, nat_bit_op_ty, nat_bit_op_body, 4u8, |shape|::Conclusion::Value);
 
                     // 5-7. bool_and, bool_or, bool_and_not : Two -> Two -> Two
-                    let band_case: u32 = bterm_case_two(arena, two_motive, two_zero, var_zero, var_one);
-                    let bool_and_body: u32 = bwrap_lams(arena, two_type, band_case, 2u8);
-                    let bool_and_decl: u32 = bpush_checked_def(arena, op_ty, bool_and_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let band_case: u32 = |builder|::case_two(arena, terms, two_motive, two_zero, var_zero, var_one);
+                    let bool_and_body: u32 = |builder|::wrap_lambdas(arena, terms, two_type, band_case, 2u8);
+                    let bool_and_decl: u32 = |builder|::definition(arena, declarations, op_ty, bool_and_body, 2u8, |shape|::Conclusion::Value);
 
-                    let bor_case: u32 = bterm_case_two(arena, two_motive, var_zero, two_one, var_one);
-                    let bool_or_body: u32 = bwrap_lams(arena, two_type, bor_case, 2u8);
-                    let bool_or_decl: u32 = bpush_checked_def(arena, op_ty, bool_or_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let bor_case: u32 = |builder|::case_two(arena, terms, two_motive, var_zero, two_one, var_one);
+                    let bool_or_body: u32 = |builder|::wrap_lambdas(arena, terms, two_type, bor_case, 2u8);
+                    let bool_or_decl: u32 = |builder|::definition(arena, declarations, op_ty, bool_or_body, 2u8, |shape|::Conclusion::Value);
 
-                    let not_v0: u32 = bterm_case_two(arena, two_motive, two_one, two_zero, var_zero);
-                    let bandnot_case: u32 = bterm_case_two(arena, two_motive, two_zero, not_v0, var_one);
-                    let bool_and_not_body: u32 = bwrap_lams(arena, two_type, bandnot_case, 2u8);
-                    let bool_and_not_decl: u32 = bpush_checked_def(arena, op_ty, bool_and_not_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let not_v0: u32 = |builder|::case_two(arena, terms, two_motive, two_one, two_zero, var_zero);
+                    let bandnot_case: u32 = |builder|::case_two(arena, terms, two_motive, two_zero, not_v0, var_one);
+                    let bool_and_not_body: u32 = |builder|::wrap_lambdas(arena, terms, two_type, bandnot_case, 2u8);
+                    let bool_and_not_decl: u32 = |builder|::definition(arena, declarations, op_ty, bool_and_not_body, 2u8, |shape|::Conclusion::Value);
 
                     // 8-10. nat_and, nat_or, nat_and_not : Nat -> Nat -> Nat
-                    let fuel_sum: u32 = bterm_app2(arena, base.nat_add, var_one, var_zero);
-                    let bop_head: u32 = bterm_const0(arena, nat_bit_op_decl);
-                    let band_c: u32 = bterm_const0(arena, bool_and_decl);
-                    let bor_c: u32 = bterm_const0(arena, bool_or_decl);
-                    let bandnot_c: u32 = bterm_const0(arena, bool_and_not_decl);
-                    let nat_and_call: u32 = bterm_app4(arena, bop_head, band_c, fuel_sum, var_one, var_zero);
-                    let nat_or_call: u32 = bterm_app4(arena, bop_head, bor_c, fuel_sum, var_one, var_zero);
-                    let nat_andnot_call: u32 = bterm_app4(arena, bop_head, bandnot_c, fuel_sum, var_one, var_zero);
-                    let nat_and_body: u32 = bwrap_lams(arena, nat_term, nat_and_call, 2u8);
-                    let nat_or_body: u32 = bwrap_lams(arena, nat_term, nat_or_call, 2u8);
-                    let nat_and_not_body: u32 = bwrap_lams(arena, nat_term, nat_andnot_call, 2u8);
-                    let nat_and_decl: u32 = bpush_checked_def(arena, nat_bin_ty, nat_and_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
-                    let nat_or_decl: u32 = bpush_checked_def(arena, nat_bin_ty, nat_or_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
-                    let nat_and_not_decl: u32 = bpush_checked_def(arena, nat_bin_ty, nat_and_not_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let fuel_sum: u32 = |builder|::apply_binary(arena, terms, base.nat_add, var_one, var_zero);
+                    let bop_head: u32 = |builder|::constant(arena, terms, nat_bit_op_decl);
+                    let band_c: u32 = |builder|::constant(arena, terms, bool_and_decl);
+                    let bor_c: u32 = |builder|::constant(arena, terms, bool_or_decl);
+                    let bandnot_c: u32 = |builder|::constant(arena, terms, bool_and_not_decl);
+                    let nat_and_call_arguments: [u32; 4] = [band_c, fuel_sum, var_one, var_zero];
+                    let nat_and_call: u32 = |builder|::apply_many(arena, terms, bop_head, @nat_and_call_arguments[..]);
+                    let nat_or_call_arguments: [u32; 4] = [bor_c, fuel_sum, var_one, var_zero];
+                    let nat_or_call: u32 = |builder|::apply_many(arena, terms, bop_head, @nat_or_call_arguments[..]);
+                    let nat_andnot_call_arguments: [u32; 4] = [bandnot_c, fuel_sum, var_one, var_zero];
+                    let nat_andnot_call: u32 = |builder|::apply_many(arena, terms, bop_head, @nat_andnot_call_arguments[..]);
+                    let nat_and_body: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, nat_and_call, 2u8);
+                    let nat_or_body: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, nat_or_call, 2u8);
+                    let nat_and_not_body: u32 = |builder|::wrap_lambdas(arena, terms, nat_term, nat_andnot_call, 2u8);
+                    let nat_and_decl: u32 = |builder|::definition(arena, declarations, nat_bin_ty, nat_and_body, 2u8, |shape|::Conclusion::Value);
+                    let nat_or_decl: u32 = |builder|::definition(arena, declarations, nat_bin_ty, nat_or_body, 2u8, |shape|::Conclusion::Value);
+                    let nat_and_not_decl: u32 = |builder|::definition(arena, declarations, nat_bin_ty, nat_and_not_body, 2u8, |shape|::Conclusion::Value);
 
                     // 11-12. int_and, int_or : Int -> Int -> Int
-                    let int_to_int: u32 = bterm_pi(arena, int_term, int_term);
-                    let int_bin_ty: u32 = bterm_pi(arena, int_term, int_to_int);
-                    let int_motive: u32 = bterm_lam(arena, int_term, int_term);
+                    let int_to_int: u32 = |builder|::pi(arena, terms, int_term, int_term);
+                    let int_bin_ty: u32 = |builder|::pi(arena, terms, int_term, int_to_int);
+                    let int_motive: u32 = |builder|::lambda(arena, terms, int_term, int_term);
 
-                    let nand_1_0: u32 = bterm_app2(arena, nat_and_decl, var_one, var_zero);
-                    let nn_and: u32 = bterm_app1(arena, base.int_nonneg, nand_1_0);
-                    let nn_and_lam: u32 = bterm_lam(arena, nat_term, nn_and);
-                    let nan_1_0: u32 = bterm_app2(arena, nat_and_not_decl, var_one, var_zero);
-                    let nn_anot: u32 = bterm_app1(arena, base.int_nonneg, nan_1_0);
-                    let nn_anot_lam: u32 = bterm_lam(arena, nat_term, nn_anot);
-                    let and_a_nn_app: u32 = bterm_app4(arena, int_rec_term, int_motive, nn_and_lam, nn_anot_lam, var_one);
-                    let and_a_nn: u32 = bterm_lam(arena, nat_term, and_a_nn_app);
+                    let nand_1_0: u32 = |builder|::apply_binary(arena, terms, nat_and_decl, var_one, var_zero);
+                    let nn_and: u32 = |builder|::apply_constant(arena, terms, base.int_nonneg, nand_1_0);
+                    let nn_and_lam: u32 = |builder|::lambda(arena, terms, nat_term, nn_and);
+                    let nan_1_0: u32 = |builder|::apply_binary(arena, terms, nat_and_not_decl, var_one, var_zero);
+                    let nn_anot: u32 = |builder|::apply_constant(arena, terms, base.int_nonneg, nan_1_0);
+                    let nn_anot_lam: u32 = |builder|::lambda(arena, terms, nat_term, nn_anot);
+                    let and_a_nn_app_arguments: [u32; 4] = [int_motive, nn_and_lam, nn_anot_lam, var_one];
+                    let and_a_nn_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @and_a_nn_app_arguments[..]);
+                    let and_a_nn: u32 = |builder|::lambda(arena, terms, nat_term, and_a_nn_app);
 
-                    let nan_0_1: u32 = bterm_app2(arena, nat_and_not_decl, var_zero, var_one);
-                    let ns_anot: u32 = bterm_app1(arena, base.int_nonneg, nan_0_1);
-                    let ns_anot_lam: u32 = bterm_lam(arena, nat_term, ns_anot);
-                    let nor_1_0: u32 = bterm_app2(arena, nat_or_decl, var_one, var_zero);
-                    let ns_or: u32 = bterm_app1(arena, base.int_negsucc, nor_1_0);
-                    let ns_or_lam: u32 = bterm_lam(arena, nat_term, ns_or);
-                    let and_a_ns_app: u32 = bterm_app4(arena, int_rec_term, int_motive, ns_anot_lam, ns_or_lam, var_one);
-                    let and_a_ns: u32 = bterm_lam(arena, nat_term, and_a_ns_app);
-                    let int_and_app: u32 = bterm_app4(arena, int_rec_term, int_motive, and_a_nn, and_a_ns, var_one);
-                    let int_and_body: u32 = bwrap_lams(arena, int_term, int_and_app, 2u8);
-                    let int_and_decl: u32 = bpush_checked_def(arena, int_bin_ty, int_and_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let nan_0_1: u32 = |builder|::apply_binary(arena, terms, nat_and_not_decl, var_zero, var_one);
+                    let ns_anot: u32 = |builder|::apply_constant(arena, terms, base.int_nonneg, nan_0_1);
+                    let ns_anot_lam: u32 = |builder|::lambda(arena, terms, nat_term, ns_anot);
+                    let nor_1_0: u32 = |builder|::apply_binary(arena, terms, nat_or_decl, var_one, var_zero);
+                    let ns_or: u32 = |builder|::apply_constant(arena, terms, base.int_negsucc, nor_1_0);
+                    let ns_or_lam: u32 = |builder|::lambda(arena, terms, nat_term, ns_or);
+                    let and_a_ns_app_arguments: [u32; 4] = [int_motive, ns_anot_lam, ns_or_lam, var_one];
+                    let and_a_ns_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @and_a_ns_app_arguments[..]);
+                    let and_a_ns: u32 = |builder|::lambda(arena, terms, nat_term, and_a_ns_app);
+                    let int_and_app_arguments: [u32; 4] = [int_motive, and_a_nn, and_a_ns, var_one];
+                    let int_and_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @int_and_app_arguments[..]);
+                    let int_and_body: u32 = |builder|::wrap_lambdas(arena, terms, int_term, int_and_app, 2u8);
+                    let int_and_decl: u32 = |builder|::definition(arena, declarations, int_bin_ty, int_and_body, 2u8, |shape|::Conclusion::Value);
 
-                    let or_nn_nn: u32 = bterm_app1(arena, base.int_nonneg, nor_1_0);
-                    let or_nn_nn_lam: u32 = bterm_lam(arena, nat_term, or_nn_nn);
-                    let or_nn_ns: u32 = bterm_app1(arena, base.int_negsucc, nan_0_1);
-                    let or_nn_ns_lam: u32 = bterm_lam(arena, nat_term, or_nn_ns);
-                    let or_a_nn_app: u32 = bterm_app4(arena, int_rec_term, int_motive, or_nn_nn_lam, or_nn_ns_lam, var_one);
-                    let or_a_nn: u32 = bterm_lam(arena, nat_term, or_a_nn_app);
+                    let or_nn_nn: u32 = |builder|::apply_constant(arena, terms, base.int_nonneg, nor_1_0);
+                    let or_nn_nn_lam: u32 = |builder|::lambda(arena, terms, nat_term, or_nn_nn);
+                    let or_nn_ns: u32 = |builder|::apply_constant(arena, terms, base.int_negsucc, nan_0_1);
+                    let or_nn_ns_lam: u32 = |builder|::lambda(arena, terms, nat_term, or_nn_ns);
+                    let or_a_nn_app_arguments: [u32; 4] = [int_motive, or_nn_nn_lam, or_nn_ns_lam, var_one];
+                    let or_a_nn_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @or_a_nn_app_arguments[..]);
+                    let or_a_nn: u32 = |builder|::lambda(arena, terms, nat_term, or_a_nn_app);
 
-                    let or_ns_nn: u32 = bterm_app1(arena, base.int_negsucc, nan_1_0);
-                    let or_ns_nn_lam: u32 = bterm_lam(arena, nat_term, or_ns_nn);
-                    let or_ns_ns: u32 = bterm_app1(arena, base.int_negsucc, nand_1_0);
-                    let or_ns_ns_lam: u32 = bterm_lam(arena, nat_term, or_ns_ns);
-                    let or_a_ns_app: u32 = bterm_app4(arena, int_rec_term, int_motive, or_ns_nn_lam, or_ns_ns_lam, var_one);
-                    let or_a_ns: u32 = bterm_lam(arena, nat_term, or_a_ns_app);
-                    let int_or_app: u32 = bterm_app4(arena, int_rec_term, int_motive, or_a_nn, or_a_ns, var_one);
-                    let int_or_body: u32 = bwrap_lams(arena, int_term, int_or_app, 2u8);
-                    let int_or_decl: u32 = bpush_checked_def(arena, int_bin_ty, int_or_body, LAYER_BITWISE_OPS, 2u8, CONCL_VALUE_TYPE);
+                    let or_ns_nn: u32 = |builder|::apply_constant(arena, terms, base.int_negsucc, nan_1_0);
+                    let or_ns_nn_lam: u32 = |builder|::lambda(arena, terms, nat_term, or_ns_nn);
+                    let or_ns_ns: u32 = |builder|::apply_constant(arena, terms, base.int_negsucc, nand_1_0);
+                    let or_ns_ns_lam: u32 = |builder|::lambda(arena, terms, nat_term, or_ns_ns);
+                    let or_a_ns_app_arguments: [u32; 4] = [int_motive, or_ns_nn_lam, or_ns_ns_lam, var_one];
+                    let or_a_ns_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @or_a_ns_app_arguments[..]);
+                    let or_a_ns: u32 = |builder|::lambda(arena, terms, nat_term, or_a_ns_app);
+                    let int_or_app_arguments: [u32; 4] = [int_motive, or_a_nn, or_a_ns, var_one];
+                    let int_or_app: u32 = |builder|::apply_many(arena, terms, int_rec_term, @int_or_app_arguments[..]);
+                    let int_or_body: u32 = |builder|::wrap_lambdas(arena, terms, int_term, int_or_app, 2u8);
+                    let int_or_decl: u32 = |builder|::definition(arena, declarations, int_bin_ty, int_or_body, 2u8, |shape|::Conclusion::Value);
 
                     theory.bitwise_ops = IntegerBitwiseOps {
                         nat_lsb: nat_lsb_decl,
@@ -1253,7 +770,7 @@ public machine ensure_integer_bitwise_ops(
                         int_and: int_and_decl,
                         int_or: int_or_decl
                     };
-                    let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == |tw|::KERNEL_OK;
                     theory.has_bitwise_ops = ok;
                     ok
                 }
@@ -1261,300 +778,446 @@ public machine ensure_integer_bitwise_ops(
     }
 }
 
-// --- Layer 2: `IntegerBitwiseLaws` (1:1 with `bitwise/laws/*.rs`, 39 declarations) ---
+// --- Layer 2: `IntegerBitwiseLaws` (`bitwise/laws/*.rs`, 39 declarations) ---
 
 machine push_int_id_law(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
+    int_decl: u32,
     int_term: u32,
     param_count: u8,
     lhs_term: u32,
     rhs_term: u32
 ) -> u32 {
-    let concl: u32 = bterm_id(arena, int_term, lhs_term, rhs_term);
-    let ty: u32 = bwrap_pis(arena, int_term, concl, param_count);
-    let refl_t: u32 = bterm_refl(arena, int_term, lhs_term);
-    let body: u32 = bwrap_lams(arena, int_term, refl_t, param_count);
-    bpush_checked_def(arena, ty, body, LAYER_BITWISE_LAWS, param_count, CONCL_ID_INT)
+    let concl: u32 = |builder|::identity(arena, terms, int_term, lhs_term, rhs_term);
+    let ty: u32 = |builder|::wrap_pis(arena, terms, int_term, concl, param_count);
+    let refl_t: u32 = |builder|::reflexivity(arena, terms, int_term, lhs_term);
+    let body: u32 = |builder|::wrap_lambdas(arena, terms, int_term, refl_t, param_count);
+    |builder|::definition(arena, declarations, ty, body, param_count, |shape|::Conclusion::Identity { declaration: int_decl })
 }
 
 machine push_int_arrow1_law(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     domain_term: u32,
     param_count: u8,
     hyp_term: u32,
     concl_term: u32,
     body_inner: u32,
-    concl_kind: u8
+    concl_kind: |shape|::Conclusion
 ) -> u32
     requires param_count <= 200u8 {
-    let pi_tail: u32 = bterm_pi(arena, hyp_term, concl_term);
-    let ty: u32 = bwrap_pis(arena, domain_term, pi_tail, param_count);
-    let lam_tail: u32 = bterm_lam(arena, hyp_term, body_inner);
-    let body: u32 = bwrap_lams(arena, domain_term, lam_tail, param_count);
-    bpush_checked_def(arena, ty, body, LAYER_BITWISE_LAWS, param_count + 1u8, concl_kind)
+    let pi_tail: u32 = |builder|::pi(arena, terms, hyp_term, concl_term);
+    let ty: u32 = |builder|::wrap_pis(arena, terms, domain_term, pi_tail, param_count);
+    let lam_tail: u32 = |builder|::lambda(arena, terms, hyp_term, body_inner);
+    let body: u32 = |builder|::wrap_lambdas(arena, terms, domain_term, lam_tail, param_count);
+    |builder|::definition(arena, declarations, ty, body, param_count + 1u8, concl_kind)
 }
 
 machine push_int_arrow2_law(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     domain_term: u32,
     param_count: u8,
     hyp1: u32,
     hyp2: u32,
     concl_term: u32,
     body_inner: u32,
-    concl_kind: u8
+    concl_kind: |shape|::Conclusion
 ) -> u32
     requires param_count <= 200u8 {
-    let pi2: u32 = bterm_pi(arena, hyp2, concl_term);
-    let pi1: u32 = bterm_pi(arena, hyp1, pi2);
-    let ty: u32 = bwrap_pis(arena, domain_term, pi1, param_count);
-    let lam2: u32 = bterm_lam(arena, hyp2, body_inner);
-    let lam1: u32 = bterm_lam(arena, hyp1, lam2);
-    let body: u32 = bwrap_lams(arena, domain_term, lam1, param_count);
-    bpush_checked_def(arena, ty, body, LAYER_BITWISE_LAWS, param_count + 2u8, concl_kind)
+    let pi2: u32 = |builder|::pi(arena, terms, hyp2, concl_term);
+    let pi1: u32 = |builder|::pi(arena, terms, hyp1, pi2);
+    let ty: u32 = |builder|::wrap_pis(arena, terms, domain_term, pi1, param_count);
+    let lam2: u32 = |builder|::lambda(arena, terms, hyp2, body_inner);
+    let lam1: u32 = |builder|::lambda(arena, terms, hyp1, lam2);
+    let body: u32 = |builder|::wrap_lambdas(arena, terms, domain_term, lam1, param_count);
+    |builder|::definition(arena, declarations, ty, body, param_count + 2u8, concl_kind)
 }
 
 machine emit_bitwise_comm_and_step_laws(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     base: BitwiseBridgeBase,
     ops: IntegerBitwiseOps,
     laws: @mutable IntegerBitwiseLaws
 ) {
-    let nat_term: u32 = bterm_const0(arena, base.nat);
-    let int_term: u32 = bterm_const0(arena, base.int_type);
-    let int_zero: u32 = bterm_const0(arena, base.int_zero);
-    let int_one: u32 = bterm_const0(arena, base.int_one);
-    let var_zero: u32 = bterm_var(arena, 0u32);
-    let var_one: u32 = bterm_var(arena, 1u32);
-    let var_two: u32 = bterm_var(arena, 2u32);
+    let nat_term: u32 = |builder|::constant(arena, terms, base.nat);
+    let int_term: u32 = |builder|::constant(arena, terms, base.int_type);
+    let int_zero: u32 = |builder|::constant(arena, terms, base.int_zero);
+    let int_one: u32 = |builder|::constant(arena, terms, base.int_one);
+    let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
+    let var_one: u32 = |builder|::variable(arena, terms, 1u32);
+    let var_two: u32 = |builder|::variable(arena, terms, 2u32);
 
     // 1-6: commutativity and zero laws
-    let and_1_0: u32 = bterm_app2(arena, ops.int_and, var_one, var_zero);
-    let and_0_1: u32 = bterm_app2(arena, ops.int_and, var_zero, var_one);
-    let or_1_0: u32 = bterm_app2(arena, ops.int_or, var_one, var_zero);
-    let or_0_1: u32 = bterm_app2(arena, ops.int_or, var_zero, var_one);
-    laws.int_and_comm = push_int_id_law(arena, int_term, 2u8, and_1_0, and_0_1);
-    laws.int_or_comm = push_int_id_law(arena, int_term, 2u8, or_1_0, or_0_1);
+    let and_1_0: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_one, var_zero);
+    let and_0_1: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_zero, var_one);
+    let or_1_0: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_one, var_zero);
+    let or_0_1: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_zero, var_one);
+    laws.int_and_comm = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, and_1_0, and_0_1);
+    laws.int_or_comm = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, or_1_0, or_0_1);
 
-    let and_z_0: u32 = bterm_app2(arena, ops.int_and, int_zero, var_zero);
-    let and_0_z: u32 = bterm_app2(arena, ops.int_and, var_zero, int_zero);
-    let or_z_0: u32 = bterm_app2(arena, ops.int_or, int_zero, var_zero);
-    let or_0_z: u32 = bterm_app2(arena, ops.int_or, var_zero, int_zero);
-    laws.int_and_zero_left = push_int_id_law(arena, int_term, 1u8, and_z_0, int_zero);
-    laws.int_and_zero_right = push_int_id_law(arena, int_term, 1u8, and_0_z, int_zero);
-    laws.int_or_zero_left = push_int_id_law(arena, int_term, 1u8, or_z_0, var_zero);
-    laws.int_or_zero_right = push_int_id_law(arena, int_term, 1u8, or_0_z, var_zero);
+    let and_z_0: u32 = |builder|::apply_binary(arena, terms, ops.int_and, int_zero, var_zero);
+    let and_0_z: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_zero, int_zero);
+    let or_z_0: u32 = |builder|::apply_binary(arena, terms, ops.int_or, int_zero, var_zero);
+    let or_0_z: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_zero, int_zero);
+    laws.int_and_zero_left = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, and_z_0, int_zero);
+    laws.int_and_zero_right = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, and_0_z, int_zero);
+    laws.int_or_zero_left = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, or_z_0, var_zero);
+    laws.int_or_zero_right = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, or_0_z, var_zero);
 
     // 7-11: nonneg step & pow2 step laws
-    let h_nonneg_0: u32 = bterm_app2(arena, base.int_le, int_zero, var_zero);
-    let dbl_v1: u32 = bterm_app1(arena, base.int_double, var_one);
-    let odd_v1: u32 = bterm_app1(arena, base.int_odd, var_one);
-    let concl_dbl_nn: u32 = bterm_app2(arena, base.int_le, int_zero, dbl_v1);
-    let concl_odd_nn: u32 = bterm_app2(arena, base.int_le, int_zero, odd_v1);
-    laws.int_double_nonneg = push_int_arrow1_law(arena, int_term, 1u8, h_nonneg_0, concl_dbl_nn, var_zero, CONCL_INT_LE);
-    laws.int_odd_nonneg = push_int_arrow1_law(arena, int_term, 1u8, h_nonneg_0, concl_odd_nn, var_zero, CONCL_INT_LE);
+    let h_nonneg_0: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, var_zero);
+    let dbl_v1: u32 = |builder|::apply_constant(arena, terms, base.int_double, var_one);
+    let odd_v1: u32 = |builder|::apply_constant(arena, terms, base.int_odd, var_one);
+    let concl_dbl_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, dbl_v1);
+    let concl_odd_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, odd_v1);
+    laws.int_double_nonneg = push_int_arrow1_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        1u8,
+        h_nonneg_0,
+        concl_dbl_nn,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_odd_nonneg = push_int_arrow1_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        1u8,
+        h_nonneg_0,
+        concl_odd_nn,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
 
-    let succ_nat_0: u32 = bterm_app1(arena, base.nat_succ, var_zero);
-    let npow_s0: u32 = bterm_app1(arena, base.nat_pow2, succ_nat_0);
-    let npow_0: u32 = bterm_app1(arena, base.nat_pow2, var_zero);
-    let dbl_npow_0: u32 = bterm_app1(arena, base.int_double, npow_0);
-    let pow2_step_concl: u32 = bterm_id(arena, int_term, npow_s0, dbl_npow_0);
-    let pow2_step_ty: u32 = bterm_pi(arena, nat_term, pow2_step_concl);
-    let pow2_step_refl: u32 = bterm_refl(arena, int_term, npow_s0);
-    let pow2_step_body: u32 = bterm_lam(arena, nat_term, pow2_step_refl);
-    laws.int_pow2_step = bpush_checked_def(arena, pow2_step_ty, pow2_step_body, LAYER_BITWISE_LAWS, 1u8, CONCL_ID_INT);
+    let succ_nat_0: u32 = |builder|::apply_constant(arena, terms, base.nat_succ, var_zero);
+    let npow_s0: u32 = |builder|::apply_constant(arena, terms, base.nat_pow2, succ_nat_0);
+    let npow_0: u32 = |builder|::apply_constant(arena, terms, base.nat_pow2, var_zero);
+    let dbl_npow_0: u32 = |builder|::apply_constant(arena, terms, base.int_double, npow_0);
+    let pow2_step_concl: u32 = |builder|::identity(arena, terms, int_term, npow_s0, dbl_npow_0);
+    let pow2_step_ty: u32 = |builder|::pi(arena, terms, nat_term, pow2_step_concl);
+    let pow2_step_refl: u32 = |builder|::reflexivity(arena, terms, int_term, npow_s0);
+    let pow2_step_body: u32 = |builder|::lambda(arena, terms, nat_term, pow2_step_refl);
+    laws.int_pow2_step = |builder|::definition(
+        arena,
+        declarations,
+        pow2_step_ty,
+        pow2_step_body,
+        1u8,
+        |shape|::Conclusion::Identity { declaration: base.int_type }
+    );
 
-    let mul_v0_one: u32 = bterm_app2(arena, base.int_mul, var_zero, int_one);
-    laws.int_mul_pow2_zero = push_int_id_law(arena, int_term, 1u8, mul_v0_one, var_zero);
+    let mul_v0_one: u32 = |builder|::apply_binary(arena, terms, base.int_mul, var_zero, int_one);
+    laws.int_mul_pow2_zero = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, mul_v0_one, var_zero);
 
-    let mul_p2_lhs: u32 = bterm_app2(arena, base.int_mul, var_one, dbl_v1);
-    let mul_1_0: u32 = bterm_app2(arena, base.int_mul, var_one, var_zero);
-    let mul_p2_rhs: u32 = bterm_app1(arena, base.int_double, mul_1_0);
-    laws.int_mul_pow2_step = push_int_id_law(arena, int_term, 2u8, mul_p2_lhs, mul_p2_rhs);
+    let mul_p2_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_mul, var_one, dbl_v1);
+    let mul_1_0: u32 = |builder|::apply_binary(arena, terms, base.int_mul, var_one, var_zero);
+    let mul_p2_rhs: u32 = |builder|::apply_constant(arena, terms, base.int_double, mul_1_0);
+    laws.int_mul_pow2_step = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, mul_p2_lhs, mul_p2_rhs);
 
     // 12-19: binary double/odd step laws for int_and & int_or (8 declarations)
-    let dbl_v0: u32 = bterm_app1(arena, base.int_double, var_zero);
-    let odd_v0: u32 = bterm_app1(arena, base.int_odd, var_zero);
-    let and_dd_lhs: u32 = bterm_app2(arena, ops.int_and, dbl_v1, dbl_v0);
-    let and_dd_rhs: u32 = bterm_app1(arena, base.int_double, and_1_0);
-    let and_do_lhs: u32 = bterm_app2(arena, ops.int_and, dbl_v1, odd_v0);
-    let and_od_lhs: u32 = bterm_app2(arena, ops.int_and, odd_v1, dbl_v0);
-    let and_oo_lhs: u32 = bterm_app2(arena, ops.int_and, odd_v1, odd_v0);
-    let and_oo_rhs: u32 = bterm_app1(arena, base.int_odd, and_1_0);
+    let dbl_v0: u32 = |builder|::apply_constant(arena, terms, base.int_double, var_zero);
+    let odd_v0: u32 = |builder|::apply_constant(arena, terms, base.int_odd, var_zero);
+    let and_dd_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, dbl_v1, dbl_v0);
+    let and_dd_rhs: u32 = |builder|::apply_constant(arena, terms, base.int_double, and_1_0);
+    let and_do_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, dbl_v1, odd_v0);
+    let and_od_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, odd_v1, dbl_v0);
+    let and_oo_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, odd_v1, odd_v0);
+    let and_oo_rhs: u32 = |builder|::apply_constant(arena, terms, base.int_odd, and_1_0);
 
-    let or_dd_lhs: u32 = bterm_app2(arena, ops.int_or, dbl_v1, dbl_v0);
-    let or_dd_rhs: u32 = bterm_app1(arena, base.int_double, or_1_0);
-    let or_do_lhs: u32 = bterm_app2(arena, ops.int_or, dbl_v1, odd_v0);
-    let or_od_lhs: u32 = bterm_app2(arena, ops.int_or, odd_v1, dbl_v0);
-    let or_oo_lhs: u32 = bterm_app2(arena, ops.int_or, odd_v1, odd_v0);
-    let or_odd_rhs: u32 = bterm_app1(arena, base.int_odd, or_1_0);
+    let or_dd_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, dbl_v1, dbl_v0);
+    let or_dd_rhs: u32 = |builder|::apply_constant(arena, terms, base.int_double, or_1_0);
+    let or_do_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, dbl_v1, odd_v0);
+    let or_od_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, odd_v1, dbl_v0);
+    let or_oo_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, odd_v1, odd_v0);
+    let or_odd_rhs: u32 = |builder|::apply_constant(arena, terms, base.int_odd, or_1_0);
 
-    laws.int_and_double_double = push_int_id_law(arena, int_term, 2u8, and_dd_lhs, and_dd_rhs);
-    laws.int_and_double_odd = push_int_id_law(arena, int_term, 2u8, and_do_lhs, and_dd_rhs);
-    laws.int_and_odd_double = push_int_id_law(arena, int_term, 2u8, and_od_lhs, and_dd_rhs);
-    laws.int_and_odd_odd = push_int_id_law(arena, int_term, 2u8, and_oo_lhs, and_oo_rhs);
-    laws.int_or_double_double = push_int_id_law(arena, int_term, 2u8, or_dd_lhs, or_dd_rhs);
-    laws.int_or_double_odd = push_int_id_law(arena, int_term, 2u8, or_do_lhs, or_odd_rhs);
-    laws.int_or_odd_double = push_int_id_law(arena, int_term, 2u8, or_od_lhs, or_odd_rhs);
-    laws.int_or_odd_odd = push_int_id_law(arena, int_term, 2u8, or_oo_lhs, or_odd_rhs);
+    laws.int_and_double_double = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, and_dd_lhs, and_dd_rhs);
+    laws.int_and_double_odd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, and_do_lhs, and_dd_rhs);
+    laws.int_and_odd_double = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, and_od_lhs, and_dd_rhs);
+    laws.int_and_odd_odd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, and_oo_lhs, and_oo_rhs);
+    laws.int_or_double_double = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, or_dd_lhs, or_dd_rhs);
+    laws.int_or_double_odd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, or_do_lhs, or_odd_rhs);
+    laws.int_or_odd_double = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, or_od_lhs, or_odd_rhs);
+    laws.int_or_odd_odd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, or_oo_lhs, or_odd_rhs);
 }
 
 machine emit_bitwise_order_split_and_add_laws(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     base: BitwiseBridgeBase,
     ops: IntegerBitwiseOps,
     laws: @mutable IntegerBitwiseLaws
 ) {
-    let nat_term: u32 = bterm_const0(arena, base.nat);
-    let int_term: u32 = bterm_const0(arena, base.int_type);
-    let int_zero: u32 = bterm_const0(arena, base.int_zero);
-    let int_one: u32 = bterm_const0(arena, base.int_one);
-    let int_neg_one: u32 = bterm_const0(arena, base.int_neg_one);
-    let var_zero: u32 = bterm_var(arena, 0u32);
-    let var_one: u32 = bterm_var(arena, 1u32);
-    let var_two: u32 = bterm_var(arena, 2u32);
-    let var_three: u32 = bterm_var(arena, 3u32);
+    let nat_term: u32 = |builder|::constant(arena, terms, base.nat);
+    let int_term: u32 = |builder|::constant(arena, terms, base.int_type);
+    let int_zero: u32 = |builder|::constant(arena, terms, base.int_zero);
+    let int_one: u32 = |builder|::constant(arena, terms, base.int_one);
+    let int_neg_one: u32 = |builder|::constant(arena, terms, base.int_neg_one);
+    let var_zero: u32 = |builder|::variable(arena, terms, 0u32);
+    let var_one: u32 = |builder|::variable(arena, terms, 1u32);
+    let var_two: u32 = |builder|::variable(arena, terms, 2u32);
+    let var_three: u32 = |builder|::variable(arena, terms, 3u32);
 
     // 20-23: non-negative range bounds (`order_pow2.rs`)
-    let h_a_nn: u32 = bterm_app2(arena, base.int_le, int_zero, var_one);
-    let h_y_nn: u32 = bterm_app2(arena, base.int_le, int_zero, var_one);
-    let and_3_2: u32 = bterm_app2(arena, ops.int_and, var_three, var_two);
-    let or_3_2: u32 = bterm_app2(arena, ops.int_or, var_three, var_two);
-    let c_and_nn: u32 = bterm_app2(arena, base.int_le, int_zero, and_3_2);
-    let c_and_le_r: u32 = bterm_app2(arena, base.int_le, and_3_2, var_two);
-    let c_or_ge_l: u32 = bterm_app2(arena, base.int_le, var_three, or_3_2);
-    let c_or_ge_r: u32 = bterm_app2(arena, base.int_le, var_two, or_3_2);
-    laws.int_and_nonneg = push_int_arrow2_law(arena, int_term, 2u8, h_a_nn, h_y_nn, c_and_nn, var_zero, CONCL_INT_LE);
-    laws.int_and_le_right = push_int_arrow2_law(arena, int_term, 2u8, h_a_nn, h_y_nn, c_and_le_r, var_zero, CONCL_INT_LE);
-    laws.int_or_ge_left = push_int_arrow2_law(arena, int_term, 2u8, h_a_nn, h_y_nn, c_or_ge_l, var_zero, CONCL_INT_LE);
-    laws.int_or_ge_right = push_int_arrow2_law(arena, int_term, 2u8, h_a_nn, h_y_nn, c_or_ge_r, var_zero, CONCL_INT_LE);
+    let h_a_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, var_one);
+    let h_y_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, var_one);
+    let and_3_2: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_three, var_two);
+    let or_3_2: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_three, var_two);
+    let c_and_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, and_3_2);
+    let c_and_le_r: u32 = |builder|::apply_binary(arena, terms, base.int_le, and_3_2, var_two);
+    let c_or_ge_l: u32 = |builder|::apply_binary(arena, terms, base.int_le, var_three, or_3_2);
+    let c_or_ge_r: u32 = |builder|::apply_binary(arena, terms, base.int_le, var_two, or_3_2);
+    laws.int_and_nonneg = push_int_arrow2_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_a_nn,
+        h_y_nn,
+        c_and_nn,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_and_le_right = push_int_arrow2_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_a_nn,
+        h_y_nn,
+        c_and_le_r,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_or_ge_left = push_int_arrow2_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_a_nn,
+        h_y_nn,
+        c_or_ge_l,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_or_ge_right = push_int_arrow2_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_a_nn,
+        h_y_nn,
+        c_or_ge_r,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
 
     // 24: int_or_lt_pow2 : Π(k : Nat) (a y : Int). 0 <= a -> a < pow2 k -> 0 <= y -> y < pow2 k -> or a y < pow2 k (7 binders)
-    let var_four: u32 = bterm_var(arena, 4u32);
-    let var_five: u32 = bterm_var(arena, 5u32);
-    let var_six: u32 = bterm_var(arena, 6u32);
-    let npow_v2: u32 = bterm_app1(arena, base.nat_pow2, var_two);
-    let h_lt_p: u32 = bterm_app2(arena, base.int_lt, var_one, npow_v2);
-    let or_5_4: u32 = bterm_app2(arena, ops.int_or, var_five, var_four);
-    let npow_6: u32 = bterm_app1(arena, base.nat_pow2, var_six);
-    let or_lt_concl: u32 = bterm_app2(arena, base.int_lt, or_5_4, npow_6);
-    let pi_step_7: u32 = bterm_pi(arena, h_lt_p, or_lt_concl);
-    let pi_step_6: u32 = bterm_pi(arena, h_y_nn, pi_step_7);
-    let pi_step_5: u32 = bterm_pi(arena, h_lt_p, pi_step_6);
-    let pi_step_4: u32 = bterm_pi(arena, h_a_nn, pi_step_5);
-    let pi_step_3: u32 = bwrap_pis(arena, int_term, pi_step_4, 2u8);
-    let or_lt_ty: u32 = bterm_pi(arena, nat_term, pi_step_3);
-    let lam_step_7: u32 = bterm_lam(arena, h_lt_p, var_zero);
-    let lam_step_6: u32 = bterm_lam(arena, h_y_nn, lam_step_7);
-    let lam_step_5: u32 = bterm_lam(arena, h_lt_p, lam_step_6);
-    let lam_step_4: u32 = bterm_lam(arena, h_a_nn, lam_step_5);
-    let lam_step_3: u32 = bwrap_lams(arena, int_term, lam_step_4, 2u8);
-    let or_lt_body: u32 = bterm_lam(arena, nat_term, lam_step_3);
-    laws.int_or_lt_pow2 = bpush_checked_def(arena, or_lt_ty, or_lt_body, LAYER_BITWISE_LAWS, 7u8, CONCL_INT_LT);
+    let var_four: u32 = |builder|::variable(arena, terms, 4u32);
+    let var_five: u32 = |builder|::variable(arena, terms, 5u32);
+    let var_six: u32 = |builder|::variable(arena, terms, 6u32);
+    let npow_v2: u32 = |builder|::apply_constant(arena, terms, base.nat_pow2, var_two);
+    let h_lt_p: u32 = |builder|::apply_binary(arena, terms, base.int_lt, var_one, npow_v2);
+    let or_5_4: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_five, var_four);
+    let npow_6: u32 = |builder|::apply_constant(arena, terms, base.nat_pow2, var_six);
+    let or_lt_concl: u32 = |builder|::apply_binary(arena, terms, base.int_lt, or_5_4, npow_6);
+    let pi_step_7: u32 = |builder|::pi(arena, terms, h_lt_p, or_lt_concl);
+    let pi_step_6: u32 = |builder|::pi(arena, terms, h_y_nn, pi_step_7);
+    let pi_step_5: u32 = |builder|::pi(arena, terms, h_lt_p, pi_step_6);
+    let pi_step_4: u32 = |builder|::pi(arena, terms, h_a_nn, pi_step_5);
+    let pi_step_3: u32 = |builder|::wrap_pis(arena, terms, int_term, pi_step_4, 2u8);
+    let or_lt_ty: u32 = |builder|::pi(arena, terms, nat_term, pi_step_3);
+    let lam_step_7: u32 = |builder|::lambda(arena, terms, h_lt_p, var_zero);
+    let lam_step_6: u32 = |builder|::lambda(arena, terms, h_y_nn, lam_step_7);
+    let lam_step_5: u32 = |builder|::lambda(arena, terms, h_lt_p, lam_step_6);
+    let lam_step_4: u32 = |builder|::lambda(arena, terms, h_a_nn, lam_step_5);
+    let lam_step_3: u32 = |builder|::wrap_lambdas(arena, terms, int_term, lam_step_4, 2u8);
+    let or_lt_body: u32 = |builder|::lambda(arena, terms, nat_term, lam_step_3);
+    laws.int_or_lt_pow2 = |builder|::definition(arena, declarations, or_lt_ty, or_lt_body, 7u8, |shape|::Conclusion::Relation { declaration: base.int_lt });
 
     // 25-29: signed-left laws (`split_signed.rs`)
-    let h_y_only: u32 = bterm_app2(arena, base.int_le, int_zero, var_zero);
-    let and_2_1: u32 = bterm_app2(arena, ops.int_and, var_two, var_one);
-    let or_2_1: u32 = bterm_app2(arena, ops.int_or, var_two, var_one);
-    let c_any_nn: u32 = bterm_app2(arena, base.int_le, int_zero, and_2_1);
-    let c_any_le: u32 = bterm_app2(arena, base.int_le, and_2_1, var_one);
-    let c_any_ge: u32 = bterm_app2(arena, base.int_le, var_two, or_2_1);
-    laws.int_and_nonneg_any_left = push_int_arrow1_law(arena, int_term, 2u8, h_y_only, c_any_nn, var_zero, CONCL_INT_LE);
-    laws.int_and_le_right_any_left = push_int_arrow1_law(arena, int_term, 2u8, h_y_only, c_any_le, var_zero, CONCL_INT_LE);
-    laws.int_or_ge_left_any_left = push_int_arrow1_law(arena, int_term, 2u8, h_y_only, c_any_ge, var_zero, CONCL_INT_LE);
+    let h_y_only: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, var_zero);
+    let and_2_1: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_two, var_one);
+    let or_2_1: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_two, var_one);
+    let c_any_nn: u32 = |builder|::apply_binary(arena, terms, base.int_le, int_zero, and_2_1);
+    let c_any_le: u32 = |builder|::apply_binary(arena, terms, base.int_le, and_2_1, var_one);
+    let c_any_ge: u32 = |builder|::apply_binary(arena, terms, base.int_le, var_two, or_2_1);
+    laws.int_and_nonneg_any_left = push_int_arrow1_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_y_only,
+        c_any_nn,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_and_le_right_any_left = push_int_arrow1_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_y_only,
+        c_any_le,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
+    laws.int_or_ge_left_any_left = push_int_arrow1_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_y_only,
+        c_any_ge,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
 
-    let h_a_neg: u32 = bterm_app2(arena, base.int_lt, var_one, int_zero);
-    let c_or_neg: u32 = bterm_app2(arena, base.int_le, or_3_2, int_neg_one);
-    laws.int_or_neg_le_neg_one = push_int_arrow2_law(arena, int_term, 2u8, h_a_neg, h_y_nn, c_or_neg, var_zero, CONCL_INT_LE);
+    let h_a_neg: u32 = |builder|::apply_binary(arena, terms, base.int_lt, var_one, int_zero);
+    let c_or_neg: u32 = |builder|::apply_binary(arena, terms, base.int_le, or_3_2, int_neg_one);
+    laws.int_or_neg_le_neg_one = push_int_arrow2_law(
+        arena,
+        declarations,
+        terms,
+        int_term,
+        2u8,
+        h_a_neg,
+        h_y_nn,
+        c_or_neg,
+        var_zero,
+        |shape|::Conclusion::Relation { declaration: base.int_le }
+    );
 
     // int_or_lt_pow2_any_left : Π(k : Nat) (a y : Int). a < pow2 k -> 0 <= y -> y < pow2 k -> or a y < pow2 k (6 binders)
-    let or_4_3: u32 = bterm_app2(arena, ops.int_or, var_four, var_three);
-    let npow_5: u32 = bterm_app1(arena, base.nat_pow2, var_five);
-    let or_lt_any_concl: u32 = bterm_app2(arena, base.int_lt, or_4_3, npow_5);
-    let any_pi_6: u32 = bterm_pi(arena, h_lt_p, or_lt_any_concl);
-    let any_pi_5: u32 = bterm_pi(arena, h_y_nn, any_pi_6);
-    let any_pi_4: u32 = bterm_pi(arena, h_lt_p, any_pi_5);
-    let any_pi_3: u32 = bwrap_pis(arena, int_term, any_pi_4, 2u8);
-    let or_lt_any_ty: u32 = bterm_pi(arena, nat_term, any_pi_3);
-    let any_lam_6: u32 = bterm_lam(arena, h_lt_p, var_zero);
-    let any_lam_5: u32 = bterm_lam(arena, h_y_nn, any_lam_6);
-    let any_lam_4: u32 = bterm_lam(arena, h_lt_p, any_lam_5);
-    let any_lam_3: u32 = bwrap_lams(arena, int_term, any_lam_4, 2u8);
-    let or_lt_any_body: u32 = bterm_lam(arena, nat_term, any_lam_3);
-    laws.int_or_lt_pow2_any_left = bpush_checked_def(arena, or_lt_any_ty, or_lt_any_body, LAYER_BITWISE_LAWS, 6u8, CONCL_INT_LT);
+    let or_4_3: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_four, var_three);
+    let npow_5: u32 = |builder|::apply_constant(arena, terms, base.nat_pow2, var_five);
+    let or_lt_any_concl: u32 = |builder|::apply_binary(arena, terms, base.int_lt, or_4_3, npow_5);
+    let any_pi_6: u32 = |builder|::pi(arena, terms, h_lt_p, or_lt_any_concl);
+    let any_pi_5: u32 = |builder|::pi(arena, terms, h_y_nn, any_pi_6);
+    let any_pi_4: u32 = |builder|::pi(arena, terms, h_lt_p, any_pi_5);
+    let any_pi_3: u32 = |builder|::wrap_pis(arena, terms, int_term, any_pi_4, 2u8);
+    let or_lt_any_ty: u32 = |builder|::pi(arena, terms, nat_term, any_pi_3);
+    let any_lam_6: u32 = |builder|::lambda(arena, terms, h_lt_p, var_zero);
+    let any_lam_5: u32 = |builder|::lambda(arena, terms, h_y_nn, any_lam_6);
+    let any_lam_4: u32 = |builder|::lambda(arena, terms, h_lt_p, any_lam_5);
+    let any_lam_3: u32 = |builder|::wrap_lambdas(arena, terms, int_term, any_lam_4, 2u8);
+    let or_lt_any_body: u32 = |builder|::lambda(arena, terms, nat_term, any_lam_3);
+    laws.int_or_lt_pow2_any_left = |builder|::definition(
+        arena,
+        declarations,
+        or_lt_any_ty,
+        or_lt_any_body,
+        6u8,
+        |shape|::Conclusion::Relation { declaration: base.int_lt }
+    );
 
     // 30-31: int_and_split_pow2 & int_or_split_pow2 (5 args: k, a_hi, a_lo, b_hi, b_lo)
-    let and_split_lhs: u32 = bterm_app2(arena, ops.int_and, var_three, var_one);
-    let and_split_rhs: u32 = bterm_app2(arena, ops.int_and, var_two, var_zero);
-    let and_split_concl: u32 = bterm_id(arena, int_term, and_split_lhs, and_split_rhs);
-    let split_ty_in: u32 = bwrap_pis(arena, int_term, and_split_concl, 4u8);
-    let and_split_ty: u32 = bterm_pi(arena, nat_term, split_ty_in);
-    let and_split_refl: u32 = bterm_refl(arena, int_term, and_split_lhs);
-    let and_split_body_in: u32 = bwrap_lams(arena, int_term, and_split_refl, 4u8);
-    let and_split_body: u32 = bterm_lam(arena, nat_term, and_split_body_in);
-    laws.int_and_split_pow2 = bpush_checked_def(arena, and_split_ty, and_split_body, LAYER_BITWISE_LAWS, 5u8, CONCL_ID_INT);
+    let and_split_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_three, var_one);
+    let and_split_rhs: u32 = |builder|::apply_binary(arena, terms, ops.int_and, var_two, var_zero);
+    let and_split_concl: u32 = |builder|::identity(arena, terms, int_term, and_split_lhs, and_split_rhs);
+    let split_ty_in: u32 = |builder|::wrap_pis(arena, terms, int_term, and_split_concl, 4u8);
+    let and_split_ty: u32 = |builder|::pi(arena, terms, nat_term, split_ty_in);
+    let and_split_refl: u32 = |builder|::reflexivity(arena, terms, int_term, and_split_lhs);
+    let and_split_body_in: u32 = |builder|::wrap_lambdas(arena, terms, int_term, and_split_refl, 4u8);
+    let and_split_body: u32 = |builder|::lambda(arena, terms, nat_term, and_split_body_in);
+    laws.int_and_split_pow2 = |builder|::definition(
+        arena,
+        declarations,
+        and_split_ty,
+        and_split_body,
+        5u8,
+        |shape|::Conclusion::Identity { declaration: base.int_type }
+    );
 
-    let or_split_lhs: u32 = bterm_app2(arena, ops.int_or, var_three, var_one);
-    let or_split_rhs: u32 = bterm_app2(arena, ops.int_or, var_two, var_zero);
-    let or_split_concl: u32 = bterm_id(arena, int_term, or_split_lhs, or_split_rhs);
-    let or_split_ty_in: u32 = bwrap_pis(arena, int_term, or_split_concl, 4u8);
-    let or_split_ty: u32 = bterm_pi(arena, nat_term, or_split_ty_in);
-    let or_split_refl: u32 = bterm_refl(arena, int_term, or_split_lhs);
-    let or_split_body_in: u32 = bwrap_lams(arena, int_term, or_split_refl, 4u8);
-    let or_split_body: u32 = bterm_lam(arena, nat_term, or_split_body_in);
-    laws.int_or_split_pow2 = bpush_checked_def(arena, or_split_ty, or_split_body, LAYER_BITWISE_LAWS, 5u8, CONCL_ID_INT);
+    let or_split_lhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_three, var_one);
+    let or_split_rhs: u32 = |builder|::apply_binary(arena, terms, ops.int_or, var_two, var_zero);
+    let or_split_concl: u32 = |builder|::identity(arena, terms, int_term, or_split_lhs, or_split_rhs);
+    let or_split_ty_in: u32 = |builder|::wrap_pis(arena, terms, int_term, or_split_concl, 4u8);
+    let or_split_ty: u32 = |builder|::pi(arena, terms, nat_term, or_split_ty_in);
+    let or_split_refl: u32 = |builder|::reflexivity(arena, terms, int_term, or_split_lhs);
+    let or_split_body_in: u32 = |builder|::wrap_lambdas(arena, terms, int_term, or_split_refl, 4u8);
+    let or_split_body: u32 = |builder|::lambda(arena, terms, nat_term, or_split_body_in);
+    laws.int_or_split_pow2 = |builder|::definition(
+        arena,
+        declarations,
+        or_split_ty,
+        or_split_body,
+        5u8,
+        |shape|::Conclusion::Identity { declaration: base.int_type }
+    );
 
     // 32-39: int_sub_add_one + carried binary-add step laws (8 declarations)
-    let x_plus_one: u32 = bterm_app2(arena, base.int_add, var_one, int_one);
-    let sub_add_lhs: u32 = bterm_app2(arena, base.int_sub, x_plus_one, var_zero);
-    let x_sub_p: u32 = bterm_app2(arena, base.int_sub, var_one, var_zero);
-    let sub_add_rhs: u32 = bterm_app2(arena, base.int_add, x_sub_p, int_one);
-    laws.int_sub_add_one = push_int_id_law(arena, int_term, 2u8, sub_add_lhs, sub_add_rhs);
+    let x_plus_one: u32 = |builder|::apply_binary(arena, terms, base.int_add, var_one, int_one);
+    let sub_add_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_sub, x_plus_one, var_zero);
+    let x_sub_p: u32 = |builder|::apply_binary(arena, terms, base.int_sub, var_one, var_zero);
+    let sub_add_rhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, x_sub_p, int_one);
+    laws.int_sub_add_one = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, sub_add_lhs, sub_add_rhs);
 
-    let cancel_lhs: u32 = bterm_app2(arena, base.int_add, x_sub_p, var_zero);
-    laws.int_sub_add_cancel_right = push_int_id_law(arena, int_term, 2u8, cancel_lhs, var_one);
+    let cancel_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, x_sub_p, var_zero);
+    laws.int_sub_add_cancel_right = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, cancel_lhs, var_one);
 
-    let dbl_0: u32 = bterm_app1(arena, base.int_double, var_zero);
-    let odd_0: u32 = bterm_app1(arena, base.int_odd, var_zero);
-    let succ_dbl_0: u32 = bterm_app1(arena, base.int_succ, dbl_0);
-    let succ_odd_0: u32 = bterm_app1(arena, base.int_succ, odd_0);
-    let succ_0: u32 = bterm_app1(arena, base.int_succ, var_zero);
-    let dbl_succ_0: u32 = bterm_app1(arena, base.int_double, succ_0);
-    laws.int_succ_double = push_int_id_law(arena, int_term, 1u8, succ_dbl_0, odd_0);
-    laws.int_succ_odd = push_int_id_law(arena, int_term, 1u8, succ_odd_0, dbl_succ_0);
+    let dbl_0: u32 = |builder|::apply_constant(arena, terms, base.int_double, var_zero);
+    let odd_0: u32 = |builder|::apply_constant(arena, terms, base.int_odd, var_zero);
+    let succ_dbl_0: u32 = |builder|::apply_constant(arena, terms, base.int_succ, dbl_0);
+    let succ_odd_0: u32 = |builder|::apply_constant(arena, terms, base.int_succ, odd_0);
+    let succ_0: u32 = |builder|::apply_constant(arena, terms, base.int_succ, var_zero);
+    let dbl_succ_0: u32 = |builder|::apply_constant(arena, terms, base.int_double, succ_0);
+    laws.int_succ_double = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, succ_dbl_0, odd_0);
+    laws.int_succ_odd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 1u8, succ_odd_0, dbl_succ_0);
 
-    let dbl_1: u32 = bterm_app1(arena, base.int_double, var_one);
-    let odd_1: u32 = bterm_app1(arena, base.int_odd, var_one);
-    let add_1_0: u32 = bterm_app2(arena, base.int_add, var_one, var_zero);
-    let dbl_add: u32 = bterm_app1(arena, base.int_double, add_1_0);
-    let odd_add: u32 = bterm_app1(arena, base.int_odd, add_1_0);
-    let add_dd_lhs: u32 = bterm_app2(arena, base.int_add, dbl_1, dbl_0);
-    let add_do_lhs: u32 = bterm_app2(arena, base.int_add, dbl_1, odd_0);
-    let add_od_lhs: u32 = bterm_app2(arena, base.int_add, odd_1, dbl_0);
-    let add_oo_lhs: u32 = bterm_app2(arena, base.int_add, odd_1, odd_0);
-    let succ_add: u32 = bterm_app1(arena, base.int_succ, add_1_0);
-    let dbl_succ_add: u32 = bterm_app1(arena, base.int_double, succ_add);
-    laws.int_add_dd = push_int_id_law(arena, int_term, 2u8, add_dd_lhs, dbl_add);
-    laws.int_add_do = push_int_id_law(arena, int_term, 2u8, add_do_lhs, odd_add);
-    laws.int_add_od = push_int_id_law(arena, int_term, 2u8, add_od_lhs, odd_add);
-    laws.int_add_oo = push_int_id_law(arena, int_term, 2u8, add_oo_lhs, dbl_succ_add);
+    let dbl_1: u32 = |builder|::apply_constant(arena, terms, base.int_double, var_one);
+    let odd_1: u32 = |builder|::apply_constant(arena, terms, base.int_odd, var_one);
+    let add_1_0: u32 = |builder|::apply_binary(arena, terms, base.int_add, var_one, var_zero);
+    let dbl_add: u32 = |builder|::apply_constant(arena, terms, base.int_double, add_1_0);
+    let odd_add: u32 = |builder|::apply_constant(arena, terms, base.int_odd, add_1_0);
+    let add_dd_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, dbl_1, dbl_0);
+    let add_do_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, dbl_1, odd_0);
+    let add_od_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, odd_1, dbl_0);
+    let add_oo_lhs: u32 = |builder|::apply_binary(arena, terms, base.int_add, odd_1, odd_0);
+    let succ_add: u32 = |builder|::apply_constant(arena, terms, base.int_succ, add_1_0);
+    let dbl_succ_add: u32 = |builder|::apply_constant(arena, terms, base.int_double, succ_add);
+    laws.int_add_dd = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, add_dd_lhs, dbl_add);
+    laws.int_add_do = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, add_do_lhs, odd_add);
+    laws.int_add_od = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, add_od_lhs, odd_add);
+    laws.int_add_oo = push_int_id_law(arena, declarations, terms, base.int_type, int_term, 2u8, add_oo_lhs, dbl_succ_add);
 }
 
 public machine ensure_integer_bitwise_laws(
-    arena: @mutable BitwiseBridgeArena,
+    arena: @mutable |shape|::State,
+    declarations: @mutable [|shape|::Entry],
+    terms: @mutable [|tw|::TermNode],
     theory: @mutable BitwiseBridgeTheory
 ) -> bool8 {
-    match ensure_integer_bitwise_ops(arena, theory) {
+    match ensure_integer_bitwise_ops(arena, declarations, terms, theory) {
         false -> false,
         true ->
             match theory.has_bitwise_laws {
-                true -> arena.status == BRIDGE_STATUS_OK,
+                true -> arena.status == |tw|::KERNEL_OK,
                 false -> {
                     mutable laws: IntegerBitwiseLaws;
-                    emit_bitwise_comm_and_step_laws(arena, theory.base, theory.bitwise_ops, @mutable laws);
-                    emit_bitwise_order_split_and_add_laws(arena, theory.base, theory.bitwise_ops, @mutable laws);
+                    emit_bitwise_comm_and_step_laws(arena, declarations, terms, theory.base, theory.bitwise_ops, @mutable laws);
+                    emit_bitwise_order_split_and_add_laws(arena, declarations, terms, theory.base, theory.bitwise_ops, @mutable laws);
                     theory.bitwise_laws = laws;
-                    let ok: bool8 = arena.status == BRIDGE_STATUS_OK;
+                    let ok: bool8 = arena.status == |tw|::KERNEL_OK;
                     theory.has_bitwise_laws = ok;
                     ok
                 }
