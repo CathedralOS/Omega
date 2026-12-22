@@ -140,35 +140,9 @@ public data PackedTransferClass [copy] {
     leaf_count: u64;
 }
 
-public data PackedRegionWorkspace {
-    terms: [PackedTerm; 64];
-    term_count: u64;
-    inputs: [PackedRegBinding; 64];
-    input_count: u64;
-    orig_state: [PackedRegBinding; 64];
-    orig_state_count: u64;
-    ret_state: [PackedRegBinding; 64];
-    ret_state_count: u64;
-    outputs: [PackedOutputEntry; 64];
-    output_count: u64;
-    assigned_term: [u32; 64];
-    pending_class: [u32; 64];
-    pending_term: [u32; 64];
-    seen_terms: [u32; 64];
-    direct_regs: [u32; 64];
-    direct_bits: [u16; 64];
-    direct_count: u64;
-    tclasses: [PackedTransferClass; 64];
-    tclass_count: u64;
-    tclass_roots: [u32; 64];
-    gen_leaves: [u32; 64];
-    gen_cutoffs: [u64; 64];
-    gen_leaf_count: u64;
-    gen_picks: [u32; 64];
-    gen_form_starts: [u32; 64];
-    gen_form_lens: [u32; 64];
-    gen_forms: [PackedGraphForm; 64];
-    gen_form_count: u64;
+public data PendingAssignment [copy] {
+    class_id: u32;
+    term: u32;
 }
 
 // =========================================================================
@@ -769,20 +743,18 @@ machine seed_pending_roots_loop(
     count: u64,
     cursor: u64,
     outputs: @[PackedOutputEntry],
-    pending_class: @mutable [u32],
-    pending_term: @mutable [u32]
+    pending: @mutable [PendingAssignment]
 ) -> u8
     requires cursor <= count
     terminates by count - cursor {
     transition cursor >= count {
         true -> PREG_STATUS_OK,
         false ->
-            match cursor >= roots.length || cursor >= outputs.length || cursor >= pending_class.length || cursor >= pending_term.length {
+            match cursor >= roots.length || cursor >= outputs.length || cursor >= pending.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
-                    pending_class[cursor] = roots[cursor];
-                    pending_term[cursor] = outputs[cursor].term_index;
-                    seed_pending_roots_loop(roots, count, cursor + 1u64, outputs, pending_class, pending_term)
+                    pending[cursor] = PendingAssignment { class_id: roots[cursor], term: outputs[cursor].term_index };
+                    seed_pending_roots_loop(roots, count, cursor + 1u64, outputs, pending)
                 }
             }
     }
@@ -795,8 +767,7 @@ machine bind_graph_classes_loop(
     terms: @[PackedTerm],
     term_count: u64,
     assigned_term: @mutable [u32],
-    pending_class: @mutable [u32],
-    pending_term: @mutable [u32],
+    pending: @mutable [PendingAssignment],
     sp: u64,
     steps_left: u64
 ) -> u8
@@ -804,12 +775,12 @@ machine bind_graph_classes_loop(
     transition sp == 0u64 {
         true -> PREG_STATUS_OK,
         false ->
-            match steps_left == 0u64 || sp > pending_class.length || sp > pending_term.length {
+            match steps_left == 0u64 || sp > pending.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let cls_id: u64 = pending_class[top] as u64;
-                    let term_idx: u32 = pending_term[top];
+                    let cls_id: u64 = pending[top].class_id as u64;
+                    let term_idx: u32 = pending[top].term;
                     match cls_id >= classes.length || (term_idx as u64) >= term_count || (term_idx as u64) >= terms.length {
                         true -> PREG_STATUS_BAD_PROPOSAL,
                         false ->
@@ -829,8 +800,7 @@ machine bind_graph_classes_loop(
                                                         terms,
                                                         term_count,
                                                         assigned_term,
-                                                        pending_class,
-                                                        pending_term,
+                                                        pending,
                                                         top,
                                                         steps_left - 1u64
                                                     )
@@ -852,14 +822,17 @@ machine bind_graph_classes_loop(
                                                                             || form.latency != 2u32 {
                                                                         true -> PREG_STATUS_ACTION_DIFFERS,
                                                                         false ->
-                                                                            match pending_class.length < 2u64 || top > pending_class.length - 2u64
-                                                                                    || pending_term.length < 2u64 || top > pending_term.length - 2u64 {
+                                                                            match pending.length < 2u64 || top > pending.length - 2u64 {
                                                                                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                                                                                 false -> {
-                                                                                    pending_class[top] = form.child0;
-                                                                                    pending_term[top] = term.left_term;
-                                                                                    pending_class[top + 1u64] = form.child1;
-                                                                                    pending_term[top + 1u64] = term.right_term;
+                                                                                    pending[top] = PendingAssignment {
+                                                                                        class_id: form.child0,
+                                                                                        term: term.left_term
+                                                                                    };
+                                                                                    pending[top + 1u64] = PendingAssignment {
+                                                                                        class_id: form.child1,
+                                                                                        term: term.right_term
+                                                                                    };
                                                                                     bind_graph_classes_loop(
                                                                                         classes,
                                                                                         forms,
@@ -867,8 +840,7 @@ machine bind_graph_classes_loop(
                                                                                         terms,
                                                                                         term_count,
                                                                                         assigned_term,
-                                                                                        pending_class,
-                                                                                        pending_term,
+                                                                                        pending,
                                                                                         top + 2u64,
                                                                                         steps_left - 1u64
                                                                                     )
@@ -917,8 +889,7 @@ machine bind_graph_classes_loop(
                                                                         terms,
                                                                         term_count,
                                                                         assigned_term,
-                                                                        pending_class,
-                                                                        pending_term,
+                                                                        pending,
                                                                         top,
                                                                         steps_left - 1u64
                                                                     )
@@ -1064,8 +1035,7 @@ machine verify_packed_region_graph(
     outputs: @[PackedOutputEntry],
     output_count: u64,
     assigned_term: @mutable [u32],
-    pending_class: @mutable [u32],
-    pending_term: @mutable [u32],
+    pending: @mutable [PendingAssignment],
     seen_terms: @mutable [u32]
 ) -> u8 {
     match picks.length != classes.length || roots.length != output_count {
@@ -1079,7 +1049,7 @@ machine verify_packed_region_graph(
                         true -> c_ok,
                         false -> {
                             fill_u32_none_loop(assigned_term, classes.length, 0u64);
-                            let seed_ok: u8 = seed_pending_roots_loop(roots, output_count, 0u64, outputs, pending_class, pending_term);
+                            let seed_ok: u8 = seed_pending_roots_loop(roots, output_count, 0u64, outputs, pending);
                             match seed_ok != PREG_STATUS_OK {
                                 true -> seed_ok,
                                 false -> {
@@ -1092,8 +1062,7 @@ machine verify_packed_region_graph(
                                         terms,
                                         term_count,
                                         assigned_term,
-                                        pending_class,
-                                        pending_term,
+                                        pending,
                                         output_count,
                                         dfs_budget
                                     );
@@ -1258,8 +1227,7 @@ machine retain_external_direct_literals_loop(
     term_count: u64,
     inputs: @[PackedRegBinding],
     input_count: u64,
-    direct_regs: @mutable [u32],
-    direct_bits: @mutable [u16],
+    direct: @mutable [PackedPremiseLiteral],
     direct_count: @mutable u64
 ) -> u8
     requires cursor <= premises.length
@@ -1283,37 +1251,15 @@ machine retain_external_direct_literals_loop(
                 false -> false
             };
             match !is_scalar_input {
-                true ->
-                    retain_external_direct_literals_loop(
-                        premises,
-                        cursor + 1u64,
-                        terms,
-                        term_count,
-                        inputs,
-                        input_count,
-                        direct_regs,
-                        direct_bits,
-                        direct_count
-                    ),
+                true -> retain_external_direct_literals_loop(premises, cursor + 1u64, terms, term_count, inputs, input_count, direct, direct_count),
                 false ->
-                    match $direct_count >= direct_regs.length || $direct_count >= direct_bits.length {
+                    match $direct_count >= direct.length {
                         true -> PREG_STATUS_CAPACITY_EXCEEDED,
                         false -> {
                             let d_slot: u64 = $direct_count;
-                            direct_regs[d_slot] = p.source_reg;
-                            direct_bits[d_slot] = p.bits;
+                            direct[d_slot] = p;
                             $direct_count = d_slot + 1u64;
-                            retain_external_direct_literals_loop(
-                                premises,
-                                cursor + 1u64,
-                                terms,
-                                term_count,
-                                inputs,
-                                input_count,
-                                direct_regs,
-                                direct_bits,
-                                direct_count
-                            )
+                            retain_external_direct_literals_loop(premises, cursor + 1u64, terms, term_count, inputs, input_count, direct, direct_count)
                         }
                     }
             }
@@ -1322,7 +1268,7 @@ machine retain_external_direct_literals_loop(
 }
 
 machine find_direct_literal_idx_loop(
-    regs: @[u32],
+    regs: @[PackedPremiseLiteral],
     count: u64,
     reg_id: u32,
     cursor: u64
@@ -1332,7 +1278,7 @@ machine find_direct_literal_idx_loop(
     transition cursor >= count || cursor >= regs.length {
         true -> count,
         false ->
-            match regs[cursor] == reg_id {
+            match regs[cursor].source_reg == reg_id {
                 true -> cursor,
                 false -> find_direct_literal_idx_loop(regs, count, reg_id, cursor + 1u64)
             }
@@ -1340,21 +1286,20 @@ machine find_direct_literal_idx_loop(
 }
 
 machine canonicalize_transfer_term(
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     term: PackedTerm
 ) -> PackedTerm {
     match term.kind == PTERM_INPUT && !term.is_vector {
         true -> {
-            let hit: u64 = find_direct_literal_idx_loop(direct_regs, direct_count, term.register_id, 0u64);
-            match hit < direct_count && hit < direct_bits.length {
+            let hit: u64 = find_direct_literal_idx_loop(direct, direct_count, term.register_id, 0u64);
+            match hit < direct_count && hit < direct.length {
                 true ->
                     PackedTerm {
                         kind: PTERM_SCALAR,
                         is_vector: false,
                         lane_op: 0u8,
-                        scalar_bits: direct_bits[hit],
+                        scalar_bits: direct[hit].bits,
                         register_id: 0u32,
                         left_term: 0u32,
                         right_term: 0u32
@@ -1390,8 +1335,7 @@ machine build_tclasses_from_outputs_loop(
     term_count: u64,
     outputs: @[PackedOutputEntry],
     output_count: u64,
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     tclasses: @mutable [PackedTransferClass],
     tclass_count: @mutable u64,
@@ -1410,7 +1354,7 @@ machine build_tclasses_from_outputs_loop(
                     match t_idx >= term_count || t_idx >= terms.length {
                         true -> PREG_STATUS_UNSUPPORTED,
                         false -> {
-                            let canon: PackedTerm = canonicalize_transfer_term(direct_regs, direct_bits, direct_count, terms[t_idx]);
+                            let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
                             let existing: u64 = find_tclass_loop(@tclasses[..], $tclass_count, canon, 0u64);
                             match existing < $tclass_count && existing < tclasses.length && existing <= 4294967295u64 {
                                 true -> {
@@ -1421,8 +1365,7 @@ machine build_tclasses_from_outputs_loop(
                                         term_count,
                                         outputs,
                                         output_count,
-                                        direct_regs,
-                                        direct_bits,
+                                        direct,
                                         direct_count,
                                         tclasses,
                                         tclass_count,
@@ -1452,8 +1395,7 @@ machine build_tclasses_from_outputs_loop(
                                                 term_count,
                                                 outputs,
                                                 output_count,
-                                                direct_regs,
-                                                direct_bits,
+                                                direct,
                                                 direct_count,
                                                 tclasses,
                                                 tclass_count,
@@ -1499,8 +1441,7 @@ machine validate_all_live_inputs_rooted_loop(
     term_count: u64,
     inputs: @[PackedRegBinding],
     input_count: u64,
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     tclasses: @[PackedTransferClass],
     tclass_count: u64
@@ -1527,8 +1468,7 @@ machine validate_all_live_inputs_rooted_loop(
                                         term_count,
                                         inputs,
                                         input_count,
-                                        direct_regs,
-                                        direct_bits,
+                                        direct,
                                         direct_count,
                                         tclasses,
                                         tclass_count
@@ -1538,7 +1478,7 @@ machine validate_all_live_inputs_rooted_loop(
                                     match t_idx >= term_count || t_idx >= terms.length {
                                         true -> PREG_STATUS_UNROOTED_LEAF,
                                         false -> {
-                                            let canon: PackedTerm = canonicalize_transfer_term(direct_regs, direct_bits, direct_count, terms[t_idx]);
+                                            let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
                                             let tc: u64 = find_tclass_loop(tclasses, tclass_count, canon, 0u64);
                                             match tc >= tclass_count {
                                                 true -> PREG_STATUS_UNROOTED_LEAF,
@@ -1550,8 +1490,7 @@ machine validate_all_live_inputs_rooted_loop(
                                                         term_count,
                                                         inputs,
                                                         input_count,
-                                                        direct_regs,
-                                                        direct_bits,
+                                                        direct,
                                                         direct_count,
                                                         tclasses,
                                                         tclass_count
@@ -1577,8 +1516,7 @@ machine collect_leaves_for_tclass_loop(
     input_count: u64,
     outputs: @[PackedOutputEntry],
     output_count: u64,
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     tclasses: @mutable [PackedTransferClass],
     gen_leaves: @mutable [u32],
@@ -1608,8 +1546,7 @@ machine collect_leaves_for_tclass_loop(
                                 input_count,
                                 outputs,
                                 output_count,
-                                direct_regs,
-                                direct_bits,
+                                direct,
                                 direct_count,
                                 tclasses,
                                 gen_leaves,
@@ -1623,7 +1560,7 @@ machine collect_leaves_for_tclass_loop(
                             match t_idx >= term_count || t_idx >= terms.length {
                                 true -> PREG_STATUS_UNROOTED_LEAF,
                                 false -> {
-                                    let canon: PackedTerm = canonicalize_transfer_term(direct_regs, direct_bits, direct_count, terms[t_idx]);
+                                    let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
                                     match !pterms_equal(canon, tclasses[tc_idx].canonical_term) {
                                         true ->
                                             collect_leaves_for_tclass_loop(
@@ -1636,8 +1573,7 @@ machine collect_leaves_for_tclass_loop(
                                                 input_count,
                                                 outputs,
                                                 output_count,
-                                                direct_regs,
-                                                direct_bits,
+                                                direct,
                                                 direct_count,
                                                 tclasses,
                                                 gen_leaves,
@@ -1700,8 +1636,7 @@ machine collect_leaves_for_tclass_loop(
                                                         input_count,
                                                         outputs,
                                                         output_count,
-                                                        direct_regs,
-                                                        direct_bits,
+                                                        direct,
                                                         direct_count,
                                                         tclasses,
                                                         gen_leaves,
@@ -1730,8 +1665,7 @@ machine verify_tclass_outputs_loop(
     term_count: u64,
     outputs: @mutable [PackedOutputEntry],
     output_count: u64,
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     tclasses: @[PackedTransferClass]
 ) -> u8
@@ -1748,7 +1682,7 @@ machine verify_tclass_outputs_loop(
                     match t_idx >= term_count || t_idx >= terms.length {
                         true -> PREG_STATUS_WRONG_OPERAND_TRANSFER,
                         false -> {
-                            let canon: PackedTerm = canonicalize_transfer_term(direct_regs, direct_bits, direct_count, terms[t_idx]);
+                            let canon: PackedTerm = canonicalize_transfer_term(direct, direct_count, terms[t_idx]);
                             let cls: PackedTransferClass = tclasses[tc_idx];
                             match !pterms_equal(canon, cls.canonical_term) {
                                 true ->
@@ -1760,8 +1694,7 @@ machine verify_tclass_outputs_loop(
                                         term_count,
                                         outputs,
                                         output_count,
-                                        direct_regs,
-                                        direct_bits,
+                                        direct,
                                         direct_count,
                                         tclasses
                                     ),
@@ -1806,8 +1739,7 @@ machine verify_tclass_outputs_loop(
                                                         term_count,
                                                         outputs,
                                                         output_count,
-                                                        direct_regs,
-                                                        direct_bits,
+                                                        direct,
                                                         direct_count,
                                                         tclasses
                                                     )
@@ -1834,8 +1766,7 @@ machine finalize_tclasses_loop(
     input_count: u64,
     outputs: @mutable [PackedOutputEntry],
     output_count: u64,
-    direct_regs: @[u32],
-    direct_bits: @[u16],
+    direct: @[PackedPremiseLiteral],
     direct_count: u64,
     tclasses: @mutable [PackedTransferClass],
     tclass_count: u64,
@@ -1897,8 +1828,7 @@ machine finalize_tclasses_loop(
                                         input_count,
                                         @outputs[..],
                                         output_count,
-                                        direct_regs,
-                                        direct_bits,
+                                        direct,
                                         direct_count,
                                         tclasses,
                                         gen_leaves,
@@ -1956,8 +1886,7 @@ machine finalize_tclasses_loop(
                                                                 term_count,
                                                                 outputs,
                                                                 output_count,
-                                                                direct_regs,
-                                                                direct_bits,
+                                                                direct,
                                                                 direct_count,
                                                                 @tclasses[..]
                                                             );
@@ -1974,8 +1903,7 @@ machine finalize_tclasses_loop(
                                                                         input_count,
                                                                         outputs,
                                                                         output_count,
-                                                                        direct_regs,
-                                                                        direct_bits,
+                                                                        direct,
                                                                         direct_count,
                                                                         tclasses,
                                                                         tclass_count,
@@ -2118,8 +2046,7 @@ machine verify_packed_literal_transfers(
     input_count: u64,
     outputs: @mutable [PackedOutputEntry],
     output_count: u64,
-    direct_regs: @mutable [u32],
-    direct_bits: @mutable [u16],
+    direct: @mutable [PackedPremiseLiteral],
     direct_count: @mutable u64,
     tclasses: @mutable [PackedTransferClass],
     tclass_count: @mutable u64,
@@ -2142,7 +2069,7 @@ machine verify_packed_literal_transfers(
             $tclass_count = 0u64;
             $gen_leaf_count = 0u64;
             $gen_form_count = 0u64;
-            let ret_s: u8 = retain_external_direct_literals_loop(premises, 0u64, terms, term_count, inputs, input_count, direct_regs, direct_bits, direct_count);
+            let ret_s: u8 = retain_external_direct_literals_loop(premises, 0u64, terms, term_count, inputs, input_count, direct, direct_count);
             match ret_s != PREG_STATUS_OK {
                 true -> ret_s,
                 false -> {
@@ -2152,8 +2079,7 @@ machine verify_packed_literal_transfers(
                         term_count,
                         @outputs[..],
                         output_count,
-                        @direct_regs[..],
-                        @direct_bits[..],
+                        @direct[..],
                         $direct_count,
                         tclasses,
                         tclass_count,
@@ -2169,8 +2095,7 @@ machine verify_packed_literal_transfers(
                                 term_count,
                                 inputs,
                                 input_count,
-                                @direct_regs[..],
-                                @direct_bits[..],
+                                @direct[..],
                                 $direct_count,
                                 @tclasses[..],
                                 $tclass_count
@@ -2191,8 +2116,7 @@ machine verify_packed_literal_transfers(
                                                 input_count,
                                                 outputs,
                                                 output_count,
-                                                @direct_regs[..],
-                                                @direct_bits[..],
+                                                @direct[..],
                                                 $direct_count,
                                                 tclasses,
                                                 $tclass_count,
@@ -2502,10 +2426,10 @@ machine check_raw_input_hazards_loop(
 }
 
 // =========================================================================
-// Public top-level verifiers (`regions.rs::verify`)
+// Packed region verification (`regions.rs::verify`)
 // =========================================================================
 
-machine verify_packed_region_counts(
+public machine verify_packed_region(
     vector_bank: u16,
     is_rewrite: bool8,
     before_bytes: u32,
@@ -2520,34 +2444,32 @@ machine verify_packed_region_counts(
     expected_leaves: @[u32],
     expected_cutoffs: @[u64],
     terms: @mutable [PackedTerm],
-    term_count: @mutable u64,
     inputs: @mutable [PackedRegBinding],
-    input_count: @mutable u64,
     orig_state: @mutable [PackedRegBinding],
-    orig_state_count: @mutable u64,
     ret_state: @mutable [PackedRegBinding],
-    ret_state_count: @mutable u64,
     outputs: @mutable [PackedOutputEntry],
-    output_count: @mutable u64,
     assigned_term: @mutable [u32],
-    pending_class: @mutable [u32],
-    pending_term: @mutable [u32],
+    pending: @mutable [PendingAssignment],
     seen_terms: @mutable [u32],
-    direct_regs: @mutable [u32],
-    direct_bits: @mutable [u16],
-    direct_count: @mutable u64,
+    direct: @mutable [PackedPremiseLiteral],
     tclasses: @mutable [PackedTransferClass],
-    tclass_count: @mutable u64,
     tclass_roots: @mutable [u32],
     gen_leaves: @mutable [u32],
     gen_cutoffs: @mutable [u64],
-    gen_leaf_count: @mutable u64,
     gen_picks: @mutable [u32],
     gen_form_starts: @mutable [u32],
     gen_form_lens: @mutable [u32],
-    gen_forms: @mutable [PackedGraphForm],
-    gen_form_count: @mutable u64
+    gen_forms: @mutable [PackedGraphForm]
 ) -> u8 {
+    mutable term_count: u64 = 0u64;
+    mutable input_count: u64 = 0u64;
+    mutable orig_state_count: u64 = 0u64;
+    mutable ret_state_count: u64 = 0u64;
+    mutable output_count: u64 = 0u64;
+    mutable direct_count: u64 = 0u64;
+    mutable tclass_count: u64 = 0u64;
+    mutable gen_leaf_count: u64 = 0u64;
+    mutable gen_form_count: u64 = 0u64;
     match vector_bank != 2u16 && vector_bank != 5u16 {
         true -> PREG_STATUS_UNSUPPORTED,
         false ->
@@ -2555,11 +2477,7 @@ machine verify_packed_region_counts(
                 true -> PREG_STATUS_UNSUPPORTED,
                 false -> {
                     let is_x86: bool8 = vector_bank == 5u16;
-                    $term_count = 0u64;
-                    $input_count = 0u64;
-                    $orig_state_count = 0u64;
-                    $ret_state_count = 0u64;
-                    $output_count = 0u64;
+
                     mutable orig_cost: u32 = 0u32;
                     let exec_o: u8 = execute_rows_loop(
                         original,
@@ -2569,11 +2487,11 @@ machine verify_packed_region_counts(
                         vector_bank,
                         @mutable orig_cost,
                         terms,
-                        term_count,
+                        @mutable term_count,
                         inputs,
-                        input_count,
+                        @mutable input_count,
                         orig_state,
-                        orig_state_count
+                        @mutable orig_state_count
                     );
                     match exec_o != PREG_STATUS_OK {
                         true -> exec_o,
@@ -2581,11 +2499,11 @@ machine verify_packed_region_counts(
                             match orig_cost != before_bytes {
                                 true -> PREG_STATUS_WRONG_COST_SUM,
                                 false -> {
-                                    let out_s: u8 = collect_outputs_loop(original, 0u64, @orig_state[..], $orig_state_count, outputs, output_count);
+                                    let out_s: u8 = collect_outputs_loop(original, 0u64, @orig_state[..], orig_state_count, outputs, @mutable output_count);
                                     match out_s != PREG_STATUS_OK {
                                         true -> out_s,
                                         false ->
-                                            match $output_count == 0u64 {
+                                            match output_count == 0u64 {
                                                 true -> PREG_STATUS_UNSUPPORTED,
                                                 false -> {
                                                     let g_s: u8 = match premises.length == 0u64 {
@@ -2600,12 +2518,11 @@ machine verify_packed_region_counts(
                                                                 original,
                                                                 is_x86,
                                                                 @terms[..],
-                                                                $term_count,
+                                                                term_count,
                                                                 @outputs[..],
-                                                                $output_count,
+                                                                output_count,
                                                                 assigned_term,
-                                                                pending_class,
-                                                                pending_term,
+                                                                pending,
                                                                 seen_terms
                                                             ),
                                                         false -> PREG_STATUS_OK
@@ -2633,25 +2550,24 @@ machine verify_packed_region_counts(
                                                                                 expected_leaves,
                                                                                 expected_cutoffs,
                                                                                 @terms[..],
-                                                                                $term_count,
+                                                                                term_count,
                                                                                 @inputs[..],
-                                                                                $input_count,
+                                                                                input_count,
                                                                                 outputs,
-                                                                                $output_count,
-                                                                                direct_regs,
-                                                                                direct_bits,
-                                                                                direct_count,
+                                                                                output_count,
+                                                                                direct,
+                                                                                @mutable direct_count,
                                                                                 tclasses,
-                                                                                tclass_count,
+                                                                                @mutable tclass_count,
                                                                                 tclass_roots,
                                                                                 gen_leaves,
                                                                                 gen_cutoffs,
-                                                                                gen_leaf_count,
+                                                                                @mutable gen_leaf_count,
                                                                                 gen_picks,
                                                                                 gen_form_starts,
                                                                                 gen_form_lens,
                                                                                 gen_forms,
-                                                                                gen_form_count
+                                                                                @mutable gen_form_count
                                                                             ),
                                                                         false -> PREG_STATUS_OK
                                                                     };
@@ -2684,11 +2600,11 @@ machine verify_packed_region_counts(
                                                                                                         vector_bank,
                                                                                                         @mutable ret_cost,
                                                                                                         terms,
-                                                                                                        term_count,
+                                                                                                        @mutable term_count,
                                                                                                         inputs,
-                                                                                                        input_count,
+                                                                                                        @mutable input_count,
                                                                                                         ret_state,
-                                                                                                        ret_state_count
+                                                                                                        @mutable ret_state_count
                                                                                                     );
                                                                                                     match exec_r != PREG_STATUS_OK {
                                                                                                         true -> exec_r,
@@ -2697,11 +2613,11 @@ machine verify_packed_region_counts(
                                                                                                                 true -> PREG_STATUS_WRONG_COST_SUM,
                                                                                                                 false -> {
                                                                                                                     let om_s: u8 = check_retained_outputs_match_loop(
-                                                                                                                        $output_count,
+                                                                                                                        output_count,
                                                                                                                         0u64,
                                                                                                                         @outputs[..],
                                                                                                                         @ret_state[..],
-                                                                                                                        $ret_state_count
+                                                                                                                        ret_state_count
                                                                                                                     );
                                                                                                                     match om_s != PREG_STATUS_OK {
                                                                                                                         true -> om_s,
@@ -2710,7 +2626,7 @@ machine verify_packed_region_counts(
                                                                                                                                 retained,
                                                                                                                                 0u64,
                                                                                                                                 @outputs[..],
-                                                                                                                                $output_count
+                                                                                                                                output_count
                                                                                                                             );
                                                                                                                             match sc_s != PREG_STATUS_OK {
                                                                                                                                 true -> sc_s,
@@ -2720,9 +2636,9 @@ machine verify_packed_region_counts(
                                                                                                                                         retained,
                                                                                                                                         0u64,
                                                                                                                                         @inputs[..],
-                                                                                                                                        $input_count,
+                                                                                                                                        input_count,
                                                                                                                                         @outputs[..],
-                                                                                                                                        $output_count
+                                                                                                                                        output_count
                                                                                                                                     )
                                                                                                                             }
                                                                                                                         }
@@ -2748,172 +2664,4 @@ machine verify_packed_region_counts(
                 }
             }
     }
-}
-
-public machine verify_packed_region_slice(
-    vector_bank: u16,
-    is_rewrite: bool8,
-    before_bytes: u32,
-    after_bytes: u32,
-    original: @[PackedRegionRow],
-    retained: @[PackedRegionRow],
-    premises: @[PackedPremiseLiteral],
-    classes: @[PackedGraphClass],
-    forms: @[PackedGraphForm],
-    picks: @[u32],
-    roots: @[u32],
-    expected_leaves: @[u32],
-    expected_cutoffs: @[u64],
-    terms: @mutable [PackedTerm],
-    inputs: @mutable [PackedRegBinding],
-    orig_state: @mutable [PackedRegBinding],
-    ret_state: @mutable [PackedRegBinding],
-    outputs: @mutable [PackedOutputEntry],
-    assigned_term: @mutable [u32],
-    pending_class: @mutable [u32],
-    pending_term: @mutable [u32],
-    seen_terms: @mutable [u32],
-    direct_regs: @mutable [u32],
-    direct_bits: @mutable [u16],
-    tclasses: @mutable [PackedTransferClass],
-    tclass_roots: @mutable [u32],
-    gen_leaves: @mutable [u32],
-    gen_cutoffs: @mutable [u64],
-    gen_picks: @mutable [u32],
-    gen_form_starts: @mutable [u32],
-    gen_form_lens: @mutable [u32],
-    gen_forms: @mutable [PackedGraphForm]
-) -> u8 {
-    mutable term_count: u64 = 0u64;
-    mutable input_count: u64 = 0u64;
-    mutable orig_state_count: u64 = 0u64;
-    mutable ret_state_count: u64 = 0u64;
-    mutable output_count: u64 = 0u64;
-    mutable direct_count: u64 = 0u64;
-    mutable tclass_count: u64 = 0u64;
-    mutable gen_leaf_count: u64 = 0u64;
-    mutable gen_form_count: u64 = 0u64;
-    verify_packed_region_counts(
-        vector_bank,
-        is_rewrite,
-        before_bytes,
-        after_bytes,
-        original,
-        retained,
-        premises,
-        classes,
-        forms,
-        picks,
-        roots,
-        expected_leaves,
-        expected_cutoffs,
-        terms,
-        @mutable term_count,
-        inputs,
-        @mutable input_count,
-        orig_state,
-        @mutable orig_state_count,
-        ret_state,
-        @mutable ret_state_count,
-        outputs,
-        @mutable output_count,
-        assigned_term,
-        pending_class,
-        pending_term,
-        seen_terms,
-        direct_regs,
-        direct_bits,
-        @mutable direct_count,
-        tclasses,
-        @mutable tclass_count,
-        tclass_roots,
-        gen_leaves,
-        gen_cutoffs,
-        @mutable gen_leaf_count,
-        gen_picks,
-        gen_form_starts,
-        gen_form_lens,
-        gen_forms,
-        @mutable gen_form_count
-    )
-}
-
-public machine verify_packed_region(
-    vector_bank: u16,
-    is_rewrite: bool8,
-    before_bytes: u32,
-    after_bytes: u32,
-    original: @[PackedRegionRow],
-    retained: @[PackedRegionRow],
-    premises: @[PackedPremiseLiteral],
-    classes: @[PackedGraphClass],
-    forms: @[PackedGraphForm],
-    picks: @[u32],
-    roots: @[u32],
-    expected_leaves: @[u32],
-    expected_cutoffs: @[u64],
-    ws: @mutable PackedRegionWorkspace
-) -> u8 {
-    mutable term_count: u64 = ws.term_count;
-    mutable input_count: u64 = ws.input_count;
-    mutable orig_state_count: u64 = ws.orig_state_count;
-    mutable ret_state_count: u64 = ws.ret_state_count;
-    mutable output_count: u64 = ws.output_count;
-    mutable direct_count: u64 = ws.direct_count;
-    mutable tclass_count: u64 = ws.tclass_count;
-    mutable gen_leaf_count: u64 = ws.gen_leaf_count;
-    mutable gen_form_count: u64 = ws.gen_form_count;
-    let status: u8 = verify_packed_region_counts(
-        vector_bank,
-        is_rewrite,
-        before_bytes,
-        after_bytes,
-        original,
-        retained,
-        premises,
-        classes,
-        forms,
-        picks,
-        roots,
-        expected_leaves,
-        expected_cutoffs,
-        @mutable ws.terms[..],
-        @mutable term_count,
-        @mutable ws.inputs[..],
-        @mutable input_count,
-        @mutable ws.orig_state[..],
-        @mutable orig_state_count,
-        @mutable ws.ret_state[..],
-        @mutable ret_state_count,
-        @mutable ws.outputs[..],
-        @mutable output_count,
-        @mutable ws.assigned_term[..],
-        @mutable ws.pending_class[..],
-        @mutable ws.pending_term[..],
-        @mutable ws.seen_terms[..],
-        @mutable ws.direct_regs[..],
-        @mutable ws.direct_bits[..],
-        @mutable direct_count,
-        @mutable ws.tclasses[..],
-        @mutable tclass_count,
-        @mutable ws.tclass_roots[..],
-        @mutable ws.gen_leaves[..],
-        @mutable ws.gen_cutoffs[..],
-        @mutable gen_leaf_count,
-        @mutable ws.gen_picks[..],
-        @mutable ws.gen_form_starts[..],
-        @mutable ws.gen_form_lens[..],
-        @mutable ws.gen_forms[..],
-        @mutable gen_form_count
-    );
-    ws.term_count = term_count;
-    ws.input_count = input_count;
-    ws.orig_state_count = orig_state_count;
-    ws.ret_state_count = ret_state_count;
-    ws.output_count = output_count;
-    ws.direct_count = direct_count;
-    ws.tclass_count = tclass_count;
-    ws.gen_leaf_count = gen_leaf_count;
-    ws.gen_form_count = gen_form_count;
-    status
 }

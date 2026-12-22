@@ -1,3 +1,11 @@
+// AEGraph bridge (`selected_aegraph_bridge`).
+//
+// Directory map:
+// - `schedule/`: result placement (`placement.omg`) and register-pressure/acceptance guards (`pressure_and_accept.omg`)
+// - `analysis/`: algebra, dominance, known bits, region partitioning, literal sharing, shifts, and visibility
+// - `audit/`: bindings/arguments, replay, sealed invocations, and arm-input audits
+// - `bytes/`: byte capture, matrices/reports, sites/invocations, copy/packed replay, and correspondence checks
+
 use {omega}/build/dependency.omg;
 use aegraph_bridge_test.omg as test;
 use placement_alpha_test.omg as alpha_test;
