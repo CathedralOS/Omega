@@ -228,9 +228,10 @@ pub(crate) fn recover_after_active_resident_rematerialization(
 pub(crate) fn recover_before_legality(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
-    recover_before_legality_loop(ranges, availability, search)
+    recover_before_legality_loop(ranges, availability, cached_legality, search)
 }
 
 fn project_recovery_manifest(

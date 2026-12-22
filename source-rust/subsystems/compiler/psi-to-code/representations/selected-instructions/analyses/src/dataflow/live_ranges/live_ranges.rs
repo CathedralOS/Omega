@@ -88,6 +88,16 @@ pub enum LiveRangeError {
 failed_display!(LiveRangeError, "Terminal live-range derivation failed");
 
 impl ValidatedLiveRanges {
+    /// Drop the underlying per-function live-range rows in parallel when this
+    /// handle is the sole owner and multiple workers are available.
+    pub fn parallel_drop(self) {
+        if worker_budget::current_workers() > 1
+            && let Ok(plan) = std::sync::Arc::try_unwrap(self.plan)
+        {
+            use worker_budget::prelude::*;
+            plan.functions.into_par_iter().for_each(drop);
+        }
+    }
     pub fn shared_plan(&self) -> std::sync::Arc<LiveRangePlan> {
         std::sync::Arc::clone(&self.plan)
     }

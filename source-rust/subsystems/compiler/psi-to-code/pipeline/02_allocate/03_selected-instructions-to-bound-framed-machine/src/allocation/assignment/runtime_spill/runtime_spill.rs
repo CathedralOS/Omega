@@ -59,6 +59,41 @@ pub(crate) struct RuntimeSpillAllocation {
     pub(crate) manifest: ValidatedPostAllocationOptimizationManifest,
 }
 
+impl RuntimeSpillAllocation {
+    pub(crate) fn parallel_drop(self) {
+        let Self {
+            source,
+            last,
+            facts,
+            homes,
+            manifest,
+        } = self;
+        drop(manifest);
+        homes.parallel_drop();
+        facts.legality.parallel_drop();
+        facts.ranges.parallel_drop();
+        facts.liveness.parallel_drop();
+        match last.rewrite {
+            RuntimeSpillStepRewrite::Merged(program) => {
+                if worker_budget::current_workers() > 1
+                    && let Ok(mut plan) = std::sync::Arc::try_unwrap(program.plan)
+                {
+                    use worker_budget::prelude::*;
+                    plan.functions
+                        .take_owned_entries()
+                        .into_par_iter()
+                        .for_each(drop);
+                }
+            }
+            RuntimeSpillStepRewrite::FixedOccurrences(_)
+            | RuntimeSpillStepRewrite::Split(_)
+            | RuntimeSpillStepRewrite::Spill(_)
+            | RuntimeSpillStepRewrite::Rematerialization(_) => {}
+        }
+        source.parallel_drop();
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum RuntimeSpillSource {
     Legality(StagedOptimizedAllocationLegality),
@@ -96,6 +131,18 @@ pub(crate) struct ResolvedSpillSource<'source> {
 }
 
 impl RuntimeSpillSource {
+    pub(crate) fn parallel_drop(self) {
+        match self {
+            Self::Legality(legality) | Self::DeclinedFixedView(legality) => {
+                legality.parallel_drop();
+            }
+            Self::PreLegalityLiveRanges { ranges, .. } => {
+                ranges.parallel_drop();
+            }
+            Self::FixedViewCopies(_) | Self::ActiveResidentRematerialization(_) => {}
+        }
+    }
+
     fn legality_stage(&self) -> Option<&StagedOptimizedAllocationLegality> {
         match self {
             Self::Legality(source) | Self::DeclinedFixedView(source) => Some(source),

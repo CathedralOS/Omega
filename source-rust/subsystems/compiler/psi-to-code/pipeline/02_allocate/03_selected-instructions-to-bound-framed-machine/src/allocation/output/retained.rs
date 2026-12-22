@@ -14,6 +14,13 @@ pub struct RetainedAllocation {
 }
 
 impl RetainedAllocation {
+    pub(crate) fn parallel_drop(self) {
+        let Self { current, .. } = self;
+        if let Ok(current) = Arc::try_unwrap(current) {
+            current.parallel_drop();
+        }
+    }
+
     pub(crate) fn body_facts(&self) -> &Arc<physical_program::NativeBodyFacts> {
         &self.body
     }
@@ -46,7 +53,13 @@ impl RetainedAllocation {
             .map_err(crate::RegisterAllocationError::PostAllocationMachine)?;
         let framed = crate::plan_function_frame(machine.body, machine.current)
             .map_err(crate::RegisterAllocationError::Frame)?;
-        let replay = self.body.retains_stage_inputs().then_some(self);
+        let retain_replay = self.body.retains_stage_inputs();
+        let replay = if retain_replay {
+            Some(self)
+        } else {
+            self.parallel_drop();
+            None
+        };
         Ok(AllocationResult {
             program: framed,
             replay,
@@ -107,14 +120,16 @@ impl RetainedAllocation {
             current.budget_per_pass(),
         )
         .map_err(AllocationAdmissionError::Preservation)?;
+        let captured = Arc::new(
+            super::current::CurrentAllocation::capture(&current, publication)
+                .map_err(AllocationAdmissionError::MachineEffects)?,
+        );
+        staged.parallel_drop();
         Ok(Self {
             body,
             requirements,
             recovery,
-            current: Arc::new(
-                super::current::CurrentAllocation::capture(&current, publication)
-                    .map_err(AllocationAdmissionError::MachineEffects)?,
-            ),
+            current: captured,
         })
     }
 }

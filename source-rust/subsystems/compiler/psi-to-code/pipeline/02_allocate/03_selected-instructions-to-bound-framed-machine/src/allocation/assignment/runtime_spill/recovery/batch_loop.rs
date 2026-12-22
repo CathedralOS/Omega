@@ -74,6 +74,7 @@ fn single_function_program(
 pub(super) fn recover_before_legality(
     ranges: StagedOptimizedLiveRanges,
     availability: ValidatedAllocatorAvailability,
+    cached_legality: Vec<Option<std::sync::Arc<register_homes::FunctionAllocationLegality>>>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<RuntimeSpillAllocation, RuntimeSpillAllocationError> {
     let source = RuntimeSpillSource::PreLegalityLiveRanges {
@@ -89,7 +90,7 @@ pub(super) fn recover_before_legality(
             .map(RuntimeSpillStepRewrite::FixedOccurrences)
             .map_err(RuntimeSpillAllocationError::FixedOccurrences)?;
         let recorded = vec![rewrite.transformation()];
-        let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges(
+        let partial = PartialLegalityRecoveryFacts::analyze_from_live_ranges_reusing(
             resolved.liveness,
             resolved.ranges,
             &resolved.base,
@@ -97,8 +98,15 @@ pub(super) fn recover_before_legality(
             availability,
             environment.physical(),
             environment.reservations(),
+            &cached_legality,
         )
         .map_err(map_reanalysis_error)?;
+        if worker_budget::current_workers() > 1 && cached_legality.len() >= 2 {
+            use worker_budget::prelude::*;
+            cached_legality.into_par_iter().for_each(drop);
+        } else {
+            drop(cached_legality);
+        }
         (rewrite, partial, recorded)
     };
     let sites = partial.no_candidate_views();

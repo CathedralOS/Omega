@@ -71,6 +71,23 @@ pub struct StagedOptimizedLiveness {
 }
 
 impl StagedOptimizedLiveness {
+    /// Drop retained liveness and uniquely-owned selected functions in parallel.
+    pub fn parallel_drop(self) {
+        let Self {
+            selected, liveness, ..
+        } = self;
+        liveness.parallel_drop();
+        if worker_budget::current_workers() > 1
+            && let Ok(mut plan) = std::sync::Arc::try_unwrap(selected.program.plan)
+        {
+            use worker_budget::prelude::*;
+            plan.functions
+                .take_owned_entries()
+                .into_par_iter()
+                .for_each(drop);
+        }
+    }
+
     pub(crate) fn into_parts(self) -> (SelectedOptimizationInput, ValidatedLiveness) {
         (self.selected, self.liveness)
     }

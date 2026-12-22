@@ -436,7 +436,8 @@ fn allocate(
         PreparedAllocationLegality::NoCandidateViews {
             ranges,
             availability,
-        } => recover_without_candidate_views(ranges, availability, search)?,
+            cached_legality,
+        } => recover_without_candidate_views(ranges, availability, cached_legality, search)?,
     };
     let retained = RetainedAllocation::admit(staged, phase.selections().as_slice().into(), body)
         .map_err(RegisterAllocationError::Admission)?;

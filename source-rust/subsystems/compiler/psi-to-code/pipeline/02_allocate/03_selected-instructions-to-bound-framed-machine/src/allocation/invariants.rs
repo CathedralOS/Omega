@@ -13,8 +13,8 @@ use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{
     FrameStorageSlotId, FunctionLiveRanges, LiveRangePlan, LocalStorageSlotId, SelectedFunction,
     SelectedFunctionInvariantError, SelectedInstructionId, SelectedInstructionPlan,
-    VirtualRegisterId, terminator_instruction, terminator_successors,
-    verify_selected_plan_invariants,
+    SelectedInvariantScratch, VirtualRegisterId, terminator_instruction, terminator_successors,
+    verify_selected_function_invariants_with_scratch, verify_selected_function_value_ranges,
 };
 use semantic_vocabulary::MachineId;
 
@@ -157,11 +157,47 @@ pub fn verify_post_allocation_invariants(
     homes: &RegisterHomePlan,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), PostAllocationInvariantError> {
-    verify_selected_plan_invariants(selected).map_err(PostAllocationInvariantError::Selected)?;
+    let verify_selected_function =
+        |selected_scratch: &mut SelectedInvariantScratch, function: &SelectedFunction| {
+            verify_selected_function_invariants_with_scratch(function, selected_scratch)
+                .map_err(PostAllocationInvariantError::Selected)?;
+            if let Some(value_ranges) = selected.contracts.selected_value_ranges(function.machine) {
+                verify_selected_function_value_ranges(function, value_ranges)
+                    .map_err(PostAllocationInvariantError::Selected)?;
+            }
+            Ok(())
+        };
+
+    let range_entries = selected.contracts.all_selected_value_ranges();
+    if let Some(pair) = range_entries
+        .windows(2)
+        .find(|window| window[0].0 >= window[1].0)
+    {
+        return Err(PostAllocationInvariantError::Selected(
+            SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+                machine: pair[1].0,
+                reason: "selected value range entries are unordered or duplicated by machine",
+            },
+        ));
+    }
+    for (machine, value_ranges) in range_entries {
+        value_ranges.verify_invariants().map_err(|reason| {
+            PostAllocationInvariantError::Selected(
+                SelectedFunctionInvariantError::InvalidSelectedValueRanges {
+                    machine: *machine,
+                    reason,
+                },
+            )
+        })?;
+    }
 
     if selected.functions.len() != ranges.functions.len()
         || selected.functions.len() != homes.functions.len()
     {
+        let mut selected_scratch = SelectedInvariantScratch::new();
+        for function in &selected.functions {
+            verify_selected_function(&mut selected_scratch, function)?;
+        }
         return Err(PostAllocationInvariantError::FunctionCountMismatch {
             selected: selected.functions.len(),
             ranges: ranges.functions.len(),
@@ -170,8 +206,13 @@ pub fn verify_post_allocation_invariants(
     }
 
     let footprints = ViewUnitFootprints::from_model(environment.physical().model());
-    let verify = |assigned: &mut StampMap<RegisterViewId>, index: usize| {
+    let verify = |(selected_scratch, assigned): &mut (
+        SelectedInvariantScratch,
+        StampMap<RegisterViewId>,
+    ),
+                  index: usize| {
         let function = &selected.functions[index];
+        verify_selected_function(selected_scratch, function)?;
         let function_ranges = &ranges.functions[index];
         let function_homes = &homes.functions[index];
         if function.machine != function_ranges.machine || function.machine != function_homes.machine
@@ -198,13 +239,16 @@ pub fn verify_post_allocation_invariants(
         // violation in declaration order, independent of worker scheduling.
         indices
             .into_par_iter()
-            .map_init(StampMap::new, verify)
+            .map_init(
+                || (SelectedInvariantScratch::new(), StampMap::new()),
+                verify,
+            )
             .collect::<Result<Vec<_>, _>>()
             .map(|_| ())
     } else {
-        let mut assigned = StampMap::new();
+        let mut scratch = (SelectedInvariantScratch::new(), StampMap::new());
         for index in indices {
-            verify(&mut assigned, index)?;
+            verify(&mut scratch, index)?;
         }
         Ok(())
     }

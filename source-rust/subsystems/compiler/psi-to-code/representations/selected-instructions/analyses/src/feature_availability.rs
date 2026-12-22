@@ -937,13 +937,15 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
         return vec![true; function_count];
     }
 
-    let lookup_index = if functions.is_sorted_by_key(|func| func.borrow().machine) {
+    let function_refs: Vec<&SelectedFunction> =
+        functions.iter().map(std::borrow::Borrow::borrow).collect();
+    let lookup_index = if function_refs.is_sorted_by_key(|func| func.machine) {
         None
     } else {
-        let mut index: Vec<(MachineId, usize)> = functions
+        let mut index: Vec<(MachineId, usize)> = function_refs
             .iter()
             .enumerate()
-            .map(|(position, func)| (func.borrow().machine, position))
+            .map(|(position, func)| (func.machine, position))
             .collect();
         index.sort_unstable_by_key(|&(machine, _)| machine);
         Some(index)
@@ -955,8 +957,8 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
                 .ok()
                 .map(|position| index[position].1)
         } else {
-            functions
-                .binary_search_by_key(&machine, |func| func.borrow().machine)
+            function_refs
+                .binary_search_by_key(&machine, |func| func.machine)
                 .ok()
         }
     };
@@ -968,9 +970,16 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
         .ok()
         .flatten();
 
-    let scan_caller = |function: &F| -> (bool, Vec<(usize, bool)>) {
-        let function = function.borrow();
-        let vec256_vregs = vec256_class.map(|class| build_vec256_vreg_mask(function, class));
+    let scan_one = |function: &SelectedFunction| -> (bool, Vec<(usize, bool)>) {
+        let has_vec256_vreg = vec256_class.is_some_and(|class| {
+            function
+                .virtual_registers
+                .iter()
+                .any(|register| register.class == class)
+        });
+        let vec256_vregs = has_vec256_vreg
+            .then(|| vec256_class.map(|class| build_vec256_vreg_mask(function, class)))
+            .flatten();
         let entry_proof = vec256_vregs
             .as_deref()
             .is_some_and(|mask| entry_block_unconditionally_executes_vec256(function, mask));
@@ -990,7 +999,7 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
             .flatten()
             .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
 
-        let mut outgoing = Vec::new();
+        let mut outgoing_calls = Vec::new();
         for block in &function.blocks {
             let guarded = availability.as_ref().is_some_and(|avail| {
                 avail.is_available_at_block(block.id, CpuFeature::X86_64(feature))
@@ -1001,7 +1010,7 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
                     && let Some(callee_index) = lookup_machine(target_machine)
                 {
                     let site_proven = guarded || saw_vec256_in_block;
-                    outgoing.push((callee_index, site_proven));
+                    outgoing_calls.push((callee_index, site_proven));
                 }
                 if let Some(mask) = vec256_vregs.as_deref()
                     && instruction_uses_vec256(instruction, mask)
@@ -1014,28 +1023,33 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
                 && let Some(callee_index) = lookup_machine(target_machine)
             {
                 let site_proven = guarded || saw_vec256_in_block;
-                outgoing.push((callee_index, site_proven));
+                outgoing_calls.push((callee_index, site_proven));
             }
         }
-        (entry_proof, outgoing)
+        (entry_proof, outgoing_calls)
     };
 
-    let caller_summaries: Vec<(bool, Vec<(usize, bool)>)> =
-        if function_count > 1 && worker_budget::current_workers() > 1 {
+    let scanned: Vec<(bool, Vec<(usize, bool)>)> =
+        if function_count >= 2 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            functions.par_iter().map(scan_caller).collect()
+            function_refs
+                .par_iter()
+                .map(|func| scan_one(func))
+                .collect()
         } else {
-            functions.iter().map(scan_caller).collect()
+            function_refs.iter().map(|func| scan_one(func)).collect()
         };
 
     let mut entry_instruction_proof = vec![false; function_count];
     let mut has_internal_caller = vec![false; function_count];
-    let mut incoming_sites: Vec<Vec<(usize, bool)>> = vec![Vec::new(); function_count];
-    for (caller_index, (entry_proof, outgoing)) in caller_summaries.into_iter().enumerate() {
+    let mut unproven_callees: Vec<Vec<usize>> = vec![Vec::new(); function_count];
+    for (caller_index, (entry_proof, outgoing_calls)) in scanned.into_iter().enumerate() {
         entry_instruction_proof[caller_index] = entry_proof;
-        for (callee_index, site_proven) in outgoing {
+        for (callee_index, site_proven) in outgoing_calls {
             has_internal_caller[callee_index] = true;
-            incoming_sites[callee_index].push((caller_index, site_proven));
+            if !site_proven {
+                unproven_callees[caller_index].push(callee_index);
+            }
         }
     }
 
@@ -1044,8 +1058,7 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
         && let Some(execution) = program_contracts.execution()
     {
         let roots = &execution.callable_invocations().roots;
-        for (function_index, function) in functions.iter().enumerate() {
-            let function = function.borrow();
+        for (function_index, function) in function_refs.iter().enumerate() {
             let is_external = program_contracts
                 .requires_entry_integer_normalization(function.machine)
                 || roots.binary_search(&function.machine).is_ok()
@@ -1062,25 +1075,22 @@ fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction> + Sync>(
 
     // Greatest fixpoint over strictly-internal call graph: an internal function
     // remains proven iff every incoming call site is either locally proven
-    // or comes from a proven caller.
+    // or comes from a proven caller. Propagate unproven callers via worklist in
+    // O(V + E) time.
     let mut entry_proven = vec![false; function_count];
+    let mut worklist = Vec::new();
     for function_index in 0..function_count {
-        entry_proven[function_index] =
-            entry_instruction_proof[function_index] || !externally_entered[function_index];
+        let proven = entry_instruction_proof[function_index] || !externally_entered[function_index];
+        entry_proven[function_index] = proven;
+        if !proven {
+            worklist.push(function_index);
+        }
     }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for function_index in 0..function_count {
-            if !entry_proven[function_index] || entry_instruction_proof[function_index] {
-                continue;
-            }
-            if incoming_sites[function_index]
-                .iter()
-                .any(|&(caller_index, site_proven)| !site_proven && !entry_proven[caller_index])
-            {
-                entry_proven[function_index] = false;
-                changed = true;
+    while let Some(unproven_caller) = worklist.pop() {
+        for &callee_index in &unproven_callees[unproven_caller] {
+            if entry_proven[callee_index] && !entry_instruction_proof[callee_index] {
+                entry_proven[callee_index] = false;
+                worklist.push(callee_index);
             }
         }
     }
