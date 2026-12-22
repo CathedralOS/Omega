@@ -184,22 +184,7 @@ public machine test_erased_term_formation_and_single_anonymous_dispatch()
     ];
     let arg_idx: [u64; 4] = [0u64, 1u64, 3u64, 2u64];
     mutable stack: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     // Leaf fast path skips stack.
@@ -311,4 +296,63 @@ public machine test_erased_term_operands_unbounded_stack_and_fail_closed()
     // Negative twin 3: mid-traversal stack overflow on 64-slot stack fails closed.
     let deep_overflow: |expr|::FormationCheckResult = |ep|::erased_term_operands_formed(@deep_terms[..], @deep_args[..], 0u64, @mutable stack_64[..]);
     assert_true(!deep_overflow.formed && deep_overflow.used_stack);
+}
+
+public machine test_chained_cast_qualification_and_aliased_constructor_twins()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap {
+    // Positive twin: chained inner cast on a record preserves inner qualification and checks matching target qual.
+    let chained_ok: |expr|::CastInnerTargetResult = |ep|::plan_chained_cast_inner_target(false, true, true, true, true, 55u64, 55u64);
+    assert_true(chained_ok.preserve_inner_qual && chained_ok.qualification_matches);
+    // Positive twin: unqualified record operand stays unqualified so requalify sees the domain transition.
+    let unqual_operand: |expr|::CastInnerTargetResult = |ep|::plan_chained_cast_inner_target(false, true, true, false, false, 0u64, 55u64);
+    assert_true(!unqual_operand.preserve_inner_qual && unqual_operand.qualification_matches);
+    // Negative twin: existing outer qualification mismatch refuses coercion; scalar target never preserves record inner qual.
+    let qual_mismatch: |expr|::CastInnerTargetResult = |ep|::plan_chained_cast_inner_target(false, true, true, true, true, 55u64, 99u64);
+    let scalar_target: |expr|::CastInnerTargetResult = |ep|::plan_chained_cast_inner_target(true, false, true, true, false, 0u64, 55u64);
+    assert_true(qual_mismatch.preserve_inner_qual && !qual_mismatch.qualification_matches);
+    assert_true(!scalar_target.preserve_inner_qual);
+
+    // Positive twins: aliased constructor matching by resolved symbol or name fallback.
+    assert_true(|ep|::constructor_matches_value_indexed_destination(|expr|::ConstructorMatchInput {
+        has_dest_symbol: true,
+        dest_symbol: 700u64,
+        has_ctor_symbol: true,
+        ctor_symbol: 700u64,
+        dest_name_matches_ctor_name: false,
+        app_type_is_generic: false
+    }));
+    assert_true(|ep|::constructor_matches_value_indexed_destination(|expr|::ConstructorMatchInput {
+        has_dest_symbol: true,
+        dest_symbol: 700u64,
+        has_ctor_symbol: false,
+        ctor_symbol: 0u64,
+        dest_name_matches_ctor_name: true,
+        app_type_is_generic: false
+    }));
+    // Negative twins: mismatched symbol, missing destination symbol, or explicit generic application type fails closed.
+    assert_true(!|ep|::constructor_matches_value_indexed_destination(|expr|::ConstructorMatchInput {
+        has_dest_symbol: true,
+        dest_symbol: 700u64,
+        has_ctor_symbol: true,
+        ctor_symbol: 701u64,
+        dest_name_matches_ctor_name: true,
+        app_type_is_generic: false
+    }));
+    assert_true(!|ep|::constructor_matches_value_indexed_destination(|expr|::ConstructorMatchInput {
+        has_dest_symbol: false,
+        dest_symbol: 0u64,
+        has_ctor_symbol: false,
+        ctor_symbol: 0u64,
+        dest_name_matches_ctor_name: true,
+        app_type_is_generic: false
+    }));
+    assert_true(!|ep|::constructor_matches_value_indexed_destination(|expr|::ConstructorMatchInput {
+        has_dest_symbol: true,
+        dest_symbol: 700u64,
+        has_ctor_symbol: true,
+        ctor_symbol: 700u64,
+        dest_name_matches_ctor_name: true,
+        app_type_is_generic: true
+    }));
 }

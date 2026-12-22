@@ -24,11 +24,14 @@ use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/type_rows.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/publication_facts.omg as publication;
+use lower/freeze_types.omg as freezer;
 
 public trait PolicyLoweringTests {
     machine run()
@@ -7433,4 +7436,150 @@ public machine test_const_integer128_lowers_with_exact_words()
     require_ok(|lowerer|::is_ok(@program) && program.inst_count > 0u32);
     require_ok(program.insts[0].op == |lpir|::OP_CONST_INTEGER128 && program.insts[0].type_id == wide_ty);
     require_ok(program.insts[0].imm_u64 == 18446744073709551614u64 && program.insts[0].arg_a == 16383u32 && program.insts[0].arg_b == 0u32);
+}
+
+public machine test_core_primitives_erased_linear_omission_and_aliased_constructor()
+    satisfies ConstStringLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "build_box");
+    let prim_name: u32 = |rside|::intern_name(@mutable resolved.names, "split_each");
+    let plain_bodyless_name: u32 = |rside|::intern_name(@mutable resolved.names, "missing_impl");
+    let region_name: u32 = |rside|::intern_name(@mutable resolved.names, "Region");
+    let box_name: u32 = |rside|::intern_name(@mutable resolved.names, "Box");
+    let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "BoxAlias");
+    let other_name: u32 = |rside|::intern_name(@mutable resolved.names, "Other");
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "custody");
+
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 1u64);
+    let prim_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, prim_name, true, 0u32, 1u64, 2u64);
+    let missing_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        plain_bodyless_name,
+        true,
+        0u32,
+        2u64,
+        3u64
+    );
+    let region_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, region_name, true, 0u32, 3u64, 4u64);
+    let box_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, box_name, true, 0u32, 4u64, 5u64);
+    let field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, box_sym, field_name, true, 0u32, 5u64, 6u64);
+    let alias_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TYPE_ALIAS, |rside|::ROOT_SYMBOL, alias_name, true, 0u32, 6u64, 7u64);
+    let other_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, other_name, true, 0u32, 7u64, 8u64);
+
+    require_ok(region_sym > 0u32 && (region_sym as u64) <= resolved.multiplicity.length);
+    resolved.multiplicity[(region_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_LINEAR;
+    resolved.primitives.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: prim_sym,
+        kind: |primitives|::PRIMITIVE_KIND_CORE_EACH,
+        op: 10u8
+    };
+    resolved.primitives.sealed_primitives.count = 1u64;
+    resolved.primitives.intrinsic_decls.each_at = region_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_for_symbols(@mutable typed, 128u64);
+    typed.sealed_primitives.entries[0u64] = |primitives|::SealedPrimitiveEntry {
+        symbol: prim_sym,
+        kind: |primitives|::PRIMITIVE_KIND_CORE_EACH,
+        op: 10u8
+    };
+    typed.sealed_primitives.count = 1u64;
+    typed.intrinsic_decls.each_at = region_sym;
+    require_ok(|tside|::record_erased_data(@mutable typed, region_sym));
+
+    let region_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, region_sym, 0u32, 0u32);
+    let box_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, box_sym, 0u32, 0u32);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, |tside|::TYPE_UNIT, 0u32, 0u32);
+    set_sym_type(@mutable typed, fn_sym, fn_ty);
+    set_sym_type(@mutable typed, region_sym, region_ty);
+    set_sym_type(@mutable typed, box_sym, box_ty);
+    set_sym_type(@mutable typed, field_sym, region_ty);
+    set_sym_type(@mutable typed, alias_sym, box_ty);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.data_members[0] = |declarations|::DataMember::Field {
+        value: |declarations|::DataField { is_erased: true, type_reference: make_handle(0u64), .. }
+    };
+    tables.data_member_count = 1u64;
+    tables.type_references.nodes[0] = |references|::TypeReferenceNode::Named { name: |references|::StaticName { .. } };
+    tables.type_references.count = 1u64;
+    resolved.type_syms[0] = region_sym;
+    typed.type_ref_types[0] = region_ty;
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+
+    // 1. Freeze preserves sealed_primitives and intrinsic_decls into LoweredTypes.
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(|freezer|::freeze(@resolved, @typed, @mutable program.types, resolved.symbol_count as u64));
+    let frozen_match: |publication|::SealedPrimitiveMatch = |publication|::lookup_sealed_primitive(@program.types.publication.primitives, prim_sym);
+    require_ok(frozen_match.found && frozen_match.kind == |publication|::PRIMITIVE_KIND_CORE_EACH && frozen_match.op == 10u8);
+    require_ok(|publication|::is_sealed_primitive(@program.types.publication.primitives, prim_sym));
+    require_ok(!|publication|::is_sealed_primitive(@program.types.publication.primitives, missing_sym));
+    require_ok(|publication|::lookup_intrinsic_decl(@program.types.publication.primitives, region_sym) == |publication|::INTRINSIC_DECL_EACH_AT);
+
+    // 2. Bodyless sealed core primitive is admitted; ordinary bodyless machine fails closed.
+    let bodyless_decl: |machines|::Machine = |machines|::Machine { bodyless: true, .. };
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "split_each");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, bodyless_decl, prim_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "missing_impl");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, bodyless_decl, missing_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == missing_sym);
+
+    // 3. Negative twin: omitting a linear `[erased]` custody field via `..` refuses even if zeroable_records is set.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { zero_omitted_fields: true, .. }
+    };
+    tables.expressions.count = 1u64;
+    resolved.expr_syms[0] = box_sym;
+    typed.expr_types[0] = box_ty;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(box_sym > 0u32 && (box_sym as u64) <= program.records.length && (box_sym as u64) <= program.zeroable_records.length);
+    program.records[(box_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.field_count = 1u64;
+    program.zeroable_records[(box_sym - 1u32) as u64] = true;
+    |fixtures|::prepare(@mutable tables.spellings, "build_box");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    // 4. Positive + negative twin for aliased constructor symbol matching on non-linear `[copy, erased]` record.
+    resolved.multiplicity[(region_sym - 1u32) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    resolved.expr_syms[0] = alias_sym;
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= program.zeroable_records.length);
+    program.records[(region_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 };
+    program.zeroable_records[(region_sym - 1u32) as u64] = true;
+    |fixtures|::prepare(@mutable tables.spellings, "build_box");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 2u32 && program.insts[1].op == |lpir|::OP_STRUCT_INIT);
+
+    // Negative twin: mismatched non-alias constructor symbol refuses with LOWER_REFUSAL_INVALID_HANDLE.
+    resolved.expr_syms[0] = other_sym;
+    |lpir|::init_lowered_program(@mutable program);
+    require_ok(region_sym > 0u32 && (region_sym as u64) <= program.records.length && (region_sym as u64) <= program.zeroable_records.length);
+    program.records[(region_sym - 1u32) as u64] = |lpir|::SourceRecord::Fields { first: 0u32, count: 0u32 };
+    program.zeroable_records[(region_sym - 1u32) as u64] = true;
+    |fixtures|::prepare(@mutable tables.spellings, "build_box");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }

@@ -476,3 +476,117 @@ public machine test_authority_unbounded_rep_read_and_zero_established_into()
         }
     }
 }
+
+public machine test_core_resident_each_and_constrained_arg_refs_twins()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap {
+    // Positive twins: all 16 CoreResident ops (0..=15) classify cleanly; op 16 fails closed.
+    verify_resident_range(0u8);
+    let bad_resident: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(|bnd|::EXEC_FAMILY_CORE_RESIDENT, 16u8, false, 0u64, 0u64);
+    assert_true(!bad_resident.valid);
+
+    // Positive + negative twins: CoreResidentPinnedFieldMut requires non-zero (owner, field).
+    let good_pinned: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT,
+        0u8,
+        true,
+        12u64,
+        34u64
+    );
+    assert_true(good_pinned.valid && good_pinned.pinned_owner == 12u64 && good_pinned.pinned_field == 34u64);
+    assert_true(|ep|::core_execution_allows_result_reference_sources(good_pinned));
+    assert_true(|ep|::core_execution_suppresses_reference_outputs(good_pinned));
+    let missing_pinned: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT,
+        0u8,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(!missing_pinned.valid);
+    assert_true(|ep|::validate_pinned_field_mut_target(true, true, false, true));
+    assert_true(!|ep|::validate_pinned_field_mut_target(true, true, true, true));
+
+    // Positive twins: all 25 CoreEach ops (0..=24) classify cleanly; op 25 fails closed.
+    verify_each_range(0u8);
+    let bad_each: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(|bnd|::EXEC_FAMILY_CORE_EACH, 25u8, false, 0u64, 0u64);
+    assert_true(!bad_each.valid);
+
+    // Result reference source allowance & Each merge detection twins.
+    let res_borrow: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_RESIDENT,
+        |bnd|::CORE_RESIDENT_OP_BORROW_MUT,
+        false,
+        0u64,
+        0u64
+    );
+    let res_init: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_RESIDENT,
+        |bnd|::CORE_RESIDENT_OP_INITIALIZE,
+        false,
+        0u64,
+        0u64
+    );
+    let each_borrow: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_EACH,
+        |bnd|::CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        false,
+        0u64,
+        0u64
+    );
+    let each_merge: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(
+        |bnd|::EXEC_FAMILY_CORE_EACH,
+        |bnd|::CORE_EACH_OP_SPARSE_MERGE,
+        false,
+        0u64,
+        0u64
+    );
+    assert_true(|ep|::core_execution_allows_result_reference_sources(res_borrow));
+    assert_true(!|ep|::core_execution_allows_result_reference_sources(res_init));
+    assert_true(|ep|::core_execution_allows_result_reference_sources(each_borrow));
+    assert_true(!|ep|::core_execution_allows_result_reference_sources(each_merge));
+    assert_true(|ep|::core_execution_is_each_merge(each_merge));
+    assert_true(!|ep|::core_execution_is_each_merge(each_borrow));
+
+    // `constrained_arg_refs` deduplication positive + negative twins.
+    mutable cache: [|bnd|::ConstrainedArgRefEntry; 4];
+    let first: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], 0u64, 10u32, 20u32, 501u32, false, true);
+    assert_true(first.inserted && first.count == 1u64 && first.canonical_ref == 501u32);
+    let duplicate: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], first.count, 10u32, 20u32, 599u32, false, true);
+    assert_true(!duplicate.inserted && duplicate.count == 1u64 && duplicate.canonical_ref == 501u32);
+    let nested_bypass: |bnd|::ConstrainedArgDedupResult = |ep|::dedup_constrained_arg_ref(@mutable cache[..], duplicate.count, 10u32, 20u32, 600u32, true, true);
+    assert_true(!nested_bypass.inserted && nested_bypass.canonical_ref == 600u32);
+
+    machine verify_resident_range(
+        op_code: u8
+    )
+        requires op_code <= 16u8
+        terminates by 16u8 - op_code
+        crashes? Trap {
+        transition op_code == 16u8 {
+            true -> {},
+            false -> {
+                let exec: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(|bnd|::EXEC_FAMILY_CORE_RESIDENT, op_code, false, 0u64, 0u64);
+                assert_true(exec.valid && exec.family == |bnd|::EXEC_FAMILY_CORE_RESIDENT && exec.sub_op == op_code);
+                verify_resident_range(op_code + 1u8)
+            }
+        }
+    }
+
+    machine verify_each_range(
+        op_code: u8
+    )
+        requires op_code <= 25u8
+        terminates by 25u8 - op_code
+        crashes? Trap {
+        transition op_code == 25u8 {
+            true -> {},
+            false -> {
+                let exec: |bnd|::SealedPrimitiveExec = |ep|::classify_core_primitive_execution(|bnd|::EXEC_FAMILY_CORE_EACH, op_code, false, 0u64, 0u64);
+                assert_true(exec.valid && exec.family == |bnd|::EXEC_FAMILY_CORE_EACH && exec.sub_op == op_code);
+                assert_true(|ep|::core_execution_suppresses_reference_outputs(exec));
+                verify_each_range(op_code + 1u8)
+            }
+        }
+    }
+}

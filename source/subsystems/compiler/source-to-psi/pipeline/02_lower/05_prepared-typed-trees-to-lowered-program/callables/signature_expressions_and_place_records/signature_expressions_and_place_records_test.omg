@@ -258,3 +258,67 @@ public machine test_signature_expressions_and_place_records_entrypoints_wiring()
         }
     };
 }
+
+public machine test_custody_erased_lifetimes_and_structural_field_preservation_twins()
+    satisfies Stage05SignatureExpressionsAndRecordsTests::run
+    crashes? Trap {
+    let empty_regions: [u64; 2] = [0u64, 0u64];
+
+    // Positive twins: Resident uses element arg index 2, Each* uses index 1, and both propagate erased lifetimes.
+    let resident_arg: |r|::CustodyElementArgResult = |entry|::custody_element_arg_index(|r|::CUSTODY_INTRINSIC_RESIDENT);
+    let each_arg: |r|::CustodyElementArgResult = |entry|::custody_element_arg_index(|r|::CUSTODY_INTRINSIC_EACH);
+    let sparse_arg: |r|::CustodyElementArgResult = |entry|::custody_element_arg_index(|r|::CUSTODY_INTRINSIC_SPARSE_EACH_AT);
+    let resident_erased_lt: bool8 = |entry|::record_has_erased_lifetimes(
+        false,
+        @empty_regions[..],
+        0u64,
+        @empty_regions[..],
+        0u64,
+        |r|::CUSTODY_INTRINSIC_RESIDENT,
+        true
+    );
+    let each_erased_lt: bool8 = |entry|::record_has_erased_lifetimes(
+        false,
+        @empty_regions[..],
+        0u64,
+        @empty_regions[..],
+        0u64,
+        |r|::CUSTODY_INTRINSIC_EACH_AT,
+        true
+    );
+    let preserves_custody_field: bool8 = |entry|::is_erased_structural_field_preserved(true, false, true, 2u64);
+    let preserves_empty_struct_field: bool8 = |entry|::is_erased_structural_field_preserved(true, false, false, 0u64);
+
+    // Negative twins: unknown intrinsic, BorrowingOpaque, plain element, mathematical evidence, or runtime field fail closed.
+    let none_arg: |r|::CustodyElementArgResult = |entry|::custody_element_arg_index(|r|::CUSTODY_INTRINSIC_NONE);
+    let opaque_suppressed: bool8 = |entry|::record_has_erased_lifetimes(
+        true,
+        @empty_regions[..],
+        0u64,
+        @empty_regions[..],
+        0u64,
+        |r|::CUSTODY_INTRINSIC_RESIDENT,
+        true
+    );
+    let plain_elem_no_lt: bool8 = |entry|::record_has_erased_lifetimes(
+        false,
+        @empty_regions[..],
+        0u64,
+        @empty_regions[..],
+        0u64,
+        |r|::CUSTODY_INTRINSIC_EACH,
+        false
+    );
+    let rejects_math_evidence: bool8 = |entry|::is_erased_structural_field_preserved(true, true, true, 0u64);
+    let rejects_non_erased_field: bool8 = |entry|::is_erased_structural_field_preserved(false, false, true, 0u64);
+    let rejects_nonempty_runtime_target: bool8 = |entry|::is_erased_structural_field_preserved(true, false, false, 2u64);
+
+    match resident_arg.found && resident_arg.element_arg_index == 2u64 && each_arg.found && each_arg.element_arg_index == 1u64 && sparse_arg.found
+            && sparse_arg.element_arg_index == 1u64 && !none_arg.found && resident_erased_lt && each_erased_lt && !opaque_suppressed && !plain_elem_no_lt
+            && preserves_custody_field && preserves_empty_struct_field && !rejects_math_evidence && !rejects_non_erased_field && !rejects_nonempty_runtime_target {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}

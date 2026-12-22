@@ -451,3 +451,420 @@ public machine is_machine_covered_sorted(
         }
     }
 }
+
+// --- Sibling value-index invariants, establish_value_index_invariant,      ---
+// --- and generic Measure::project / generic_carrier_base_matches.          ---
+
+public const SCALAR_KIND_NONE: u8 = 0u8;
+public const SCALAR_KIND_INTEGER: u8 = 1u8;
+public const SCALAR_KIND_ADDRESS: u8 = 2u8;
+public const SCALAR_KIND_BOOLEAN: u8 = 3u8;
+public const SCALAR_KIND_OTHER: u8 = 4u8;
+
+public const CARRIER_KIND_OTHER: u8 = 0u8;
+public const CARRIER_KIND_DATA: u8 = 1u8;
+public const CARRIER_KIND_GENERIC_INSTANCE: u8 = 2u8;
+
+public const VALUE_INDEX_OK: u64 = 0u64;
+public const VALUE_INDEX_ERR_CAPACITY: u64 = 1u64;
+public const VALUE_INDEX_ERR_NON_SCALAR: u64 = 2u64;
+
+public data SiblingFieldRow [copy] {
+    field_id: u64;
+    name_hash: u64;
+    scalar_kind: u8;
+    is_erased: bool8;
+    has_case: bool8;
+    case_ordinal: u64;
+    is_value_parameter: bool8;
+}
+
+public data ConstBindingRow [copy] {
+    name_hash: u64;
+    term_id: u64;
+    scalar_kind: u8;
+}
+
+public data ResolvedValueIndex [copy] {
+    found: bool8;
+    from_sibling: bool8;
+    from_erased_sibling: bool8;
+    field_id: u64;
+    term_id: u64;
+    uses_case_segment: bool8;
+    case_id: u64;
+}
+
+machine scalar_kind_supports_value_index(
+    scalar_kind: u8
+) -> bool8 {
+    scalar_kind == SCALAR_KIND_INTEGER || scalar_kind == SCALAR_KIND_ADDRESS || scalar_kind == SCALAR_KIND_BOOLEAN
+}
+
+// Mirrors Rust `contracts/domains.rs::lower_nested_field_value_indices` lines 1053-1107:
+// resolves a value-index argument against runtime sibling fields first, then
+// `sibling_erased` fields matching the active case (excluding value parameters),
+// then enclosing `const_bindings`. Fails closed on missing binding or scalar mismatch.
+public machine resolve_sibling_value_index(
+    siblings: @[SiblingFieldRow],
+    sibling_count: u64,
+    const_bindings: @[ConstBindingRow],
+    const_count: u64,
+    has_sibling_case: bool8,
+    sibling_case_ordinal: u64,
+    sibling_case_id: u64,
+    target_name_hash: u64,
+    expected_scalar_kind: u8
+) -> ResolvedValueIndex {
+    let missing: ResolvedValueIndex = ResolvedValueIndex {
+        found: false,
+        from_sibling: false,
+        from_erased_sibling: false,
+        field_id: 0u64,
+        term_id: 0u64,
+        uses_case_segment: false,
+        case_id: 0u64
+    };
+    transition target_name_hash == 0u64 || !scalar_kind_supports_value_index(expected_scalar_kind) {
+        true -> missing,
+        false -> {
+            let runtime_hit: ResolvedValueIndex = scan_siblings(
+                siblings,
+                sibling_count,
+                false,
+                has_sibling_case,
+                sibling_case_ordinal,
+                sibling_case_id,
+                target_name_hash,
+                expected_scalar_kind,
+                0u64
+            );
+            transition runtime_hit.found {
+                true -> runtime_hit,
+                false -> {
+                    let erased_hit: ResolvedValueIndex = scan_siblings(
+                        siblings,
+                        sibling_count,
+                        true,
+                        has_sibling_case,
+                        sibling_case_ordinal,
+                        sibling_case_id,
+                        target_name_hash,
+                        expected_scalar_kind,
+                        0u64
+                    );
+                    transition erased_hit.found {
+                        true -> erased_hit,
+                        false -> scan_consts(const_bindings, const_count, target_name_hash, expected_scalar_kind, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_siblings(
+        siblings: @[SiblingFieldRow],
+        sibling_count: u64,
+        want_erased: bool8,
+        has_sibling_case: bool8,
+        sibling_case_ordinal: u64,
+        sibling_case_id: u64,
+        target_name_hash: u64,
+        expected_scalar_kind: u8,
+        row_index: u64
+    ) -> ResolvedValueIndex
+        requires row_index <= siblings.length
+        terminates by siblings.length - row_index {
+        transition row_index >= sibling_count || row_index >= siblings.length {
+            true ->
+                ResolvedValueIndex {
+                    found: false,
+                    from_sibling: false,
+                    from_erased_sibling: false,
+                    field_id: 0u64,
+                    term_id: 0u64,
+                    uses_case_segment: false,
+                    case_id: 0u64
+                },
+            false -> {
+                let row: SiblingFieldRow = siblings[row_index];
+                let case_matches: bool8 = !want_erased || (row.has_case == has_sibling_case && (!has_sibling_case || row.case_ordinal == sibling_case_ordinal));
+                let eligible: bool8 = row.is_erased == want_erased && (!want_erased || !row.is_value_parameter) && case_matches;
+                transition eligible && row.name_hash == target_name_hash {
+                    true ->
+                        match row.scalar_kind == expected_scalar_kind {
+                            true ->
+                                ResolvedValueIndex {
+                                    found: true,
+                                    from_sibling: true,
+                                    from_erased_sibling: want_erased,
+                                    field_id: row.field_id,
+                                    term_id: 0u64,
+                                    uses_case_segment: has_sibling_case,
+                                    case_id: match has_sibling_case {
+                                        true -> sibling_case_id,
+                                        false -> 0u64
+                                    }
+                                },
+                            false ->
+                                ResolvedValueIndex {
+                                    found: false,
+                                    from_sibling: false,
+                                    from_erased_sibling: false,
+                                    field_id: 0u64,
+                                    term_id: 0u64,
+                                    uses_case_segment: false,
+                                    case_id: 0u64
+                                }
+                        },
+                    false ->
+                        scan_siblings(
+                            siblings,
+                            sibling_count,
+                            want_erased,
+                            has_sibling_case,
+                            sibling_case_ordinal,
+                            sibling_case_id,
+                            target_name_hash,
+                            expected_scalar_kind,
+                            row_index + 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_consts(
+        const_bindings: @[ConstBindingRow],
+        const_count: u64,
+        target_name_hash: u64,
+        expected_scalar_kind: u8,
+        row_index: u64
+    ) -> ResolvedValueIndex
+        requires row_index <= const_bindings.length
+        terminates by const_bindings.length - row_index {
+        transition row_index >= const_count || row_index >= const_bindings.length {
+            true ->
+                ResolvedValueIndex {
+                    found: false,
+                    from_sibling: false,
+                    from_erased_sibling: false,
+                    field_id: 0u64,
+                    term_id: 0u64,
+                    uses_case_segment: false,
+                    case_id: 0u64
+                },
+            false -> {
+                let row: ConstBindingRow = const_bindings[row_index];
+                transition row.name_hash == target_name_hash && row.scalar_kind == expected_scalar_kind {
+                    true ->
+                        ResolvedValueIndex {
+                            found: true,
+                            from_sibling: false,
+                            from_erased_sibling: false,
+                            field_id: 0u64,
+                            term_id: row.term_id,
+                            uses_case_segment: false,
+                            case_id: 0u64
+                        },
+                    false -> scan_consts(const_bindings, const_count, target_name_hash, expected_scalar_kind, row_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data ValueIndexTerm [copy] {
+    field_id: u64;
+    scalar_kind: u8;
+    is_value_parameter: bool8;
+    term_value_id: u64;
+    is_const: bool8;
+}
+
+public data ValueIndexCheckPlan [copy] {
+    error_code: u64;
+    emitted: bool8;
+    check_block_id: u64;
+    checked_place_id: u64;
+    scalar_param_count: u64;
+    predicate_clause_count: u64;
+}
+
+machine contains_value_id(
+    values: @[u64],
+    count: u64,
+    target_id: u64,
+    entry_index: u64
+) -> bool8
+    requires entry_index <= values.length
+    terminates by values.length - entry_index {
+    transition {
+        entry_index >= count || entry_index >= values.length -> false,
+        values[entry_index] == target_id -> true,
+        _ -> contains_value_id(values, count, target_id, entry_index + 1u64)
+    }
+}
+
+// Mirrors Rust `lower/places/establishment.rs` lines 227-256 and
+// `lower/places/paths.rs::establish_value_index_invariant` lines 1045-1150:
+// collects value-parameter erased fields on integer/address/boolean terms,
+// deduplicates referenced runtime scalar ValueIds into check-block parameters,
+// and records one equality predicate per value-index field.
+public machine establish_value_index_invariant(
+    captured: @[ValueIndexTerm],
+    captured_count: u64,
+    next_block_id: u64,
+    next_place_id: u64,
+    out_scalar_params: @mutable [u64],
+    out_predicate_fields: @mutable [u64]
+) -> ValueIndexCheckPlan {
+    mutable scalar_count: u64 = 0u64;
+    mutable clause_count: u64 = 0u64;
+    let status: u64 = collect(captured, captured_count, out_scalar_params, @mutable scalar_count, out_predicate_fields, @mutable clause_count, 0u64);
+    transition {
+        status != VALUE_INDEX_OK ->
+            ValueIndexCheckPlan {
+                error_code: status,
+                emitted: false,
+                check_block_id: 0u64,
+                checked_place_id: 0u64,
+                scalar_param_count: 0u64,
+                predicate_clause_count: 0u64
+            },
+        clause_count == 0u64 ->
+            ValueIndexCheckPlan {
+                error_code: VALUE_INDEX_OK,
+                emitted: false,
+                check_block_id: 0u64,
+                checked_place_id: 0u64,
+                scalar_param_count: 0u64,
+                predicate_clause_count: 0u64
+            },
+        _ ->
+            ValueIndexCheckPlan {
+                error_code: VALUE_INDEX_OK,
+                emitted: true,
+                check_block_id: next_block_id,
+                checked_place_id: next_place_id,
+                scalar_param_count: scalar_count,
+                predicate_clause_count: clause_count
+            }
+    }
+
+    machine append_value_index_term(
+        term: ValueIndexTerm,
+        out_scalar_params: @mutable [u64],
+        scalar_count: @mutable u64,
+        out_predicate_fields: @mutable [u64],
+        clause_count: @mutable u64
+    ) -> u64 {
+        let clause_slot: u64 = $clause_count;
+        transition {
+            !scalar_kind_supports_value_index(term.scalar_kind) -> VALUE_INDEX_ERR_NON_SCALAR,
+            clause_slot >= out_predicate_fields.length -> VALUE_INDEX_ERR_CAPACITY,
+            _ -> {
+                out_predicate_fields[clause_slot] = term.field_id;
+                $clause_count = clause_slot + 1u64;
+                let need_param: bool8 = !term.is_const && term.term_value_id != 0u64 && !contains_value_id(
+                    @out_scalar_params[..],
+                    $scalar_count,
+                    term.term_value_id,
+                    0u64
+                );
+                let param_slot: u64 = $scalar_count;
+                transition {
+                    !need_param -> VALUE_INDEX_OK,
+                    param_slot >= out_scalar_params.length -> VALUE_INDEX_ERR_CAPACITY,
+                    _ -> {
+                        out_scalar_params[param_slot] = term.term_value_id;
+                        $scalar_count = param_slot + 1u64;
+                        VALUE_INDEX_OK
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect(
+        captured: @[ValueIndexTerm],
+        captured_count: u64,
+        out_scalar_params: @mutable [u64],
+        scalar_count: @mutable u64,
+        out_predicate_fields: @mutable [u64],
+        clause_count: @mutable u64,
+        term_index: u64
+    ) -> u64
+        requires term_index <= captured.length
+        terminates by captured.length - term_index {
+        transition term_index >= captured_count || term_index >= captured.length {
+            true -> VALUE_INDEX_OK,
+            false -> {
+                let term: ValueIndexTerm = captured[term_index];
+                let step_status: u64 = match term.is_value_parameter {
+                    false -> VALUE_INDEX_OK,
+                    true -> append_value_index_term(term, out_scalar_params, scalar_count, out_predicate_fields, clause_count)
+                };
+                transition step_status == VALUE_INDEX_OK {
+                    false -> step_status,
+                    true -> collect(captured, captured_count, out_scalar_params, scalar_count, out_predicate_fields, clause_count, term_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data CarrierTypeDesc [copy] {
+    name_hash: u64;
+    carrier_kind: u8;
+    owner_symbol: u64;
+    generic_arg_count: u64;
+}
+
+// Mirrors Rust `contracts/content.rs::generic_carrier_base_matches` lines 185-205:
+// admits generic `Measure::project` signatures whose subject carrier matches the
+// domain's target carrier by nominal name or by canonical `Data`/`GenericInstance` owner.
+public machine generic_carrier_base_matches(
+    subject_inner: CarrierTypeDesc,
+    domain_target: CarrierTypeDesc
+) -> bool8 {
+    let names_match: bool8 = subject_inner.name_hash != 0u64 && subject_inner.name_hash == domain_target.name_hash;
+    let subject_nominal: bool8 = subject_inner.carrier_kind == CARRIER_KIND_DATA || subject_inner.carrier_kind == CARRIER_KIND_GENERIC_INSTANCE;
+    let target_nominal: bool8 = domain_target.carrier_kind == CARRIER_KIND_DATA || domain_target.carrier_kind == CARRIER_KIND_GENERIC_INSTANCE;
+    let owners_match: bool8 = subject_nominal && target_nominal && subject_inner.owner_symbol != 0u64 && subject_inner.owner_symbol == domain_target.owner_symbol;
+    let zero_arg_bridge: bool8 = owners_match && ((subject_inner.carrier_kind == domain_target.carrier_kind) || ((subject_inner.carrier_kind != CARRIER_KIND_GENERIC_INSTANCE
+        || subject_inner.generic_arg_count == 0u64) && (domain_target.carrier_kind != CARRIER_KIND_GENERIC_INSTANCE || domain_target.generic_arg_count == 0u64)));
+    names_match || zero_arg_bridge
+}
+
+// Mirrors Rust `contracts/content.rs::resolve_algebra_parameter` lines 259-308:
+// substitutes a generic `Measure` space/unit parameter with the concrete canonical
+// argument hash from the instantiated carrier, preserving space isolation.
+public machine resolve_generic_algebra_parameter(
+    param_name_hash: u64,
+    machine_param_hashes: @[u64],
+    concrete_arg_hashes: @[u64],
+    param_count: u64
+) -> u64 {
+    scan_params(param_name_hash, machine_param_hashes, concrete_arg_hashes, param_count, 0u64)
+
+    machine scan_params(
+        param_name_hash: u64,
+        machine_param_hashes: @[u64],
+        concrete_arg_hashes: @[u64],
+        param_count: u64,
+        param_index: u64
+    ) -> u64
+        requires param_index <= machine_param_hashes.length
+        terminates by machine_param_hashes.length - param_index {
+        transition {
+            param_index >= param_count || param_index >= machine_param_hashes.length -> param_name_hash,
+            machine_param_hashes[param_index] == param_name_hash ->
+                match param_index < concrete_arg_hashes.length && concrete_arg_hashes[param_index] != 0u64 {
+                    true -> concrete_arg_hashes[param_index],
+                    false -> param_name_hash
+                },
+            _ -> scan_params(param_name_hash, machine_param_hashes, concrete_arg_hashes, param_count, param_index + 1u64)
+        }
+    }
+}

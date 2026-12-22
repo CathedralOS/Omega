@@ -557,3 +557,94 @@ public machine test_unbounded_cycle_and_mathematical_data_indexed()
     fill_proof_machine_chain(@mutable machines[..], 0u64, 20u64, false);
     assert_true(!|entry|::is_proof_machine(@machines[..], 19u64));
 }
+
+public machine test_measure_project_generic_carrier_and_algebra_param_twins()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap {
+    // Positive twins: matching base names or matching lowered carrier types succeed.
+    assert_true(|entry|::generic_carrier_base_matches(|cc|::GenericCarrierMatchInput {
+        has_subject_name: true,
+        subject_name: 42u64,
+        has_target_name: true,
+        target_name: 42u64,
+        carrier_types_match: false
+    }));
+    assert_true(|entry|::generic_carrier_base_matches(|cc|::GenericCarrierMatchInput {
+        has_subject_name: true,
+        subject_name: 42u64,
+        has_target_name: true,
+        target_name: 99u64,
+        carrier_types_match: true
+    }));
+    // Negative twin: differing names and non-matching types fail closed.
+    assert_true(!|entry|::generic_carrier_base_matches(|cc|::GenericCarrierMatchInput {
+        has_subject_name: true,
+        subject_name: 42u64,
+        has_target_name: true,
+        target_name: 99u64,
+        carrier_types_match: false
+    }));
+
+    // Algebra param tree: node 0 = Generic(IntervalSet#10, [node 1]), node 1 = Leaf(Space param 501).
+    let nodes: [|cc|::AlgebraParamNode; 3] = [
+        |cc|::AlgebraParamNode {
+            is_generic: true,
+            symbol_id: 10u64,
+            raw_name_id: 10u64,
+            arg_start: 0u64,
+            arg_len: 1u64
+        },
+        |cc|::AlgebraParamNode {
+            is_generic: false,
+            symbol_id: 0u64,
+            raw_name_id: 501u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |cc|::AlgebraParamNode {
+            is_generic: true,
+            symbol_id: 10u64,
+            raw_name_id: 10u64,
+            arg_start: 5u64,
+            arg_len: 2u64
+        }
+    ];
+    let arg_indices: [u64; 1] = [1u64];
+    let machine_params: [u64; 1] = [501u64];
+    let concrete_args: [u64; 1] = [777u64];
+
+    // Positive twins: nested generic algebra parameter substitutes machine type param `Space` -> `777`.
+    let nested_ok: |cc|::AlgebraParamResolveResult = |entry|::resolve_algebra_parameter(
+        @nodes[..],
+        @arg_indices[..],
+        0u64,
+        @machine_params[..],
+        @concrete_args[..]
+    );
+    assert_true(nested_ok.resolved && nested_ok.head_id == 10u64 && nested_ok.substituted_count == 1u64 && nested_ok.leaf_count == 1u64);
+    let leaf_ok: |cc|::AlgebraParamResolveResult = |entry|::resolve_algebra_parameter(
+        @nodes[..],
+        @arg_indices[..],
+        1u64,
+        @machine_params[..],
+        @concrete_args[..]
+    );
+    assert_true(leaf_ok.resolved && leaf_ok.head_id == 777u64 && leaf_ok.substituted_count == 1u64);
+
+    // Negative twins: out-of-range root or malformed argument span fails closed.
+    let bad_span: |cc|::AlgebraParamResolveResult = |entry|::resolve_algebra_parameter(
+        @nodes[..],
+        @arg_indices[..],
+        2u64,
+        @machine_params[..],
+        @concrete_args[..]
+    );
+    let bad_root: |cc|::AlgebraParamResolveResult = |entry|::resolve_algebra_parameter(
+        @nodes[..],
+        @arg_indices[..],
+        9u64,
+        @machine_params[..],
+        @concrete_args[..]
+    );
+    assert_true(!bad_span.resolved && !bad_root.resolved);
+}

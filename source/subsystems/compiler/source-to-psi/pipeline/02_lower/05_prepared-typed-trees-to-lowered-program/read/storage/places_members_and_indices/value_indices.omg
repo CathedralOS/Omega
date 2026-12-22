@@ -596,3 +596,94 @@ public machine collect_record_set_ids_ascending(
         false -> collect_record_set_words_ascending_step(words, 0u64, out_ids, 0u64)
     }
 }
+
+// 1:1 mirror of Stage 05 sibling value-index resolution (`lower_nested_field_value_indices`
+// and `bind_value_indices`), supporting both runtime sibling fields and `[erased]` sibling
+// scalar/boolean fields (`sibling_erased`).
+
+public const VI_BIND_UNRESOLVED: u64 = 0u64;
+public const VI_BIND_FORMAL: u64 = 1u64;
+public const VI_BIND_CONST: u64 = 2u64;
+public const VI_BIND_SIBLING: u64 = 3u64;
+public const VI_BIND_SIBLING_ERASED: u64 = 4u64;
+public const VI_BIND_SKIP_GENERIC_PARAM: u64 = 5u64;
+
+public data SiblingFieldRow [copy] {
+    symbol_id: u64;
+    field_id: u64;
+    is_scalar: bool8;
+    scalar_tag: u64;
+    is_erased: bool8;
+}
+
+public data SiblingIndexResult [copy] {
+    found: bool8;
+    is_erased: bool8;
+    field_id: u64;
+}
+
+machine scan_sibling_value_index(
+    siblings: @[SiblingFieldRow],
+    sibling_count: u64,
+    target_symbol: u64,
+    expected_scalar_tag: u64,
+    entry_index: u64
+) -> SiblingIndexResult
+    requires entry_index <= sibling_count && sibling_count <= siblings.length
+    terminates by sibling_count - entry_index {
+    transition entry_index == sibling_count {
+        true -> SiblingIndexResult { found: false, is_erased: false, field_id: 0u64 },
+        false -> {
+            let candidate: SiblingFieldRow = siblings[entry_index];
+            match candidate.symbol_id == target_symbol {
+                false -> scan_sibling_value_index(siblings, sibling_count, target_symbol, expected_scalar_tag, entry_index + 1u64),
+                true ->
+                    match candidate.is_scalar && candidate.scalar_tag == expected_scalar_tag {
+                        true -> SiblingIndexResult {
+                                found: true,
+                                is_erased: candidate.is_erased,
+                                field_id: candidate.field_id
+                            },
+                        false -> SiblingIndexResult { found: false, is_erased: false, field_id: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_sibling_value_index(
+    siblings: @[SiblingFieldRow],
+    sibling_count: u64,
+    target_symbol: u64,
+    expected_scalar_tag: u64
+) -> SiblingIndexResult {
+    transition target_symbol == 0u64 || sibling_count == 0u64 || sibling_count > siblings.length {
+        true -> SiblingIndexResult { found: false, is_erased: false, field_id: 0u64 },
+        false -> scan_sibling_value_index(siblings, sibling_count, target_symbol, expected_scalar_tag, 0u64)
+    }
+}
+
+public machine classify_value_index_source(
+    in_formals: bool8,
+    formal_type_matches: bool8,
+    in_consts: bool8,
+    const_type_matches: bool8,
+    sibling: SiblingIndexResult,
+    is_generic_param: bool8
+) -> u64 {
+    transition {
+        is_generic_param -> VI_BIND_SKIP_GENERIC_PARAM,
+        sibling.found ->
+            match sibling.is_erased {
+                true -> VI_BIND_SIBLING_ERASED,
+                false -> VI_BIND_SIBLING
+            },
+        in_formals ->
+            match formal_type_matches {
+                true -> VI_BIND_FORMAL,
+                false -> VI_BIND_UNRESOLVED
+            },
+        in_consts && const_type_matches -> VI_BIND_CONST,
+        _ -> VI_BIND_UNRESOLVED
+    }
+}

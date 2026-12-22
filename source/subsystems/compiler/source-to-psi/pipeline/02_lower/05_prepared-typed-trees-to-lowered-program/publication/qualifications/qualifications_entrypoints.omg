@@ -78,3 +78,22 @@ public machine build_boundary_requirement_route(
 ) -> |r|::EstablishmentRouteRow {
     |r|::build_boundary_requirement_route(declared_state_identity, fallback_entry_identity, requirement_identity, original_ordinal)
 }
+
+public machine authorized_boundary_result_grant_path(
+    records: @[|r|::ResultGrantRecordRow],
+    children: @[|r|::ResultGrantChildRow],
+    root_record: u64,
+    steps: @[|r|::ResultGrantPathStep],
+    subject_carrier: u64,
+    domain_carrier: u64
+) -> bool8 {
+    |r|::authorized_boundary_result_grant_path(records, children, root_record, steps, subject_carrier, domain_carrier)
+}
+
+public machine plan_value_index_invariant(
+    value_ids: @[u64],
+    field_is_valid_scalar: @[bool8],
+    unique_out: @mutable [u64]
+) -> |r|::ValueIndexInvariantPlan {
+    |r|::plan_value_index_invariant(value_ids, field_is_valid_scalar, unique_out)
+}

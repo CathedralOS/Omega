@@ -76,3 +76,29 @@ public machine classify_erased_binary_landing(
 ) -> u64 {
     |expr|::classify_erased_binary_landing(wholly_anonymous, expected_is_float)
 }
+
+public machine plan_chained_cast_inner_target(
+    target_is_scalar: bool8,
+    target_is_record: bool8,
+    inner_is_record: bool8,
+    inner_has_qual: bool8,
+    existing_has_qual: bool8,
+    existing_qual_id: u64,
+    target_qual_id: u64
+) -> |expr|::CastInnerTargetResult {
+    |expr|::plan_chained_cast_inner_target(
+        target_is_scalar,
+        target_is_record,
+        inner_is_record,
+        inner_has_qual,
+        existing_has_qual,
+        existing_qual_id,
+        target_qual_id
+    )
+}
+
+public machine constructor_matches_value_indexed_destination(
+    input: |expr|::ConstructorMatchInput
+) -> bool8 {
+    |expr|::constructor_matches_value_indexed_destination(input)
+}

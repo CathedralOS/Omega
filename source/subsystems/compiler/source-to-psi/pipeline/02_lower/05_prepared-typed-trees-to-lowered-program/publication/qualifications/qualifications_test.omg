@@ -1451,3 +1451,78 @@ public machine test_applied_domains_boundary_dispatch_and_borrow_domain_removal(
     assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, true, false, true));
     assert_true(!|r|::should_requalify_borrowed_domain_removal_call_arg(true, true, true, true, false));
 }
+
+public machine test_erased_field_boundary_result_grants_and_value_index_invariant_twins()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    // Record 0: BackedRange { [erased] region: Record 1, runtime_payload: Record 1 }
+    // Record 1: Region (leaf)
+    // Record 2: ResultSum { case 10(val: Record 1, wrapped: Record 0) }
+    let records: [|r|::ResultGrantRecordRow; 3] = [
+        |r|::ResultGrantRecordRow { is_sum: false, child_start: 0u64, child_len: 2u64 },
+        |r|::ResultGrantRecordRow { is_sum: false, child_start: 0u64, child_len: 0u64 },
+        |r|::ResultGrantRecordRow { is_sum: true, child_start: 2u64, child_len: 2u64 }
+    ];
+    let children: [|r|::ResultGrantChildRow; 4] = [
+        |r|::ResultGrantChildRow {
+            parent_case_id: 0u64,
+            id: 1u64,
+            child_record_id: 1u64,
+            is_record: true,
+            is_erased_structural: true
+        },
+        |r|::ResultGrantChildRow {
+            parent_case_id: 0u64,
+            id: 2u64,
+            child_record_id: 1u64,
+            is_record: true,
+            is_erased_structural: false
+        },
+        |r|::ResultGrantChildRow {
+            parent_case_id: 10u64,
+            id: 3u64,
+            child_record_id: 1u64,
+            is_record: true,
+            is_erased_structural: false
+        },
+        |r|::ResultGrantChildRow {
+            parent_case_id: 10u64,
+            id: 4u64,
+            child_record_id: 0u64,
+            is_record: true,
+            is_erased_structural: false
+        }
+    ];
+    let erased_field_step: [|r|::ResultGrantPathStep; 1] = [|r|::ResultGrantPathStep { is_case: false, target_id: 1u64 }];
+    let runtime_field_step: [|r|::ResultGrantPathStep; 1] = [|r|::ResultGrantPathStep { is_case: false, target_id: 2u64 }];
+    let case_payload_steps: [|r|::ResultGrantPathStep; 2] = [
+        |r|::ResultGrantPathStep { is_case: true, target_id: 10u64 },
+        |r|::ResultGrantPathStep { is_case: false, target_id: 3u64 }
+    ];
+    let case_erased_steps: [|r|::ResultGrantPathStep; 3] = [
+        |r|::ResultGrantPathStep { is_case: true, target_id: 10u64 },
+        |r|::ResultGrantPathStep { is_case: false, target_id: 4u64 },
+        |r|::ResultGrantPathStep { is_case: false, target_id: 1u64 }
+    ];
+
+    // Positive twins: root result, [erased] structural field, sum case payload, and [erased] field inside case payload.
+    assert_true(|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 1u64, @erased_field_step[0u64..0u64], 1u64, 1u64));
+    assert_true(|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 0u64, @erased_field_step[..], 1u64, 1u64));
+    assert_true(|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 2u64, @case_payload_steps[..], 1u64, 1u64));
+    assert_true(|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 2u64, @case_erased_steps[..], 1u64, 1u64));
+
+    // Negative twins: non-erased direct field of a product record and domain carrier mismatch fail closed.
+    assert_true(!|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 0u64, @runtime_field_step[..], 1u64, 1u64));
+    assert_true(!|r|::authorized_boundary_result_grant_path(@records[..], @children[..], 0u64, @erased_field_step[..], 1u64, 2u64));
+
+    // Value-index invariant planning: deduplicates scalar ValueIds and refuses invalid scalar carriers.
+    let val_ids: [u64; 3] = [11u64, 22u64, 11u64];
+    let all_valid: [bool8; 3] = [true, true, true];
+    let one_invalid: [bool8; 3] = [true, false, true];
+    mutable unique_buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let plan_ok: |r|::ValueIndexInvariantPlan = |r|::plan_value_index_invariant(@val_ids[..], @all_valid[..], @mutable unique_buf[..]);
+    assert_true(plan_ok.status == |r|::ROUTE_OK && plan_ok.scalar_param_count == 2u64 && plan_ok.invariant_count == 3u64 && unique_buf[0u64] == 11u64
+        && unique_buf[1u64] == 22u64);
+    let plan_bad: |r|::ValueIndexInvariantPlan = |r|::plan_value_index_invariant(@val_ids[..], @one_invalid[..], @mutable unique_buf[..]);
+    assert_true(plan_bad.status == |r|::ROUTE_ERR_PLANNED_REFUSED);
+}

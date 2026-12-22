@@ -325,3 +325,52 @@ public machine test_wired_all_places_members_and_indices_entrypoints()
     assert_true(|ep|::value_record_contains(set, @words[..], 12u64));
     assert_true(!|ep|::value_record_contains(set, @words[..], 13u64));
 }
+
+public machine test_sibling_erased_value_index_resolution_twins()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap {
+    let siblings: [|vi|::SiblingFieldRow; 3] = [
+        |vi|::SiblingFieldRow {
+            symbol_id: 10u64,
+            field_id: 100u64,
+            is_scalar: true,
+            scalar_tag: 64u64,
+            is_erased: false
+        },
+        |vi|::SiblingFieldRow {
+            symbol_id: 20u64,
+            field_id: 200u64,
+            is_scalar: true,
+            scalar_tag: 64u64,
+            is_erased: true
+        },
+        |vi|::SiblingFieldRow {
+            symbol_id: 30u64,
+            field_id: 300u64,
+            is_scalar: false,
+            scalar_tag: 0u64,
+            is_erased: true
+        }
+    ];
+    // Positive twins: runtime sibling and erased sibling scalar resolve with exact tags.
+    let runtime_hit: |vi|::SiblingIndexResult = |ep|::resolve_sibling_value_index(@siblings[..], 3u64, 10u64, 64u64);
+    assert_true(runtime_hit.found && !runtime_hit.is_erased && runtime_hit.field_id == 100u64);
+    assert_true(|ep|::classify_value_index_source(false, false, false, false, runtime_hit, false) == |vi|::VI_BIND_SIBLING);
+
+    let erased_hit: |vi|::SiblingIndexResult = |ep|::resolve_sibling_value_index(@siblings[..], 3u64, 20u64, 64u64);
+    assert_true(erased_hit.found && erased_hit.is_erased && erased_hit.field_id == 200u64);
+    assert_true(|ep|::classify_value_index_source(false, false, false, false, erased_hit, false) == |vi|::VI_BIND_SIBLING_ERASED);
+
+    // Positive twin: generic parameter skips binding; formal and const bind when matching.
+    let absent: |vi|::SiblingIndexResult = |ep|::resolve_sibling_value_index(@siblings[..], 3u64, 99u64, 64u64);
+    assert_true(!absent.found);
+    assert_true(|ep|::classify_value_index_source(false, false, false, false, absent, true) == |vi|::VI_BIND_SKIP_GENERIC_PARAM);
+    assert_true(|ep|::classify_value_index_source(true, true, false, false, absent, false) == |vi|::VI_BIND_FORMAL);
+    assert_true(|ep|::classify_value_index_source(false, false, true, true, absent, false) == |vi|::VI_BIND_CONST);
+
+    // Negative twins: mismatched scalar tag, non-scalar sibling, or mismatched formal fail closed.
+    let wrong_tag: |vi|::SiblingIndexResult = |ep|::resolve_sibling_value_index(@siblings[..], 3u64, 20u64, 32u64);
+    let non_scalar: |vi|::SiblingIndexResult = |ep|::resolve_sibling_value_index(@siblings[..], 3u64, 30u64, 64u64);
+    assert_true(!wrong_tag.found && !non_scalar.found);
+    assert_true(|ep|::classify_value_index_source(true, false, true, true, absent, false) == |vi|::VI_BIND_UNRESOLVED);
+}

@@ -1131,3 +1131,244 @@ public machine schema_has_package_owner(
         }
     }
 }
+
+// 1:1 mirror of `side_table_lowering/access.rs::separate_boundary_grants`:
+// authorizes boundary result domain grants on `result`, a selected sum case
+// payload, or an `[erased]` structural field of `result` or of a case payload.
+
+public data ResultGrantPathStep [copy] {
+    is_case: bool8;
+    target_id: u64;
+}
+
+public data ResultGrantRecordRow [copy] {
+    is_sum: bool8;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data ResultGrantChildRow [copy] {
+    parent_case_id: u64;
+    id: u64;
+    child_record_id: u64;
+    is_record: bool8;
+    is_erased_structural: bool8;
+}
+
+machine find_grant_case_exists(
+    children: @[ResultGrantChildRow],
+    cursor: u64,
+    end: u64,
+    case_id: u64
+) -> bool8
+    requires cursor <= end && end <= children.length
+    terminates by end - cursor {
+    transition cursor == end {
+        true -> false,
+        false ->
+            match children[cursor].parent_case_id == case_id {
+                true -> true,
+                false -> find_grant_case_exists(children, cursor + 1u64, end, case_id)
+            }
+    }
+}
+
+machine find_grant_field_row(
+    children: @[ResultGrantChildRow],
+    cursor: u64,
+    end: u64,
+    has_active_case: bool8,
+    active_case_id: u64,
+    field_id: u64
+) -> u64
+    requires cursor <= end && end <= children.length
+    ensures result <= end
+    terminates by end - cursor {
+    transition cursor == end {
+        true -> end,
+        false -> {
+            let entry: ResultGrantChildRow = children[cursor];
+            let case_ok: bool8 = match has_active_case {
+                true -> entry.parent_case_id == active_case_id,
+                false -> entry.parent_case_id == 0u64
+            };
+            match case_ok && entry.id == field_id {
+                true -> cursor,
+                false -> find_grant_field_row(children, cursor + 1u64, end, has_active_case, active_case_id, field_id)
+            }
+        }
+    }
+}
+
+machine walk_boundary_result_grant_path(
+    records: @[ResultGrantRecordRow],
+    children: @[ResultGrantChildRow],
+    steps: @[ResultGrantPathStep],
+    step_index: u64,
+    current_record: u64,
+    has_active_case: bool8,
+    active_case_id: u64,
+    saw_case: bool8,
+    ended_at_erased: bool8,
+    subject_carrier: u64
+) -> bool8
+    requires step_index <= steps.length
+    terminates by steps.length - step_index {
+    transition {
+        step_index == steps.length -> !has_active_case && current_record == subject_carrier && (ended_at_erased || saw_case),
+        current_record >= records.length -> false,
+        _ -> {
+            let row: ResultGrantRecordRow = records[current_record];
+            transition row.child_start <= children.length && row.child_len <= children.length - row.child_start {
+                false -> false,
+                true -> {
+                    let child_end: u64 = row.child_start + row.child_len;
+                    let step: ResultGrantPathStep = steps[step_index];
+                    transition {
+                        step.is_case && (!row.is_sum || has_active_case || !find_grant_case_exists(children, row.child_start, child_end, step.target_id)) ->
+                            false,
+                        step.is_case ->
+                            walk_boundary_result_grant_path(
+                                records,
+                                children,
+                                steps,
+                                step_index + 1u64,
+                                current_record,
+                                true,
+                                step.target_id,
+                                true,
+                                false,
+                                subject_carrier
+                            ),
+                        row.is_sum != has_active_case -> false,
+                        _ -> {
+                            let hit: u64 = find_grant_field_row(children, row.child_start, child_end, has_active_case, active_case_id, step.target_id);
+                            transition hit < child_end && hit < children.length && children[hit].is_record {
+                                false -> false,
+                                true ->
+                                    walk_boundary_result_grant_path(
+                                        records,
+                                        children,
+                                        steps,
+                                        step_index + 1u64,
+                                        children[hit].child_record_id,
+                                        false,
+                                        0u64,
+                                        saw_case,
+                                        children[hit].is_erased_structural,
+                                        subject_carrier
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine authorized_boundary_result_grant_path(
+    records: @[ResultGrantRecordRow],
+    children: @[ResultGrantChildRow],
+    root_record: u64,
+    steps: @[ResultGrantPathStep],
+    subject_carrier: u64,
+    domain_carrier: u64
+) -> bool8 {
+    transition domain_carrier != subject_carrier {
+        true -> false,
+        false ->
+            match steps.length == 0u64 {
+                true -> root_record == subject_carrier,
+                false -> walk_boundary_result_grant_path(records, children, steps, 0u64, root_record, false, 0u64, false, false, subject_carrier)
+            }
+    }
+}
+
+// 1:1 mirror of `lower/places/paths.rs::establish_value_index_invariant`:
+// validates scalar value-index carriers and deduplicates referenced scalar
+// ValueIds into block parameters for the value-index check block.
+
+public data ValueIndexInvariantPlan [copy] {
+    status: u64;
+    scalar_param_count: u64;
+    invariant_count: u64;
+}
+
+machine u64_prefix_contains(
+    items: @[u64],
+    count: u64,
+    target: u64,
+    scan_index: u64
+) -> bool8
+    requires count <= items.length && scan_index <= count
+    terminates by count - scan_index {
+    transition scan_index == count {
+        true -> false,
+        false ->
+            match items[scan_index] == target {
+                true -> true,
+                false -> u64_prefix_contains(items, count, target, scan_index + 1u64)
+            }
+    }
+}
+
+machine collect_unique_invariant_scalars(
+    value_ids: @[u64],
+    field_is_valid_scalar: @[bool8],
+    unique_out: @mutable [u64],
+    entry_index: u64,
+    unique_count: u64
+) -> ValueIndexInvariantPlan
+    requires value_ids.length == field_is_valid_scalar.length
+    requires entry_index <= value_ids.length && unique_count <= unique_out.length
+    terminates by value_ids.length - entry_index {
+    transition entry_index == value_ids.length {
+        true -> ValueIndexInvariantPlan {
+                status: ROUTE_OK,
+                scalar_param_count: unique_count,
+                invariant_count: value_ids.length
+            },
+        false ->
+            match !field_is_valid_scalar[entry_index] {
+                true -> ValueIndexInvariantPlan {
+                        status: ROUTE_ERR_PLANNED_REFUSED,
+                        scalar_param_count: 0u64,
+                        invariant_count: 0u64
+                    },
+                false -> {
+                    let scalar_id: u64 = value_ids[entry_index];
+                    match scalar_id == 0u64 || u64_prefix_contains(@unique_out[..], unique_count, scalar_id, 0u64) {
+                        true -> collect_unique_invariant_scalars(value_ids, field_is_valid_scalar, unique_out, entry_index + 1u64, unique_count),
+                        false ->
+                            match unique_count >= unique_out.length {
+                                true -> ValueIndexInvariantPlan {
+                                        status: ROUTE_ERR_CAPACITY,
+                                        scalar_param_count: 0u64,
+                                        invariant_count: 0u64
+                                    },
+                                false -> {
+                                    unique_out[unique_count] = scalar_id;
+                                    collect_unique_invariant_scalars(value_ids, field_is_valid_scalar, unique_out, entry_index + 1u64, unique_count + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine plan_value_index_invariant(
+    value_ids: @[u64],
+    field_is_valid_scalar: @[bool8],
+    unique_out: @mutable [u64]
+) -> ValueIndexInvariantPlan {
+    match value_ids.length != field_is_valid_scalar.length {
+        true -> ValueIndexInvariantPlan {
+                status: ROUTE_ERR_PLANNED_REFUSED,
+                scalar_param_count: 0u64,
+                invariant_count: 0u64
+            },
+        false -> collect_unique_invariant_scalars(value_ids, field_is_valid_scalar, unique_out, 0u64, 0u64)
+    }
+}

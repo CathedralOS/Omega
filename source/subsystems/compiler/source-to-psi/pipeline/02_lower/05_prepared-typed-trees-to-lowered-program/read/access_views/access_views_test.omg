@@ -223,12 +223,54 @@ public machine test_input_prefilter_and_lifecycle_validation()
 
     let r_view: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, |pub|::OP_VIEW);
     assert_true(r_view.status == |pub|::PUB_OK && r_view.profile_param_index == 1u64 && r_view.expected_type_params == 2u64);
-    let r_reloc: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, |pub|::OP_RELOCATE);
-    assert_true(r_reloc.status == |pub|::PUB_FOREIGN);
-    let run_reloc: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RUN, |pub|::OP_RELOCATE);
-    assert_true(run_reloc.status == |pub|::PUB_OK && run_reloc.profile_param_index == 2u64 && run_reloc.expected_type_params == 4u64);
-    let run_view: |pub|::LifecycleProfileResult = |pub|::validate_lifecycle_operation(|pub|::CONTENT_RUN, |pub|::OP_VIEW);
-    assert_true(run_view.status == |pub|::PUB_FOREIGN);
+    // Negative twins: retired initialize/move_out/relocate operations and legacy Run content fail closed.
+    assert_true(|pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, 1u64).status == |pub|::PUB_FOREIGN);
+    assert_true(|pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, 2u64).status == |pub|::PUB_FOREIGN);
+    assert_true(|pub|::validate_lifecycle_operation(|pub|::CONTENT_RESIDENT, 3u64).status == |pub|::PUB_FOREIGN);
+    assert_true(|pub|::validate_lifecycle_operation(1u64, |pub|::OP_VIEW).status == |pub|::PUB_FOREIGN);
+
+    // Positive + negative twins: `view_backing_*_from_profile` accepted, legacy names rejected.
+    assert_true(|pub|::classify_access_lifecycle_member_name("view_backing_from_profile") == |pub|::OP_VIEW);
+    assert_true(|pub|::classify_access_lifecycle_member_name("view_backing_mut_from_profile") == |pub|::OP_VIEW);
+    assert_true(|pub|::classify_access_lifecycle_member_name("view_from_profile") == |pub|::OP_INVALID);
+    assert_true(|pub|::classify_access_lifecycle_member_name("initialize_from_profile") == |pub|::OP_INVALID);
+    assert_true(|pub|::classify_access_lifecycle_member_name("extract_resident") == |pub|::OP_INVALID);
+
+    // Positive + negative twins: `BackedRange` `region` projected-qualification lifecycle publication.
+    let backed_fields: [|pub|::BackedRangeFieldRow; 3] = [
+        |pub|::BackedRangeFieldRow { field_id: 11u64, identity_kind: |pub|::BACKED_FIELD_BASE },
+        |pub|::BackedRangeFieldRow { field_id: 12u64, identity_kind: |pub|::BACKED_FIELD_LENGTH },
+        |pub|::BackedRangeFieldRow { field_id: 13u64, identity_kind: |pub|::BACKED_FIELD_REGION }
+    ];
+    let direct_one: [u64; 1] = [701u64];
+    let region_quals_ok: [|pub|::ProjectedQualRow; 1] = [|pub|::ProjectedQualRow { field_id: 13u64, domain_id: 801u64 }];
+    let region_quals_dup: [|pub|::ProjectedQualRow; 2] = [
+        |pub|::ProjectedQualRow { field_id: 13u64, domain_id: 801u64 },
+        |pub|::ProjectedQualRow { field_id: 13u64, domain_id: 802u64 }
+    ];
+    let direct_res: |pub|::BackedRangeLifecycleResult = |pub|::resolve_view_backing_lifecycle(@direct_one[..], @backed_fields[..], @region_quals_ok[0u64..0u64]);
+    assert_true(direct_res.status == |pub|::PUB_OK && direct_res.granted_domain == 701u64 && direct_res.base_field_id == 11u64 && direct_res.length_field_id == 12u64
+        && !direct_res.used_region_projection);
+    let projected_res: |pub|::BackedRangeLifecycleResult = |pub|::resolve_view_backing_lifecycle(
+        @direct_one[0u64..0u64],
+        @backed_fields[..],
+        @region_quals_ok[..]
+    );
+    assert_true(projected_res.status == |pub|::PUB_OK && projected_res.granted_domain == 801u64 && projected_res.base_field_id == 11u64 && projected_res.length_field_id == 12u64
+        && projected_res.used_region_projection);
+    // Negative twins: empty projected quals, duplicate region quals, or missing base/length fields fail closed.
+    let missing_qual: |pub|::BackedRangeLifecycleResult = |pub|::resolve_view_backing_lifecycle(
+        @direct_one[0u64..0u64],
+        @backed_fields[..],
+        @region_quals_ok[0u64..0u64]
+    );
+    let dup_qual: |pub|::BackedRangeLifecycleResult = |pub|::resolve_view_backing_lifecycle(@direct_one[0u64..0u64], @backed_fields[..], @region_quals_dup[..]);
+    let no_length: |pub|::BackedRangeLifecycleResult = |pub|::resolve_view_backing_lifecycle(
+        @direct_one[0u64..0u64],
+        @backed_fields[0u64..1u64],
+        @region_quals_ok[..]
+    );
+    assert_true(missing_qual.status == |pub|::PUB_FOREIGN && dup_qual.status == |pub|::PUB_FOREIGN && no_length.status == |pub|::PUB_FOREIGN);
 }
 
 public machine test_wired_access_views_subpackages()

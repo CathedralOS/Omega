@@ -251,3 +251,272 @@ public machine test_wired_boundaries_and_suspension_entrypoints()
     let cross_none: |susp|::PublishCrossingsResult = |entrypoints|::publish_crossings(@mutable machines[..], 0u64);
     assert_true(cross_some.crossing_count == 1u64 && cross_none.crossing_count == 0u64);
 }
+
+public machine test_core_resident_16_ops_and_pinned_field_mut_twins()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap {
+    let plain_int: |bnd|::ResidentValueSpec = |bnd|::ResidentValueSpec {
+        is_linear: false,
+        has_cleanup: false,
+        has_erased_lifetimes: false,
+        has_requires: false,
+        has_erased_fields: false,
+        has_domain_qualification: false,
+        has_byte_predicate: false,
+        shape: |bnd|::RECORD_SHAPE_PRIMITIVE_SCALAR,
+        scalar_kind: |bnd|::SCALAR_FIXED_INT,
+        sum_zero_case_valid: false,
+        child_zero_valid: false
+    };
+    let address_val: |bnd|::ResidentValueSpec = |bnd|::ResidentValueSpec {
+        is_linear: false,
+        has_cleanup: false,
+        has_erased_lifetimes: false,
+        has_requires: false,
+        has_erased_fields: false,
+        has_domain_qualification: false,
+        has_byte_predicate: false,
+        shape: |bnd|::RECORD_SHAPE_PRIMITIVE_SCALAR,
+        scalar_kind: |bnd|::SCALAR_ADDRESS,
+        sum_zero_case_valid: false,
+        child_zero_valid: false
+    };
+    let shared_ctx: [|bnd|::DestroyContextNode; 2] = [
+        |bnd|::DestroyContextNode {
+            shape: |bnd|::RECORD_SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            ref_access: |bnd|::REF_SHARED,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |bnd|::DestroyContextNode {
+            shape: |bnd|::RECORD_SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            ref_access: |bnd|::REF_SHARED,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let mut_ctx: [|bnd|::DestroyContextNode; 2] = [
+        |bnd|::DestroyContextNode {
+            shape: |bnd|::RECORD_SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            ref_access: |bnd|::REF_SHARED,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |bnd|::DestroyContextNode {
+            shape: |bnd|::RECORD_SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            ref_access: |bnd|::REF_MUTABLE,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let ctx_children: [u64; 1] = [1u64];
+    let valid_input: |bnd|::CoreResidentValidationInput = |bnd|::CoreResidentValidationInput {
+        access_is_core_region: true,
+        access_kind: |bnd|::ACCESS_READ_WRITE,
+        value_spec: plain_int,
+        requires_explicit_disposal: false,
+        destroy_context_is_unit_or_scalar: false,
+        destroy_context_root: 0u64
+    };
+    // Positive twins across CoreResident ops 0..=15.
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_INITIALIZE, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_BORROW_SHARED, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_BORROW_SLICE, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_ADOPT_ZEROED, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_ZERO_INITIALIZE, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_RETIRE_PLAIN, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_RELOCATE, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_DESTROY_TAKE, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+
+    // Negative twins: Unmapped access, address on zero_initialize (allowed on adopt_zeroed),
+    // linear retire_plain, mutable reference in destroy_take context, and out-of-range op 16.
+    let unmapped_input: |bnd|::CoreResidentValidationInput = |bnd|::CoreResidentValidationInput {
+        access_is_core_region: true,
+        access_kind: |bnd|::ACCESS_UNMAPPED,
+        value_spec: plain_int,
+        requires_explicit_disposal: false,
+        destroy_context_is_unit_or_scalar: true,
+        destroy_context_root: 0u64
+    };
+    let addr_input: |bnd|::CoreResidentValidationInput = |bnd|::CoreResidentValidationInput {
+        access_is_core_region: true,
+        access_kind: |bnd|::ACCESS_READ_ONLY,
+        value_spec: address_val,
+        requires_explicit_disposal: false,
+        destroy_context_is_unit_or_scalar: true,
+        destroy_context_root: 0u64
+    };
+    let linear_retire: |bnd|::CoreResidentValidationInput = |bnd|::CoreResidentValidationInput {
+        access_is_core_region: true,
+        access_kind: |bnd|::ACCESS_READ_WRITE,
+        value_spec: plain_int,
+        requires_explicit_disposal: true,
+        destroy_context_is_unit_or_scalar: true,
+        destroy_context_root: 0u64
+    };
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_BORROW_SHARED, unmapped_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_ERR_INVALID_ACCESS);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_ADOPT_ZEROED, addr_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_OK);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_ZERO_INITIALIZE, addr_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_ERR_NOT_ZERO_VALID);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_RETIRE_PLAIN, linear_retire, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_ERR_NOT_PLAIN_VALUE);
+    assert_true(|entrypoints|::validate_core_resident_op(|bnd|::CORE_RESIDENT_DESTROY_TAKE, valid_input, @mut_ctx[..], @ctx_children[..]) == |bnd|::CORE_ERR_INVALID_DESTROY_CONTEXT);
+    assert_true(|entrypoints|::validate_core_resident_op(16u8, valid_input, @shared_ctx[..], @ctx_children[..]) == |bnd|::CORE_ERR_UNKNOWN_OP);
+
+    // CoreResidentPinnedFieldMut positive + negative twins.
+    let fields: [|bnd|::PinnedFieldDescriptor; 2] = [
+        |bnd|::PinnedFieldDescriptor {
+            owner_symbol: 10u64,
+            field_name_hash: 500u64,
+            field_id: 77u64,
+            field_type_id: 8u64,
+            is_erased: false
+        },
+        |bnd|::PinnedFieldDescriptor {
+            owner_symbol: 10u64,
+            field_name_hash: 501u64,
+            field_id: 78u64,
+            field_type_id: 8u64,
+            is_erased: true
+        }
+    ];
+    let pin_ok: |bnd|::PinnedFieldResolution = |entrypoints|::resolve_pinned_field_mut_field(100u64, 10u64, 8u64, 10u64, 500u64, @fields[..], 2u64);
+    let pin_wrong_owner: |bnd|::PinnedFieldResolution = |entrypoints|::resolve_pinned_field_mut_field(100u64, 10u64, 8u64, 11u64, 500u64, @fields[..], 2u64);
+    let pin_erased: |bnd|::PinnedFieldResolution = |entrypoints|::resolve_pinned_field_mut_field(100u64, 10u64, 8u64, 10u64, 501u64, @fields[..], 2u64);
+    let pin_wrong_ty: |bnd|::PinnedFieldResolution = |entrypoints|::resolve_pinned_field_mut_field(100u64, 10u64, 9u64, 10u64, 500u64, @fields[..], 2u64);
+    assert_true(pin_ok.error_code == |bnd|::CORE_OK && pin_ok.value_record_id == 100u64 && pin_ok.field_id == 77u64);
+    assert_true(pin_wrong_owner.error_code == |bnd|::CORE_ERR_INVALID_PINNED_FIELD);
+    assert_true(pin_erased.error_code == |bnd|::CORE_ERR_INVALID_PINNED_FIELD);
+    assert_true(pin_wrong_ty.error_code == |bnd|::CORE_ERR_INVALID_PINNED_FIELD);
+}
+
+public machine test_core_each_25_ops_constrained_arg_refs_and_issuance_twins()
+    satisfies Stage05LowerBoundariesAndSuspensionTests::run
+    crashes? Trap {
+    let valid_ob: |bnd|::EachObligationSpec = |bnd|::EachObligationSpec {
+        record_id: 40u64,
+        domain_mask: 3u64,
+        is_linear: true,
+        is_erased_structural: true,
+        value_index_count: 2u64,
+        vi0_scalar_kind: |bnd|::SCALAR_ADDRESS,
+        vi1_scalar_kind: |bnd|::SCALAR_FIXED_INT
+    };
+    let copy_ob: |bnd|::EachObligationSpec = |bnd|::EachObligationSpec {
+        record_id: 40u64,
+        domain_mask: 3u64,
+        is_linear: false,
+        is_erased_structural: true,
+        value_index_count: 0u64,
+        vi0_scalar_kind: 0u8,
+        vi1_scalar_kind: 0u8
+    };
+    let mismatch_qual: |bnd|::EachObligationSpec = |bnd|::EachObligationSpec {
+        record_id: 40u64,
+        domain_mask: 7u64,
+        is_linear: true,
+        is_erased_structural: true,
+        value_index_count: 2u64,
+        vi0_scalar_kind: |bnd|::SCALAR_ADDRESS,
+        vi1_scalar_kind: |bnd|::SCALAR_FIXED_INT
+    };
+    let bad_arity: |bnd|::EachObligationSpec = |bnd|::EachObligationSpec {
+        record_id: 40u64,
+        domain_mask: 3u64,
+        is_linear: true,
+        is_erased_structural: true,
+        value_index_count: 3u64,
+        vi0_scalar_kind: |bnd|::SCALAR_ADDRESS,
+        vi1_scalar_kind: |bnd|::SCALAR_FIXED_INT
+    };
+    // Positive twins: single-obligation, shift, FromOne (requires), BorrowOne (referent ensures), SparseSplitOne (element ensures).
+    let single_ok: |bnd|::CoreEachCheckResult = |entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_SPLIT,
+        valid_ob,
+        valid_ob,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    );
+    let shift_ok: |bnd|::CoreEachCheckResult = |entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_SHIFT_RIGHT,
+        valid_ob,
+        valid_ob,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    );
+    let from_one_ok: |bnd|::CoreEachCheckResult = |entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_FROM_ONE,
+        valid_ob,
+        valid_ob,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    );
+    let borrow_ok: |bnd|::CoreEachCheckResult = |entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_SPARSE_BORROW_ONE_MUT,
+        valid_ob,
+        valid_ob,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    );
+    let split_one_ok: |bnd|::CoreEachCheckResult = |entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_SPARSE_SPLIT_ONE,
+        valid_ob,
+        valid_ob,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    );
+    assert_true(single_ok.error_code == |bnd|::CORE_OK && shift_ok.error_code == |bnd|::CORE_OK);
+    assert_true(from_one_ok.error_code == |bnd|::CORE_OK && from_one_ok.constraint_count == 2u64 && from_one_ok.push_to_requires && from_one_ok.path_kind == |bnd|::EACH_PATH_DIRECT);
+    assert_true(borrow_ok.error_code == |bnd|::CORE_OK && !borrow_ok.push_to_requires && borrow_ok.path_kind == |bnd|::EACH_PATH_REFERENT);
+    assert_true(split_one_ok.error_code == |bnd|::CORE_OK && !split_one_ok.push_to_requires && split_one_ok.path_kind == |bnd|::EACH_PATH_SPLIT_ELEMENT);
+
+    // Negative twins: non-linear obligation, qualification mismatch, arity > 2, base scalar mismatch, unknown op 25.
+    assert_true(|entrypoints|::validate_and_constrain_core_each(|bnd|::CORE_EACH_EMPTY, copy_ob, copy_ob, |bnd|::SCALAR_ADDRESS, |bnd|::SCALAR_FIXED_INT).error_code == |bnd|::CORE_ERR_INVALID_EACH_OBLIGATION);
+    assert_true(|entrypoints|::validate_and_constrain_core_each(
+        |bnd|::CORE_EACH_SHIFT_LEFT,
+        valid_ob,
+        mismatch_qual,
+        |bnd|::SCALAR_ADDRESS,
+        |bnd|::SCALAR_FIXED_INT
+    ).error_code == |bnd|::CORE_ERR_EACH_OBLIGATION_MISMATCH);
+    assert_true(|entrypoints|::validate_and_constrain_core_each(|bnd|::CORE_EACH_INTO_ONE, bad_arity, bad_arity, |bnd|::SCALAR_ADDRESS, |bnd|::SCALAR_FIXED_INT).error_code == |bnd|::CORE_ERR_EACH_VALUE_INDEX_ARITY);
+    assert_true(|entrypoints|::validate_and_constrain_core_each(|bnd|::CORE_EACH_FROM_ONE, valid_ob, valid_ob, |bnd|::SCALAR_FIXED_INT, |bnd|::SCALAR_FIXED_INT).error_code == |bnd|::CORE_ERR_EACH_VALUE_INDEX_TYPE);
+    assert_true(|entrypoints|::validate_and_constrain_core_each(25u8, valid_ob, valid_ob, |bnd|::SCALAR_ADDRESS, |bnd|::SCALAR_FIXED_INT).error_code == |bnd|::CORE_ERR_UNKNOWN_OP);
+
+    // constrained_arg_refs deduplication: repeated `(carrier, domain)` reuses first canonical handle;
+    // nested constraints or parameterized constraints bypass deduplication.
+    mutable cache: [|bnd|::ConstrainedArgRefEntry; 4];
+    mutable cache_count: u64 = 0u64;
+    let first_ref: u64 = |entrypoints|::canonicalize_constrained_arg_ref(@mutable cache[..], @mutable cache_count, 50u64, 9u64, 101u64, false, 0u64);
+    let dup_ref: u64 = |entrypoints|::canonicalize_constrained_arg_ref(@mutable cache[..], @mutable cache_count, 50u64, 9u64, 202u64, false, 0u64);
+    let nested_ref: u64 = |entrypoints|::canonicalize_constrained_arg_ref(@mutable cache[..], @mutable cache_count, 50u64, 9u64, 303u64, true, 0u64);
+    assert_true(first_ref == 101u64 && dup_ref == 101u64 && nested_ref == 303u64 && cache_count == 1u64);
+
+    // Boundary issuance paths: bare result, `[erased]` structural field, and enum case payload pass;
+    // runtime non-erased struct field outside a case fails closed.
+    let erased_field_path: [|bnd|::IssuancePathStep; 1] = [|bnd|::IssuancePathStep { is_case: false, case_valid_on_current: false, field_valid_on_current: true, next_record_id: 80u64, is_erased_structural_field: true }];
+    let runtime_field_path: [|bnd|::IssuancePathStep; 1] = [|bnd|::IssuancePathStep { is_case: false, case_valid_on_current: false, field_valid_on_current: true, next_record_id: 80u64, is_erased_structural_field: false }];
+    let case_payload_path: [|bnd|::IssuancePathStep; 2] = [
+        |bnd|::IssuancePathStep {
+            is_case: true,
+            case_valid_on_current: true,
+            field_valid_on_current: false,
+            next_record_id: 0u64,
+            is_erased_structural_field: false
+        },
+        |bnd|::IssuancePathStep {
+            is_case: false,
+            case_valid_on_current: false,
+            field_valid_on_current: true,
+            next_record_id: 80u64,
+            is_erased_structural_field: false
+        }
+    ];
+    assert_true(|entrypoints|::authorized_boundary_result_path(80u64, 80u64, 80u64, @erased_field_path[..], 0u64));
+    assert_true(|entrypoints|::authorized_boundary_result_path(70u64, 80u64, 80u64, @erased_field_path[..], 1u64));
+    assert_true(|entrypoints|::authorized_boundary_result_path(70u64, 80u64, 80u64, @case_payload_path[..], 2u64));
+    assert_true(!|entrypoints|::authorized_boundary_result_path(70u64, 80u64, 80u64, @runtime_field_path[..], 1u64));
+    assert_true(!|entrypoints|::authorized_boundary_result_path(70u64, 80u64, 81u64, @erased_field_path[..], 1u64));
+}

@@ -147,7 +147,7 @@ machine add_call_owner(
             let slot: u64 = (member as u64) -| 1;
             transition {
                 member == 0u32 || slot >= typed.boundary_owner.length -> false,
-                typed.boundary_owner[slot] == 0u32 -> |types|::sealed_run_kind(typed, member) != |types|::SEALED_RUN_NONE,
+                typed.boundary_owner[slot] == 0u32 -> |types|::is_sealed_primitive(typed, member),
                 _ -> add(graph, typed.boundary_owner[slot] as u64)
             }
         }

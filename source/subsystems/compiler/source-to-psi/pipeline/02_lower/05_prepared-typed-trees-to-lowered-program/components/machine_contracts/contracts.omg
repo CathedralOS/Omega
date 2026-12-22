@@ -530,3 +530,15 @@ public machine peel_reference_sum_case_membership(
             }
     }
 }
+
+// Mirrors `side_table_lowering/contracts.rs`: mutable and write-only reference
+// formals to concrete value-indexed records re-bind their immutable value
+// indices in `ensures`, whereas shared borrows and rigid generic params do not.
+public machine mutable_ref_preserves_value_indices(
+    ref_access: u64,
+    has_ensures_place: bool8,
+    target_is_generic_param: bool8
+) -> bool8 {
+    let is_mutable_ref: bool8 = ref_access == ACCESS_MUTABLE || ref_access == ACCESS_WRITE_ONLY;
+    is_mutable_ref && has_ensures_place && !target_is_generic_param
+}

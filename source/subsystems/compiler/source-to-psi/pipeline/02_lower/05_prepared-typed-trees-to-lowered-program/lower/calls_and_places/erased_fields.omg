@@ -190,3 +190,408 @@ public machine lookup_erased_field_index(
         _ -> ErasedFieldLookup { found: false, term_id: 0 }
     }
 }
+
+// --- Erased linear custody, has_erased_lifetimes, and generic qualification --
+
+public const INTRINSIC_DECL_NONE: u8 = 0u8;
+public const INTRINSIC_DECL_RESIDENT: u8 = 1u8;
+public const INTRINSIC_DECL_EACH_QUANTITY: u8 = 2u8;
+public const INTRINSIC_DECL_EACH: u8 = 3u8;
+public const INTRINSIC_DECL_EACH_AT: u8 = 4u8;
+public const INTRINSIC_DECL_SPARSE_EACH: u8 = 5u8;
+public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = 6u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_REFERENCE: u8 = 3u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 4u8;
+public const SHAPE_BYTE_SEQUENCE_BORROWED: u8 = 5u8;
+public const SHAPE_BYTE_SEQUENCE_OWNED: u8 = 6u8;
+public const SHAPE_BORROWING_OPAQUE: u8 = 7u8;
+public const SHAPE_TYPE_PARAMETER: u8 = 8u8;
+public const SHAPE_OPAQUE: u8 = 9u8;
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 10u8;
+public const SHAPE_ATOMIC_CELL: u8 = 11u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const FIELD_CLASS_RUNTIME: u8 = 0u8;
+public const FIELD_CLASS_ERASED_SCALAR: u8 = 1u8;
+public const FIELD_CLASS_ERASED_EVIDENCE: u8 = 2u8;
+public const FIELD_CLASS_ERASED_STRUCTURAL: u8 = 3u8;
+
+public data ElementArgIndex [copy] {
+    found: bool8;
+    arg_index: u64;
+}
+
+// Mirrors Rust `context/records.rs`: Resident checks type arg 2 (Value),
+// while Each/EachAt/EachQuantity/SparseEach/SparseEachAt check type arg 1.
+public machine intrinsic_element_arg_index(
+    owner_intrinsic: u8
+) -> ElementArgIndex {
+    transition {
+        owner_intrinsic == INTRINSIC_DECL_RESIDENT -> ElementArgIndex { found: true, arg_index: 2u64 },
+        owner_intrinsic == INTRINSIC_DECL_EACH_QUANTITY || owner_intrinsic == INTRINSIC_DECL_EACH || owner_intrinsic == INTRINSIC_DECL_EACH_AT || owner_intrinsic == INTRINSIC_DECL_SPARSE_EACH || owner_intrinsic == INTRINSIC_DECL_SPARSE_EACH_AT ->
+            ElementArgIndex { found: true, arg_index: 1u64 },
+        _ -> ElementArgIndex { found: false, arg_index: 0u64 }
+    }
+}
+
+public data RecordLifetimeRow [copy] {
+    shape: u8;
+    has_erased_lifetimes: bool8;
+    fixed_array_len_is_zero: bool8;
+    has_rigid_child: bool8;
+    child_start: u64;
+    child_count: u64;
+}
+
+const LIFETIME_WALK_CAPACITY: u64 = 64u64;
+
+machine shape_directly_borrows(
+    shape: u8
+) -> bool8 {
+    shape == SHAPE_REFERENCE || shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_TYPE_PARAMETER || shape == SHAPE_BORROWING_OPAQUE || shape == SHAPE_BYTE_SEQUENCE_BORROWED
+}
+
+machine shape_traverses_children(
+    row: RecordLifetimeRow
+) -> bool8 {
+    transition {
+        row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM -> true,
+        row.shape == SHAPE_FIXED_ARRAY -> !row.fixed_array_len_is_zero,
+        _ -> false
+    }
+}
+
+// Mirrors Rust `context/records.rs::element_arg_retains_borrowed_storage`.
+// Uses bounded iterative DFS with explicit visited tracking and fail-closed
+// refusal on unknown or out-of-range record descriptors.
+public machine element_arg_retains_borrowed_storage(
+    rows: @[RecordLifetimeRow],
+    children: @[u64],
+    root_record_index: u64,
+    is_scalar: bool8,
+    is_rigid: bool8
+) -> bool8 {
+    transition {
+        is_scalar -> false,
+        is_rigid -> true,
+        root_record_index >= rows.length || rows.length > LIFETIME_WALK_CAPACITY -> true,
+        _ -> {
+            mutable pending: [u64; 64];
+            mutable visited: [bool8; 64];
+            pending[0u64] = root_record_index;
+            walk(rows, children, @mutable pending[..], @mutable visited[..], 1u64, LIFETIME_WALK_CAPACITY * 2u64)
+        }
+    }
+
+    machine push_children(
+        children: @[u64],
+        pending: @mutable [u64],
+        pending_count: u64,
+        child_start: u64,
+        child_offset: u64,
+        child_count: u64
+    ) -> u64
+        requires child_offset <= child_count
+        requires pending_count <= pending.length
+        ensures result <= pending.length
+        terminates by child_count - child_offset {
+        transition {
+            child_offset >= child_count -> pending_count,
+            child_start >= children.length || child_offset >= children.length - child_start -> pending_count,
+            pending_count >= pending.length -> pending_count,
+            _ -> {
+                pending[pending_count] = children[child_start + child_offset];
+                push_children(children, pending, pending_count + 1u64, child_start, child_offset + 1u64, child_count)
+            }
+        }
+    }
+
+    machine walk(
+        rows: @[RecordLifetimeRow],
+        children: @[u64],
+        pending: @mutable [u64],
+        visited: @mutable [bool8],
+        pending_count: u64,
+        fuel: u64
+    ) -> bool8
+        requires pending_count <= pending.length
+        requires visited.length == LIFETIME_WALK_CAPACITY
+        terminates by fuel {
+        transition {
+            pending_count == 0u64 -> false,
+            fuel == 0u64 -> true,
+            _ -> {
+                let next_count: u64 = pending_count - 1u64;
+                let record_index: u64 = pending[next_count];
+                transition {
+                    record_index >= rows.length || record_index >= LIFETIME_WALK_CAPACITY -> true,
+                    visited[record_index] -> walk(rows, children, pending, visited, next_count, fuel - 1u64),
+                    _ -> {
+                        visited[record_index] = true;
+                        let row: RecordLifetimeRow = rows[record_index];
+                        let owned_leaf: bool8 = row.shape == SHAPE_OPAQUE || row.shape == SHAPE_PRIMITIVE_SCALAR || row.shape == SHAPE_ATOMIC_CELL
+                            || row.shape == SHAPE_BYTE_SEQUENCE_OWNED || row.shape == SHAPE_FIXED_ARRAY;
+                        let retains_now: bool8 = row.has_erased_lifetimes || row.has_rigid_child || shape_directly_borrows(row.shape) || (!shape_traverses_children(row)
+                            && !owned_leaf);
+                        transition retains_now {
+                            true -> true,
+                            false -> {
+                                let pushed_count: u64 = match shape_traverses_children(row) {
+                                    true -> push_children(children, pending, next_count, row.child_start, 0u64, row.child_count),
+                                    false -> next_count
+                                };
+                                walk(rows, children, pending, visited, pushed_count, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `context/records.rs` line 537: propagates `has_erased_lifetimes`
+// for unused lifetime parameters and for Resident/Each custody records over
+// borrowed storage, except BorrowingOpaque records which track lifetimes directly.
+public machine compute_record_has_erased_lifetimes(
+    shape: u8,
+    data_has_unused_lifetime_param: bool8,
+    owner_intrinsic: u8,
+    element_retains_borrowed: bool8
+) -> bool8 {
+    let element_arg: ElementArgIndex = intrinsic_element_arg_index(owner_intrinsic);
+    shape != SHAPE_BORROWING_OPAQUE && (data_has_unused_lifetime_param || (element_arg.found && element_retains_borrowed))
+}
+
+// Mirrors Rust `context/records.rs` lines 1934-1979: preserves `[erased]`
+// data custody records (Region / Each / BackedRange) as structural fields with
+// zero runtime bytes while routing mathematical fields to evidence and other
+// erased fields to erased scalars.
+public machine classify_erased_field(
+    field_is_erased: bool8,
+    has_mathematical_type: bool8,
+    target_is_erased_data: bool8
+) -> u8 {
+    transition {
+        !field_is_erased -> FIELD_CLASS_RUNTIME,
+        has_mathematical_type -> FIELD_CLASS_ERASED_EVIDENCE,
+        target_is_erased_data -> FIELD_CLASS_ERASED_STRUCTURAL,
+        _ -> FIELD_CLASS_ERASED_SCALAR
+    }
+}
+
+// Omitted fields in `T { .. }` may never fabricate linear erased custody
+// records (Region / Each / BackedRange) or erased scalar/evidence fields.
+public machine omitted_erased_field_allowed(
+    field_class: u8,
+    target_multiplicity: u8,
+    zero_omitted: bool8,
+    target_zeroable: bool8
+) -> bool8 {
+    transition {
+        !zero_omitted -> false,
+        field_class == FIELD_CLASS_RUNTIME -> target_multiplicity != MULTIPLICITY_LINEAR && target_zeroable,
+        field_class == FIELD_CLASS_ERASED_STRUCTURAL -> target_multiplicity != MULTIPLICITY_LINEAR && target_zeroable,
+        _ -> false
+    }
+}
+
+public data FieldIdRemap [copy] {
+    old_field_id: u64;
+    new_field_id: u64;
+}
+
+public data ErasedStructuralFieldRow [copy] {
+    record_id: u64;
+    field_id: u64;
+}
+
+public data QualifiedRecordBase [copy] {
+    base_record_id: u64;
+    qualified_record_id: u64;
+}
+
+public data QualifyGenericRecordResult [copy] {
+    cloned: bool8;
+    result_record_id: u64;
+    remapped_erased_count: u64;
+    recorded_base_link: bool8;
+}
+
+machine lookup_remapped_field_id(
+    remaps: @[FieldIdRemap],
+    remap_count: u64,
+    old_field_id: u64,
+    remap_index: u64
+) -> u64
+    requires remap_index <= remaps.length
+    terminates by remaps.length - remap_index {
+    transition {
+        remap_index >= remap_count || remap_index >= remaps.length -> old_field_id,
+        remaps[remap_index].old_field_id == old_field_id -> remaps[remap_index].new_field_id,
+        _ -> lookup_remapped_field_id(remaps, remap_count, old_field_id, remap_index + 1u64)
+    }
+}
+
+machine rebind_erased_structural_fields_loop(
+    erased_rows: @mutable [ErasedStructuralFieldRow],
+    existing_count: u64,
+    write_count: u64,
+    base_record_id: u64,
+    qualified_record_id: u64,
+    remaps: @[FieldIdRemap],
+    remap_count: u64,
+    scan_index: u64
+) -> u64
+    requires scan_index <= existing_count && existing_count <= erased_rows.length
+    requires write_count <= erased_rows.length
+    ensures result <= erased_rows.length
+    terminates by existing_count - scan_index {
+    transition scan_index >= existing_count {
+        true -> write_count,
+        false -> {
+            let row: ErasedStructuralFieldRow = erased_rows[scan_index];
+            transition row.record_id == base_record_id && write_count < erased_rows.length {
+                true -> {
+                    let remapped_id: u64 = lookup_remapped_field_id(remaps, remap_count, row.field_id, 0u64);
+                    erased_rows[write_count] = ErasedStructuralFieldRow { record_id: qualified_record_id, field_id: remapped_id };
+                    rebind_erased_structural_fields_loop(
+                        erased_rows,
+                        existing_count,
+                        write_count + 1u64,
+                        base_record_id,
+                        qualified_record_id,
+                        remaps,
+                        remap_count,
+                        scan_index + 1u64
+                    )
+                },
+                false ->
+                    rebind_erased_structural_fields_loop(
+                        erased_rows,
+                        existing_count,
+                        write_count,
+                        base_record_id,
+                        qualified_record_id,
+                        remaps,
+                        remap_count,
+                        scan_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+// Mirrors Rust `context/type_lowering.rs::qualify_generic_data_record` lines 498-1156:
+// clones a generic data record only when at least one type argument carries a
+// constrained or spec-param descendant, rebinds `erased_structural_fields` to
+// fresh field IDs on the clone, and records `(base_record_id, qualified_record_id)`.
+public machine qualify_generic_data_record(
+    base_record_id: u64,
+    next_record_id: u64,
+    arg_ref_count: u64,
+    instance_arg_count: u64,
+    has_constrained_or_spec_arg: bool8,
+    remaps: @[FieldIdRemap],
+    remap_count: u64,
+    erased_rows: @mutable [ErasedStructuralFieldRow],
+    erased_row_count: @mutable u64,
+    bases: @mutable [QualifiedRecordBase],
+    base_count: @mutable u64
+) -> QualifyGenericRecordResult {
+    transition {
+        arg_ref_count == 0u64 || arg_ref_count > instance_arg_count || !has_constrained_or_spec_arg || next_record_id == 0u64 ->
+            QualifyGenericRecordResult {
+                cloned: false,
+                result_record_id: base_record_id,
+                remapped_erased_count: 0u64,
+                recorded_base_link: false
+            },
+        _ -> {
+            let before_erased: u64 = $erased_row_count;
+            let after_erased: u64 = match before_erased <= erased_rows.length {
+                true ->
+                    rebind_erased_structural_fields_loop(erased_rows, before_erased, before_erased, base_record_id, next_record_id, remaps, remap_count, 0u64),
+                false -> before_erased
+            };
+            $erased_row_count = after_erased;
+            let remapped: u64 = match after_erased >= before_erased {
+                true -> after_erased - before_erased,
+                false -> 0u64
+            };
+            let base_slot: u64 = $base_count;
+            let recorded: bool8 = match base_slot < bases.length {
+                true -> {
+                    bases[base_slot] = QualifiedRecordBase {
+                        base_record_id: base_record_id,
+                        qualified_record_id: next_record_id
+                    };
+                    $base_count = base_slot + 1u64;
+                    true
+                },
+                false -> false
+            };
+            QualifyGenericRecordResult {
+                cloned: true,
+                result_record_id: next_record_id,
+                remapped_erased_count: remapped,
+                recorded_base_link: recorded
+            }
+        }
+    }
+}
+
+public machine is_erased_structural_field(
+    rows: @[ErasedStructuralFieldRow],
+    row_count: u64,
+    record_id: u64,
+    field_id: u64
+) -> bool8 {
+    scan_rows(rows, row_count, record_id, field_id, 0u64)
+
+    machine scan_rows(
+        rows: @[ErasedStructuralFieldRow],
+        row_count: u64,
+        record_id: u64,
+        field_id: u64,
+        row_index: u64
+    ) -> bool8
+        requires row_index <= rows.length
+        terminates by rows.length - row_index {
+        transition {
+            row_index >= row_count || row_index >= rows.length -> false,
+            rows[row_index].record_id == record_id && rows[row_index].field_id == field_id -> true,
+            _ -> scan_rows(rows, row_count, record_id, field_id, row_index + 1u64)
+        }
+    }
+}
+
+public machine resolve_qualified_record_base(
+    bases: @[QualifiedRecordBase],
+    base_count: u64,
+    record_id: u64
+) -> u64 {
+    scan_bases(bases, base_count, record_id, 0u64)
+
+    machine scan_bases(
+        bases: @[QualifiedRecordBase],
+        base_count: u64,
+        record_id: u64,
+        base_index: u64
+    ) -> u64
+        requires base_index <= bases.length
+        terminates by bases.length - base_index {
+        transition {
+            base_index >= base_count || base_index >= bases.length -> record_id,
+            bases[base_index].qualified_record_id == record_id -> bases[base_index].base_record_id,
+            _ -> scan_bases(bases, base_count, record_id, base_index + 1u64)
+        }
+    }
+}

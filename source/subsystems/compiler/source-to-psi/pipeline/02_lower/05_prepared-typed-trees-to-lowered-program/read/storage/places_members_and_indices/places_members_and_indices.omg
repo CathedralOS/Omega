@@ -126,3 +126,23 @@ public machine collect_record_set_ids_ascending(
     ensures result <= out_ids.length {
     |vi|::collect_record_set_ids_ascending(set, words, out_ids)
 }
+
+public machine resolve_sibling_value_index(
+    siblings: @[|vi|::SiblingFieldRow],
+    sibling_count: u64,
+    target_symbol: u64,
+    expected_scalar_tag: u64
+) -> |vi|::SiblingIndexResult {
+    |vi|::resolve_sibling_value_index(siblings, sibling_count, target_symbol, expected_scalar_tag)
+}
+
+public machine classify_value_index_source(
+    in_formals: bool8,
+    formal_type_matches: bool8,
+    in_consts: bool8,
+    const_type_matches: bool8,
+    sibling: |vi|::SiblingIndexResult,
+    is_generic_param: bool8
+) -> u64 {
+    |vi|::classify_value_index_source(in_formals, formal_type_matches, in_consts, const_type_matches, sibling, is_generic_param)
+}
