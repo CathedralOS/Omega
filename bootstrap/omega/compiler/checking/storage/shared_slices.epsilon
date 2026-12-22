@@ -4910,11 +4910,16 @@ machine OmegaScalarCompiler::prove_index_at_length_direct(@mutable self, source:
         }
     }
     machine guarded_place_check(expr: i32, check_before: i32) {
-        transition self.statement_arm_place_pair_goal(state_index, check_before,
+        transition (self.statement_arm_place_pair_goal(state_index, check_before,
             self.place_roots[expr], self.place_offsets[expr],
             self.place_fields[expr], self.place_types[expr],
-            slot, 8, -1, 64, OmegaGuardGoal::IndexAtLength(expr, slot, strict)) {
-            1 -> 1
+            slot, 8, -1, 64, OmegaGuardGoal::IndexAtLength(expr, slot, strict)) == 1) ||
+            ((self.place_extent[expr] == 8) && (self.place_types[expr] == 64) &&
+             (self.index_plans[expr].schema == 0) &&
+             (self.prove_assigned_place_slice_order(source, state_index, check_before,
+                 self.place_roots[expr], self.place_offsets[expr], self.place_fields[expr],
+                 slot, strict) == 1)) {
+            true -> 1
             _ -> subtraction(expr)
         }
     }
