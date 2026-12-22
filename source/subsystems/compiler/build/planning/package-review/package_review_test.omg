@@ -1817,8 +1817,6 @@ public machine test_terminal_permissions_and_contract_expression_review(
     require_true(ss_outer.status == |cr|::CONTRACT_OK && ss_outer.subject_depth == 2u32);
     require_true(|cr|::resolve_saved_match_subject(true, 10u32, @match_stack[..], true, false).status == |cr|::CONTRACT_ERR_CASE_WITHOUT_HEAD);
     require_true(|cr|::resolve_saved_match_subject(true, 99u32, @match_stack[..], false, false).status == |cr|::CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE);
-
-    // Mathematical integer propagation (`contracts.rs::mathematical_integer`).
 }
 
 public machine test_instruction_service_reach_closure_and_missing_decl(
