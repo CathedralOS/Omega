@@ -346,6 +346,9 @@ public data PreparedSyntaxSideTable {
     spec_hashes: [u64; MAX_SPECS];
     metrics: PreparedMetrics;
     initialized: bool8;
+    // A finished batch stores its expression facts in pages and leaves both
+    // columns empty. False means the columns can hold facts at any index.
+    expressions_empty: bool8;
 }
 
 public machine const_none(
@@ -641,11 +644,13 @@ public machine clear_expression_columns(
 ) {
     clear_expr_const(prepared);
     clear_calls(prepared);
+    prepared.expressions_empty = true;
 }
 
 public machine init_prepared_side_table(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
+    prepared.expressions_empty = false;
     match prepared.initialized {
         true -> {
             clear_bodies(prepared);

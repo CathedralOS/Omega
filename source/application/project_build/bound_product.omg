@@ -8,6 +8,7 @@ use arguments/build_inputs.omg as capture;
 use project_build/build_sources.omg as build;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use project_build/local_build_imports.omg as local;
@@ -390,10 +391,12 @@ machine binding_pages(
     requires i <= imports.count {
     let additional: @[|batch|::ParsedSource] = @page_slabs.additional[..];
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_slabs.additional_bindings[..];
-    binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
+    mutable restored: |syntax|::ParsedText;
+    binding_pages_loop(@mutable restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, i)
 }
 
 machine binding_pages_loop(
+    restored: @mutable |syntax|::ParsedText,
     imports: @|authored|::EntryImports,
     roots: @|parser|::ParsedRootItems,
     primary: u64,
@@ -434,11 +437,9 @@ machine binding_pages_loop(
                             false -> additional_bindings[page - 1].module_scope
                         }
                     };
-                    mutable restored: |batch|::ParsedSource;
                     transition {
-                        page != 0 && (!|packed|::read(additional, page - 1, @mutable restored.parsed) || !capture_modes(@restored.parsed.roots, @mutable parameters[page])) ->
-                            false,
-                        _ -> binding_pages_loop(imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
+                        page != 0 && (!|packed|::read(additional, page - 1, restored) || !capture_modes(@restored.roots, @mutable parameters[page])) -> false,
+                        _ -> binding_pages_loop(restored, imports, roots, primary, pages, additional, additional_bindings, parameters, output, i + 1)
                     }
                 }
             }

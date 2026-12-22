@@ -100,7 +100,8 @@ machine project(
         length > inputs.pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
         slots > roots.length -> |pages|::Result::Capacity,
         !checkout_roots(children, catalog, inventory, bytes.length, @mutable roots[..slots], 0) -> |pages|::Result::Refused,
-        !read_pages(entry, inputs, @slabs.additional[..], @mutable generations[..files], 0) -> |pages|::Result::Refused,
+        slabs.scratch.length == 0 -> |pages|::Result::Capacity,
+        !read_pages(entry, inputs, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @mutable generations[..files], 0) -> |pages|::Result::Refused,
         _ -> {
             let installed: |pages|::Result = |pages|::bind(
                 plan,
@@ -140,26 +141,26 @@ machine project(
         entry: @|syntax|::ParsedText,
         inputs: @|sources|::Workspace,
         additional: @[|batch|::ParsedSource],
+        restored: @mutable |syntax|::ParsedText,
         generations: @mutable [u32],
         index: u64
     ) -> bool8
         requires index <= generations.length
         terminates by generations.length - index {
-        mutable restored: |batch|::ParsedSource;
         transition {
             index == generations.length -> true,
-            index >= inputs.files.length || (index > 0 && !|packed|::read(additional, index - 1, @mutable restored.parsed)) -> false,
+            index >= inputs.files.length || (index > 0 && !|packed|::read(additional, index - 1, restored)) -> false,
             _ -> {
                 let length: u64 = inputs.files[index].source.len;
                 let generation: u32 = match index == 0 {
                     true -> identify(entry, length),
-                    false -> identify(@restored.parsed, length)
+                    false -> identify(restored, length)
                 };
                 transition {
                     (generation as u64) != index +| 1 -> false,
                     _ -> {
                         generations[index] = generation;
-                        read_pages(entry, inputs, additional, generations, index + 1)
+                        read_pages(entry, inputs, additional, restored, generations, index + 1)
                     }
                 }
             }

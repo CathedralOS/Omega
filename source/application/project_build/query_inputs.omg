@@ -8,6 +8,7 @@ use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
@@ -77,7 +78,7 @@ machine locate_in_slabs(
         |lookup|::Author::Refused -> Request::Refused,
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
-            mutable restored: |batch|::ParsedSource;
+            mutable restored: |syntax|::ParsedText;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             transition {
                 id >= count || count > inputs.files.length || !owner.present || |batch|::block_count(count) > typed_pages.length -> Request::Refused,
@@ -87,14 +88,14 @@ machine locate_in_slabs(
                 owner.module_scope == |symbols|::SYMBOL_NONE -> Request::Refused,
                 id == 0 ->
                     from_page(call, serial, id, publication, roots, @inputs.files[id], @inputs.pool[..], inputs.prepared.byte_count, owner.generation, output),
-                !|packed|::read(additional, id - 1, @mutable restored.parsed) -> Request::Refused,
+                !|packed|::read(additional, id - 1, @mutable restored) -> Request::Refused,
                 _ ->
                     from_page(
                         call,
                         serial,
                         id,
                         publication,
-                        @restored.parsed.roots,
+                        @restored.roots,
                         @inputs.files[id],
                         @inputs.pool[..],
                         inputs.prepared.byte_count,

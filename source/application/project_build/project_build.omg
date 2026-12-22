@@ -1073,10 +1073,12 @@ machine warn_pages(
     requires index <= inputs.files.length
     reaches |process|::StandardError {
     let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
-    warn_pages_loop(inputs, additional, index)
+    mutable restored: |syntax|::ParsedText;
+    warn_pages_loop(@mutable restored, inputs, additional, index)
 }
 
 machine warn_pages_loop(
+    restored: @mutable |syntax|::ParsedText,
     inputs: @|build_sources|::Workspace,
     additional: @[|batch|::ParsedSource],
     index: u64
@@ -1084,22 +1086,20 @@ machine warn_pages_loop(
     requires index <= inputs.files.length
     reaches |process|::StandardError
     terminates by inputs.files.length - index {
-    mutable restored: |batch|::ParsedSource;
     transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && |packed|::read(
             additional,
             index - 1,
-            @mutable restored.parsed
+            restored
         ) {
         false -> {},
         true -> {
             let path: |custody|::TextSpan = inputs.files[index].path;
             let body: |custody|::TextSpan = inputs.files[index].source;
             match body.start <= inputs.pool.length && body.len <= inputs.pool.length - body.start && path.start <= inputs.pool.length && path.len <= inputs.pool.length - path.start {
-                true ->
-                    unused_imports(@inputs.pool[body.start..body.start + body.len], @inputs.pool[path.start..path.start + path.len], @restored.parsed.roots, 0),
+                true -> unused_imports(@inputs.pool[body.start..body.start + body.len], @inputs.pool[path.start..path.start + path.len], @restored.roots, 0),
                 false -> {}
             };
-            warn_pages_loop(inputs, additional, index + 1)
+            warn_pages_loop(restored, inputs, additional, index + 1)
         }
     }
 }
@@ -2032,34 +2032,75 @@ machine lower_with_adapters(
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
         (count > 0 && |packed|::length(|packed|::prefix(additional, count)) != count) || count > additional_bindings.length ->
             BatchStep::Failed { reason: BuildInputResult::Capacity },
-        _ -> {
-            let result: |preparation|::ModuleResult = |preparation|::prepare_with_adapters(
-                @frontend_workspace.parsed.roots,
-                @inputs.entry_binding,
+        slabs.scratch.length == 0 -> BatchStep::Failed { reason: BuildInputResult::Capacity },
+        _ ->
+            lower_pages(
+                inputs,
                 |packed|::prefix(additional, count),
                 @additional_bindings[..count],
+                typed_pages,
+                prepared_pages,
+                frontend_workspace,
+                adapters,
+                @mutable slabs.scratch[0]
+            )
+    }
+}
+
+// Takes the whole scratch element so its pages can be borrowed separately.
+machine lower_pages(
+    inputs: @|build_sources|::Workspace,
+    additional: @[|batch|::ParsedSource],
+    additional_bindings: @[|resolver|::ResolvedPage],
+    typed_pages: @[|typing|::TypedPage],
+    prepared_pages: @mutable [|preparation|::PreparedPage],
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    adapters: @[|adapter_requests|::Request],
+    scratch: @mutable |page_slabs|::Scratch
+) -> BatchStep
+    terminates?
+    crashes? Trap {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    transition length > used || used > inputs.pool.length {
+        true -> BatchStep::Failed { reason: BuildInputResult::InvalidSelection },
+        false -> {
+            let result: |preparation|::ModuleResult = |preparation|::prepare_with_scratch(
+                @frontend_workspace.parsed.roots,
+                @inputs.entry_binding,
+                additional,
+                additional_bindings,
                 typed_pages,
                 @mutable frontend_workspace.resolved,
                 @mutable frontend_workspace.typed,
                 @mutable frontend_workspace.prepared,
                 prepared_pages,
-                adapters
+                adapters,
+                @mutable scratch.saved_types,
+                @mutable scratch.parsed,
+                @mutable scratch.types,
+                @mutable scratch.facts
             );
             transition result in |preparation|::ModuleResult::Complete {
                 true -> {
-                    let lowered: |lowering|::ModuleResult = |lowering|::lower_with_entry(
+                    let lowered: |lowering|::ModuleResult = |lowering|::lower_with_scratch(
                         @inputs.pool[..length],
                         @frontend_workspace.parsed,
                         @inputs.entry_binding,
                         @inputs.pool[..used],
-                        |packed|::prefix(additional, count),
-                        @additional_bindings[..count],
+                        additional,
+                        additional_bindings,
                         typed_pages,
                         @prepared_pages[..],
                         @mutable frontend_workspace.resolved,
                         @mutable frontend_workspace.typed,
                         @mutable frontend_workspace.prepared,
-                        @mutable frontend_workspace.lowered
+                        @mutable frontend_workspace.lowered,
+                        @mutable scratch.saved_types,
+                        @mutable scratch.saved_facts,
+                        @mutable scratch.parsed,
+                        @mutable scratch.types,
+                        @mutable scratch.facts
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
                         true -> BatchStep::Ready,

@@ -1804,6 +1804,15 @@ machine visit(
             ModuleResult::InvalidPage { source_id: id },
         phase in Pass::Mathematics && !has_mathematical_definition(roots, count) -> ModuleResult::Complete,
         resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
+            match fresh {
+                true -> {
+                    // No stage types this file. Publish empty rows in place
+                    // of those left by the page's previous file.
+                    resize_page(page, 0);
+                    reset_fixed_rows(page, |rside|::syntax_extent(0, 0, 0, 0));
+                },
+                false -> {}
+            };
             page.source_id = id;
             page.generation = binding.generation;
             page.module_scope = |rside|::SYMBOL_NONE;
@@ -1879,7 +1888,9 @@ public machine type_with_entry(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage]
 ) -> ModuleResult {
-    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false)
+    mutable scratch: |syntax|::ParsedText;
+    mutable scratch_page: TypedPage;
+    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false, @mutable scratch, @mutable scratch_page)
 }
 
 // A query still checks aliases, signatures, constants and domain
@@ -1895,10 +1906,14 @@ public machine type_imported_headers(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage]
 ) -> ModuleResult {
-    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true)
+    mutable scratch: |syntax|::ParsedText;
+    mutable scratch_page: TypedPage;
+    type_imports(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true, @mutable scratch, @mutable scratch_page)
 }
 
-machine type_imports(
+// Callers that keep these pages between batches enter here. The scratch page
+// may hold rows from an earlier batch, but it must keep its own extents.
+public machine type_imports(
     entry: @[u8],
     roots: @|parser|::ParsedRootItems,
     entry_binding: @|resolve_batch|::ResolvedPage,
@@ -1908,7 +1923,9 @@ machine type_imports(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable [TypedPage],
-    headers_only: bool8
+    headers_only: bool8,
+    scratch: @mutable |syntax|::ParsedText,
+    scratch_page: @mutable TypedPage
 ) -> ModuleResult {
     transition {
         entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
@@ -1920,11 +1937,9 @@ machine type_imports(
             let saved: ActiveBinding = current_binding(resolved);
             // A read restores one file's live syntax. Only the bindings and
             // typed pages survive the next file or constant propagation round.
-            mutable scratch: |syntax|::ParsedText;
-            mutable scratch_page: TypedPage;
             // Chains may cross the same page repeatedly. Each successful
             // sweep closes at least one previously unknown symbol.
-            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, @mutable scratch, resolved.symbol_count as u64);
+            seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, scratch, resolved.symbol_count as u64);
             // Every visit leaves these rows empty for the next file.
             clear_fixed_rows(typed, |rside|::SyntaxExtent::Unknown);
             let phases: [Pass; 5] = [
@@ -1945,8 +1960,8 @@ machine type_imports(
                 resolved,
                 typed,
                 output,
-                @mutable scratch,
-                @mutable scratch_page,
+                scratch,
+                scratch_page,
                 @phases[..],
                 0,
                 @mutable work,

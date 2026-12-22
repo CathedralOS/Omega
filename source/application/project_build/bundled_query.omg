@@ -460,10 +460,10 @@ machine reply_from_additional(
 ) -> |receiver|::Invocation
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
-    mutable restored: |batch|::ParsedSource;
-    transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored.parsed) {
+    mutable restored: |syntax|::ParsedText;
+    transition id == 0 || !|packed|::read(input_additional, id - 1, @mutable restored) {
         true -> stop(execution, invalid),
-        false -> reply(entry, artifact, publication, @restored.parsed.roots, build, member, used, execution, work, work_slabs, product)
+        false -> reply(entry, artifact, publication, @restored.roots, build, member, used, execution, work, work_slabs, product)
     }
 }
 
@@ -679,9 +679,11 @@ machine resolve_member(
         edges > inputs.prepared.imports.length || (count != 0 && edges == 0) -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         inputs.prepared.units.count != 0 || inputs.prepared.units.has_alias || inputs.prepared.roots.namespace_count != 0 || inputs.prepared.roots.shared_count != 0 ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
+        // An empty name would select every declaration.
+        name.length == 0 -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        slabs.scratch.length == 0 -> |resolver|::ModuleResult::Capacity,
         _ ->
-            |resolver|::resolve_imported_member_headers(
-                name,
+            |resolver|::resolve_imports(
                 @inputs.pool[..length],
                 inputs.files[0],
                 @product.parsed.roots,
@@ -691,7 +693,10 @@ machine resolve_member(
                 @inputs.prepared.imports[..edges],
                 @mutable inputs.entry_binding,
                 additional_bindings,
-                @mutable product.resolved
+                @mutable product.resolved,
+                true,
+                name,
+                @mutable slabs.scratch[0].parsed
             )
     }
 }

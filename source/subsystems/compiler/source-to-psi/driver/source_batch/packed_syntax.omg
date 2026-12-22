@@ -19,6 +19,7 @@ use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/statements/assembly.omg;
 use {syntax_trees_text}/mathematics.omg as math;
+use {psi_tokens}/compact.omg as tokens;
 
 public const FILES_PER_BLOCK: u64 = 40u64;
 
@@ -1536,11 +1537,19 @@ public machine append(
     }
 }
 
+// The destination may hold any earlier parse or read. Forget that file before
+// loading, so a refused read leaves no roots, expressions or source owner.
+// A complete restore replaces every other live count.
 public machine read(
     blocks: @[Block],
     index: u64,
     page: @mutable |syntax|::ParsedText
 ) -> bool8 {
+    |tokens|::stream_init(@mutable page.tokens, 0u32);
+    page.roots.count = 0;
+    page.roots.import_count = 0;
+    page.roots.tables.text.count = 0;
+    page.roots.tables.expressions.count = 0;
     let block: u64 = index / FILES_PER_BLOCK;
     let slot: u64 = index % FILES_PER_BLOCK;
     transition {

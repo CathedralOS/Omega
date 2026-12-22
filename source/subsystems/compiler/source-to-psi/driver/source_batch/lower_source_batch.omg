@@ -1063,21 +1063,72 @@ public machine lower_with_entry(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult {
+    mutable prior: |typing|::TypedPage;
+    mutable prior_facts: |prepare|::PreparedPage;
+    mutable scratch: |syntax|::ParsedText;
+    mutable scratch_types: |typing|::TypedPage;
+    mutable scratch_facts: |prepare|::PreparedPage;
+    lower_with_scratch(
+        source,
+        parsed,
+        entry,
+        bytes,
+        additional,
+        bindings,
+        pages,
+        facts,
+        resolved,
+        typed,
+        prepared,
+        program,
+        @mutable prior,
+        @mutable prior_facts,
+        @mutable scratch,
+        @mutable scratch_types,
+        @mutable scratch_facts
+    )
+}
+
+// The caller can keep the five work pages between batches. Saving replaces all
+// of a prior page, and the others track the rows left by their last file.
+public machine lower_with_scratch(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram,
+    prior: @mutable |typing|::TypedPage,
+    prior_facts: @mutable |prepare|::PreparedPage,
+    scratch: @mutable |syntax|::ParsedText,
+    scratch_types: @mutable |typing|::TypedPage,
+    scratch_facts: @mutable |prepare|::PreparedPage
+) -> ModuleResult {
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
         |packed|::length(additional) != bindings.length || pages.length == 0 || facts.length == 0 -> ModuleResult::Capacity,
         _ -> {
             let saved: |typing|::ActiveBinding = |typing|::current_binding(resolved);
-            mutable prior: |typing|::TypedPage;
-            mutable prior_facts: |prepare|::PreparedPage;
-            |typing|::save_page(typed, @mutable prior);
+            |typing|::save_page(typed, prior);
             |typing|::clear_typed_page(typed);
-            |prepare|::save_page(prepared, @mutable prior_facts);
-            |pside|::clear_expression_columns(prepared);
-            mutable scratch: |syntax|::ParsedText;
-            mutable scratch_types: |typing|::TypedPage;
-            mutable scratch_facts: |prepare|::PreparedPage;
+            // A finished batch already left the expression columns empty, and
+            // each visit empties the rows it loads. Only unknown columns need
+            // to be saved and restored.
+            let vacant: bool8 = prepared.expressions_empty;
+            match vacant {
+                true -> {},
+                false -> {
+                    |prepare|::save_page(prepared, prior_facts);
+                    |pside|::clear_expression_columns(prepared);
+                }
+            };
             mutable values: |stage05|::ExprValueMap;
             let records: ModuleResult = run_pass(
                 Pass::Records,
@@ -1094,9 +1145,9 @@ public machine lower_with_entry(
                 prepared,
                 @mutable values,
                 program,
-                @mutable scratch,
-                @mutable scratch_types,
-                @mutable scratch_facts
+                scratch,
+                scratch_types,
+                scratch_facts
             );
             let lowered: ModuleResult = match records in ModuleResult::Complete {
                 false -> records,
@@ -1116,9 +1167,9 @@ public machine lower_with_entry(
                         prepared,
                         @mutable values,
                         program,
-                        @mutable scratch,
-                        @mutable scratch_types,
-                        @mutable scratch_facts
+                        scratch,
+                        scratch_types,
+                        scratch_facts
                     )
             };
             let result: ModuleResult = match lowered in ModuleResult::Complete {
@@ -1129,8 +1180,11 @@ public machine lower_with_entry(
                 }
             };
             |typing|::restore_binding(@saved, resolved);
-            |typing|::load_page(@prior, typed);
-            |prepare|::load_page(@prior_facts, prepared);
+            |typing|::load_page(prior, typed);
+            match vacant {
+                true -> {},
+                false -> |prepare|::load_page(prior_facts, prepared)
+            };
             match result in ModuleResult::Complete {
                 true -> {},
                 false -> {
