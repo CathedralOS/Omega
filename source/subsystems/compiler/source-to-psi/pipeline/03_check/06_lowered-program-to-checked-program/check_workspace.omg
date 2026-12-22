@@ -7,7 +7,6 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
 use {stage06_effects}/crashes.omg as s6_crash;
-use {stage06_storage_loans}/conflicts.omg as s6_loans;
 use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 
 // Per-machine CFG limit; decoupled from the program-wide block pool so
@@ -18,7 +17,16 @@ const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
 // Each machine reuses the same exit storage. Pack one row of its own
 // locals per block so short machines can spend the budget on wider rows.
 const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
-const MAX_ACTIVE_LOANS: u64 = 64u64;
+
+// Loan handles are one-based positions in registration order. A loan
+// refers to the checked origin of its target, including inherited borrows
+// whose registering instruction is a block parameter.
+data ActiveLoan [copy] {
+    instruction: u32;
+    target: u32;
+    access: u32;
+    previous: u32;
+}
 
 public data LocalStateTable {
     initialized: [bool8; |lpir|::MAX_LOWERED_LOCALS];
@@ -88,14 +96,9 @@ public data MachineCheckWorkspace {
     val_origin_has_field: [bool8; |lpir|::MAX_LOWERED_INSTS];
     val_origin_field_offset: [u64; |lpir|::MAX_LOWERED_INSTS];
     collection_lengths: [|cverdict|::Interval; |lpir|::MAX_LOWERED_INSTS];
-    loan_access: [u64; MAX_ACTIVE_LOANS];
-    loan_region: [|s6_loans|::LoanRegionSpec; MAX_ACTIVE_LOANS];
-    loan_segments: [|s6_loans|::PathSegment; MAX_ACTIVE_LOANS];
-    loan_root_slots: [u32; MAX_ACTIVE_LOANS];
-    local_loan_bits: [u64; |lpir|::MAX_LOWERED_LOCALS];
+    loans: [ActiveLoan; |lpir|::MAX_LOWERED_INSTS];
+    local_loan_head: [u32; |lpir|::MAX_LOWERED_LOCALS];
     loan_count: u64;
-    loan_segment_count: u64;
-    loan_instruction: [u32; MAX_ACTIVE_LOANS];
     first_use: [u32; |lpir|::MAX_LOWERED_INSTS];
     // Blocks are dense and machine-relative. SSA slots are program-relative
     // and can be sparse (including loads retired outside the current span).
@@ -128,46 +131,42 @@ machine mark_val_dirty(
     };
 }
 
-// O(active loans) loan reset: clears only the `local_loan_bits` entries
-// touched by active loans, skipping in O(1) when `loan_count == 0`.
+// The per-local chains are valid only within one block. Clear touched
+// heads before resetting any value origins in the workspace.
 machine clear_active_loans(
     workspace: @mutable MachineCheckWorkspace
 ) {
     let count: u64 = workspace.loan_count;
-    transition count == 0u64 {
-        true -> {
-            workspace.loan_segment_count = 0u64;
-        },
-        false -> {
-            let limit: u64 = match count <= MAX_ACTIVE_LOANS {
-                true -> count,
-                false -> MAX_ACTIVE_LOANS
-            };
-            clear_loan_bits(workspace, 0u64, limit);
-            workspace.loan_count = 0u64;
-            workspace.loan_segment_count = 0u64;
-        }
-    }
+    match count <= workspace.loans.length {
+        true -> clear(workspace, count),
+        false -> {}
+    };
+    workspace.loan_count = 0;
 
-    machine clear_loan_bits(
+    machine clear(
         workspace: @mutable MachineCheckWorkspace,
-        loan_index: u64,
-        limit: u64
+        count: u64
     )
-        requires loan_index <= limit && limit <= MAX_ACTIVE_LOANS
-        terminates by limit - loan_index {
-        transition loan_index < limit {
-            true -> {
-                let root_slot: u64 = workspace.loan_root_slots[loan_index] as u64;
-                match root_slot < |lpir|::MAX_LOWERED_LOCALS {
+        requires count <= |lpir|::MAX_LOWERED_INSTS
+        terminates by count {
+        transition count == 0 {
+            true -> {},
+            false -> {
+                let target: u64 = workspace.loans[count - 1].target as u64;
+                match target > 0 && target <= workspace.val_origin_local.length {
                     true -> {
-                        workspace.local_loan_bits[root_slot] = 0u64;
+                        let root: u64 = workspace.val_origin_local[target -1] as u64;
+                        match root > 0 && root <= workspace.local_loan_head.length {
+                            true -> {
+                                workspace.local_loan_head[root - 1] = 0;
+                            },
+                            false -> {}
+                        };
                     },
                     false -> {}
                 };
-                clear_loan_bits(workspace, loan_index + 1u64, limit)
-            },
-            false -> {}
+                clear(workspace, count - 1)
+            }
         }
     }
 }

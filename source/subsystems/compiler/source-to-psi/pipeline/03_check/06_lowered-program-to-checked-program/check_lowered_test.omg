@@ -5,6 +5,7 @@ use bitmask_set.omg as bitmasks;
 use deadlock_graph.omg as deadlock;
 use call_progress.omg as progress;
 use check_workspace.omg;
+use borrow_checks.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
@@ -10862,6 +10863,16 @@ machine run_generic_case_loan_test(
         |lowered_types|::REF_ACCESS_MUTABLE,
         0u32
     );
+    // The empty case is constructed by the callee. Its declaration owns
+    // both tags, while the result type carries the concrete argument.
+    let declared: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1, 0, 0);
+    program.types.sym_types[0] = declared;
+    program.types.sym_types[1] = declared;
+    program.types.sym_types[2] = declared;
+    program.types.variant_owner[1] = 1;
+    program.types.variant_owner[2] = 1;
+    program.types.variant_arity[1] = 1;
+    program.types.variant_arity[2] = 0;
     program.types.data_parameters[0] = |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
 
     |lpir|::init_lowered_program(@mutable program);
@@ -11567,4 +11578,48 @@ public machine test_rvalue_sum_payload_move_rejects_unproved_variant()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
+
+public machine test_active_loans_preserve_distinct_fields_past_one_word()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    mutable workspace: |check_workspace|::MachineCheckWorkspace;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    program.locals[0].is_mutable = true;
+    borrow_fields(@program, @mutable workspace, @mutable verdict, 0);
+    require_ok(|cverdict|::is_ok(@verdict) && workspace.loan_count == 70);
+    |borrow_checks|::check_write_against_active_loans(1, true, 70, 1, 1, 71, @mutable workspace, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict));
+    |borrow_checks|::check_write_against_active_loans(1, true, 0, 1, 1, 72, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    |borrow_checks|::register_and_check_borrow(@program, 66, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, 73, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT && workspace.loan_count == 70);
+    |check_workspace|::clear_active_loans(@mutable workspace);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    |borrow_checks|::register_and_check_borrow(@program, 66, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, 74, @mutable workspace, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict) && workspace.loan_count == 1);
+
+    machine borrow_fields(
+        program: @|lpir|::LoweredProgram,
+        workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        index: u64
+    )
+        requires index <= 70
+        terminates by 70 - index {
+        transition index == 70 {
+            true -> {},
+            false -> {
+                let value: u32 = (index + 1) as u32;
+                workspace.val_origin_local[index] = 1;
+                workspace.val_origin_has_field[index] = true;
+                workspace.val_origin_field_offset[index] = index;
+                |borrow_checks|::register_and_check_borrow(program, value, |lowered_types|::REF_ACCESS_MUTABLE, 1, 1, value, workspace, verdict);
+                borrow_fields(program, workspace, verdict, index + 1)
+            }
+        }
+    }
 }
