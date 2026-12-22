@@ -33,6 +33,7 @@ mod transferred_inputs;
 pub use transferred_inputs::transferred_input_at;
 
 mod claims;
+pub(crate) use claims::SharedClaimCatalogue;
 pub use claims::{ClaimLocation, ClaimsPlan, publish_callable_claims, publish_contract_claims};
 mod fences;
 #[path = "regions/index_relations.rs"]
@@ -537,7 +538,7 @@ struct Analysis<'a> {
     successor: Option<(usize, EdgeId)>,
     reference_candidates: Option<&'a crate::reference_ends::Candidates>,
     reference_ends: Vec<ReferenceEnd>,
-    claim_flow: Option<claims::Flow<'a>>,
+    claim_flow: Option<claims::Flow<'a, 'a>>,
     index_relations: Option<IndexRelations>,
     assembly_disposed_parameters: IdSet<PlaceId>,
     must_effect_out: Vec<bool>,

@@ -234,3 +234,35 @@ fn content_claim_checks_through_a_bundle_answer_as_a_walk_alone() {
     );
     assert!(shares_row(&analyses, ROOT));
 }
+
+#[test]
+fn shared_claim_catalogue_matches_standalone_across_reusable_and_rejects_duplicates() {
+    let module = affine_module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    let expected = alone(&module, ROOT);
+    assert_eq!(answers(&analyses.affine(id(ROOT)).unwrap()), expected);
+    assert!(analyses.claim_catalogue.get().is_some());
+
+    // Surviving into_reusable / from_reusable keeps identical claim verification answers.
+    let reusable = analyses.into_reusable();
+    let rebound = ModuleAnalyses::from_reusable(&module, reusable, &[]).unwrap();
+    assert!(rebound.claim_catalogue.get().is_some());
+    assert_eq!(answers(&rebound.affine(id(ROOT)).unwrap()), expected);
+
+    // Negative twin: duplicate structural type declarations fail closed through the shared catalogue.
+    let mut malformed = affine_module();
+    let duplicate = malformed.types.structural_types[0].clone();
+    malformed.types.structural_types.push(duplicate);
+    let malformed_analyses = ModuleAnalyses::new(&malformed).unwrap();
+    let standalone_result = MachineAffine::new(&malformed, id(ROOT))
+        .unwrap()
+        .verify_claims();
+    let shared_result = malformed_analyses.affine(id(ROOT)).unwrap().verify_claims();
+    let Err(standalone_error) = standalone_result else {
+        panic!("duplicate structural type must fail");
+    };
+    let Err(shared_error) = shared_result else {
+        panic!("shared catalogue must reject duplicate structural type");
+    };
+    assert_eq!(format!("{shared_error:?}"), format!("{standalone_error:?}"));
+}

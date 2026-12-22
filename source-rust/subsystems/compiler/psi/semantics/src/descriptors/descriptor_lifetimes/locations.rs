@@ -104,6 +104,10 @@ const CONTAINS_REFERENCE_KNOWN: u8 = 1 << 2;
 const CONTAINS_REFERENCE_VALUE: u8 = 1 << 3;
 const CONTAINS_CONCRETE_REFERENCE_KNOWN: u8 = 1 << 4;
 const CONTAINS_CONCRETE_REFERENCE_VALUE: u8 = 1 << 5;
+const ORDINARY_TYPE_KNOWN: u8 = 1 << 6;
+const ORDINARY_TYPE_VALUE: u8 = 1 << 7;
+const CONTAINS_CASE_KNOWN: u8 = 1 << 0;
+const CONTAINS_CASE_VALUE: u8 = 1 << 1;
 
 /// Lifetime-free lookup tables detached from a module slice.
 pub(crate) struct ReusableStructuralTypeIndex {
@@ -115,6 +119,9 @@ pub(crate) struct ReusableStructuralTypeIndex {
     shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
     plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
     borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    case_type_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    copyable_case_subtypes:
+        std::sync::OnceLock<Box<[std::sync::OnceLock<Box<[StructuralTypeId]>>]>>,
     type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
 }
 
@@ -133,8 +140,15 @@ pub struct StructuralTypeIndex<'a> {
     shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
     /// Lazily populated per-type `plain_owned_shape` results keyed by declaration position.
     plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
-    /// Lazily populated per-type bitflags for borrowed-storage and reference reachability.
+    /// Lazily populated per-type bitflags for borrowed-storage, reference, and
+    /// ordinary-type reachability.
     borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    /// Lazily populated per-type case-flow reachability bitflags (`CONTAINS_CASE_*`).
+    case_type_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    /// Lazily populated sorted unique copyable sum-bearing subtypes reachable
+    /// from each declaration position (populated only when `contains_sum_case` is true).
+    copyable_case_subtypes:
+        std::sync::OnceLock<Box<[std::sync::OnceLock<Box<[StructuralTypeId]>>]>>,
     /// Lazily populated per-type default-requirement reachability flags.
     type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
 }
@@ -149,6 +163,8 @@ impl<'a> StructuralTypeIndex<'a> {
             shared_mutations: self.shared_mutations,
             plain_owned_shapes: self.plain_owned_shapes,
             borrow_flags: self.borrow_flags,
+            case_type_flags: self.case_type_flags,
+            copyable_case_subtypes: self.copyable_case_subtypes,
             type_defaults: self.type_defaults,
         }
     }
@@ -168,6 +184,8 @@ impl<'a> StructuralTypeIndex<'a> {
             shared_mutations: carried.shared_mutations,
             plain_owned_shapes: carried.plain_owned_shapes,
             borrow_flags: carried.borrow_flags,
+            case_type_flags: carried.case_type_flags,
+            copyable_case_subtypes: carried.copyable_case_subtypes,
             type_defaults: carried.type_defaults,
         }
     }
@@ -221,6 +239,8 @@ impl<'a> StructuralTypeIndex<'a> {
             shared_mutations: std::sync::OnceLock::new(),
             plain_owned_shapes: std::sync::OnceLock::new(),
             borrow_flags: std::sync::OnceLock::new(),
+            case_type_flags: std::sync::OnceLock::new(),
+            copyable_case_subtypes: std::sync::OnceLock::new(),
             type_defaults: std::sync::OnceLock::new(),
         }
     }
@@ -413,6 +433,171 @@ impl<'a> StructuralTypeIndex<'a> {
                 )
             },
         )
+    }
+
+    fn case_type_flags_table(&self) -> &[std::sync::atomic::AtomicU8] {
+        self.case_type_flags.get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| std::sync::atomic::AtomicU8::new(0))
+                .collect()
+        })
+    }
+
+    /// True iff `root` and every transitively embedded by-value structural type
+    /// has a plain owned shape and is not an access record (and is acyclic).
+    pub(crate) fn is_ordinary_type(&self, root: StructuralTypeId) -> bool {
+        self.cached_borrow_flag(root, ORDINARY_TYPE_KNOWN, ORDINARY_TYPE_VALUE, || {
+            let mut active = Vec::new();
+            self.compute_ordinary_type(root, &mut active)
+        })
+    }
+
+    fn compute_ordinary_type(
+        &self,
+        structural_type: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> bool {
+        if active.contains(&structural_type) {
+            return false;
+        }
+        if let Some(position) = self.position(structural_type) {
+            let bits =
+                self.borrow_flags_table()[position].load(std::sync::atomic::Ordering::Relaxed);
+            if bits & ORDINARY_TYPE_KNOWN != 0 {
+                return bits & ORDINARY_TYPE_VALUE != 0;
+            }
+        }
+        if !crate::descriptors::descriptor_results::plain_owned_shape_indexed(self, structural_type)
+        {
+            return false;
+        }
+        let Some(declaration) = self.find(structural_type) else {
+            return false;
+        };
+        active.push(structural_type);
+        let ordinary = match &declaration.shape {
+            StructuralTypeShape::FixedArray { element, .. } => {
+                self.compute_ordinary_type(*element, active)
+            }
+            shape => {
+                !shape.is_access_record()
+                    && shape
+                        .fields()
+                        .filter_map(|field| field.field_type.as_structural())
+                        .all(|child| self.compute_ordinary_type(child, active))
+            }
+        };
+        active.pop();
+        ordinary
+    }
+
+    /// True iff `root` or any transitively embedded by-value structural type
+    /// declares at least one sum case.
+    pub(crate) fn contains_sum_case(&self, root: StructuralTypeId) -> bool {
+        let Some(position) = self.position(root) else {
+            return false;
+        };
+        let cell = &self.case_type_flags_table()[position];
+        let bits = cell.load(std::sync::atomic::Ordering::Relaxed);
+        if bits & CONTAINS_CASE_KNOWN != 0 {
+            return bits & CONTAINS_CASE_VALUE != 0;
+        }
+        let mut active = Vec::new();
+        let result = self.compute_contains_sum_case(root, &mut active);
+        let update = CONTAINS_CASE_KNOWN | if result { CONTAINS_CASE_VALUE } else { 0 };
+        cell.fetch_or(update, std::sync::atomic::Ordering::Relaxed);
+        result
+    }
+
+    fn compute_contains_sum_case(
+        &self,
+        structural_type: StructuralTypeId,
+        active: &mut Vec<StructuralTypeId>,
+    ) -> bool {
+        if active.contains(&structural_type) {
+            return false;
+        }
+        if let Some(position) = self.position(structural_type) {
+            let bits =
+                self.case_type_flags_table()[position].load(std::sync::atomic::Ordering::Relaxed);
+            if bits & CONTAINS_CASE_KNOWN != 0 {
+                return bits & CONTAINS_CASE_VALUE != 0;
+            }
+        }
+        let Some(declaration) = self.find(structural_type) else {
+            return false;
+        };
+        active.push(structural_type);
+        let result = match &declaration.shape {
+            StructuralTypeShape::FixedArray { element, .. } => {
+                self.compute_contains_sum_case(*element, active)
+            }
+            shape => {
+                !shape.cases().is_empty()
+                    || shape
+                        .fields()
+                        .filter_map(|field| field.field_type.as_structural())
+                        .any(|child| self.compute_contains_sum_case(child, active))
+            }
+        };
+        active.pop();
+        result
+    }
+
+    /// Sorted unique copyable structural types reachable from `root` (including
+    /// `root`) that contain at least one sum case. Empty whenever
+    /// `!self.contains_sum_case(root)`.
+    pub(crate) fn copyable_case_subtypes(&self, root: StructuralTypeId) -> &[StructuralTypeId] {
+        if !self.contains_sum_case(root) {
+            return &[];
+        }
+        let Some(position) = self.position(root) else {
+            return &[];
+        };
+        let table = self.copyable_case_subtypes.get_or_init(|| {
+            (0..self.types.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect()
+        });
+        table[position]
+            .get_or_init(|| {
+                let mut visited = Vec::new();
+                let mut found = Vec::new();
+                let mut pending = vec![root];
+                while let Some(current) = pending.pop() {
+                    if visited.contains(&current) {
+                        continue;
+                    }
+                    visited.push(current);
+                    if !self.contains_sum_case(current) {
+                        continue;
+                    }
+                    let Some(declaration) = self.find(current) else {
+                        continue;
+                    };
+                    if declaration.is_copyable() {
+                        found.push(current);
+                    }
+                    match &declaration.shape {
+                        StructuralTypeShape::FixedArray { element, .. } => {
+                            pending.push(*element);
+                        }
+                        shape => {
+                            for field in shape.fields() {
+                                if let Some(child) = field.field_type.as_structural() {
+                                    pending.push(child);
+                                }
+                            }
+                        }
+                    }
+                }
+                if found.len() > 1 {
+                    found.sort_unstable();
+                    found.dedup();
+                }
+                found.into_boxed_slice()
+            })
+            .as_ref()
     }
 
     pub(crate) fn canonical_descriptor_location(

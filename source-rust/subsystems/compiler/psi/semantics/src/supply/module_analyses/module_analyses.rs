@@ -756,6 +756,10 @@ pub struct ModuleAnalyses<'m> {
     /// Whether the module's type permissions keep every nested ownership
     /// obligation, checked by the first affine walk that needs it.
     pub(crate) type_permissions: crate::plain_affine::TypePermissions,
+    /// Module-wide claim type roster and per-type claim path tables shared across
+    /// all affine walks over this module.
+    pub(crate) claim_catalogue:
+        OnceLock<Result<crate::plain_affine::SharedClaimCatalogue, crate::plain_affine::Error>>,
     /// The callable values of every machine with no boundary body selected.
     /// Each binding set reads them through `bound_callable_values`.
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
@@ -779,6 +783,8 @@ pub struct ReusableModuleAnalyses {
     descriptor_summaries: Option<crate::descriptors::dataflow::module_summaries::ReusableSummaries>,
     fences: crate::plain_affine::ReusableCallFences,
     type_permissions: crate::plain_affine::TypePermissions,
+    claim_catalogue:
+        OnceLock<Result<crate::plain_affine::SharedClaimCatalogue, crate::plain_affine::Error>>,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
@@ -822,6 +828,7 @@ impl<'m> ModuleAnalyses<'m> {
             descriptor_summaries: OnceLock::new(),
             fences: crate::plain_affine::CallFences::new(module),
             type_permissions: crate::plain_affine::TypePermissions::new(),
+            claim_catalogue: OnceLock::new(),
             callable_values: OnceLock::new(),
             package_sites: OnceLock::new(),
             layout_properties: OnceLock::new(),
@@ -850,6 +857,7 @@ impl<'m> ModuleAnalyses<'m> {
                 .map(ModuleSummaries::into_reusable),
             fences: self.fences.into_reusable(),
             type_permissions: self.type_permissions,
+            claim_catalogue: self.claim_catalogue,
             clause_operations: self.clause_operations,
             callable_values: self.callable_values,
             package_sites: self.package_sites,
@@ -920,6 +928,7 @@ impl<'m> ModuleAnalyses<'m> {
                 mutated_slots,
             ),
             type_permissions: carried.type_permissions,
+            claim_catalogue: carried.claim_catalogue,
             callable_values: carried.callable_values,
             package_sites: carried.package_sites,
             layout_properties: carried.layout_properties,
