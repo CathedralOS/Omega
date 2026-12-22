@@ -11,7 +11,7 @@ guarded	exit	42
 nested	exit	42
 ordered	exit	42
 continued-match-copy	exit	42
-project	refuse	2
+project	exit	42
 borrow	refuse	2
 twice	refuse	2
 reuse	refuse	2
@@ -21,7 +21,7 @@ wrong	refuse	2
 invariant	refuse	2
 duplicate	exit	42
 continued-match	refuse	2
-fieldcopy	refuse	2
+fieldcopy	exit	42
 wrong-field	refuse	1
 return-provider	exit	42
 return-mismatch	refuse	1

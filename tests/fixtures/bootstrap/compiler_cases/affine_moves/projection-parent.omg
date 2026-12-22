@@ -1,0 +1,19 @@
+data Item {
+    value: u8;
+}
+data Outer {
+    child: Item;
+}
+
+machine consume(
+    x: Outer
+) -> u8 {
+    x.child.value
+}
+
+machine main(
+) -> u8 {
+    mutable x: Outer = Outer { child: Item { value: 42 } };
+    let first: Item = x.child;
+    consume(move x)
+}
