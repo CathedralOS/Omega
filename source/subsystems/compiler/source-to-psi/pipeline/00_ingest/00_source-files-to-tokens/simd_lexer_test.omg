@@ -200,6 +200,9 @@ machine test_negative_twins(
     let d1: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s1[..], 0u64, 92u64);
     let r1: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable starts[..], @mutable lens[..]);
 
+    mutable spans: [u8; 4096];
+    let packed: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(@s1[..], 0u64, 92u64, @mutable kinds[..], @mutable spans[..]);
+
     // 2. Unterminated nested block comment.
     let s2: [u8; 92] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64; /* /* inner */  ";
     let d2: |ing|::TokenCursor = |cur00|::cursor_drain_count(@s2[..], 0u64, 92u64);
@@ -214,8 +217,8 @@ machine test_negative_twins(
     let s4: [u8; 80] = "let a: u64 = 1u64; let b: u64 = 2u64; let c: u64 = 3u64; let d: u64 = 4u64;     ";
     let r4: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(@s4[..], 0u64, 80u64, @mutable kinds[0..4], @mutable starts[0..4], @mutable lens[0..4]);
 
-    d1.err && !r1.ok && d1.err_pos == 76u64 && r1.err_pos == 76u64 && d2.err && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err
-        && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
+    d1.err && !r1.ok && !packed.ok && !packed.overflow && packed.err_pos == r1.err_pos && d1.err_pos == 76u64 && r1.err_pos == 76u64 && d2.err
+        && !r2.ok && d2.err_pos == 76u64 && r2.err_pos == 76u64 && d3.err && !r3.ok && d3.err_pos == 70u64 && r3.err_pos == 70u64 && !r4.ok && r4.overflow
 }
 
 machine simd_lexer_operator_lookahead_across_vectors(
@@ -576,6 +579,12 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
 )
     satisfies SimdLexerTests::run
     crashes? Trap {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
+    };
     // Build a 144-byte buffer (2 full 64-byte windows + 16 bytes lookahead padding):
     // Chunk 0 (0..64):
     //   0..3:  "let"
