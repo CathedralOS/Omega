@@ -343,6 +343,7 @@ machine OmegaScalarCompiler::retain_result_loans(@mutable self, floor: i32, begi
         self.loan_roots[to] = self.loan_roots[from];
         self.loan_offsets[to] = self.loan_offsets[from];
         self.loan_sizes[to] = self.loan_sizes[from];
+        self.loan_subranges[to] = self.loan_subranges[from];
         transition true { true -> move_loan(to + 1, from + 1) }
     }
     machine finish(top: i32) { self.loan_count = top; }

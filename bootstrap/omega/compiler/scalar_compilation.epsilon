@@ -475,6 +475,7 @@ data OmegaScalarCompiler {
     loan_roots: [i32; 16384];
     loan_offsets: [i32; 16384];
     loan_sizes: [i32; 16384];
+    loan_subranges: [i32; 16384];
     loan_count: i32;
     terminal_subrange_limit: i32;
     staging_call_arguments: i32;
@@ -2486,6 +2487,7 @@ machine OmegaScalarCompiler::check_argument_list_inner(
         self.loan_roots[self.loan_count] = slot;
         self.loan_offsets[self.loan_count] = 0;
         self.loan_sizes[self.loan_count] = self.place_extent[arg];
+        self.loan_subranges[self.loan_count] = -1;
         self.loan_count = self.loan_count + 1;
         transition profile {
             OmegaArgumentProfile::State{target, element} -> bind_forwarded_held(offset, first_loan, keep_start, keep_end, argument_start, target)
@@ -11923,6 +11925,7 @@ machine OmegaScalarCompiler::check_borrow(
         self.loan_roots[self.loan_count] = self.place_roots[place_expression];
         self.loan_offsets[self.loan_count] = self.place_offsets[place_expression];
         self.loan_sizes[self.loan_count] = self.place_extent[place_expression];
+        self.loan_subranges[self.loan_count] = -1;
         self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::Borrow;
         self.value_payloads[expression] = place_expression;
@@ -13036,6 +13039,7 @@ machine OmegaScalarCompiler::retain_index_loan(@mutable self, expression: i32, a
         self.loan_roots[self.loan_count] = root;
         self.loan_offsets[self.loan_count] = offset;
         self.loan_sizes[self.loan_count] = extent;
+        self.loan_subranges[self.loan_count] = -1;
         self.loan_count = self.loan_count + 1;
         return 1;
     }
@@ -13053,6 +13057,7 @@ machine OmegaScalarCompiler::retain_place_loan(@mutable self, expression: i32, a
         self.loan_roots[self.loan_count] = self.place_roots[expression];
         self.loan_offsets[self.loan_count] = self.place_offsets[expression];
         self.loan_sizes[self.loan_count] = self.place_extent[expression];
+        self.loan_subranges[self.loan_count] = -1;
         self.loan_count = self.loan_count + 1;
         return 1;
     }
@@ -13238,6 +13243,7 @@ machine OmegaScalarCompiler::check_forward_reference(
         self.loan_roots[self.loan_count] = slot;
         self.loan_offsets[self.loan_count] = 0;
         self.loan_sizes[self.loan_count] = self.place_extent[expression];
+        self.loan_subranges[self.loan_count] = -1;
         self.loan_count = self.loan_count + 1;
         self.value_kinds[expression] = OmegaCheckedValueKind::ForwardedReference;
         self.value_payloads[expression] = slot;
