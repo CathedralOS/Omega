@@ -1,6 +1,5 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
 // The Linux loader places argc at sp. The process has no return address,
 // so the bridge passes the exit status to exit_group in a0 and 94 in a7.
@@ -26,7 +25,7 @@ machine linux_riscv64_entry_plan(
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition {
         signature.has_result && signature.parameter_count == 1 -> physical(signature, signature.parameters[0], signature.result),
-        !signature.has_result && signature.parameter_count == 2 -> semantic(signature, signature.parameters[0], signature.parameters[1]),
+        !signature.has_result && signature.parameter_count == 0 -> build_semantic(),
         _ -> reject()
     }
 
@@ -67,31 +66,11 @@ machine linux_riscv64_entry_plan(
         finish(plan)
     }
 
-    machine semantic(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition {
-            image >= signature.shape_count || storage >= signature.shape_count || image >= 256 || storage >= 256 -> reject(),
-            !|shapes|::hosted_entry_extent_shape(signature.shapes[image], @signature) || !|shapes|::hosted_entry_extent_shape(signature.shapes[storage], @signature) ->
-                reject(),
-            _ -> build_semantic()
-        }
-    }
-
     machine build_semantic(
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan;
-        plan.call.parameter_count = 2;
-        plan.call.parameters[0] = |shapes|::hosted_entry_register_extent_value(
-            |abi|::MachineRegister::RiscvX { index: 10 },
-            |abi|::MachineRegister::RiscvX { index: 11 }
-        );
-        plan.call.parameters[1] = |shapes|::hosted_entry_register_extent_value(
-            |abi|::MachineRegister::RiscvX { index: 12 },
-            |abi|::MachineRegister::RiscvX { index: 13 }
-        );
+        plan.call.parameter_count = 0;
+        plan.call.has_result = false;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         finish(plan)
     }
@@ -132,10 +111,10 @@ machine linux_riscv64_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "LinuxRiscv64Application requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+                reason: "LinuxRiscv64Application requires exact physical or hosted entry shapes" as + |abi|::Utf8
             }
         }
     }
 }
 
-boundary trait LinuxRiscv64Application: |storage|::ProgramStorageEntry + LinuxRiscv64PhysicalEntry + |abi|::Calling<LinuxRiscv64CallingPolicy> {}
+boundary trait LinuxRiscv64Application: |shapes|::HostedProgramEntry + LinuxRiscv64PhysicalEntry + |abi|::Calling<LinuxRiscv64CallingPolicy> {}

@@ -1,6 +1,5 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
 // Linux enters a static AArch64 ELF executable with `sp` pointing to the
 // initial stack layout (`[argc][argv...][NULL][envp...][NULL][auxv...]`) and
@@ -10,9 +9,9 @@ use {omega}/language/core/memory/extent.omg as storage;
 // stack. The process exits via `exit_group` (`svc #0`, syscall 94 in `x8`,
 // status in `w0`).
 //
-// `argc` grants no memory or authority on its own; `ProgramStorageEntry`
-// passes the image and initial-storage `Extent` values from the startup
-// bridge, and `ProviderSelected` requires a separate provider binding.
+// `argc` grants no memory or authority on its own; `HostedProgramEntry` invokes
+// the bound zero-argument program entry from the startup bridge, and
+// `ProviderSelected` requires a separate provider binding.
 // See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait LinuxArm64PhysicalEntry {
     machine enter(
@@ -47,8 +46,8 @@ machine linux_arm64_entry_plan(
     signature: |abi|::BoundarySignature
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition signature.parameter_count {
+        0 -> semantic(signature),
         1 -> single(signature),
-        2 -> semantic(signature),
         _ -> reject()
     }
 
@@ -134,29 +133,7 @@ machine linux_arm64_entry_plan(
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         transition signature.has_result {
-            false -> semantic_indices(signature, signature.parameters[0], signature.parameters[1]),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_indices(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition image < 256 && storage < 256 && image < signature.shape_count && storage < signature.shape_count {
-            true -> semantic_shapes(signature.shapes[image], signature.shapes[storage], signature),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_shapes(
-        image: |abi|::ValueShape,
-        storage: |abi|::ValueShape,
-        signature: |abi|::BoundarySignature
-    ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_extent_shape(image, @signature) && |shapes|::hosted_entry_extent_shape(storage, @signature) {
-            true -> build_semantic(),
+            false -> build_semantic(),
             _ -> reject()
         }
     }
@@ -164,11 +141,8 @@ machine linux_arm64_entry_plan(
     machine build_semantic(
     ) -> |abi|::BoundaryPlanResult {
         mutable output: |abi|::BoundaryEntryPlan;
-        output.call.parameter_count = 2;
-        // The generated bridge passes the image and initial-storage roots in
-        // the first four AAPCS64 integer registers.
-        output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
-        output.call.parameters[1] = |shapes|::hosted_entry_arm_extent_value(2, 3);
+        output.call.parameter_count = 0;
+        output.call.has_result = false;
         transition {
             _ -> finish(output, false)
         }
@@ -279,7 +253,7 @@ machine linux_arm64_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "LinuxArm64Application requires exact physical, program-storage, or CLI entry shapes" as + |abi|::Utf8
+                reason: "LinuxArm64Application requires exact physical, hosted, or CLI entry shapes" as + |abi|::Utf8
             }
         }
     }
@@ -321,6 +295,6 @@ machine linux_arm64_entry_stack_word(
     value
 }
 
-boundary trait LinuxArm64Application: |storage|::ProgramStorageEntry + LinuxArm64PhysicalEntry + |abi|::Calling<LinuxArm64CallingPolicy> {}
+boundary trait LinuxArm64Application: |shapes|::HostedProgramEntry + LinuxArm64PhysicalEntry + |abi|::Calling<LinuxArm64CallingPolicy> {}
 
 boundary trait LinuxArm64CliApplication: LinuxArm64CliEntry + LinuxArm64PhysicalEntry + |abi|::Calling<LinuxArm64CallingPolicy> {}

@@ -81,19 +81,19 @@ public machine test_entry_signature_and_v4_identity()
     require_true(|es|::validate_extent_value_layout(bad_ext) == |es|::SIG_INVALID_EXTENT_LAYOUT);
 
     // Shared text table:
-    //   0..14:  "package::entry"
-    //   14..19: "entry"
-    //   19..35: "package::entry()"
-    //   35..49: "other::entry()"
-    //   49..66: "Extent in Granted"
-    //   66..92: "ProgramStorageEntry::enter"
-    let text: [u8; 92] = "package::entryentrypackage::entry()other::entry()Extent in GrantedProgramStorageEntry::enter";
+    //   0..14:   "package::entry"
+    //   14..19:  "entry"
+    //   19..35:  "package::entry()"
+    //   35..49:  "other::entry()"
+    //   49..66:  "Extent in Granted"
+    //   66..111: "targets::uefi_x86_64::UefiStorageEntry::enter"
+    let text: [u8; 111] = "package::entryentrypackage::entry()other::entry()Extent in Grantedtargets::uefi_x86_64::UefiStorageEntry::enter";
 
     let uefi_slot: |es|::EntrySlotDecl = |es|::EntrySlotDecl {
         owner_profile: |tp|::PROFILE_UEFI_X64,
         schema: |tp|::ENTRY_SCHEMA_PROGRAM_STORAGE_APP,
         slot_name: |es|::TextSpan { start: 14, len: 5 },
-        semantic_arrival_requirement: |es|::TextSpan { start: 66, len: 26 },
+        semantic_arrival_requirement: |es|::TextSpan { start: 66, len: 45 },
         has_physical_arrival_requirement: false,
         physical_arrival_requirement: |es|::TextSpan { start: 0, len: 0 },
         physical_contract_package: |ec|::ENTRY_PKG_UEFI_X64,
@@ -235,33 +235,33 @@ public machine test_physical_receiver_and_storage_binding()
     require_true(rl.found && rl.index == 2);
 
     // Storage entry binding validation
-    //   0..26:  "ProgramStorageEntry::enter"
-    //   0..19:  "ProgramStorageEntry"
-    //   21..26: "enter"
-    //   26..38: "Other::enter"
-    let btext: [u8; 38] = "ProgramStorageEntry::enterOther::enter";
+    //   0..25:  "HostedProgramEntry::enter"
+    //   0..18:  "HostedProgramEntry"
+    //   20..25: "enter"
+    //   25..37: "Other::enter"
+    let btext: [u8; 37] = "HostedProgramEntry::enterOther::enter";
     let bspec: |sb|::StorageBindingSpec = |sb|::StorageBindingSpec {
         slot_recognized: true,
-        semantic_arrival_requirement: |es|::TextSpan { start: 0, len: 26 },
+        semantic_arrival_requirement: |es|::TextSpan { start: 0, len: 25 },
         has_boundary_schema: true,
-        boundary_schema: |es|::TextSpan { start: 0, len: 19 },
-        schema_trait_name: |es|::TextSpan { start: 0, len: 19 },
-        requirement_identity: |es|::TextSpan { start: 0, len: 26 }
+        boundary_schema: |es|::TextSpan { start: 0, len: 18 },
+        schema_trait_name: |es|::TextSpan { start: 0, len: 18 },
+        requirement_identity: |es|::TextSpan { start: 0, len: 25 }
     };
-    let good_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 26 }, requirement_owner: |es|::TextSpan { start: 0, len: 19 }, name: |es|::TextSpan { start: 21, len: 5 } }];
+    let good_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 25 }, requirement_owner: |es|::TextSpan { start: 0, len: 18 }, name: |es|::TextSpan { start: 20, len: 5 } }];
     let dup_methods: [|sb|::SchemaMethodRow; 2] = [good_method[0], good_method[0]];
-    let drifted_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 26 }, requirement_owner: |es|::TextSpan { start: 26, len: 5 }, name: |es|::TextSpan { start: 21, len: 5 } }];
+    let drifted_method: [|sb|::SchemaMethodRow; 1] = [|sb|::SchemaMethodRow { requirement_identity: |es|::TextSpan { start: 0, len: 25 }, requirement_owner: |es|::TextSpan { start: 25, len: 5 }, name: |es|::TextSpan { start: 20, len: 5 } }];
     require_true(|sb|::validate_storage_entry_binding(bspec, @good_method[..], @btext[..]) == |sb|::BIND_OK);
     require_true(|sb|::validate_storage_entry_binding(bspec, @good_method[0..0], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
     require_true(|sb|::validate_storage_entry_binding(bspec, @dup_methods[..], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
     require_true(|sb|::validate_storage_entry_binding(bspec, @drifted_method[..], @btext[..]) == |sb|::BIND_METHOD_DRIFTED);
 
-    // Empty owner ("::enter") or empty method ("ProgramStorageEntry::") is unqualified.
+    // Empty owner ("::enter") or empty method ("HostedProgramEntry::") is unqualified.
     mutable empty_owner_spec: |sb|::StorageBindingSpec = bspec;
-    empty_owner_spec.semantic_arrival_requirement = |es|::TextSpan { start: 19, len: 7 };
+    empty_owner_spec.semantic_arrival_requirement = |es|::TextSpan { start: 18, len: 7 };
     require_true(|sb|::validate_storage_entry_binding(empty_owner_spec, @good_method[..], @btext[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
     mutable empty_method_spec: |sb|::StorageBindingSpec = bspec;
-    empty_method_spec.semantic_arrival_requirement = |es|::TextSpan { start: 0, len: 21 };
+    empty_method_spec.semantic_arrival_requirement = |es|::TextSpan { start: 0, len: 20 };
     require_true(|sb|::validate_storage_entry_binding(empty_method_spec, @good_method[..], @btext[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
 }
 

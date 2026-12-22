@@ -38,7 +38,7 @@ convention: `RCX` image handle, `RDX` System Table pointer, `RAX` status):
 
 - `uefi_x86_64::ProgramEntry` binds a returning UEFI application
   (`UefiApplicationEntry::enter`) or a two-root semantic continuation
-  (`ProgramStorageEntry::enter`) behind the target's checked adapter.
+  (`UefiStorageEntry::enter`) behind the target's checked adapter.
 - `uefi_x86_64::PhysicalEntry` binds a freestanding UEFI image or OS loader
   directly via `Build::bind(builder, uefi_x86_64::PhysicalEntry, |loader|::efi_main)`.
 
@@ -51,7 +51,7 @@ ceilings and target supply instead of a closed adapter trait ceiling in
 `system`. When loader and kernel live in one Omega program, the loader gathers
 the memory map, exits Boot Services, establishes its storage grants, and calls
 the kernel directly with typed arguments instead of serializing boot metadata
-across `ProgramStorageEntry::enter`.
+across `UefiStorageEntry::enter`.
 
 The minimal physical arrival contract delivers:
 
@@ -80,7 +80,7 @@ target bootstrap adapter. That adapter validates arrival, installs
 lifecycle-scoped providers, gathers root geometry and correspondence evidence,
 and crosses the semantic installation edge (`UefiApplicationEntry::enter` for a
 returning application with two `Backed` roots and a live console
-output borrow, or `ProgramStorageEntry::enter` for a two-root continuation). The
+output borrow, or `UefiStorageEntry::enter` for a two-root continuation). The
 continuation receives only the schema's visible arguments—no implicit receiver,
 context object, hidden firmware parameters, or system-table projection.
 

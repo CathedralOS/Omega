@@ -1,4 +1,4 @@
-// Selected `ProgramStorageEntry::enter` binding validation.
+// Selected `HostedProgramEntry::enter` / `UefiStorageEntry::enter` binding validation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.rs` 1:1.
 
 use {backend_target}/target_profile.omg as tp;

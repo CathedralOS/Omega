@@ -1,10 +1,9 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
 // Standalone 64-bit (`memory64`) WebAssembly module physical entry (`_start()`)
-// with zero ambient host imports. `ProgramStorageEntry` supplies image and
-// storage extents from the startup bridge when bound.
+// with zero ambient host imports. `HostedProgramEntry` invokes the bound
+// zero-argument program entry from the startup bridge when bound.
 boundary trait Wasm64FreestandingPhysicalEntry {
     machine enter()
         reaches none
@@ -25,7 +24,6 @@ machine wasm64_freestanding_entry_plan(
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition signature.parameter_count {
         0 -> physical(signature),
-        2 -> semantic(signature),
         _ -> reject()
     }
 
@@ -43,65 +41,6 @@ machine wasm64_freestanding_entry_plan(
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 0;
         output.call.has_result = false;
-        transition {
-            _ -> finish(output)
-        }
-    }
-
-    machine semantic(
-        signature: |abi|::BoundarySignature
-    ) -> |abi|::BoundaryPlanResult {
-        transition signature.has_result {
-            false -> semantic_indices(signature, signature.parameters[0], signature.parameters[1]),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_indices(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition image < 256 && storage < 256 && image < signature.shape_count && storage < signature.shape_count {
-            true -> semantic_shapes(signature.shapes[image], signature.shapes[storage], signature),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_shapes(
-        image: |abi|::ValueShape,
-        storage: |abi|::ValueShape,
-        signature: |abi|::BoundarySignature
-    ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_extent_shape(image, @signature) && |shapes|::hosted_entry_extent_shape(storage, @signature) {
-            true -> build_semantic(),
-            _ -> reject()
-        }
-    }
-
-    machine wasm_extent_value(
-        stack_offset: u64
-    ) -> |abi|::ValuePlacement {
-        mutable value: |abi|::ValuePlacement;
-        value.shape.class = |abi|::AbiValueClass::Integer;
-        value.shape.byte_size = 16;
-        value.shape.alignment = 8;
-        value.location_count = 1;
-        value.locations[0] = |abi|::ValueLocation::Stack {
-            stack_byte_offset: stack_offset,
-            value_byte_offset: 0,
-            byte_size: 16,
-            alignment: 8
-        };
-        value
-    }
-
-    machine build_semantic(
-    ) -> |abi|::BoundaryPlanResult {
-        mutable output: |abi|::BoundaryEntryPlan;
-        output.call.parameter_count = 2;
-        output.call.parameters[0] = wasm_extent_value(0);
-        output.call.parameters[1] = wasm_extent_value(16);
         transition {
             _ -> finish(output)
         }
@@ -127,10 +66,10 @@ machine wasm64_freestanding_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "Wasm64FreestandingApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+                reason: "Wasm64FreestandingApplication requires exact physical or hosted entry shapes" as + |abi|::Utf8
             }
         }
     }
 }
 
-boundary trait Wasm64FreestandingApplication: |storage|::ProgramStorageEntry + Wasm64FreestandingPhysicalEntry + |abi|::Calling<Wasm64FreestandingCallingPolicy> {}
+boundary trait Wasm64FreestandingApplication: |shapes|::HostedProgramEntry + Wasm64FreestandingPhysicalEntry + |abi|::Calling<Wasm64FreestandingCallingPolicy> {}

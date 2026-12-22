@@ -1,14 +1,13 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
 // Apple's `dyld` calls `appMain(argc, argv, envp, apple)` and returns an `int`:
 // https://github.com/apple-oss-distributions/dyld/blob/main/dyld/dyldMain.cpp
 // Under System V AMD64, `argc` arrives in `edi`, `argv` in `rsi`, `envp` in
 // `rdx`, `apple` in `rcx`, and the exit status returns in `eax`. These raw
-// pointers grant no memory or authority on their own; `ProgramStorageEntry`
-// passes the image and initial-storage `Extent` values from the generated
-// startup bridge, and `ProviderSelected` requires a separate provider binding.
+// pointers grant no memory or authority on their own; `HostedProgramEntry`
+// invokes the bound zero-argument program entry from the generated startup
+// bridge, and `ProviderSelected` requires a separate provider binding.
 // See `:HostedArgumentAuthority` in `entry_shapes.omg` for argument access.
 boundary trait MacosX64PhysicalEntry {
     machine enter(
@@ -35,7 +34,7 @@ machine macos_x86_64_entry_plan(
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition signature.parameter_count {
         4 -> physical(signature),
-        2 -> semantic(signature),
+        0 -> semantic(signature),
         _ -> reject()
     }
 
@@ -107,29 +106,7 @@ machine macos_x86_64_entry_plan(
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         transition signature.has_result {
-            false -> semantic_indices(signature, signature.parameters[0], signature.parameters[1]),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_indices(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition image < 256 && storage < 256 && image < signature.shape_count && storage < signature.shape_count {
-            true -> semantic_shapes(signature.shapes[image], signature.shapes[storage], signature),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_shapes(
-        image: |abi|::ValueShape,
-        storage: |abi|::ValueShape,
-        signature: |abi|::BoundarySignature
-    ) -> |abi|::BoundaryPlanResult {
-        transition macos_x86_64_entry_extent_shape(image, @signature) && macos_x86_64_entry_extent_shape(storage, @signature) {
-            true -> build_semantic(),
+            false -> build_semantic(),
             _ -> reject()
         }
     }
@@ -137,11 +114,8 @@ machine macos_x86_64_entry_plan(
     machine build_semantic(
     ) -> |abi|::BoundaryPlanResult {
         mutable output: |abi|::BoundaryEntryPlan;
-        output.call.parameter_count = 2;
-        // The generated bridge passes the image and initial-storage roots in
-        // the first four System V integer registers.
-        output.call.parameters[0] = |shapes|::hosted_entry_register_extent_value(|abi|::MachineRegister::X86Rdi, |abi|::MachineRegister::X86Rsi);
-        output.call.parameters[1] = |shapes|::hosted_entry_register_extent_value(|abi|::MachineRegister::X86Rdx, |abi|::MachineRegister::X86Rcx);
+        output.call.parameter_count = 0;
+        output.call.has_result = false;
         transition {
             _ -> finish(output)
         }
@@ -207,68 +181,10 @@ machine macos_x86_64_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "MacosX64Application requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+                reason: "MacosX64Application requires exact physical or hosted entry shapes" as + |abi|::Utf8
             }
         }
     }
 }
 
-machine macos_x86_64_entry_extent_shape(
-    shape: |abi|::ValueShape,
-    signature: @|abi|::BoundarySignature
-) -> bool8 {
-    transition shape.class {
-        |abi|::ValueClass::Record { first_field, field_count } -> record(shape, first_field, field_count, signature),
-        _ -> no()
-    }
-
-    machine record(
-        shape: |abi|::ValueShape,
-        first_field: u64,
-        field_count: u64,
-        signature: @|abi|::BoundarySignature
-    ) -> bool8 {
-        transition shape.byte_size == 16 && shape.alignment == 8 && field_count == 2 && first_field < 255 {
-            true -> field_range(signature, first_field),
-            _ -> no()
-        }
-    }
-
-    machine field_range(
-        signature: @|abi|::BoundarySignature,
-        first_field: u64
-    ) -> bool8
-        requires first_field <= 254 {
-        let second_field: u64 = first_field + 1;
-        transition second_field < signature.field_count {
-            true -> fields(signature, @signature.fields[first_field], @signature.fields[second_field]),
-            _ -> no()
-        }
-    }
-
-    machine fields(
-        signature: @|abi|::BoundarySignature,
-        base: @|abi|::ValueField,
-        length: @|abi|::ValueField
-    ) -> bool8 {
-        transition base.byte_offset == 0 && length.byte_offset == 8 && base.shape < 256 && length.shape < 256 && base.shape < signature.shape_count
-                && length.shape < signature.shape_count {
-            true -> words(@signature.shapes[base.shape], @signature.shapes[length.shape]),
-            _ -> no()
-        }
-    }
-
-    machine words(
-        base: @|abi|::ValueShape,
-        length: @|abi|::ValueShape
-    ) -> bool8 {
-        |shapes|::hosted_entry_integer_shape(base, 8) && |shapes|::hosted_entry_integer_shape(length, 8)
-    }
-
-    machine no(
-    ) -> bool8 {
-        false
-    }
-}
-
-boundary trait MacosX64Application: |storage|::ProgramStorageEntry + MacosX64PhysicalEntry + |abi|::Calling<MacosX64CallingPolicy> {}
+boundary trait MacosX64Application: |shapes|::HostedProgramEntry + MacosX64PhysicalEntry + |abi|::Calling<MacosX64CallingPolicy> {}

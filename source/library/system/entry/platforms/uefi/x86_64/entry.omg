@@ -1,7 +1,8 @@
 use calling/calling.omg as abi;
 use firmware/platforms/uefi/x86_64/session.omg;
 use firmware/platforms/uefi/x86_64/tables.omg;
-use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_image.omg;
 use firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -11,7 +12,7 @@ use firmware/platforms/uefi/x86_64/handoff.omg as boot;
 // entry under this contract. The adapter validates the firmware inputs, queries
 // the Loaded Image protocol and initial storage through Boot Services, accounts
 // for its stack, and calls either `UefiApplicationEntry::enter` (returning to
-// firmware) or `ProgramStorageEntry::enter` (handing off to an OS). The ABI
+// firmware) or `UefiStorageEntry::enter` (handing off to an OS). The ABI
 // alone grants neither storage nor firmware-service authority.
 public data EfiImageHandle {
     raw: address;
@@ -67,10 +68,29 @@ public data EfiStorageAllocation [copy] {
     pages: u64;
 }
 
+public data UefiRootRole {}
+public data UefiRootHost {}
+public data UefiRootTicket [copy] {}
+public data UefiRootRequest {
+    base: address;
+    length: u64;
+}
+public data UefiRootRegion = |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, UefiRootTicket>;
+
+public boundary trait UefiStorageEntry {
+    machine enter(
+        image: UefiRootRegion,
+        initial_storage: UefiRootRegion
+    )
+        reaches none
+        crashes? Trap
+        crashes? Abort;
+}
+
 public boundary trait UefiApplicationEntry {
     machine enter(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: UefiRootRegion,
+        initial_storage: UefiRootRegion,
         console_output: @|tables|::EfiTextOutputProtocol
     )
         reaches |process|::StandardOutput
@@ -78,11 +98,7 @@ public boundary trait UefiApplicationEntry {
         crashes? Abort;
 }
 
-public data UefiConsoleApplicationCallback = machine(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    initial_storage: |storage|::Extent in |storage|::Extent::Granted,
-    console_output: @|tables|::EfiTextOutputProtocol
-) reaches |process|::StandardOutput + UefiApplicationEntry invokes UefiApplicationEntry crashes? Trap crashes? Abort;
+public data UefiConsoleApplicationCallback = machine(image: UefiRootRegion, initial_storage: UefiRootRegion, console_output: @|tables|::EfiTextOutputProtocol) reaches |process|::StandardOutput + UefiApplicationEntry invokes UefiApplicationEntry crashes? Trap crashes? Abort;
 
 // Scoped firmware bootstrap operations invoked while Boot Services are live.
 // Every operation publishes `UefiBootServices` reach.
@@ -108,8 +124,8 @@ public boundary trait UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|tables|::EfiSystemTable,
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: UefiRootRegion,
+        initial_storage: UefiRootRegion,
         body: UefiConsoleApplicationCallback
     )
         reaches |boot|::UefiBootServices + |process|::StandardOutput + UefiApplicationEntry
@@ -124,12 +140,12 @@ public boundary trait UefiPhysicalEntry {
         image_handle: EfiImageHandle,
         system_table: @|tables|::EfiSystemTable
     ) -> EfiStatus
-        reaches |boot|::UefiBootServices + |process|::StandardOutput + |program_image|::ProgramImage + |storage|::ExtentRootProvider + |storage|::ProgramStorageEntry + UefiFirmwareBootstrap + UefiApplicationEntry
+        reaches |boot|::UefiBootServices + |process|::StandardOutput + |program_image|::ProgramImage + |backing|::BackingAcquisition<UefiRootRole, |region|::ActiveVirtual, UefiRootHost, UefiRootRequest, UefiRootTicket, u64> + UefiStorageEntry + UefiFirmwareBootstrap + UefiApplicationEntry
         invokes |boot|::UefiBootServices
-        invokes |storage|::ProgramStorageEntry
+        invokes UefiStorageEntry
         invokes UefiApplicationEntry
         invokes UefiFirmwareBootstrap
-        invokes |storage|::ExtentRootProvider
+        invokes |backing|::BackingAcquisition<UefiRootRole, |region|::ActiveVirtual, UefiRootHost, UefiRootRequest, UefiRootTicket, u64>
         invokes |program_image|::ProgramImage
         crashes? Trap
         crashes? Abort;
@@ -325,6 +341,6 @@ machine uefi_x86_64_plan(
     }
 }
 
-boundary trait UefiApplication: |storage|::ProgramStorageEntry + UefiPhysicalEntry + |abi|::Calling<UefiX86_64CallingPolicy> {}
+boundary trait UefiApplication: UefiStorageEntry + UefiPhysicalEntry + |abi|::Calling<UefiX86_64CallingPolicy> {}
 
 boundary trait UefiPhysicalImage: UefiDirectPhysicalEntry + |abi|::Calling<UefiX86_64CallingPolicy> {}

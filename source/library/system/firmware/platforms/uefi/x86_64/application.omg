@@ -1,4 +1,5 @@
-use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/memory/backing.omg;
+use {omega}/language/core/memory/region.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_image.omg;
 use entry/platforms/uefi/x86_64/entry.omg as firmware;
@@ -12,7 +13,7 @@ use firmware/platforms/uefi/x86_64/integrity.omg;
 // table. The adapter validates arrival, queries the actual image mapping and
 // binds `ProgramImage::retained_suffix_start()` to that mapping, acquires
 // separate initial storage, checks bounds, disjointness, and live-stack /
-// system-table exclusions before issuing either `Extent in Granted` grant,
+// system-table exclusions before issuing either `UefiRootRegion` grant,
 // calls `UefiApplicationEntry::enter` with the live console output borrow, and
 // reclaims initial storage before returning `EfiStatus`.
 
@@ -253,16 +254,39 @@ public machine validate_uefi_application_grants(
     }
 }
 
+machine discard_root(
+    root: |firmware|::UefiRootRegion
+)
+    reaches none {
+    let { base, length, region as r, ticket as _ } = move root;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw;
+}
+
+machine forget_zeroed_root(
+    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
+) -> |firmware|::UefiRootRegion
+    reaches none {
+    let { base, length, region as zeroed, ticket } = move zeroed_root;
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    |backing|::AcquiredRegion {
+        base: base,
+        length: length,
+        region: move unknown,
+        ticket: ticket
+    }
+}
+
 machine enter_application(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+    image: |firmware|::UefiRootRegion,
+    initial_storage: |firmware|::UefiRootRegion,
     console_output: @|firmware|::EfiTextOutputProtocol
 )
     reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
     invokes |firmware|::UefiApplicationEntry
     crashes? Trap
     crashes? Abort {
-    |firmware|::UefiApplicationEntry::enter(image, initial_storage, console_output);
+    |firmware|::UefiApplicationEntry::enter(move image, move initial_storage, console_output);
 }
 
 public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
@@ -270,10 +294,10 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
         image_handle: |firmware|::EfiImageHandle,
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
-        reaches |boot|::UefiBootServices + |process|::StandardOutput + |program_image|::ProgramImage + |storage|::ExtentRootProvider + |firmware|::UefiFirmwareBootstrap + |firmware|::UefiApplicationEntry
+        reaches |boot|::UefiBootServices + |process|::StandardOutput + |program_image|::ProgramImage + |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64> + |firmware|::UefiFirmwareBootstrap + |firmware|::UefiApplicationEntry
         invokes |firmware|::UefiFirmwareBootstrap
         invokes |firmware|::UefiApplicationEntry
-        invokes |storage|::ExtentRootProvider
+        invokes |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
         invokes |program_image|::ProgramImage
         crashes? Trap
         crashes? Abort {
@@ -330,15 +354,63 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
         ) -> |firmware|::EfiStatus
             crashes? Trap
             crashes? Abort {
-            let image_grant: |storage|::Extent in |storage|::Extent::Granted = |storage|::ExtentRootProvider::grant(|storage|::Extent {
-                base: image_base,
-                length: usable_image_length
-            }) as + |storage|::Extent::Granted;
-            let storage_grant: |storage|::Extent in |storage|::Extent::Granted = |storage|::ExtentRootProvider::grant(|storage|::Extent {
-                base: storage_base,
-                length: storage_length
-            }) as + |storage|::Extent::Granted;
-            |firmware|::UefiFirmwareBootstrap::with_console_output(system_table, image_grant, storage_grant, enter_application);
+            mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
+            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+                    @mutable host,
+                    |firmware|::UefiRootRequest { base: image_base, length: usable_image_length }
+                ) {
+                |backing|::BackingOutcome::Acquired { mapping } -> acquire_storage(system_table, move mapping, storage_base, storage_length, storage_pages),
+                |backing|::BackingOutcome::AcquiredZeroed { mapping } ->
+                    acquire_storage(system_table, forget_zeroed_root(move mapping), storage_base, storage_length, storage_pages),
+                |backing|::BackingOutcome::Failed { reason as _ } ->
+                    release_and_reject(system_table, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
+            }
+        }
+
+        machine acquire_storage(
+            system_table: @|firmware|::EfiSystemTable,
+            image_grant: |firmware|::UefiRootRegion,
+            storage_base: address,
+            storage_length: u64,
+            storage_pages: u64
+        ) -> |firmware|::EfiStatus
+            crashes? Trap
+            crashes? Abort {
+            mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
+            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+                    @mutable host,
+                    |firmware|::UefiRootRequest { base: storage_base, length: storage_length }
+                ) {
+                |backing|::BackingOutcome::Acquired { mapping } -> invoke_application(system_table, move image_grant, move mapping, storage_base, storage_pages),
+                |backing|::BackingOutcome::AcquiredZeroed { mapping } ->
+                    invoke_application(system_table, move image_grant, forget_zeroed_root(move mapping), storage_base, storage_pages),
+                |backing|::BackingOutcome::Failed { reason as _ } ->
+                    discard_and_reject(system_table, move image_grant, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
+            }
+        }
+
+        machine discard_and_reject(
+            system_table: @|firmware|::EfiSystemTable,
+            image_grant: |firmware|::UefiRootRegion,
+            storage_base: address,
+            storage_pages: u64,
+            status: u64
+        ) -> |firmware|::EfiStatus {
+            discard_root(move image_grant);
+            _ = |firmware|::UefiFirmwareBootstrap::release_initial_storage(system_table, storage_base, storage_pages);
+            |firmware|::EfiStatus { code: status }
+        }
+
+        machine invoke_application(
+            system_table: @|firmware|::EfiSystemTable,
+            image_grant: |firmware|::UefiRootRegion,
+            storage_grant: |firmware|::UefiRootRegion,
+            storage_base: address,
+            storage_pages: u64
+        ) -> |firmware|::EfiStatus
+            crashes? Trap
+            crashes? Abort {
+            |firmware|::UefiFirmwareBootstrap::with_console_output(system_table, move image_grant, move storage_grant, enter_application);
             let release_status: u64 = |firmware|::UefiFirmwareBootstrap::release_initial_storage(system_table, storage_base, storage_pages);
             |firmware|::EfiStatus { code: release_status }
         }

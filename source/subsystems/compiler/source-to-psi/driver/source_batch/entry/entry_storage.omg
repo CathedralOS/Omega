@@ -147,7 +147,8 @@ machine matches_arrival(
                 false -> |ids|::ident_missing()
             };
             let owner: @[u8] = |core|::core_vocabulary_declaration_name(|core|::core_vocabulary_new(|core|::CV_PROGRAM_STORAGE_ENTRY, 0));
-            signature.path.count == 1 && exact(arrival, owner, |calling|::text(source, name))
+            let method: @[u8] = |calling|::text(source, name);
+            signature.path.count == 1 && (exact(arrival, owner, method) || exact(arrival, "HostedProgramEntry", method))
         }
     }
 

@@ -37,7 +37,8 @@ machine build(plan: @mutable BuildPlan) {
 
     let configure = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/firmware/platforms/uefi/x86_64/application.omg as uefi_app;
@@ -52,22 +53,24 @@ machine build(builder: @mutable BuildPlan) {
         Build::service::<|boot|::UefiBootServices>(builder),
         Build::service::<|process|::StandardOutput>(builder),
         Build::service::<|program_image|::ProgramImage>(builder),
-        Build::service::<|storage|::ExtentRootProvider>(builder),
-        Build::service::<|storage|::ProgramStorageEntry>(builder),
+        Build::service::<|backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>>(builder),
+        Build::service::<|firmware|::UefiStorageEntry>(builder),
         Build::service::<|firmware|::UefiFirmwareBootstrap>(builder),
         Build::service::<|firmware|::UefiApplicationEntry>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::accept_boundary::<|app|::CheckedRoots>(builder);
     Build::select_provider::<|firmware|::UefiPhysicalEntry, |uefi_app|::UefiReturningApplicationAdapter>(builder, uefi_x86_64);
     Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
     Build::select_provider::<|firmware|::UefiFirmwareBootstrap, |app|::MockFirmwareBootstrap>(builder, uefi_x86_64);
-    Build::select_provider::<|storage|::ExtentRootProvider, |app|::CheckedRoots>(builder, uefi_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>, |app|::CheckedRoots>(builder, uefi_x86_64);
     Build::select_provider::<|firmware|::UefiApplicationEntry, |app|::ReturningApp>(builder, uefi_x86_64);
     Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::semantic_entry);
 }
 "#;
 
-    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    let main = r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -114,8 +117,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -133,44 +136,54 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(image, initial_storage, @console);
+        body(move image, move initial_storage, @console);
     }
 }
 
-public CheckedRoots satisfies |storage|::ExtentRootProvider {
-    machine grant(root: |storage|::Extent) -> |storage|::Extent
+public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64> {
+    machine acquire(
+        host: @mutable |firmware|::UefiRootHost,
+        request: |firmware|::UefiRootRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64>
         reaches none
-        ensures |storage|::no_wrap(result.base, result.length)
-        crashes? Trap
     {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject(root)
-        }
-        machine ok(root: |storage|::Extent) -> |storage|::Extent
-            requires root.length <= 1048576, root.base <= 18446744073708503039
-            ensures |storage|::no_wrap(result.base, result.length)
-        {
-            root
-        }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap {
-            crash Trap;
+        let _host: @mutable |firmware|::UefiRootHost = host;
+        let { base, length } = request;
+        transition length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: |firmware|::UefiRootTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
     }
 }
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes? Trap crashes? Abort
     {
-        let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
-        let { base as image_base, length as image_length } = raw_image;
-        let raw_storage: |storage|::Extent = initial_storage as - |storage|::Extent::Granted;
-        let { base as storage_base, length as storage_length } = raw_storage;
+        let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_image_region;
+        let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+            storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_storage_region;
         transition image_base != 0
             && image_length > 0
             && storage_base != 0
@@ -185,13 +198,17 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
 }
 
 machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) crashes Abort {
-    let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
-    let { base as _a, length as _b } = raw_image;
-    let raw_storage: |storage|::Extent = storage as - |storage|::Extent::Granted;
-    let { base as _c, length as _d } = raw_storage;
+    let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+        image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_image_region;
+    let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_storage_region;
     crash Abort;
 }
 "#;
@@ -284,7 +301,7 @@ machine semantic_entry(
         "UefiBootServices",
         "StandardOutput",
         "ProgramImage",
-        "ExtentRootProvider",
+        "BackingAcquisition",
         "UefiFirmwareBootstrap",
         "UefiApplicationEntry",
     ] {
@@ -296,7 +313,7 @@ machine semantic_entry(
     for expected_invoke in [
         "UefiFirmwareBootstrap",
         "UefiApplicationEntry",
-        "ExtentRootProvider",
+        "BackingAcquisition",
         "ProgramImage",
     ] {
         assert!(
@@ -360,7 +377,8 @@ machine build(plan: @mutable BuildPlan) {
     let configure = format!(
         r#"use main.omg as app;
 use {{omega}}/build/dependency.omg;
-use {{omega}}/language/core/memory/extent.omg as storage;
+use {{omega}}/language/core/memory/backing.omg as backing;
+use {{omega}}/language/core/memory/region.omg as region;
 use {{omega}}/language/core/authority/process_authority.omg as process;
 use {{omega}}/language/core/process/program_image.omg as program_image;
 use {{system}}/firmware/platforms/uefi/x86_64/application.omg as uefi_app;
@@ -374,23 +392,25 @@ machine build(builder: @mutable BuildPlan) {{
         Build::service::<|boot|::UefiBootServices>(builder),
         Build::service::<|process|::StandardOutput>(builder),
         Build::service::<|program_image|::ProgramImage>(builder),
-        Build::service::<|storage|::ExtentRootProvider>(builder),
-        Build::service::<|storage|::ProgramStorageEntry>(builder),
+        Build::service::<|backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>>(builder),
+        Build::service::<|firmware|::UefiStorageEntry>(builder),
         Build::service::<|firmware|::UefiFirmwareBootstrap>(builder),
         Build::service::<|firmware|::UefiApplicationEntry>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::accept_boundary::<|app|::CheckedRoots>(builder);
     Build::select_provider::<|firmware|::UefiPhysicalEntry, |uefi_app|::UefiReturningApplicationAdapter>(builder, {target_name});
     Build::select_provider::<|program_image|::ProgramImage, |app|::MockProgramImage>(builder, {target_name});
     Build::select_provider::<|firmware|::UefiFirmwareBootstrap, |app|::MockFirmwareBootstrap>(builder, {target_name});
-    Build::select_provider::<|storage|::ExtentRootProvider, |app|::CheckedRoots>(builder, {target_name});
+    Build::select_provider::<|backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>, |app|::CheckedRoots>(builder, {target_name});
     Build::select_provider::<|firmware|::UefiApplicationEntry, |app|::ReturningApp>(builder, {target_name});
     Build::bind(builder, {target_name}::ProgramEntry, |app|::main);
 }}
 "#
     );
 
-    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    let main = r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/firmware/platforms/uefi/x86_64/application.omg as uefi_app;
@@ -456,8 +476,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
 
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -475,44 +495,54 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(image, initial_storage, @console);
+        body(move image, move initial_storage, @console);
     }
 }
 
-public CheckedRoots satisfies |storage|::ExtentRootProvider {
-    machine grant(root: |storage|::Extent) -> |storage|::Extent
+public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64> {
+    machine acquire(
+        host: @mutable |firmware|::UefiRootHost,
+        request: |firmware|::UefiRootRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64>
         reaches none
-        ensures |storage|::no_wrap(result.base, result.length)
-        crashes? Trap
     {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject(root)
-        }
-        machine ok(root: |storage|::Extent) -> |storage|::Extent
-            requires root.length <= 1048576, root.base <= 18446744073708503039
-            ensures |storage|::no_wrap(result.base, result.length)
-        {
-            root
-        }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap {
-            crash Trap;
+        let _host: @mutable |firmware|::UefiRootHost = host;
+        let { base, length } = request;
+        transition length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: |firmware|::UefiRootTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
     }
 }
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput
       crashes? Trap crashes? Abort
     {
-        let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
-        let { base as image_base, length as image_length } = raw_image;
-        let raw_storage: |storage|::Extent = initial_storage as - |storage|::Extent::Granted;
-        let { base as storage_base, length as storage_length } = raw_storage;
+        let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_image_region;
+        let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+            storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_storage_region;
         // Verify exact trimmed image grant [0x100000, 0x110000), separate initial
         // storage [0x200000, 0x210000), and live console output protocol borrow.
         transition image_base == 0x100000
@@ -626,16 +656,16 @@ public machine main()
     reaches |boot|::UefiBootServices
         + |process|::StandardOutput
         + |program_image|::ProgramImage
-        + |storage|::ExtentRootProvider
-        + |storage|::ProgramStorageEntry
+        + |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
+        + |firmware|::UefiStorageEntry
         + |firmware|::UefiFirmwareBootstrap
         + |firmware|::UefiApplicationEntry
         + |firmware|::UefiPhysicalEntry
     invokes |boot|::UefiBootServices
-    invokes |storage|::ProgramStorageEntry
+    invokes |firmware|::UefiStorageEntry
     invokes |firmware|::UefiApplicationEntry
     invokes |firmware|::UefiFirmwareBootstrap
-    invokes |storage|::ExtentRootProvider
+    invokes |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
     invokes |program_image|::ProgramImage
     invokes |firmware|::UefiPhysicalEntry
     crashes? Trap crashes? Abort
@@ -819,7 +849,6 @@ public machine main()
 fn returning_uefi_adapter_compile_time_negative_twins_reject() {
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/extent.omg as storage;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 machine build(builder: @mutable BuildPlan) {
@@ -834,8 +863,9 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    // Negative twin A: forging an ungranted Extent to UefiApplicationEntry::enter must be refused.
-    let ungranted_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    // Negative twin A: forging an unbacked Region into UefiApplicationEntry::enter must be refused.
+    let ungranted_main = r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -860,25 +890,47 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        let fake_image: |storage|::Extent = |storage|::Extent { base: 0x100000, length: 0x10000 };
-        let fake_storage: |storage|::Extent = |storage|::Extent { base: 0x200000, length: 0x10000 };
-        |firmware|::UefiApplicationEntry::enter(fake_image, fake_storage, @console);
+        let image_base: address = 0x100000;
+        let image_len: u64 = 0x10000u64;
+        let raw_image: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_len> = |region|::Region {};
+        let fake_image: |firmware|::UefiRootRegion = |backing|::AcquiredRegion {
+            base: image_base,
+            length: image_len,
+            region: move raw_image,
+            ticket: |firmware|::UefiRootTicket {},
+        };
+        let storage_base: address = 0x200000;
+        let storage_len: u64 = 0x10000u64;
+        let raw_storage: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_len> = |region|::Region {};
+        let fake_storage: |firmware|::UefiRootRegion = |backing|::AcquiredRegion {
+            base: storage_base,
+            length: storage_len,
+            region: move raw_storage,
+            ticket: |firmware|::UefiRootTicket {},
+        };
+        |firmware|::UefiApplicationEntry::enter(move fake_image, move fake_storage, @console);
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
 
 machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) crashes Abort {
-    let { base as _a, length as _b } = image;
-    let { base as _c, length as _d } = storage;
+    let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+        image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_image_region;
+    let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_storage_region;
     crash Abort;
 }
 "#;
 
     // Negative twin B: exceeding UefiPhysicalEntry's published reaches ceiling must be refused.
-    let exceed_ceiling_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    let exceed_ceiling_main = r#"use {omega}/language/core/memory/region.omg as region;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
@@ -901,64 +953,122 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
 }
 
 machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) crashes Abort {
-    let { base as _a, length as _b } = image;
-    let { base as _c, length as _d } = storage;
+    let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+        image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_image_region;
+    let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_storage_region;
     crash Abort;
 }
 "#;
 
     // Negative twin C: calling UefiApplicationEntry::enter without declaring `reaches StandardOutput`
     // and `invokes UefiApplicationEntry` must be refused.
-    let missing_effect_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    let missing_effect_main = r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
+
+machine discard_root(root: |firmware|::UefiRootRegion) reaches none {
+    let { base, length, region as r, ticket as _ } = move root;
+    let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
+        r as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw;
+}
+
+machine forget_zeroed_root(
+    zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
+) -> |firmware|::UefiRootRegion reaches none {
+    let { base, length, region as zeroed, ticket } = move zeroed_root;
+    let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+        |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
+    |backing|::AcquiredRegion {
+        base: base,
+        length: length,
+        region: move unknown,
+        ticket: ticket,
+    }
+}
 
 public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
     machine enter(
         image_handle: |firmware|::EfiImageHandle,
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
-        reaches |boot|::UefiBootServices + |storage|::ExtentRootProvider
-        invokes |storage|::ExtentRootProvider
+        reaches |boot|::UefiBootServices + |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
+        invokes |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
         crashes? Trap crashes? Abort
     {
-        mutable console: |firmware|::EfiTextOutputProtocol;
-        console.reset = 0x300000;
-        console.output_string = 0x300008;
-        console.test_string = 0x300010;
-        console.query_mode = 0x300018;
-        console.set_mode = 0x300020;
-        console.set_attribute = 0x300028;
-        console.clear_screen = 0x300030;
-        console.set_cursor_position = 0x300038;
-        console.enable_cursor = 0x300040;
-        console.mode = 0x300048;
-        let image_grant: |storage|::Extent in |storage|::Extent::Granted =
-            |storage|::ExtentRootProvider::grant(|storage|::Extent { base: 0x100000, length: 0x10000 })
-                as + |storage|::Extent::Granted;
-        let storage_grant: |storage|::Extent in |storage|::Extent::Granted =
-            |storage|::ExtentRootProvider::grant(|storage|::Extent { base: 0x200000, length: 0x10000 })
-                as + |storage|::Extent::Granted;
-        |firmware|::UefiApplicationEntry::enter(image_grant, storage_grant, @console);
-        |firmware|::EfiStatus { code: 0u64 }
+        mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
+        transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+            @mutable host,
+            |firmware|::UefiRootRequest { base: 0x100000, length: 0x10000u64 }
+        ) {
+            |backing|::BackingOutcome::Acquired { mapping } -> acquire_second(move mapping),
+            |backing|::BackingOutcome::AcquiredZeroed { mapping } -> acquire_second(forget_zeroed_root(move mapping)),
+            |backing|::BackingOutcome::Failed { reason as _ } -> (|firmware|::EfiStatus { code: 0u64 }),
+        }
+
+        machine acquire_second(image_grant: |firmware|::UefiRootRegion) -> |firmware|::EfiStatus
+            crashes? Trap crashes? Abort
+        {
+            mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
+            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+                @mutable host,
+                |firmware|::UefiRootRequest { base: 0x200000, length: 0x10000u64 }
+            ) {
+                |backing|::BackingOutcome::Acquired { mapping } -> call_app(move image_grant, move mapping),
+                |backing|::BackingOutcome::AcquiredZeroed { mapping } -> call_app(move image_grant, forget_zeroed_root(move mapping)),
+                |backing|::BackingOutcome::Failed { reason as _ } -> discard_and_return(move image_grant),
+            }
+        }
+
+        machine discard_and_return(image_grant: |firmware|::UefiRootRegion) -> |firmware|::EfiStatus {
+            discard_root(move image_grant);
+            |firmware|::EfiStatus { code: 0u64 }
+        }
+
+        machine call_app(
+            image_grant: |firmware|::UefiRootRegion,
+            storage_grant: |firmware|::UefiRootRegion
+        ) -> |firmware|::EfiStatus
+            crashes? Trap crashes? Abort
+        {
+            mutable console: |firmware|::EfiTextOutputProtocol;
+            console.reset = 0x300000;
+            console.output_string = 0x300008;
+            console.test_string = 0x300010;
+            console.query_mode = 0x300018;
+            console.set_mode = 0x300020;
+            console.set_attribute = 0x300028;
+            console.clear_screen = 0x300030;
+            console.set_cursor_position = 0x300038;
+            console.enable_cursor = 0x300040;
+            console.mode = 0x300048;
+            |firmware|::UefiApplicationEntry::enter(move image_grant, move storage_grant, @console);
+            |firmware|::EfiStatus { code: 0u64 }
+        }
     }
 }
 
 machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) crashes Abort {
-    let { base as _a, length as _b } = image;
-    let { base as _c, length as _d } = storage;
+    discard_root(move image);
+    discard_root(move storage);
     crash Abort;
 }
 "#;
 
     for (label, main, expected_reason) in [
-        ("ungranted-extent", ungranted_main, "Granted"),
+        ("ungranted-extent", ungranted_main, "Backed"),
         ("exceed-ceiling", exceed_ceiling_main, "reaches"),
         ("missing-effect", missing_effect_main, "StandardOutput"),
     ] {
@@ -991,7 +1101,8 @@ machine semantic_entry(
     // `StandardOutput` on the `system` dependency must be refused by dependency reach.
     let missing_stdout_reach_build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-use {omega}/language/core/memory/extent.omg as storage;
+use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/process/program_image.omg as program_image;
 use {system}/firmware/platforms/uefi/x86_64/application.omg as uefi_app;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
@@ -1000,15 +1111,17 @@ machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "uefi_missing_stdout_reach" };
     builder.subsystem = Subsystem::EfiApplication;
     _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::accept_boundary::<|app|::CheckedRoots>(builder);
     Build::select_provider::<|firmware|::UefiPhysicalEntry, |uefi_app|::UefiReturningApplicationAdapter>(builder, uefi_x86_64);
     Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
     Build::select_provider::<|firmware|::UefiFirmwareBootstrap, |app|::MockFirmwareBootstrap>(builder, uefi_x86_64);
-    Build::select_provider::<|storage|::ExtentRootProvider, |app|::CheckedRoots>(builder, uefi_x86_64);
+    Build::select_provider::<|backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>, |app|::CheckedRoots>(builder, uefi_x86_64);
     Build::select_provider::<|firmware|::UefiApplicationEntry, |app|::ReturningApp>(builder, uefi_x86_64);
     Build::bind(builder, uefi_x86_64::ProgramEntry, |app|::semantic_entry);
 }
 "#;
-    let missing_stdout_main = r#"use {omega}/language/core/memory/extent.omg as storage;
+    let missing_stdout_main = r#"use {omega}/language/core/memory/backing.omg as backing;
+use {omega}/language/core/memory/region.omg as region;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
@@ -1033,8 +1146,8 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
     ) -> u64 reaches |boot|::UefiBootServices { |boot|::EFI_SUCCESS }
     machine with_console_output(
         system_table: @|firmware|::EfiSystemTable,
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         body: |firmware|::UefiConsoleApplicationCallback
     ) reaches |boot|::UefiBootServices + |process|::StandardOutput + |firmware|::UefiApplicationEntry
       invokes |firmware|::UefiApplicationEntry
@@ -1051,49 +1164,68 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         console.set_cursor_position = 0x300038;
         console.enable_cursor = 0x300040;
         console.mode = 0x300048;
-        body(image, initial_storage, @console);
+        body(move image, move initial_storage, @console);
     }
 }
 
-public CheckedRoots satisfies |storage|::ExtentRootProvider {
-    machine grant(root: |storage|::Extent) -> |storage|::Extent
+public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64> {
+    machine acquire(
+        host: @mutable |firmware|::UefiRootHost,
+        request: |firmware|::UefiRootRequest
+    ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64>
         reaches none
-        ensures |storage|::no_wrap(result.base, result.length)
-        crashes? Trap
     {
-        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
-            true -> ok(root),
-            false -> reject(root)
+        let _host: @mutable |firmware|::UefiRootHost = host;
+        let { base, length } = request;
+        transition length <= 1048576u64 && base <= 18446744073708503039 {
+            true -> {
+                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
+                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
+                    raw as + |region|::Region::Backed + |region|::Region::Vacant;
+                |backing|::BackingOutcome::Acquired {
+                    mapping: |backing|::AcquiredRegion {
+                        base: base,
+                        length: length,
+                        region: move granted,
+                        ticket: |firmware|::UefiRootTicket {}
+                    }
+                }
+            },
+            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
         }
-        machine ok(root: |storage|::Extent) -> |storage|::Extent
-            requires root.length <= 1048576, root.base <= 18446744073708503039
-            ensures |storage|::no_wrap(result.base, result.length) { root }
-        machine reject(root: |storage|::Extent) -> |storage|::Extent crashes Trap { crash Trap; }
     }
 }
 
 public ReturningApp satisfies |firmware|::UefiApplicationEntry {
     machine enter(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted,
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion,
         console_output: @|firmware|::EfiTextOutputProtocol
     ) reaches |process|::StandardOutput crashes? Trap crashes? Abort {
-        let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
-        let { base as _a, length as _b } = raw_image;
-        let raw_storage: |storage|::Extent = initial_storage as - |storage|::Extent::Granted;
-        let { base as _c, length as _d } = raw_storage;
+        let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+        let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+            image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_image_region;
+        let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move initial_storage;
+        let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+            storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+        let {} = raw_storage_region;
         let _p: address = console_output.output_string;
     }
 }
 
 machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) crashes Abort {
-    let raw_image: |storage|::Extent = image as - |storage|::Extent::Granted;
-    let { base as _a, length as _b } = raw_image;
-    let raw_storage: |storage|::Extent = storage as - |storage|::Extent::Granted;
-    let { base as _c, length as _d } = raw_storage;
+    let { base as image_base, length as image_length, region as image_region, ticket as _ } = move image;
+    let raw_image_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, image_base, image_length> =
+        image_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_image_region;
+    let { base as storage_base, length as storage_length, region as storage_region, ticket as _ } = move storage;
+    let raw_storage_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, storage_base, storage_length> =
+        storage_region as - |region|::Region::Backed - |region|::Region::Vacant;
+    let {} = raw_storage_region;
     crash Abort;
 }
 "#;

@@ -640,6 +640,23 @@ impl<'module> TerminalBoundaryRecipes<'module> {
         Ok(self.recipes.values.insert(recipe))
     }
 
+    fn is_zero_sized_record(&self, recipe: Handle<BoundaryValueRecipe>) -> bool {
+        match self.recipes.values.get(recipe) {
+            BoundaryValueRecipe::Record {
+                fields,
+                storage: None,
+                ..
+            } => fields.is_empty(),
+            BoundaryValueRecipe::Absent
+            | BoundaryValueRecipe::Record { .. }
+            | BoundaryValueRecipe::Integer { .. }
+            | BoundaryValueRecipe::Float { .. }
+            | BoundaryValueRecipe::Reference { .. }
+            | BoundaryValueRecipe::FixedArray { .. }
+            | BoundaryValueRecipe::Opaque { .. } => false,
+        }
+    }
+
     fn record(
         &mut self,
         record: StructuralTypeId,
@@ -654,7 +671,13 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             let value = match storage.and_then(|storage| storage.stored_scalar()) {
                 Some(scalar) => self.scalar(scalar)?,
                 None => match &field.field_type {
-                    StructuralFieldType::Structural(child) => self.value(*child)?,
+                    StructuralFieldType::Structural(child) => {
+                        let child_recipe = self.value(*child)?;
+                        if storage.is_none() && self.is_zero_sized_record(child_recipe) {
+                            continue;
+                        }
+                        child_recipe
+                    }
                     StructuralFieldType::Scalar(_)
                     | StructuralFieldType::Atomic(_)
                     | StructuralFieldType::AtomicBoundedInteger(_)

@@ -1048,18 +1048,17 @@ machine build(builder: @mutable BuildPlan) {
 }
 "#;
 
-    let main = r#"use {omega}/language/core/memory/extent.omg as storage;
-use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
+    let main = r#"use {system}/firmware/platforms/uefi/x86_64/session.omg as session;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 
 public machine semantic_entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    initial_storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    initial_storage: |firmware|::UefiRootRegion
 ) terminates? {
     transition { _ -> retain(image, initial_storage) }
     machine retain(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion
     ) terminates? {
         transition { _ -> retain(image, initial_storage) }
     }

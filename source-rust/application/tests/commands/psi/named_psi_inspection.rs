@@ -1078,13 +1078,12 @@ machine build(builder: @mutable BuildPlan) {
             build.replace("SYSTEM_SOURCE", &system),
         )
         .unwrap();
-        std::fs::write(producer.path().join("main.omg"), r#"use {omega}/language/core/memory/extent.omg as memory;
-use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+        std::fs::write(producer.path().join("main.omg"), r#"use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
-    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry {
+    reaches |boot|::UefiBootServices invokes |firmware|::UefiStorageEntry {
         match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
@@ -1093,7 +1092,7 @@ RejectArrival satisfies |firmware|::UefiPhysicalEntry {
         }
     }
 }
-machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
+machine semantic_entry(image: |firmware|::UefiRootRegion, storage: |firmware|::UefiRootRegion)
 crashes? Abort { crash Abort; }
 "#).unwrap();
         let issue = |prefix: &[&str], flag: &str, destination: &Path| {

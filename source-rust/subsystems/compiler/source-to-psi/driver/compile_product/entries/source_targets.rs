@@ -88,6 +88,24 @@ impl SourceEntryContract {
                 file.source.as_bytes(),
             ) == self.source_digest
     }
+
+    pub(crate) fn owns_companion(
+        &self,
+        file: &source_admission::SourceFile,
+        relative: &str,
+    ) -> bool {
+        file.package_identity == self.package_owner
+            && file.package_root == self.installed_root
+            && file.path.strip_prefix(&file.package_root).ok()
+                == Some(std::path::Path::new(relative))
+            && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
+            && file.dependency_scope == source_provenance::DependencyScope::Product
+            && matches!(
+                (file.origin, file.package_identity),
+                (source_admission::SourceOrigin::ToolchainContract, None)
+                    | (source_admission::SourceOrigin::User, Some(_))
+            )
+    }
 }
 
 pub(crate) fn target_named<'a>(

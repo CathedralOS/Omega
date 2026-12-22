@@ -1326,8 +1326,8 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 target_name: "linux_x86_64",
                 entry_machine: None,
                 boundary_schema: "LinuxX86_64ProgramEntry",
-                entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
-                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                semantic_arrival_requirement: "HostedProgramEntry::enter",
                 physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
                 physical_parameters: &[
                     ("u64".into(), TypeId::U64),
@@ -1343,8 +1343,8 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 target_name: "windows_x86_64",
                 entry_machine: None,
                 boundary_schema: "WindowsX86_64ProgramEntry",
-                entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
-                semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                semantic_arrival_requirement: "HostedProgramEntry::enter",
                 physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
                 physical_parameters: &[],
                 physical_result: Some(&("u32".into(), TypeId::U32)),
@@ -1361,8 +1361,8 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
     assert_eq!(signatures.len(), 3);
     assert_eq!(elaboration.calling_policy_requests.len(), 2);
     let semantic_id = semantic_vocabulary::CallingAbiIdentity {
-        requirement_identity: "ProgramStorageEntry::enter".into(),
-        declaring_application: "ProgramStorageEntry".into(),
+        requirement_identity: "HostedProgramEntry::enter".into(),
+        declaring_application: "HostedProgramEntry".into(),
         operands: Vec::new(),
     }
     .id();

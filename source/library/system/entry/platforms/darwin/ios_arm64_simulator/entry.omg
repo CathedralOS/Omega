@@ -1,6 +1,5 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
 // Apple's iOS Simulator `dyld` on Apple Silicon calls `main(argc, argv, envp, apple)`
 // with the same AAPCS64 register layout as macOS ARM64 (`w0, x1, x2, x3 -> w0`).
@@ -29,7 +28,7 @@ machine ios_arm64_simulator_entry_plan(
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition signature.parameter_count {
         4 -> physical(signature),
-        2 -> semantic(signature),
+        0 -> semantic(signature),
         _ -> reject()
     }
 
@@ -100,29 +99,7 @@ machine ios_arm64_simulator_entry_plan(
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         transition signature.has_result {
-            false -> semantic_indices(signature, signature.parameters[0], signature.parameters[1]),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_indices(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition image < 256 && storage < 256 && image < signature.shape_count && storage < signature.shape_count {
-            true -> semantic_shapes(signature.shapes[image], signature.shapes[storage], signature),
-            _ -> reject()
-        }
-    }
-
-    machine semantic_shapes(
-        image: |abi|::ValueShape,
-        storage: |abi|::ValueShape,
-        signature: |abi|::BoundarySignature
-    ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_extent_shape(image, @signature) && |shapes|::hosted_entry_extent_shape(storage, @signature) {
-            true -> build_semantic(),
+            false -> build_semantic(),
             _ -> reject()
         }
     }
@@ -130,11 +107,8 @@ machine ios_arm64_simulator_entry_plan(
     machine build_semantic(
     ) -> |abi|::BoundaryPlanResult {
         mutable output: |abi|::BoundaryEntryPlan;
-        output.call.parameter_count = 2;
-        output.call.parameters[0] = |shapes|::hosted_entry_arm_extent_value(0, 1);
-        output.call.parameters[0].shape.class = |abi|::AbiValueClass::IntegerAggregate;
-        output.call.parameters[1] = |shapes|::hosted_entry_arm_extent_value(2, 3);
-        output.call.parameters[1].shape.class = |abi|::AbiValueClass::IntegerAggregate;
+        output.call.parameter_count = 0;
+        output.call.has_result = false;
         transition {
             _ -> finish(output)
         }
@@ -164,7 +138,7 @@ machine ios_arm64_simulator_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "IosArm64SimulatorApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+                reason: "IosArm64SimulatorApplication requires exact physical or hosted entry shapes" as + |abi|::Utf8
             }
         }
     }
@@ -187,4 +161,4 @@ machine ios_arm64_simulator_entry_word(
     value
 }
 
-boundary trait IosArm64SimulatorApplication: |storage|::ProgramStorageEntry + IosArm64SimulatorPhysicalEntry + |abi|::Calling<IosArm64SimulatorCallingPolicy> {}
+boundary trait IosArm64SimulatorApplication: |shapes|::HostedProgramEntry + IosArm64SimulatorPhysicalEntry + |abi|::Calling<IosArm64SimulatorCallingPolicy> {}

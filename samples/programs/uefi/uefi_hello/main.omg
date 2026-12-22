@@ -22,7 +22,6 @@
 //     no import thunk.
 //   * `utf16"..."` is the CHAR16 text UEFI expects.
 
-use {omega}/language/core/memory/extent.omg as storage;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {system}/firmware/platforms/uefi/x86_64/integrity.omg;
@@ -77,7 +76,7 @@ public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
         reaches |boot|::UefiBootServices
-        invokes |storage|::ProgramStorageEntry {
+        invokes |firmware|::UefiStorageEntry {
         match |integrity|::validate_system_table(system_table, 0x00020000u32) && system_table.boot_services != 0u64 && system_table.console_out != 0u64 {
             true -> |firmware|::EfiStatus { code: 0u64 },
             false -> |firmware|::EfiStatus { code: 0x8000000000000002u64 }
@@ -86,8 +85,8 @@ public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
 }
 
 machine entry(
-    image: |storage|::Extent in |storage|::Extent::Granted,
-    initial_storage: |storage|::Extent in |storage|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    initial_storage: |firmware|::UefiRootRegion
 )
     terminates? {
     transition {
@@ -95,8 +94,8 @@ machine entry(
     }
 
     machine retain(
-        image: |storage|::Extent in |storage|::Extent::Granted,
-        initial_storage: |storage|::Extent in |storage|::Extent::Granted
+        image: |firmware|::UefiRootRegion,
+        initial_storage: |firmware|::UefiRootRegion
     )
         terminates? {
         transition {
