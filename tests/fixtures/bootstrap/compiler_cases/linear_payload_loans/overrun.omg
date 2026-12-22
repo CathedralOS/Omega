@@ -1,6 +1,6 @@
 data Region [linear] { base: address; size: u64; }
 
-data ReadResult { case Loaded(buffer: Region, used: [u8; 1073741824]); case Refused; }
+data ReadResult { case Loaded(buffer: Region, used: [u8; 2147483617]); case Refused; }
 
 machine accept(input: @ReadResult) -> u8 { 42 }
 

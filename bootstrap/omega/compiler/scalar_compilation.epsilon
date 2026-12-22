@@ -9857,7 +9857,70 @@ machine OmegaScalarCompiler::qualified_linear_ref_extent(
         let base_row: OmegaTypeReferenceSyntax = self.parser.type_references[type_index];
         transition base_row.kind {
             OmegaTypeReferenceKind::Applied -> unwrap_base(base_row.payload0, domain_index, applied_steps + 1)
-            OmegaTypeReferenceKind::Named -> resolve_base(base_row, domain_index, applied_steps)
+            OmegaTypeReferenceKind::Named -> named_base(base_row, domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine named_base(base_row: OmegaTypeReferenceSyntax, domain_index: i32, applied_steps: i32) {
+        let word: i32 = self.integer_carrier(source, base_row.payload0, base_row.payload1);
+        transition word > 0 {
+            true -> guarded_word(word, domain_index, applied_steps)
+            _ -> resolve_base(base_row, domain_index, applied_steps)
+        }
+    }
+    // Only measure an existing affine loan. No owned field kind, predicate
+    // fact or permission to issue the supplier's value follows from its size.
+    machine guarded_word(word: i32, domain_index: i32, applied_steps: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> word_shape(word, domain_index, applied_steps)
+            _ -> 0
+        }
+    }
+    machine word_shape(word: i32, domain_index: i32, applied_steps: i32) {
+        transition (applied_steps == 0) && (domain_index >= 0) {
+            true -> word_term(word, self.parser.type_domains[domain_index])
+            _ -> 0
+        }
+    }
+    machine word_term(word: i32, term: OmegaTypeDomainSyntax) {
+        transition (term.previous < 0) && (term.application < 0) && (term.carrier_end == 0) {
+            true -> word_domain(word, self.resolve_declaration(source, term.name.start, term.name.end, OmegaDeclarationKind::Domain))
+            _ -> 0
+        }
+    }
+    machine word_domain(word: i32, index: i32) {
+        transition index >= 0 {
+            true -> supplier(word, index, self.declaration_unit(OmegaDeclarationKind::Domain, index))
+            _ -> 0
+        }
+    }
+    machine supplier(word: i32, index: i32, unit: i32) {
+        transition self.is_subject_unit(unit) {
+            0 -> inspect_supplier(word, index, unit)
+            _ -> 0
+        }
+    }
+    machine inspect_supplier(word: i32, index: i32, unit: i32) {
+        transition self.select_construction_unit(source, unit) {
+            1 -> check_policy(word, self.parser.domains[self.local_domain_row(unit, index)])
+            _ -> restore(0)
+        }
+    }
+    machine check_policy(word: i32, domain: OmegaDomainSyntax) {
+        transition (domain.access_policy >= 0) && (self.record_domain_candidate(domain) == 1) {
+            true -> check_word(word, self.parser.type_references[domain.carrier])
+            _ -> restore(0)
+        }
+    }
+    machine check_word(word: i32, carrier: OmegaTypeReferenceSyntax) {
+        transition word == self.integer_carrier(source, carrier.payload0, carrier.payload1) {
+            true -> restore(self.type_size(source, word))
+            _ -> restore(0)
+        }
+    }
+    machine restore(extent: i32) {
+        transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+            1 -> extent
             _ -> 0
         }
     }

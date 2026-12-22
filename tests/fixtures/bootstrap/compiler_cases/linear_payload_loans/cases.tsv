@@ -14,5 +14,8 @@ dupe	refuse	1	0	buffer: u64
 nested-copy	refuse	2	0	packet: Packet
 inactive	refuse	2
 array	refuse	2	0	buffer: [Region
+limit	exit	42
 overrun	refuse	2	0	used: [
 overlap	refuse	1
+word-carrier	refuse	2
+word-authority	refuse	2
