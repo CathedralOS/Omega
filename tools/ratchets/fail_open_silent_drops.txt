@@ -641,7 +641,7 @@
 6 source/subsystems/compiler/psi/layouts/geometry/scalar_fragments.omg
 2 source/subsystems/compiler/psi/layouts/geometry/tagged.omg
 48 source/subsystems/compiler/psi/proofs/applications/proof_applications.omg
-4 source/subsystems/compiler/psi/proofs/evidence/content_and_recursion.omg
+3 source/subsystems/compiler/psi/proofs/evidence/content_and_recursion.omg
 2 source/subsystems/compiler/psi/semantics/access/boundary-access-permissions/isolated_exposure_and_tables.omg
 2 source/subsystems/compiler/psi/semantics/access/referent/access_referent.omg
 1 source/subsystems/compiler/psi/semantics/access/view-plans/access_view_plans.omg

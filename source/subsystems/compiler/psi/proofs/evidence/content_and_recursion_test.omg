@@ -21,63 +21,79 @@ machine require_true(
 public machine test_content_map_places_and_canonical_sort()
     satisfies ContentAndRecursionTests::run
     crashes? Trap {
-    mutable st: |cr|::ContentTransformationState;
-    st.conservation = |cr|::ContentConservationPair {
+    mutable inputs: [|cr|::ContentClaimProjection; 2];
+    mutable outputs: [|cr|::ContentClaimProjection; 1];
+    mutable addresses: [|cr|::ContentBackingAddressTransport; 2];
+    mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
         algebra: 1u64,
         left_proj: 5u64,
         left_root: 10u64,
         right_proj: 5u64,
         right_root: 20u64
     };
-    st.inputs[0u64] = |cr|::ContentClaimProjection {
+    inputs[0u64] = |cr|::ContentClaimProjection {
         claim: 1u64,
         projection: 2u64,
         place_root: 10u64,
         path_hash: 0u64
     };
-    st.inputs[1u64] = |cr|::ContentClaimProjection {
+    inputs[1u64] = |cr|::ContentClaimProjection {
         claim: 1u64,
         projection: 2u64,
         place_root: 20u64,
         path_hash: 0u64
     };
-    st.input_len = 2u32;
-    st.outputs[0u64] = |cr|::ContentClaimProjection {
+    outputs[0u64] = |cr|::ContentClaimProjection {
         claim: 2u64,
         projection: 2u64,
         place_root: 10u64,
         path_hash: 0u64
     };
-    st.output_len = 1u32;
-    st.custody_kind = |cr|::CUSTODY_BOUNDARY;
-    st.addresses[0u64] = |cr|::ContentBackingAddressTransport {
+    addresses[0u64] = |cr|::ContentBackingAddressTransport {
         in_claim: 1u64,
         in_place_root: 10u64,
         out_claim: 2u64,
         out_place_root: 20u64
     };
-    st.addresses[1u64] = |cr|::ContentBackingAddressTransport {
+    addresses[1u64] = |cr|::ContentBackingAddressTransport {
         in_claim: 1u64,
         in_place_root: 20u64,
         out_claim: 2u64,
         out_place_root: 10u64
     };
-    st.address_len = 2u32;
 
-    // Remap place 10 -> 99 and 20 -> 5: reverses conservation pair & re-sorts inputs and addresses!
-    mutable keys: [u64; 2];
-    mutable vals: [u64; 2];
-    keys[0u64] = 10u64;
-    vals[0u64] = 99u64;
-    keys[1u64] = 20u64;
-    vals[1u64] = 5u64;
+    // Reverse the conservation pair and the order of both row sets.
+    let mapping: [|cr|::PlaceRemap; 2] = [
+        |cr|::PlaceRemap { old_root: 10, new_root: 99 },
+        |cr|::PlaceRemap { old_root: 20, new_root: 5 }
+    ];
+    |cr|::content_derivation_map_places(
+        @mutable conservation,
+        |cr|::Custody::Boundary,
+        @mutable inputs[..],
+        @mutable outputs[..],
+        @mutable addresses[..],
+        @mapping[..]
+    );
+    require_true(conservation.left_root == 5u64 && conservation.right_root == 99u64);
+    require_true(inputs[0u64].place_root == 5u64 && inputs[1u64].place_root == 99u64);
+    require_true(outputs[0u64].place_root == 99u64);
+    require_true(addresses[0u64].in_place_root == 5u64 && addresses[0u64].out_place_root == 99u64);
+    require_true(addresses[1u64].in_place_root == 99u64 && addresses[1u64].out_place_root == 5u64);
 
-    |cr|::content_derivation_map_places(@mutable st, @keys[..], @vals[..]);
-    require_true(st.conservation.left_root == 5u64 && st.conservation.right_root == 99u64);
-    require_true(st.inputs[0u64].place_root == 5u64 && st.inputs[1u64].place_root == 99u64);
-    require_true(st.outputs[0u64].place_root == 99u64);
-    require_true(st.addresses[0u64].in_place_root == 5u64 && st.addresses[0u64].out_place_root == 99u64);
-    require_true(st.addresses[1u64].in_place_root == 99u64 && st.addresses[1u64].out_place_root == 5u64);
+    // Derived custody remaps the proof but does not own the boundary rows.
+    let partial: [|cr|::PlaceRemap; 1] = [|cr|::PlaceRemap { old_root: 99, new_root: 7 }];
+    |cr|::content_derivation_map_places(
+        @mutable conservation,
+        |cr|::Custody::Derived,
+        @mutable inputs[..],
+        @mutable outputs[..],
+        @mutable addresses[..],
+        @partial[..]
+    );
+    require_true(conservation.left_root == 5 && conservation.right_root == 7);
+    require_true(outputs[0].place_root == 7);
+    require_true(addresses[1].in_place_root == 99);
 }
 
 public machine test_recursion_crash_contracts_and_theorems()
@@ -148,19 +164,17 @@ machine fill_content_slices_48(
     inputs: @mutable [|cr|::ContentClaimProjection],
     outputs: @mutable [|cr|::ContentClaimProjection],
     addrs: @mutable [|cr|::ContentBackingAddressTransport],
-    keys: @mutable [u64],
-    vals: @mutable [u64],
+    mapping: @mutable [|cr|::PlaceRemap],
     idx: u64
 )
-    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && keys.length == 48u64 && vals.length == 48u64 && idx <= 48u64
+    requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && mapping.length == 48u64 && idx <= 48u64
     reaches none
     terminates by 48u64 - idx {
     match idx < 48u64 {
         true -> {
             let root_id: u64 = idx + 1u64;
             let rev_id: u64 = 48u64 - idx;
-            keys[idx] = root_id;
-            vals[idx] = rev_id;
+            mapping[idx] = |cr|::PlaceRemap { old_root: root_id, new_root: rev_id };
             inputs[idx] = |cr|::ContentClaimProjection {
                 claim: 1u64,
                 projection: 2u64,
@@ -179,7 +193,7 @@ machine fill_content_slices_48(
                 out_claim: 3u64,
                 out_place_root: rev_id
             };
-            fill_content_slices_48(inputs, outputs, addrs, keys, vals, idx + 1u64)
+            fill_content_slices_48(inputs, outputs, addrs, mapping, idx + 1u64)
         },
         false -> {}
     }
@@ -210,7 +224,7 @@ machine verify_sorted_content_slices_48(
 public machine test_content_derivation_map_places_unbounded_slices()
     satisfies ContentAndRecursionTests::run
     crashes? Trap {
-    // 48 inputs, 48 outputs, 48 boundary addresses (> legacy 16-item cap).
+    // 48 inputs, 48 outputs, 48 boundary addresses.
     mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
         algebra: 7u64,
         left_proj: 5u64,
@@ -221,33 +235,30 @@ public machine test_content_derivation_map_places_unbounded_slices()
     mutable inputs: [|cr|::ContentClaimProjection; 48];
     mutable outputs: [|cr|::ContentClaimProjection; 48];
     mutable addrs: [|cr|::ContentBackingAddressTransport; 48];
-    mutable keys: [u64; 48];
-    mutable vals: [u64; 48];
-    fill_content_slices_48(@mutable inputs[..], @mutable outputs[..], @mutable addrs[..], @mutable keys[..], @mutable vals[..], 0u64);
+    mutable mapping: [|cr|::PlaceRemap; 48];
+    fill_content_slices_48(@mutable inputs[..], @mutable outputs[..], @mutable addrs[..], @mutable mapping[..], 0u64);
 
     // Reverse remap 1..48 -> 48..1 forces O(N log N) heapsort across all 3 slices and flips conservation roots back to (1, 48).
-    |cr|::content_derivation_map_places_slice(
+    |cr|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::CUSTODY_BOUNDARY,
+        |cr|::Custody::Boundary,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addrs[..],
-        @keys[..],
-        @vals[..]
+        @mapping[..]
     );
     require_true(conservation.left_root == 1u64 && conservation.right_root == 48u64);
     require_true(verify_sorted_content_slices_48(@inputs[..], @outputs[..], @addrs[..], 0u64));
 
-    // Second pass with identity map exercises the O(N) already-sorted fast path; CUSTODY_DERIVED leaves addresses untouched.
+    // An empty map preserves the already sorted rows.
     let saved_addr0: u64 = addrs[0u64].in_place_root;
-    |cr|::content_derivation_map_places_slice(
+    |cr|::content_derivation_map_places(
         @mutable conservation,
-        |cr|::CUSTODY_DERIVED,
+        |cr|::Custody::Derived,
         @mutable inputs[..],
         @mutable outputs[..],
         @mutable addrs[..],
-        @keys[0u64..0u64],
-        @vals[0u64..0u64]
+        @mapping[..0]
     );
     require_true(addrs[0u64].in_place_root == saved_addr0);
     require_true(verify_sorted_content_slices_48(@inputs[..], @outputs[..], @addrs[..], 0u64));
