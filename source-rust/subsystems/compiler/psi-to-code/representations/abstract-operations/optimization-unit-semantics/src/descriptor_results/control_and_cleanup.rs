@@ -18,8 +18,8 @@ where
     ) -> Option<()> {
         let subject = match self.location(source, path, None) {
             Some(location) => DescriptorFlowSource::Location(location),
-            None => DescriptorFlowSource::Contents(kernel::descriptor_contents_query_with(
-                self.types,
+            None => DescriptorFlowSource::Contents(kernel::descriptor_contents_query_with_indexed(
+                self.type_index,
                 source,
                 *self.graph.place_types.get(&source)?,
                 path,
@@ -107,7 +107,7 @@ where
                 return None;
             }
             if runtime_structural_path_tip(
-                self.types.iter(),
+                self.type_index,
                 *self.graph.place_types.get(&cleanup.subject.place)?,
                 &cleanup.subject.path,
             )?
@@ -115,18 +115,11 @@ where
             {
                 return None;
             }
-            let mut candidates = self
-                .functions
-                .iter()
-                .copied()
-                .filter(|candidate| candidate.machine == cleanup.cleanup_machine);
-            let callee = candidates.next()?;
-            if candidates.next().is_some()
-                || !matches!(
-                    callee.result,
-                    abstract_operations::AbstractFunctionResult::Unit
-                )
-                || !callee.parameters.is_empty()
+            let callee = self.find_function(cleanup.cleanup_machine)?;
+            if !matches!(
+                callee.result,
+                abstract_operations::AbstractFunctionResult::Unit
+            ) || !callee.parameters.is_empty()
             {
                 return None;
             }
@@ -144,12 +137,12 @@ where
             {
                 return None;
             }
-            let call = machine_invocation_for_signature(
+            let call = machine_invocation_for_signature_indexed(
                 DescriptorInvocationOwner::Cleanup {
                     edge,
                     action_ordinal: u32::try_from(action_ordinal).ok()?,
                 },
-                self.types,
+                self.type_index,
                 self.slot_kind,
                 DescriptorMachineSignature {
                     machine: callee.machine,
@@ -185,7 +178,7 @@ where
             ) {
                 step.inputs.extend(
                     self.slot_kind
-                        .slots(self.types, parameter.place, parameter.structural_type)?
+                        .slots_indexed(self.type_index, parameter.place, parameter.structural_type)?
                         .into_iter()
                         .map(|input| (Some(input), None)),
                 );
@@ -218,15 +211,8 @@ where
             return Some(());
         }
         for edge in &node.successors {
-            let mut matching = self
-                .function
-                .blocks
-                .iter()
-                .filter(|block| block.id == edge.target);
-            let target = matching.next()?;
-            if matching.next().is_some()
-                || target.structural_parameters.len() != edge.structural_bindings.len()
-            {
+            let target = self.find_unique_block(edge.target)?;
+            if target.structural_parameters.len() != edge.structural_bindings.len() {
                 return None;
             }
             let scalar_bindings = if let O::StructuralCase {
@@ -318,8 +304,8 @@ where
                     step.may_escape = true;
                     DescriptorFlowSource::from_query(
                         binding.argument.place,
-                        kernel::descriptor_contents_query(
-                            self.types,
+                        kernel::descriptor_contents_query_indexed(
+                            self.type_index,
                             binding.argument.place,
                             *self.graph.place_types.get(&binding.argument.place)?,
                             &binding.argument.path,

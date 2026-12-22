@@ -443,24 +443,12 @@ impl QueryFlow<'_> {
         if query == entry || known_reaches_entry[query_idx] {
             return Some(true);
         }
-        if self.predicates.is_empty() {
-            let mut visited = vec![false; n];
-            visited[query_idx] = true;
-            let mut pending = VecDeque::from([query_idx]);
-            while let Some(dst_idx) = pending.pop_front() {
-                for &(src_idx, _) in incoming.incoming_for(dst_idx) {
-                    let position = incoming.positions[src_idx];
-                    if position == entry || known_reaches_entry[src_idx] {
-                        known_reaches_entry[query_idx] = true;
-                        return Some(true);
-                    }
-                    if !visited[src_idx] {
-                        visited[src_idx] = true;
-                        pending.push_back(src_idx);
-                    }
-                }
-            }
+        if !incoming.is_entry_reachable(entry, query_idx) {
             return Some(false);
+        }
+        if self.predicates.is_empty() {
+            known_reaches_entry[query_idx] = true;
+            return Some(true);
         }
         let mut conditions: Vec<Option<Conditions>> = vec![None; n];
         conditions[query_idx] = Some(Conditions::new());

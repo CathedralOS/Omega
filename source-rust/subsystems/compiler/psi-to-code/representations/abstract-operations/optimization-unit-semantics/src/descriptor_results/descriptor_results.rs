@@ -34,12 +34,12 @@ use terminal_psi::{
 use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
-    DescriptorLocation, StructuralTypeIndex, canonical_descriptor_location, descriptor_location,
+    DescriptorLocation, StructuralTypeIndex, descriptor_location,
 };
 use terminal_semantics::descriptor_results::{
     self as kernel, DescriptorDefinition, DescriptorInvocationOwner, DescriptorMachine,
-    DescriptorMachineSignature, DescriptorPlace, machine_invocation_for_signature,
-    writable_descriptor_slots,
+    DescriptorMachineSignature, DescriptorPlace, machine_invocation_for_signature_indexed,
+    writable_descriptor_slots_indexed,
 };
 use terminal_semantics::runtime_structural_path_tip;
 
@@ -190,6 +190,19 @@ fn catalog_graph<'function, 'boundary>(
 ) -> Option<Vec<DescriptorMachine>> {
     let functions = functions.into_iter().collect::<Vec<_>>();
     let boundaries = boundaries.into_iter().collect::<Vec<_>>();
+    let boundaries_strictly_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+    let sorted_boundaries: Vec<(semantic_vocabulary::BoundaryMachineId, usize)> =
+        if boundaries_strictly_sorted {
+            Vec::new()
+        } else {
+            let mut entries: Vec<_> = boundaries
+                .iter()
+                .enumerate()
+                .map(|(boundary_index, declaration)| (declaration.id, boundary_index))
+                .collect();
+            entries.sort_unstable_by_key(|&(id, _)| id);
+            entries
+        };
     let functions_sorted = functions
         .windows(2)
         .all(|pair| pair[0].machine < pair[1].machine);
@@ -223,6 +236,8 @@ fn catalog_graph<'function, 'boundary>(
                     types,
                     &type_index,
                     &boundaries,
+                    boundaries_strictly_sorted,
+                    &sorted_boundaries,
                     callables,
                     &functions,
                     &sorted_functions,
@@ -242,6 +257,8 @@ fn catalog_graph<'function, 'boundary>(
                     types,
                     &type_index,
                     &boundaries,
+                    boundaries_strictly_sorted,
+                    &sorted_boundaries,
                     callables,
                     &functions,
                     &sorted_functions,
@@ -279,10 +296,14 @@ struct UnitFlowAdapter<'a, F, P> {
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a StructuralTypeIndex<'a>,
     boundaries: &'a [&'a BoundaryMachineDeclaration],
+    boundaries_strictly_sorted: bool,
+    sorted_boundaries: &'a [(semantic_vocabulary::BoundaryMachineId, usize)],
     callables: &'a terminal_psi::TerminalCallableCatalog,
     functions: &'a [&'a PsiOptimizationFunction],
     sorted_functions: &'a [(MachineId, usize)], // Empty when `functions` is already strictly sorted by `MachineId`.
     function: &'a PsiOptimizationFunction,
+    blocks_strictly_sorted: bool,
+    sorted_blocks: Vec<(BlockId, usize)>,
     operation_projection: &'a F, // Projects each `OptimizationNode` to the `AbstractOperation` view being analyzed.
     slot_kind: kernel::DescriptorSlotKind,
     preserves_boundary: &'a P, // Caller hook for boundary calls known to preserve descriptor storage.
@@ -294,7 +315,7 @@ struct UnitFlowAdapter<'a, F, P> {
 impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
     // :DenseIdFastPath
     #[inline]
-    fn find_function(&self, identity: MachineId) -> Option<&'a PsiOptimizationFunction> {
+    pub(super) fn find_function(&self, identity: MachineId) -> Option<&'a PsiOptimizationFunction> {
         if let Some(direct_index) = (identity.get() as usize).checked_sub(1)
             && let Some(&candidate) = self.functions.get(direct_index)
             && candidate.machine == identity
@@ -314,6 +335,65 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
         }
     }
 
+    // :DenseIdFastPath
+    #[inline]
+    pub(super) fn find_unique_boundary(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<&'a BoundaryMachineDeclaration> {
+        if self.boundaries_strictly_sorted {
+            if let Some(direct_index) = (boundary.get() as usize).checked_sub(1)
+                && let Some(&row) = self.boundaries.get(direct_index)
+                && row.id == boundary
+            {
+                return Some(row);
+            }
+            return self
+                .boundaries
+                .binary_search_by_key(&boundary, |row| row.id)
+                .ok()
+                .map(|position| self.boundaries[position]);
+        }
+        let position = self
+            .sorted_boundaries
+            .binary_search_by_key(&boundary, |&(id, _)| id)
+            .ok()?;
+        let prev_dup = position > 0 && self.sorted_boundaries[position - 1].0 == boundary;
+        let next_dup = position + 1 < self.sorted_boundaries.len()
+            && self.sorted_boundaries[position + 1].0 == boundary;
+        (!prev_dup && !next_dup).then_some(self.boundaries[self.sorted_boundaries[position].1])
+    }
+
+    // :DenseIdFastPath
+    #[inline]
+    pub(super) fn find_unique_block(
+        &self,
+        block_id: BlockId,
+    ) -> Option<&'a optimization_unit::OptimizationBlock> {
+        if self.blocks_strictly_sorted {
+            if let Some(direct_index) = (block_id.get() as usize).checked_sub(1)
+                && let Some(block) = self.function.blocks.get(direct_index)
+                && block.id == block_id
+            {
+                return Some(block);
+            }
+            return self
+                .function
+                .blocks
+                .binary_search_by_key(&block_id, |block| block.id)
+                .ok()
+                .map(|position| &self.function.blocks[position]);
+        }
+        let position = self
+            .sorted_blocks
+            .binary_search_by_key(&block_id, |&(id, _)| id)
+            .ok()?;
+        let prev_dup = position > 0 && self.sorted_blocks[position - 1].0 == block_id;
+        let next_dup = position + 1 < self.sorted_blocks.len()
+            && self.sorted_blocks[position + 1].0 == block_id;
+        (!prev_dup && !next_dup).then_some(&self.function.blocks[self.sorted_blocks[position].1])
+    }
+
     fn selector(&self, value: ValueId) -> Option<semantic_vocabulary::ScalarTerm> {
         kernel::entry_selector(self.scalar_expressions.expression(value)?, |id| {
             self.scalar_expressions.is_formal(id)
@@ -326,13 +406,8 @@ impl<'a, F, P> UnitFlowAdapter<'a, F, P> {
         path: &[StructuralPathSegment],
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorLocation> {
-        descriptor_location(
-            self.types,
-            root,
-            *self.graph.place_types.get(&root)?,
-            path,
-            field,
-        )
+        self.type_index
+            .descriptor_location(root, *self.graph.place_types.get(&root)?, path, field)
     }
 }
 
@@ -340,6 +415,8 @@ fn adapt<'a>(
     types: &'a [StructuralTypeDeclaration],
     type_index: &'a StructuralTypeIndex<'a>,
     boundaries: &[&BoundaryMachineDeclaration],
+    boundaries_strictly_sorted: bool,
+    sorted_boundaries: &[(semantic_vocabulary::BoundaryMachineId, usize)],
     callables: &terminal_psi::TerminalCallableCatalog,
     functions: &[&PsiOptimizationFunction],
     sorted_functions: &[(MachineId, usize)],
@@ -575,14 +652,34 @@ fn adapt<'a>(
     if graph.places.len() > 1 && !graph.places.is_sorted_by_key(|row| row.place) {
         graph.places.sort_unstable_by_key(|row| row.place);
     }
+    let blocks_strictly_sorted = function
+        .blocks
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id);
+    let sorted_blocks: Vec<(BlockId, usize)> = if blocks_strictly_sorted {
+        Vec::new()
+    } else {
+        let mut entries: Vec<_> = function
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_index, block)| (block.id, block_index))
+            .collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        entries
+    };
     let mut adapter = UnitFlowAdapter {
         types,
         type_index,
         boundaries,
+        boundaries_strictly_sorted,
+        sorted_boundaries,
         callables,
         functions,
         sorted_functions,
         function,
+        blocks_strictly_sorted,
+        sorted_blocks,
         operation_projection,
         slot_kind,
         preserves_boundary,

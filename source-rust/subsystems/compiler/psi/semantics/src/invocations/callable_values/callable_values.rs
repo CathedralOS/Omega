@@ -53,7 +53,8 @@ pub(crate) use terminal::terminal_callable_values_with_boundary_implementations;
 pub use terminal::{
     CallableValuePreparationError, ReachedBoundaryCalls, boundary_call_reach,
     boundary_call_reach_in, prepare_callable_value_rows, project_callable_invocation,
-    project_owned_cleanup_invocation, reached_boundary_calls, stored_callable_definition,
+    project_callable_invocation_indexed, project_owned_cleanup_invocation,
+    project_owned_cleanup_invocation_indexed, reached_boundary_calls, stored_callable_definition,
     terminal_callable_values,
 };
 pub(crate) use terminal::{bind_declared_implementations, terminal_callable_values_in};

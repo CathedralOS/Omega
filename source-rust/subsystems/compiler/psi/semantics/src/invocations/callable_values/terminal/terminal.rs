@@ -813,7 +813,7 @@ pub fn project_callable_invocation(
     )
 }
 
-fn project_callable_invocation_indexed(
+pub fn project_callable_invocation_indexed(
     types: &[StructuralTypeDeclaration],
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     flow: &DescriptorMachine,
@@ -916,7 +916,7 @@ pub fn project_owned_cleanup_invocation(
     )
 }
 
-fn project_owned_cleanup_invocation_indexed(
+pub fn project_owned_cleanup_invocation_indexed(
     types: &[StructuralTypeDeclaration],
     type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
     flow: &DescriptorMachine,

@@ -71,7 +71,7 @@ pub fn machine_invocation_for_signature(
     )
 }
 
-fn machine_invocation_for_signature_indexed(
+pub fn machine_invocation_for_signature_indexed(
     owner: DescriptorInvocationOwner,
     types: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
     slot_kind: DescriptorSlotKind,
@@ -407,7 +407,7 @@ pub fn public_invocation(
     )
 }
 
-pub(crate) fn public_invocation_indexed(
+pub fn public_invocation_indexed(
     operation: semantic_vocabulary::OperationId,
     types: &StructuralTypeIndex<'_>,
     slot_kind: DescriptorSlotKind,
@@ -695,7 +695,7 @@ pub fn writable_descriptor_slots(
     writable_descriptor_slots_indexed(&types, place_types, actual, slot_kind)
 }
 
-pub(crate) fn writable_descriptor_slots_indexed(
+pub fn writable_descriptor_slots_indexed(
     types: &StructuralTypeIndex<'_>,
     place_types: &FlatIdMap<PlaceId, semantic_vocabulary::StructuralTypeId>,
     actual: &terminal_psi::StructuralArgument,

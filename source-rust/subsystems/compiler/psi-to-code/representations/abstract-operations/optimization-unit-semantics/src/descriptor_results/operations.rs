@@ -62,8 +62,8 @@ where
                 step.definitions.push(source);
             }
             O::ByteSequenceLength { source, .. } | O::ElementViewLength { source, .. } => {
-                let query = kernel::descriptor_contents_query(
-                    self.types,
+                let query = kernel::descriptor_contents_query_indexed(
+                    self.type_index,
                     source.place,
                     *self.graph.place_types.get(&source.place)?,
                     &source.path,
@@ -130,7 +130,9 @@ where
                 element_count,
             } if match element_count {
                 None => self.slot_kind.tracks_references(),
-                Some(_) => self.slot_kind.is_slot(self.types, result.structural_type),
+                Some(_) => self
+                    .slot_kind
+                    .is_slot_indexed(self.type_index, result.structural_type),
             } =>
             {
                 let origin =
@@ -153,7 +155,9 @@ where
             }
             O::UpgradeMutability { result, source, .. }
                 if self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
-                    && self.slot_kind.is_slot(self.types, result.structural_type) =>
+                    && self
+                        .slot_kind
+                        .is_slot_indexed(self.type_index, result.structural_type) =>
             {
                 self.graph
                     .mutability_upgrade(self.types, position, &mut step, source, result)?;
@@ -169,8 +173,8 @@ where
                 end,
                 ..
             ) => {
-                let query = kernel::descriptor_contents_query(
-                    self.types,
+                let query = kernel::descriptor_contents_query_indexed(
+                    self.type_index,
                     source.place,
                     *self.graph.place_types.get(&source.place)?,
                     &source.path,
@@ -215,8 +219,8 @@ where
                 };
                 self.graph.contents_transfers.insert(
                     position,
-                    kernel::descriptor_contents_transfers(
-                        self.types,
+                    kernel::descriptor_contents_transfers_indexed(
+                        self.type_index,
                         self.slot_kind,
                         kernel::DescriptorContentsOperand {
                             root: source.place(),
@@ -274,14 +278,14 @@ where
                         scalar_expressions.is_formal(id)
                     })
                 };
-                kernel::descriptor_leaf_store(
+                kernel::descriptor_leaf_store_indexed(
                     kernel::DescriptorStoreFlow {
                         position,
                         transfers: &mut self.graph.contents_transfers,
                         unresolved: &mut self.graph.unresolved_contents_writes,
                     },
                     &mut step,
-                    self.types,
+                    self.type_index,
                     self.slot_kind,
                     kernel::DescriptorContentsOperand {
                         root: *destination,
@@ -523,7 +527,11 @@ where
         if let O::EstablishZeroedStructural { result, .. } = operation {
             self.graph.case_constructors.insert(
                 position,
-                kernel::zeroed_case_predicates(self.types, result.place, result.structural_type),
+                kernel::zeroed_case_predicates_indexed(
+                    self.type_index,
+                    result.place,
+                    result.structural_type,
+                ),
             );
         }
         if let O::EstablishCase {
@@ -651,25 +659,20 @@ where
             result,
             ..
         } = operation
-        {
-            let mut path = path.clone();
-            path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                *field,
-            ));
-            if let Some(location) = canonical_descriptor_location(
-                self.types,
+            && let Some(location) = self.type_index.canonical_descriptor_location_with_field(
                 *source,
                 *self.graph.place_types.get(source)?,
-                &path,
-            ) {
-                self.graph
-                    .scalar_payload_reads
-                    .entry_or_default(position)
-                    .push((
-                        location,
-                        semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
-                    ));
-            }
+                path,
+                Some(*field),
+            )
+        {
+            self.graph
+                .scalar_payload_reads
+                .entry_or_default(position)
+                .push((
+                    location,
+                    semantic_vocabulary::ScalarTerm::value(result.value, result.scalar_type),
+                ));
         }
         let field_store = match operation {
             O::StructuralScalarFieldStore {
@@ -817,8 +820,10 @@ where
         }
         let destination = DescriptorLocation::whole(result.place);
         step.definitions.push(destination.clone());
-        if !kernel::is_descriptor(self.types.iter(), result.structural_type)
-            && !self.slot_kind.is_slot(self.types, result.structural_type)
+        if !kernel::is_descriptor_indexed(self.type_index, result.structural_type)
+            && !self
+                .slot_kind
+                .is_slot_indexed(self.type_index, result.structural_type)
         {
             self.graph.originations.entry_or_default(position).push((
                 destination,
@@ -837,8 +842,8 @@ where
         path: &[StructuralPathSegment],
         field: Option<semantic_vocabulary::StructuralFieldId>,
     ) -> Option<kernel::DescriptorContentsQuery> {
-        let mut query = kernel::descriptor_contents_query(
-            self.types,
+        let mut query = kernel::descriptor_contents_query_indexed(
+            self.type_index,
             root,
             *self.graph.place_types.get(&root)?,
             path,
@@ -846,7 +851,7 @@ where
         )?;
         if field.is_none() {
             let selected = runtime_structural_path_tip(
-                self.types.iter(),
+                self.type_index,
                 *self.graph.place_types.get(&root)?,
                 path,
             )?;
@@ -860,7 +865,7 @@ where
                         .push(kernel::DescriptorContentsStep::any_element(element));
                 }
                 StructuralTypeShape::ByteSequence(_)
-                    if kernel::is_descriptor(self.types.iter(), selected.id) =>
+                    if kernel::is_descriptor_indexed(self.type_index, selected.id) =>
                 {
                     return None;
                 }
@@ -959,7 +964,7 @@ where
             } => {
                 for argument in arguments {
                     let selected = runtime_structural_path_tip(
-                        self.types.iter(),
+                        self.type_index,
                         *self.graph.place_types.get(&argument.place)?,
                         &argument.path,
                     );
@@ -1427,12 +1432,14 @@ where
         let destination = DescriptorLocation::whole(result.place);
         let location = match path {
             StructuralCopyPath::Ordinary(path) => self.location(*source, path, None),
-            StructuralCopyPath::Case(path) => canonical_descriptor_location(
-                self.types,
-                *source,
-                *self.graph.place_types.get(source)?,
-                path,
-            ),
+            StructuralCopyPath::Case(path) => {
+                self.type_index.canonical_descriptor_location_with_field(
+                    *source,
+                    *self.graph.place_types.get(source)?,
+                    path,
+                    None,
+                )
+            }
         };
         if let Some(source) = location {
             step.inputs = vec![(Some(source.clone()), None)];
@@ -1446,8 +1453,8 @@ where
                     scalar_expressions.is_formal(id)
                 })
             };
-            let query = kernel::descriptor_contents_query_with(
-                self.types,
+            let query = kernel::descriptor_contents_query_with_indexed(
+                self.type_index,
                 *source,
                 *self.graph.place_types.get(source)?,
                 path,
@@ -1465,7 +1472,7 @@ where
         } else {
             step.may_escape = true;
         }
-        if (kernel::is_descriptor(self.types.iter(), result.structural_type)
+        if (kernel::is_descriptor_indexed(self.type_index, result.structural_type)
             || self
                 .type_index
                 .find(result.structural_type)
@@ -1487,7 +1494,7 @@ where
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
         let value_type = runtime_structural_path_tip(
-            self.types.iter(),
+            self.type_index,
             *self.graph.place_types.get(&value.place)?,
             &value.path,
         )?
@@ -1500,8 +1507,8 @@ where
         };
         self.graph.contents_transfers.insert(
             position,
-            kernel::descriptor_contents_transfers(
-                self.types,
+            kernel::descriptor_contents_transfers_indexed(
+                self.type_index,
                 self.slot_kind,
                 kernel::DescriptorContentsOperand {
                     root: value.place,
@@ -1527,13 +1534,14 @@ where
             step.definitions.push(destination.clone());
             step.derivations.push((source, destination.clone()));
             if destination.path.is_empty()
-                && !kernel::is_descriptor(
-                    self.types.iter(),
+                && !kernel::is_descriptor_indexed(
+                    self.type_index,
                     *self.graph.place_types.get(&destination.root)?,
                 )
-                && !self
-                    .slot_kind
-                    .is_slot(self.types, *self.graph.place_types.get(&destination.root)?)
+                && !self.slot_kind.is_slot_indexed(
+                    self.type_index,
+                    *self.graph.place_types.get(&destination.root)?,
+                )
             {
                 self.graph.originations.entry_or_default(position).push((
                     destination.clone(),

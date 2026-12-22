@@ -70,7 +70,9 @@ pub use contents::{
     DescriptorContentsOperand, DescriptorContentsQuery, DescriptorContentsStep,
     DescriptorContentsTransfer, DescriptorPayloadTarget, DescriptorStoreFlow,
     ElementPayloadMemberships, PayloadMembershipContract, descriptor_contents_query,
-    descriptor_contents_query_with, descriptor_contents_transfers, descriptor_leaf_store,
+    descriptor_contents_query_indexed, descriptor_contents_query_with,
+    descriptor_contents_query_with_indexed, descriptor_contents_transfers,
+    descriptor_contents_transfers_indexed, descriptor_leaf_store, descriptor_leaf_store_indexed,
     descriptor_scalar_arguments, element_payload_memberships, entry_selector,
     terminal_payload_contract,
 };
@@ -78,8 +80,7 @@ pub use contents::{
 #[cfg(test)]
 pub(crate) use contents::descriptor_storage_use_source;
 pub(crate) use contents::{
-    contents_membership_path, descriptor_contents_query_with_indexed,
-    descriptor_leaf_store_indexed, descriptor_storage_use_source_indexed, inline_selected_index,
+    contents_membership_path, descriptor_storage_use_source_indexed, inline_selected_index,
 };
 pub use payload_history::PayloadMembershipHistory;
 pub(crate) use payload_history::current_selected_payload_contract;
@@ -131,13 +132,11 @@ pub use dataflow::{
     UnknownContentsKind, UnknownDescriptorContents,
 };
 pub use invocation::{
-    DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,
-    writable_descriptor_slots,
+    DescriptorMachineSignature, machine_invocation_for_signature,
+    machine_invocation_for_signature_indexed, public_invocation, public_invocation_indexed,
+    writable_descriptor_slots, writable_descriptor_slots_indexed,
 };
-pub(crate) use invocation::{
-    machine_invocation, public_invocation_indexed, public_result_slots,
-    public_result_slots_indexed, writable_descriptor_slots_indexed,
-};
+pub(crate) use invocation::{machine_invocation, public_result_slots, public_result_slots_indexed};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DescriptorCallOrigin {
@@ -302,6 +301,15 @@ pub fn is_descriptor<'a>(
         return false;
     };
     declarations.next().is_none() && declaration.shape.is_view_descriptor()
+}
+
+pub fn is_descriptor_indexed(
+    types: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    structural_type: StructuralTypeId,
+) -> bool {
+    types
+        .unique(structural_type)
+        .is_some_and(|declaration| declaration.shape.is_view_descriptor())
 }
 
 /// True when `source` names a borrowed view descriptor (an explicit borrowed
@@ -1272,10 +1280,17 @@ pub fn zeroed_case_predicates(
     structural_type: StructuralTypeId,
 ) -> Vec<DescriptorCasePredicate> {
     let index = descriptor_lifetimes::locations::StructuralTypeIndex::new(types);
-    let Some(selections) = crate::structural::zeroed_structural::zeroed_sum_selections_indexed(
-        &index,
-        structural_type,
-    ) else {
+    zeroed_case_predicates_indexed(&index, root, structural_type)
+}
+
+pub fn zeroed_case_predicates_indexed(
+    index: &descriptor_lifetimes::locations::StructuralTypeIndex<'_>,
+    root: PlaceId,
+    structural_type: StructuralTypeId,
+) -> Vec<DescriptorCasePredicate> {
+    let Some(selections) =
+        crate::structural::zeroed_structural::zeroed_sum_selections_indexed(index, structural_type)
+    else {
         return Vec::new();
     };
     let mut predicates = Vec::with_capacity(selections.len());
