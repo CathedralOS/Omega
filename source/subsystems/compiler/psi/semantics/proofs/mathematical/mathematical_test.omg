@@ -1610,6 +1610,37 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     // 1. Leaf refusal and universe/formation rules.
     mutable judgment_ctx: [u32; 24];
     mutable judgment_frames: [|tc|::JudgmentFrame; 48];
+    // A completed inference does not need another dispatch to return.
+    let empty_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::Judgment::Infer { term: r_z0.handle },
+        |tw|::Budget { remaining_steps: 0 },
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
+    );
+    require_true(empty_budget.status == |tc|::TYPE_ERR_STEP_CEILING);
+    let exact_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::Judgment::Infer { term: r_z0.handle },
+        |tw|::Budget { remaining_steps: 1 },
+        @mutable judgment_ctx[..],
+        @mutable judgment_frames[..]
+    );
+    require_true(exact_budget.status == |tc|::TYPE_OK && exact_budget.budget.remaining_steps == 0);
+    require_true((exact_budget.term as u64) < terms.length && terms[exact_budget.term as u64].tag == |tw|::TERM_TWO);
+
     let dummy_res: |tc|::JudgmentResult = |tc|::drive_judgment(
         @mutable terms[..],
         tlen,
