@@ -398,7 +398,12 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                false -> |cverdict|::set_value_range(verdict, inst_id, fact)
+                                false ->
+                                    |cverdict|::set_value_range(
+                                        verdict,
+                                        inst_id,
+                                        |result_checks|::apply_nonzero_result_lower_bound(program, machine_idx, inst.arg_a, fact, verdict)
+                                    )
                             };
                         }
                     };
@@ -1614,6 +1619,7 @@ machine check_instruction(
         op == |lpir|::OP_STRUCT_INIT -> {
             |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
             match |cverdict|::is_ok(verdict) && !|field_restoration|::establishes(
+                    machine_idx,
                     program,
                     @facts.pool,
                     inst,

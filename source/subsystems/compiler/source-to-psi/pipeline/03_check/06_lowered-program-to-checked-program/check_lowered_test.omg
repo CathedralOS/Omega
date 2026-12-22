@@ -10068,6 +10068,240 @@ public machine test_result_lower_bound_twins()
     program.insts[4u64].imm_u64 = 4095u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    run_nonzero_result_lower_bound_caller_twins();
+    run_no_wrap_guard_twins();
+}
+
+machine run_nonzero_result_lower_bound_caller_twins()
+    crashes? Trap {
+    // Callee 0 (`round_up`): ensures `result == 0 || result >= 4096`.
+    // Callee 1 (`do_map`): requires `aligned >= 4096`.
+    // Machine 2 (`caller`): calls `aligned = round_up()`, branches `aligned == 0`, calls `do_map(aligned)` on false branch.
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Local 1 (slot 0): `do_map` param `aligned >= 4096`.
+    program.locals[0] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: true,
+        entry_range: |lpir|::EntryRange::Bounded { minimum: 4096i128, maximum: 18446744073709551615i128 },
+        ..
+    };
+    // Local 2 (slot 1): `caller` immutable local `aligned`.
+    program.locals[1] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: false,
+        is_mutable: false,
+        entry_range: |lpir|::EntryRange::Unrestricted,
+        ..
+    };
+    program.local_count = 2u32;
+
+    // Machine 0: `round_up() -> u64` returning 0.
+    let round_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, round_block);
+    let round_zero: u32 = |lpir|::append_inst(@mutable program, round_block, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, round_block, |lpir|::TERM_RETURN, round_zero, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |lowered_types|::TYPE_U64,
+        entry_block: round_block,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.result_lower_bounds[0] = |lpir|::ResultLowerBound {
+        owner: 0u64,
+        param_local: 0u32,
+        allow_zero_param: false,
+        has_zero_or_const: true,
+        zero_or_const_min: 4096u64
+    };
+    program.result_lower_bound_count = 1u64;
+
+    // Machine 1: `do_map(aligned: u64) -> u64` requiring `aligned >= 4096`.
+    let map_block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, map_block);
+    let map_param: u32 = |lpir|::append_inst(@mutable program, map_block, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, map_block, |lpir|::TERM_RETURN, map_param, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        return_type: |lowered_types|::TYPE_U64,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        entry_block: map_block,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+
+    // Machine 2 (positive twin): checks `aligned == 0`, calls `do_map(aligned)` only on false branch.
+    let entry_blk: u32 = |lpir|::append_block(@mutable program);
+    let zero_blk: u32 = |lpir|::append_block(@mutable program);
+    let map_call_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry_blk);
+    let call_round: u32 = |lpir|::append_inst(@mutable program, entry_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, entry_blk, |lpir|::OP_STORE_LOCAL, |lowered_types|::TYPE_UNIT, 2u32, call_round, 0u64);
+    let load_cond: u32 = |lpir|::append_inst(@mutable program, entry_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+    let const_zero: u32 = |lpir|::append_inst(@mutable program, entry_blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    let is_zero: u32 = |lpir|::append_inst(@mutable program, entry_blk, |lpir|::OP_EQ, |lowered_types|::TYPE_BOOL, load_cond, const_zero, 0u64);
+    |lpir|::set_block_terminator(@mutable program, entry_blk, |lpir|::TERM_BRANCH, is_zero, 0u32, zero_blk, map_call_blk);
+
+    |lpir|::begin_block_insts(@mutable program, zero_blk);
+    let ret_zero: u32 = |lpir|::append_inst(@mutable program, zero_blk, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, zero_blk, |lpir|::TERM_RETURN, ret_zero, 0u32, 0u32, 0u32);
+
+    |lpir|::begin_block_insts(@mutable program, map_call_blk);
+    let load_aligned: u32 = |lpir|::append_inst(@mutable program, map_call_blk, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+    program.args[0u64] = load_aligned;
+    program.arg_count = 1u32;
+    let mapped: u32 = |lpir|::append_inst(@mutable program, map_call_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 2u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, map_call_blk, |lpir|::TERM_RETURN, mapped, 0u32, 0u32, 0u32);
+
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        return_type: |lowered_types|::TYPE_U64,
+        local_start: 1u32,
+        local_count: 1u32,
+        entry_block: entry_blk,
+        block_start: 2u32,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 3u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: call `do_map(aligned)` unconditionally when `aligned` may still be 0 -> refused.
+    |lpir|::set_block_terminator(@mutable program, entry_blk, |lpir|::TERM_JUMP, 0u32, 0u32, map_call_blk, 0u32);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+machine run_no_wrap_guard_twins()
+    crashes? Trap {
+    // Machine 0 (`add_no_wrap`): has `ScalarGuard::NoWrap { strict_u64: true }` and performs `base + length`.
+    // Machine 1 (`caller`): forwards `(base, length)` to `add_no_wrap`.
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |lpir|::init_lowered_program(@mutable program);
+
+    program.locals[0] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: true,
+        entry_range: |lpir|::EntryRange::Unrestricted,
+        ..
+    };
+    program.locals[1] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: true,
+        entry_range: |lpir|::EntryRange::Unrestricted,
+        ..
+    };
+    program.locals[2] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: true,
+        entry_range: |lpir|::EntryRange::Unrestricted,
+        ..
+    };
+    program.locals[3] = |lpir|::LoweredLocal {
+        type_id: |lowered_types|::TYPE_U64,
+        is_param: true,
+        entry_range: |lpir|::EntryRange::Unrestricted,
+        ..
+    };
+    program.local_count = 4u32;
+
+    let callee_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, callee_blk);
+    let callee_base: u32 = |lpir|::append_inst(@mutable program, callee_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 1u32, 0u32, 0u64);
+    let callee_len: u32 = |lpir|::append_inst(@mutable program, callee_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 2u32, 0u32, 0u64);
+    let added: u32 = |lpir|::append_inst(@mutable program, callee_blk, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, callee_base, callee_len, 0u64);
+    |lpir|::set_block_terminator(@mutable program, callee_blk, |lpir|::TERM_RETURN, added, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |lowered_types|::TYPE_U64,
+        param_start: 0u32,
+        param_count: 2u32,
+        local_start: 0u32,
+        local_count: 2u32,
+        entry_block: callee_blk,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+
+    let caller_blk: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, caller_blk);
+    let caller_base: u32 = |lpir|::append_inst(@mutable program, caller_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 3u32, 0u32, 0u64);
+    let caller_len: u32 = |lpir|::append_inst(@mutable program, caller_blk, |lpir|::OP_PARAM, |lowered_types|::TYPE_U64, 4u32, 0u32, 0u64);
+    program.args[0u64] = caller_base;
+    program.args[1u64] = caller_len;
+    program.arg_count = 2u32;
+    let res: u32 = |lpir|::append_inst(@mutable program, caller_blk, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 1u32, 0u32, 2u64);
+    |lpir|::set_block_terminator(@mutable program, caller_blk, |lpir|::TERM_RETURN, res, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        return_type: |lowered_types|::TYPE_U64,
+        param_start: 2u32,
+        param_count: 2u32,
+        local_start: 2u32,
+        local_count: 2u32,
+        entry_block: caller_blk,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    // Positive twin: both callee and caller carry `ScalarGuard::NoWrap { strict_u64: true }`.
+    require_ok(|lpir|::append_guard(
+        @mutable program,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: 1u32, .. },
+                length: |lpir|::GuardSubject { local: 2u32, .. },
+                strict_u64: true
+            }
+        },
+        0u32
+    ));
+    require_ok(|lpir|::append_guard(
+        @mutable program,
+        |lpir|::EntryGuard {
+            machine_id: 2u32,
+            carrier: |lowered_types|::TYPE_U64,
+            predicate: |lpir|::ScalarGuard::NoWrap {
+                base: |lpir|::GuardSubject { local: 3u32, .. },
+                length: |lpir|::GuardSubject { local: 4u32, .. },
+                strict_u64: true
+            }
+        },
+        0u32
+    ));
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: remove caller's `NoWrap` guard -> call precondition refused.
+    program.guard_count = 1u64;
+    |lpir|::rebuild_guard_index(@mutable program);
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public trait PolicyFieldProjectionTests {
