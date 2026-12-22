@@ -841,6 +841,26 @@ fn recover_over_unsealed(
             ) {
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
+                    let function_ranges = selected
+                        .selected_plan()
+                        .functions
+                        .shared_at(function)
+                        .zip(
+                            analysis_source
+                                .selected()
+                                .selected_plan()
+                                .functions
+                                .shared_at(function),
+                        )
+                        .filter(|(current_fn, analysis_fn)| {
+                            std::sync::Arc::ptr_eq(current_fn, analysis_fn)
+                        })
+                        .and_then(|_| {
+                            current_facts
+                                .range_functions()
+                                .get(function)
+                                .map(AsRef::as_ref)
+                        });
                     let spill = |span_policy| {
                         crate::allocation::rewrites::runtime_spill::rewrite::spill_at_pressure(
                             &selected,
@@ -853,6 +873,7 @@ fn recover_over_unsealed(
                                 budget,
                                 pressure_block,
                                 excluded_slots: &[],
+                                ranges: function_ranges,
                             },
                         )
                     };

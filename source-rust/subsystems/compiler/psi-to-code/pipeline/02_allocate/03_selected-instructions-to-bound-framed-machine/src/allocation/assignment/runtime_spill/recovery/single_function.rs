@@ -1055,6 +1055,26 @@ fn recover_single_function_pass(
                     )
                 }
             } else {
+                let function_ranges = selected
+                    .selected_plan()
+                    .functions
+                    .shared_at(function)
+                    .zip(
+                        analysis_source
+                            .selected()
+                            .selected_plan()
+                            .functions
+                            .shared_at(function),
+                    )
+                    .filter(|(current_fn, analysis_fn)| {
+                        std::sync::Arc::ptr_eq(current_fn, analysis_fn)
+                    })
+                    .and_then(|_| {
+                        current_facts
+                            .range_functions()
+                            .get(function)
+                            .map(AsRef::as_ref)
+                    });
                 let spill = |span_policy| {
                     crate::allocation::rewrites::runtime_spill::rewrite::spill_at_pressure(
                         &selected,
@@ -1067,6 +1087,7 @@ fn recover_single_function_pass(
                             budget,
                             pressure_block,
                             excluded_slots: &[],
+                            ranges: function_ranges,
                         },
                     )
                 };
@@ -1161,6 +1182,26 @@ fn recover_single_function_pass(
                         )?;
                     }
                     let selected_for_spill = current.selected();
+                    let spill_ranges = selected_for_spill
+                        .selected_plan()
+                        .functions
+                        .shared_at(function)
+                        .zip(
+                            analysis_source
+                                .selected()
+                                .selected_plan()
+                                .functions
+                                .shared_at(function),
+                        )
+                        .filter(|(current_fn, analysis_fn)| {
+                            std::sync::Arc::ptr_eq(current_fn, analysis_fn)
+                        })
+                        .and_then(|_| {
+                            current_facts
+                                .range_functions()
+                                .get(function)
+                                .map(AsRef::as_ref)
+                        });
                     let admitted =
                         match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
                             &selected_for_spill,
@@ -1173,6 +1214,7 @@ fn recover_single_function_pass(
                                 budget,
                                 pressure_block,
                                 excluded_slots: &claimed_shared_slots,
+                                ranges: spill_ranges,
                             },
                         ) {
                             Ok(admitted) => admitted,
@@ -1233,7 +1275,11 @@ fn recover_single_function_pass(
                                 environment,
                                 dominance,
                                 crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
-                                    span_policy, budget, pressure_block, excluded_slots: &[],
+                                    span_policy,
+                                    budget,
+                                    pressure_block,
+                                    excluded_slots: &[],
+                                    ranges: None,
                                 },
                             ) {
                                 Ok(admitted) => admitted,
