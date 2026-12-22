@@ -1,17 +1,9 @@
 use cleanup_passes.omg as cp;
 use compare_branch_and_tbl_split.omg as cb;
-use cleanup_passes_entrypoints.omg as ep;
 
 public trait CleanupPassesTests {
     machine run()
         crashes? Trap;
-}
-
-public data CleanupPassesTestFn = machine() crashes? Trap;
-
-public machine run_cleanup_passes_test<const Test: CleanupPassesTestFn>()
-    crashes? Trap {
-    Test();
 }
 
 machine require_true(
@@ -109,8 +101,9 @@ public machine test_fuse_compare_zero_branches_and_guards()
 
     // Case 1: CompareI64Immediate(0) + ConditionalBranchZero -> BranchIfZeroI64, provenance merged!
     mutable blk: |cb|::CmpBranchBlock;
+    mutable blk_insts: [|cb|::CmpBranchInstruction; 1];
     blk.instruction_count = 1u64;
-    blk.instructions[0u64] = |cb|::CmpBranchInstruction {
+    blk_insts[0u64] = |cb|::CmpBranchInstruction {
         instruction_id: 10u32,
         kind_tag: |cb|::INST_COMPARE_I64_IMM,
         immediate_value: 0u64,
@@ -128,16 +121,17 @@ public machine test_fuse_compare_zero_branches_and_guards()
     blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
     blk.terminator_provenance_ops_mask = 1u64;
     blk.terminator_provenance_work_units = 1u64;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk, @classes[..], 1u16), true);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk, @blk_insts[..], @classes[..], 1u16), true);
     require_true(blk.instruction_count == 0u64 && blk.terminator_kind == |cb|::TERM_BRANCH_IF_ZERO_I64 && blk.terminator_operand_count == 1u8
         && blk.terminator_operand_0 == 3u32 && blk.terminator_provenance_ops_mask == 9u64 && blk.terminator_provenance_work_units == 3u64);
 
     // Case 2: OperationContinuation with non-zero work, fixed/tied operand, origin dependents,
     // and cross-block flag readers each block fusion; clearing all guards allows fusion.
     mutable blk_cont: |cb|::CmpBranchBlock;
+    mutable blk_cont_insts: [|cb|::CmpBranchInstruction; 1];
     blk_cont.instruction_count = 1u64;
     blk_cont.has_op_continuation = true;
-    blk_cont.instructions[0u64] = |cb|::CmpBranchInstruction {
+    blk_cont_insts[0u64] = |cb|::CmpBranchInstruction {
         instruction_id: 11u32,
         kind_tag: |cb|::INST_COMPARE_I64_ZERO,
         immediate_value: 0u64,
@@ -153,26 +147,26 @@ public machine test_fuse_compare_zero_branches_and_guards()
         is_memory_access: false
     };
     blk_cont.terminator_kind = |cb|::TERM_COND_BRANCH_NONZERO;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), false);
     // Wrong register class also blocks fusion.
-    blk_cont.instructions[0u64].provenance_work_units = 0u64;
-    blk_cont.instructions[0u64].operand_0 = 4u32;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
+    blk_cont_insts[0u64].provenance_work_units = 0u64;
+    blk_cont_insts[0u64].operand_0 = 4u32;
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), false);
     // Fixed or tied operand blocks fusion.
-    blk_cont.instructions[0u64].operand_0 = 3u32;
-    blk_cont.instructions[0u64].operand_0_fixed_or_tied = true;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
-    blk_cont.instructions[0u64].operand_0_fixed_or_tied = false;
+    blk_cont_insts[0u64].operand_0 = 3u32;
+    blk_cont_insts[0u64].operand_0_fixed_or_tied = true;
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), false);
+    blk_cont_insts[0u64].operand_0_fixed_or_tied = false;
     // Origin-dependent virtual register blocks fusion.
-    blk_cont.instructions[0u64].has_origin_dependent = true;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
-    blk_cont.instructions[0u64].has_origin_dependent = false;
+    blk_cont_insts[0u64].has_origin_dependent = true;
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), false);
+    blk_cont_insts[0u64].has_origin_dependent = false;
     // Successor reading condition flags blocks fusion.
     blk_cont.successor_reads_flags = true;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), false);
     blk_cont.successor_reads_flags = false;
     // Clearing all guards allows fusion into BranchIfNonZeroI64.
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), true);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable blk_cont, @blk_cont_insts[..], @classes[..], 1u16), true);
     require_true(blk_cont.terminator_kind == |cb|::TERM_BRANCH_IF_NONZERO_I64);
 }
 
@@ -188,16 +182,17 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
     // v6: PackedFromGpr64ZeroExtend(v5) -> already_sanitized, NOT low_nibbles!
     // v7: PackedBitAndU8x16(v1, v6) -> NOT sanitized (high bit could be cleared by AND -> needs sanitizer!)
     // v8, v9, v10: tbl destinations.
-    mutable func: |cb|::TblFunction;
-    func.entry_block_index = 0u64;
-    func.block_count = 1u64;
-    func.vreg_count = 12u64;
-    func.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
-    func.vregs[1u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    mutable func_blocks: [|cb|::TblBlock; 1];
+    mutable func_insts: [|cb|::TblInstruction; 12];
+    mutable func_vregs: [|cb|::TblVregMeta; 12];
+    func_blocks[0].inst_start = 0;
+    func_blocks[0].inst_capacity = 12;
+    func_vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    func_vregs[1u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
 
-    func.blocks[0u64].instruction_count = 9u64;
+    func_blocks[0u64].inst_count = 9u64;
     // [0] MatI64(0x0f0f...) -> v2
-    func.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    func_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: 0x0f0f0f0f0f0f0f0fu64,
@@ -208,7 +203,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 2u32
     };
     // [1] PackedFromGpr64ZeroExtend(v2 -> v3)
-    func.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+    func_insts[1] = |cb|::TblInstruction {
         instruction_id: 2u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_ZEXT,
         immediate_value: 0u64,
@@ -219,7 +214,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 3u32
     };
     // [2] PackedBitAndU8x16(v1, v3 -> v4)
-    func.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+    func_insts[2] = |cb|::TblInstruction {
         instruction_id: 3u32,
         kind_tag: |cb|::INST_PACKED_BIT_AND_U8X16,
         immediate_value: 0u64,
@@ -230,7 +225,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 4u32
     };
     // [3] MatI64(0x8080...) -> v5
-    func.blocks[0u64].instructions[3u64] = |cb|::TblInstruction {
+    func_insts[3] = |cb|::TblInstruction {
         instruction_id: 4u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: 0x8080808080808080u64,
@@ -241,7 +236,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 5u32
     };
     // [4] PackedFromGpr64ZeroExtend(v5 -> v6)
-    func.blocks[0u64].instructions[4u64] = |cb|::TblInstruction {
+    func_insts[4] = |cb|::TblInstruction {
         instruction_id: 5u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_ZEXT,
         immediate_value: 0u64,
@@ -252,7 +247,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 6u32
     };
     // [5] PackedBitAndU8x16(v1, v6 -> v7)
-    func.blocks[0u64].instructions[5u64] = |cb|::TblInstruction {
+    func_insts[5] = |cb|::TblInstruction {
         instruction_id: 6u32,
         kind_tag: |cb|::INST_PACKED_BIT_AND_U8X16,
         immediate_value: 0u64,
@@ -263,7 +258,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 7u32
     };
     // [6] PackedTblU8x16(v0, v4 -> v8) -- v4 already sanitized via low_nibbles!
-    func.blocks[0u64].instructions[6u64] = |cb|::TblInstruction {
+    func_insts[6] = |cb|::TblInstruction {
         instruction_id: 7u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -274,7 +269,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 8u32
     };
     // [7] PackedTblU8x16(v0, v7 -> v9) -- v7 needs sanitizer hoisted after [5]!
-    func.blocks[0u64].instructions[7u64] = |cb|::TblInstruction {
+    func_insts[7] = |cb|::TblInstruction {
         instruction_id: 8u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -285,7 +280,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 9u32
     };
     // [8] PackedTblU8x16(v0, v1 -> v10) -- v1 needs sanitizer hoisted at block 0 pos 0!
-    func.blocks[0u64].instructions[8u64] = |cb|::TblInstruction {
+    func_insts[8] = |cb|::TblInstruction {
         instruction_id: 9u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -296,16 +291,15 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
         def_vreg: 10u32
     };
 
-    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable func, 100u32, 20u32);
+    let res: |cb|::SplitTblResult = run_split(@mutable func_blocks[..], @mutable func_insts[..], 0, @func_vregs[..], 100u32, 20u32);
     // 2 sanitizers inserted (for v1 at pos 0 -> v20, and for v7 after inst 6 -> v21), 0 for v4!
     // Total instructions = 9 + 2 = 11.
     // Order: [0] Sanitize(v1->v20), [1..6] original [0..5], [7] Sanitize(v7->v21), [8] TblRaw(v4), [9] TblRaw(v21), [10] TblRaw(v20).
-    require_true(res.changed && res.sanitizers_inserted == 2u64 && func.blocks[0u64].instruction_count == 11u64 && func.blocks[0u64].instructions[0u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
-        && func.blocks[0u64].instructions[0u64].operand_0 == 1u32 && func.blocks[0u64].instructions[0u64].operand_1 == 20u32 && func.blocks[0u64].instructions[7u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
-        && func.blocks[0u64].instructions[7u64].operand_0 == 7u32 && func.blocks[0u64].instructions[7u64].operand_1 == 21u32 && func.blocks[0u64].instructions[8u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && func.blocks[0u64].instructions[8u64].operand_1 == 4u32 && func.blocks[0u64].instructions[9u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && func.blocks[0u64].instructions[9u64].operand_1 == 21u32 && func.blocks[0u64].instructions[10u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && func.blocks[0u64].instructions[10u64].operand_1 == 20u32);
+    require_true(res.changed && res.sanitizers_inserted == 2u64 && func_blocks[0u64].inst_count == 11u64 && func_insts[0].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && func_insts[0].operand_0 == 1u32 && func_insts[0].operand_1 == 20u32 && func_insts[7].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && func_insts[7].operand_0 == 7u32 && func_insts[7].operand_1 == 21u32 && func_insts[8].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[8].operand_1 == 4u32
+        && func_insts[9].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[9].operand_1 == 21u32 && func_insts[10].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
+        && func_insts[10].operand_1 == 20u32);
 }
 
 public machine test_sorted_split_store32_flat_map_forwarding_and_invalidation()
@@ -353,13 +347,14 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
     // 1. Out-of-order vreg def-site placement: v2 defined at inst 0, v1 defined at inst 1.
     //    Sanitizer for v2 must land immediately after inst 0 (at pos 1), and sanitizer for v1
     //    must land immediately after def(v1) (shifted to pos 3) — never before def(v1)!
-    mutable func: |cb|::TblFunction;
-    func.block_count = 1u64;
-    func.entry_block_index = 0u64;
-    func.vreg_count = 5u64;
-    func.blocks[0u64].instruction_count = 4u64;
+    mutable func_blocks: [|cb|::TblBlock; 1];
+    mutable func_insts: [|cb|::TblInstruction; 12];
+    mutable func_vregs: [|cb|::TblVregMeta; 5];
+    func_blocks[0].inst_start = 0;
+    func_blocks[0].inst_capacity = 12;
+    func_blocks[0u64].inst_count = 4u64;
     // [0] def v2 (higher vreg defined earlier)
-    func.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    func_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -370,7 +365,7 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         def_vreg: 2u32
     };
     // [1] def v1 (lower vreg defined later)
-    func.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+    func_insts[1] = |cb|::TblInstruction {
         instruction_id: 2u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -381,7 +376,7 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         def_vreg: 1u32
     };
     // [2] TBL(v0, v2 -> v3)
-    func.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+    func_insts[2] = |cb|::TblInstruction {
         instruction_id: 3u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -392,7 +387,7 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         def_vreg: 3u32
     };
     // [3] TBL(v0, v1 -> v4)
-    func.blocks[0u64].instructions[3u64] = |cb|::TblInstruction {
+    func_insts[3] = |cb|::TblInstruction {
         instruction_id: 4u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -403,22 +398,21 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         def_vreg: 4u32
     };
 
-    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable func, 100u32, 10u32);
+    let res: |cb|::SplitTblResult = run_split(@mutable func_blocks[..], @mutable func_insts[..], 0, @func_vregs[..], 100u32, 10u32);
     // Expected block 0: [0] def(v2), [1] Sanitize(v2->v11), [2] def(v1), [3] Sanitize(v1->v10), [4] TblRaw(v11), [5] TblRaw(v10)
-    require_true(res.changed && res.sanitizers_inserted == 2u64 && func.blocks[0u64].instruction_count == 6u64 && func.blocks[0u64].instructions[0u64].def_vreg == 2u32
-        && func.blocks[0u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16 && func.blocks[0u64].instructions[1u64].operand_0 == 2u32
-        && func.blocks[0u64].instructions[2u64].def_vreg == 1u32 && func.blocks[0u64].instructions[3u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
-        && func.blocks[0u64].instructions[3u64].operand_0 == 1u32 && func.blocks[0u64].instructions[4u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && func.blocks[0u64].instructions[4u64].operand_1 == func.blocks[0u64].instructions[1u64].def_vreg && func.blocks[0u64].instructions[5u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && func.blocks[0u64].instructions[5u64].operand_1 == func.blocks[0u64].instructions[3u64].def_vreg);
+    require_true(res.changed && res.sanitizers_inserted == 2u64 && func_blocks[0u64].inst_count == 6u64 && func_insts[0].def_vreg == 2u32 && func_insts[1].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && func_insts[1].operand_0 == 2u32 && func_insts[2].def_vreg == 1u32 && func_insts[3].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && func_insts[3].operand_0 == 1u32 && func_insts[4].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[4].operand_1 == func_insts[1].def_vreg
+        && func_insts[5].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[5].operand_1 == func_insts[3].def_vreg);
 
-    // 2. Full block (MAX_BLOCK_INSTS = 12): must NOT rewrite TBL to TBL_RAW without room for sanitizer.
-    mutable full_fn: |cb|::TblFunction;
-    full_fn.block_count = 1u64;
-    full_fn.entry_block_index = 0u64;
-    full_fn.vreg_count = 3u64;
-    full_fn.blocks[0u64].instruction_count = |cb|::MAX_BLOCK_INSTS;
-    full_fn.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    // 2. Full block: must NOT rewrite TBL to TBL_RAW without room for sanitizer.
+    mutable full_fn_blocks: [|cb|::TblBlock; 1];
+    mutable full_fn_insts: [|cb|::TblInstruction; 12];
+    mutable full_fn_vregs: [|cb|::TblVregMeta; 3];
+    full_fn_blocks[0].inst_start = 0;
+    full_fn_blocks[0].inst_capacity = 12;
+    full_fn_blocks[0u64].inst_count = 12u64;
+    full_fn_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -428,7 +422,7 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         has_def: true,
         def_vreg: 1u32
     };
-    full_fn.blocks[0u64].instructions[11u64] = |cb|::TblInstruction {
+    full_fn_insts[11] = |cb|::TblInstruction {
         instruction_id: 12u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -438,22 +432,22 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
         has_def: true,
         def_vreg: 2u32
     };
-    let full_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable full_fn, 100u32, 10u32);
-    require_true(!full_res.changed && full_res.sanitizers_inserted == 0u64 && full_fn.blocks[0u64].instructions[11u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16
-        && full_fn.blocks[0u64].instructions[11u64].operand_1 == 1u32);
+    let full_res: |cb|::SplitTblResult = run_split(@mutable full_fn_blocks[..], @mutable full_fn_insts[..], 0, @full_fn_vregs[..], 100u32, 10u32);
+    require_true(!full_res.changed && full_res.sanitizers_inserted == 0u64 && full_fn_insts[11].kind_tag == |cb|::INST_PACKED_TBL_U8X16 && full_fn_insts[11].operand_1 == 1u32);
 
-    // 3. Saturated next_vreg_id (u32::MAX) or out-of-cap block_count refuses to alias/clamp.
-    mutable sat_fn: |cb|::TblFunction;
-    sat_fn.block_count = 1u64;
-    sat_fn.entry_block_index = 0u64;
-    sat_fn.vreg_count = 3u64;
-    sat_fn.blocks[0u64].instruction_count = 2u64;
-    sat_fn.blocks[0u64].instructions[0u64] = full_fn.blocks[0u64].instructions[0u64];
-    sat_fn.blocks[0u64].instructions[1u64] = full_fn.blocks[0u64].instructions[11u64];
-    let sat_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable sat_fn, 100u32, 4294967295u32);
-    require_true(!sat_res.changed && sat_res.sanitizers_inserted == 0u64 && sat_fn.blocks[0u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
-    sat_fn.block_count = |cb|::MAX_BLOCKS + 1u64;
-    let ovf_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable sat_fn, 100u32, 10u32);
+    // 3. Saturated next_vreg_id (u32::MAX) or invalid instruction count refuses to alias/clamp.
+    mutable sat_fn_blocks: [|cb|::TblBlock; 1];
+    mutable sat_fn_insts: [|cb|::TblInstruction; 3];
+    mutable sat_fn_vregs: [|cb|::TblVregMeta; 3];
+    sat_fn_blocks[0].inst_start = 0;
+    sat_fn_blocks[0].inst_capacity = 3;
+    sat_fn_blocks[0u64].inst_count = 2u64;
+    sat_fn_insts[0] = full_fn_insts[0];
+    sat_fn_insts[1] = full_fn_insts[11];
+    let sat_res: |cb|::SplitTblResult = run_split(@mutable sat_fn_blocks[..], @mutable sat_fn_insts[..], 0, @sat_fn_vregs[..], 100u32, 4294967295u32);
+    require_true(!sat_res.changed && sat_res.sanitizers_inserted == 0u64 && sat_fn_insts[1].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
+    sat_fn_blocks[0].inst_count = 4u64;
+    let ovf_res: |cb|::SplitTblResult = run_split(@mutable sat_fn_blocks[..], @mutable sat_fn_insts[..], 0, @sat_fn_vregs[..], 100u32, 10u32);
     require_true(!ovf_res.changed && ovf_res.sanitizers_inserted == 0u64);
 }
 
@@ -501,12 +495,13 @@ public machine test_cleanup_passes_fail_closed_guards()
     let bad_kind_match: |cp|::SplitStore32PairMatch = |cp|::lookup_split_store32_pair(@entries[..], 2u64, 1u32, 0u32);
     require_true(!bad_kind_match.matched);
 
-    // 4. fuse_compare_zero_branches_block refuses provenance work overflow.
+    // 4. fuse_compare_zero_branches refuses provenance work overflow.
     mutable classes: [u16; 32];
     classes[3u64] = 1u16;
     mutable ovf_blk: |cb|::CmpBranchBlock;
+    mutable ovf_blk_insts: [|cb|::CmpBranchInstruction; 1];
     ovf_blk.instruction_count = 1u64;
-    ovf_blk.instructions[0u64] = |cb|::CmpBranchInstruction {
+    ovf_blk_insts[0u64] = |cb|::CmpBranchInstruction {
         instruction_id: 10u32,
         kind_tag: |cb|::INST_COMPARE_I64_ZERO,
         immediate_value: 0u64,
@@ -524,15 +519,16 @@ public machine test_cleanup_passes_fail_closed_guards()
     ovf_blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
     ovf_blk.terminator_operand_count = 0u8;
     ovf_blk.terminator_provenance_work_units = 18446744073709551614u64;
-    require_true(!|cb|::fuse_compare_zero_branches_block(@mutable ovf_blk, @classes[..], 1u16));
+    require_true(!|cb|::fuse_compare_zero_branches(@mutable ovf_blk, @ovf_blk_insts[..], @classes[..], 1u16));
 
     // 5. split_x86_tbl_u8x16_function rejects OOB entry_block_index, colliding next_vreg_id, and duplicate defs with stale is_multi_def=false.
-    mutable dup_fn: |cb|::TblFunction;
-    dup_fn.block_count = 1u64;
-    dup_fn.entry_block_index = 0u64;
-    dup_fn.vreg_count = 4u64;
-    dup_fn.blocks[0u64].instruction_count = 3u64;
-    dup_fn.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    mutable dup_fn_blocks: [|cb|::TblBlock; 1];
+    mutable dup_fn_insts: [|cb|::TblInstruction; 6];
+    mutable dup_fn_vregs: [|cb|::TblVregMeta; 4];
+    dup_fn_blocks[0].inst_start = 0;
+    dup_fn_blocks[0].inst_capacity = 6;
+    dup_fn_blocks[0u64].inst_count = 3u64;
+    dup_fn_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -542,7 +538,7 @@ public machine test_cleanup_passes_fail_closed_guards()
         has_def: true,
         def_vreg: 1u32
     };
-    dup_fn.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+    dup_fn_insts[1] = |cb|::TblInstruction {
         instruction_id: 2u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -552,7 +548,7 @@ public machine test_cleanup_passes_fail_closed_guards()
         has_def: true,
         def_vreg: 1u32
     };
-    dup_fn.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+    dup_fn_insts[2] = |cb|::TblInstruction {
         instruction_id: 3u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -562,27 +558,27 @@ public machine test_cleanup_passes_fail_closed_guards()
         has_def: true,
         def_vreg: 2u32
     };
-    let dup_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 10u32);
+    let dup_res: |cb|::SplitTblResult = run_split(@mutable dup_fn_blocks[..], @mutable dup_fn_insts[..], 0, @dup_fn_vregs[..], 100u32, 10u32);
     require_true(!dup_res.changed && dup_res.sanitizers_inserted == 0u64);
 
     // Colliding next_vreg_id (< vreg_count) and OOB entry_block_index fail closed even on single-def.
-    dup_fn.blocks[0u64].instructions[1u64].has_def = false;
-    let collide_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 2u32);
+    dup_fn_insts[1].has_def = false;
+    let collide_res: |cb|::SplitTblResult = run_split(@mutable dup_fn_blocks[..], @mutable dup_fn_insts[..], 0, @dup_fn_vregs[..], 100u32, 2u32);
     require_true(!collide_res.changed && collide_res.sanitizers_inserted == 0u64);
-    dup_fn.entry_block_index = 2u64;
-    let oob_entry_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 10u32);
+    let oob_entry_res: |cb|::SplitTblResult = run_split(@mutable dup_fn_blocks[..], @mutable dup_fn_insts[..], 2, @dup_fn_vregs[..], 100u32, 10u32);
     require_true(!oob_entry_res.changed && oob_entry_res.sanitizers_inserted == 0u64);
 }
 
 public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
     satisfies CleanupPassesTests::run
     crashes? Trap {
-    // 1. fuse_compare_zero_branches_block handles vreg_classes above the old 32-vreg cap.
+    // 1. fuse_compare_zero_branches handles vreg_classes with high register IDs.
     mutable wide_classes: [u16; 40];
     wide_classes[37u64] = 1u16;
     mutable wide_blk: |cb|::CmpBranchBlock;
+    mutable wide_blk_insts: [|cb|::CmpBranchInstruction; 1];
     wide_blk.instruction_count = 1u64;
-    wide_blk.instructions[0u64] = |cb|::CmpBranchInstruction {
+    wide_blk_insts[0u64] = |cb|::CmpBranchInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_COMPARE_I64_ZERO,
         immediate_value: 0u64,
@@ -598,17 +594,21 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
         is_memory_access: false
     };
     wide_blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable wide_blk, @wide_classes[..], 1u16), true);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches(@mutable wide_blk, @wide_blk_insts[..], @wide_classes[..], 1u16), true);
     require_true(wide_blk.terminator_kind == |cb|::TERM_BRANCH_IF_ZERO_I64 && wide_blk.terminator_operand_0 == 37u32);
 
-    // 2. split_x86_tbl_u8x16_blocks_into handles 6 blocks and 40 vregs (above MAX_BLOCKS=4 and MAX_VREGS=32)
+    // 2. split_x86_tbl_u8x16 handles 6 blocks and 40 vregs
     //    even with dirty caller-supplied scratch slices.
     mutable blocks: [|cb|::TblBlock; 6];
+    mutable insts: [|cb|::TblInstruction; 3];
+    blocks[4].inst_capacity = 2;
+    blocks[5].inst_start = 2;
+    blocks[5].inst_capacity = 1;
     mutable vregs: [|cb|::TblVregMeta; 40];
     vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
     // Block 4 defines v36 (unsanitized index); Block 5 uses v36 in TBL -> v38.
-    blocks[4u64].instruction_count = 1u64;
-    blocks[4u64].instructions[0u64] = |cb|::TblInstruction {
+    blocks[4u64].inst_count = 1u64;
+    insts[0] = |cb|::TblInstruction {
         instruction_id: 10u32,
         kind_tag: |cb|::INST_OTHER,
         immediate_value: 0u64,
@@ -618,8 +618,8 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
         has_def: true,
         def_vreg: 36u32
     };
-    blocks[5u64].instruction_count = 1u64;
-    blocks[5u64].instructions[0u64] = |cb|::TblInstruction {
+    blocks[5u64].inst_count = 1u64;
+    insts[2] = |cb|::TblInstruction {
         instruction_id: 11u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -640,7 +640,7 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
     mutable sanitized_map_valid: [bool8; 40];
     mutable sanitized_map_vreg: [u32; 40];
     mutable insertions: [|cb|::InsertionItem; 8];
-    // Dirty scratch must be cleared by split_x86_tbl_u8x16_blocks_into.
+    // Dirty scratch must be cleared by split_x86_tbl_u8x16.
     already_sanitized[36u64] = true;
     low_nibbles[36u64] = true;
     widening_masks[36u64] = true;
@@ -648,8 +648,9 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
     sanitized_map_valid[36u64] = true;
     sanitized_map_vreg[36u64] = 999u32;
 
-    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_blocks_into(
+    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16(
         @mutable blocks[..],
+        @mutable insts[..],
         0u64,
         @vregs[..],
         200u32,
@@ -665,14 +666,14 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
         @mutable sanitized_map_vreg[..],
         @mutable insertions[..]
     );
-    require_true(res.changed && res.sanitizers_inserted == 1u64 && res.widens_rewritten == 0u64 && blocks[4u64].instruction_count == 2u64 && blocks[4u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
-        && blocks[4u64].instructions[1u64].operand_0 == 36u32 && blocks[4u64].instructions[1u64].operand_1 == 40u32 && blocks[5u64].instructions[0u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
-        && blocks[5u64].instructions[0u64].operand_1 == 40u32);
+    require_true(res.changed && res.sanitizers_inserted == 1u64 && res.widens_rewritten == 0u64 && blocks[4u64].inst_count == 2u64 && insts[1].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && insts[1].operand_0 == 36u32 && insts[1].operand_1 == 40u32 && insts[2].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && insts[2].operand_1 == 40u32);
 
     // 3. Undersized scratch fails closed with no change.
     mutable tiny_planned: [u64; 2];
-    let ovf: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_blocks_into(
+    let ovf: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16(
         @mutable blocks[..],
+        @mutable insts[..],
         0u64,
         @vregs[..],
         300u32,
@@ -696,14 +697,17 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
     crashes? Trap {
     // 1. Entry parameter overwritten by PackedMaterializeZero (without caller setting is_multi_def)
     //    must NOT be treated as already_sanitized or lowered to RAW.
-    mutable f_ambig_vec: |cb|::TblFunction;
-    f_ambig_vec.entry_block_index = 0u64;
-    f_ambig_vec.block_count = 2u64;
-    f_ambig_vec.vreg_count = 4u64;
-    f_ambig_vec.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
-    f_ambig_vec.vregs[1u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
-    f_ambig_vec.blocks[0u64].instruction_count = 1u64;
-    f_ambig_vec.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    mutable f_ambig_vec_blocks: [|cb|::TblBlock; 2];
+    mutable f_ambig_vec_insts: [|cb|::TblInstruction; 4];
+    mutable f_ambig_vec_vregs: [|cb|::TblVregMeta; 4];
+    f_ambig_vec_blocks[0].inst_start = 0;
+    f_ambig_vec_blocks[0].inst_capacity = 2;
+    f_ambig_vec_blocks[1].inst_start = 2;
+    f_ambig_vec_blocks[1].inst_capacity = 2;
+    f_ambig_vec_vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_vec_vregs[1u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_vec_blocks[0u64].inst_count = 1u64;
+    f_ambig_vec_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_PACKED_MATERIALIZE_ZERO,
         immediate_value: 0u64,
@@ -713,8 +717,8 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         has_def: true,
         def_vreg: 1u32
     };
-    f_ambig_vec.blocks[1u64].instruction_count = 1u64;
-    f_ambig_vec.blocks[1u64].instructions[0u64] = |cb|::TblInstruction {
+    f_ambig_vec_blocks[1u64].inst_count = 1u64;
+    f_ambig_vec_insts[2] = |cb|::TblInstruction {
         instruction_id: 2u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -724,19 +728,22 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         has_def: true,
         def_vreg: 2u32
     };
-    let r_ambig_vec: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable f_ambig_vec, 100u32, 4u32);
+    let r_ambig_vec: |cb|::SplitTblResult = run_split(@mutable f_ambig_vec_blocks[..], @mutable f_ambig_vec_insts[..], 0, @f_ambig_vec_vregs[..], 100u32, 4u32);
     require_true(!r_ambig_vec.changed && r_ambig_vec.sanitizers_inserted == 0u64);
-    require_true(f_ambig_vec.blocks[1u64].instructions[0u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
+    require_true(f_ambig_vec_insts[2].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
 
     // 2. GPR defined twice by MaterializeI64 (one invalid 0x20, one valid 0x01) without is_multi_def
     //    must NOT mark PackedFromGpr64Zext as already_sanitized; it must insert a real sanitizer instead.
-    mutable f_ambig_gpr: |cb|::TblFunction;
-    f_ambig_gpr.entry_block_index = 0u64;
-    f_ambig_gpr.block_count = 2u64;
-    f_ambig_gpr.vreg_count = 5u64;
-    f_ambig_gpr.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
-    f_ambig_gpr.blocks[0u64].instruction_count = 2u64;
-    f_ambig_gpr.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    mutable f_ambig_gpr_blocks: [|cb|::TblBlock; 2];
+    mutable f_ambig_gpr_insts: [|cb|::TblInstruction; 6];
+    mutable f_ambig_gpr_vregs: [|cb|::TblVregMeta; 5];
+    f_ambig_gpr_blocks[0].inst_start = 0;
+    f_ambig_gpr_blocks[0].inst_capacity = 3;
+    f_ambig_gpr_blocks[1].inst_start = 3;
+    f_ambig_gpr_blocks[1].inst_capacity = 3;
+    f_ambig_gpr_vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    f_ambig_gpr_blocks[0u64].inst_count = 2u64;
+    f_ambig_gpr_insts[0] = |cb|::TblInstruction {
         instruction_id: 10u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: 0x2020202020202020u64,
@@ -746,7 +753,7 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         has_def: true,
         def_vreg: 1u32
     };
-    f_ambig_gpr.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+    f_ambig_gpr_insts[1] = |cb|::TblInstruction {
         instruction_id: 11u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: 0x0101010101010101u64,
@@ -756,8 +763,8 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         has_def: true,
         def_vreg: 1u32
     };
-    f_ambig_gpr.blocks[1u64].instruction_count = 2u64;
-    f_ambig_gpr.blocks[1u64].instructions[0u64] = |cb|::TblInstruction {
+    f_ambig_gpr_blocks[1u64].inst_count = 2u64;
+    f_ambig_gpr_insts[3] = |cb|::TblInstruction {
         instruction_id: 12u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_ZEXT,
         immediate_value: 0u64,
@@ -767,7 +774,7 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         has_def: true,
         def_vreg: 2u32
     };
-    f_ambig_gpr.blocks[1u64].instructions[1u64] = |cb|::TblInstruction {
+    f_ambig_gpr_insts[4] = |cb|::TblInstruction {
         instruction_id: 13u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -778,19 +785,19 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
         def_vreg: 3u32
     };
     // 3. Settled defining block blocks sanitizer insertion; clearing has_settlement allows it.
-    f_ambig_gpr.blocks[1u64].has_settlement = true;
-    let r_settled: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable f_ambig_gpr, 200u32, 5u32);
+    f_ambig_gpr_blocks[1u64].has_settlement = true;
+    let r_settled: |cb|::SplitTblResult = run_split(@mutable f_ambig_gpr_blocks[..], @mutable f_ambig_gpr_insts[..], 0, @f_ambig_gpr_vregs[..], 200u32, 5u32);
     require_true(!r_settled.changed && r_settled.sanitizers_inserted == 0u64);
-    require_true(f_ambig_gpr.blocks[1u64].instruction_count == 2u64);
-    require_true(f_ambig_gpr.blocks[1u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
+    require_true(f_ambig_gpr_blocks[1u64].inst_count == 2u64);
+    require_true(f_ambig_gpr_insts[4].kind_tag == |cb|::INST_PACKED_TBL_U8X16);
 
-    f_ambig_gpr.blocks[1u64].has_settlement = false;
-    let r_ambig_gpr: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable f_ambig_gpr, 200u32, 5u32);
+    f_ambig_gpr_blocks[1u64].has_settlement = false;
+    let r_ambig_gpr: |cb|::SplitTblResult = run_split(@mutable f_ambig_gpr_blocks[..], @mutable f_ambig_gpr_insts[..], 0, @f_ambig_gpr_vregs[..], 200u32, 5u32);
     require_true(r_ambig_gpr.changed && r_ambig_gpr.sanitizers_inserted == 1u64);
-    require_true(f_ambig_gpr.blocks[1u64].instruction_count == 3u64);
-    require_true(f_ambig_gpr.blocks[1u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16);
-    require_true(f_ambig_gpr.blocks[1u64].instructions[2u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW);
-    require_true(f_ambig_gpr.blocks[1u64].instructions[2u64].operand_1 == 5u32);
+    require_true(f_ambig_gpr_blocks[1u64].inst_count == 3u64);
+    require_true(f_ambig_gpr_insts[4].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16);
+    require_true(f_ambig_gpr_insts[5].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW);
+    require_true(f_ambig_gpr_insts[5].operand_1 == 5u32);
 }
 
 public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
@@ -813,14 +820,15 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
     // - v1 = widen_lo, v2 = widen_hi, v3 = Pair(v1, v2) -> widening mask -> TBL(v0, v3 -> v7) rewrites to WIDEN(v0 -> v7)
     // - v4 = repeat_even_hi, v5 = Pair(v1, v4) -> already sanitized, NOT widening -> TBL(v0, v5 -> v8) rewrites to TBL_RAW(v0, v5 -> v8)
     // - v6 = odd_data_hi, v9 = Pair(v1, v6) -> already sanitized, NOT widening -> TBL(v0, v9 -> v10) rewrites to TBL_RAW(v0, v9 -> v10)
-    mutable func: |cb|::TblFunction;
-    func.entry_block_index = 0u64;
-    func.block_count = 1u64;
-    func.vreg_count = 11u64;
-    func.vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    mutable func_blocks: [|cb|::TblBlock; 1];
+    mutable func_insts: [|cb|::TblInstruction; 12];
+    mutable func_vregs: [|cb|::TblVregMeta; 11];
+    func_blocks[0].inst_start = 0;
+    func_blocks[0].inst_capacity = 12;
+    func_vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
 
-    func.blocks[0u64].instruction_count = 10u64;
-    func.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+    func_blocks[0u64].inst_count = 10u64;
+    func_insts[0] = |cb|::TblInstruction {
         instruction_id: 1u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: widen_lo,
@@ -830,7 +838,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 1u32
     };
-    func.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+    func_insts[1] = |cb|::TblInstruction {
         instruction_id: 2u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: widen_hi,
@@ -840,7 +848,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 2u32
     };
-    func.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+    func_insts[2] = |cb|::TblInstruction {
         instruction_id: 3u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_PAIR,
         immediate_value: 0u64,
@@ -850,7 +858,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 3u32
     };
-    func.blocks[0u64].instructions[3u64] = |cb|::TblInstruction {
+    func_insts[3] = |cb|::TblInstruction {
         instruction_id: 4u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: repeat_even_hi,
@@ -860,7 +868,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 4u32
     };
-    func.blocks[0u64].instructions[4u64] = |cb|::TblInstruction {
+    func_insts[4] = |cb|::TblInstruction {
         instruction_id: 5u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_PAIR,
         immediate_value: 0u64,
@@ -870,7 +878,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 5u32
     };
-    func.blocks[0u64].instructions[5u64] = |cb|::TblInstruction {
+    func_insts[5] = |cb|::TblInstruction {
         instruction_id: 6u32,
         kind_tag: |cb|::INST_MATERIALIZE_I64,
         immediate_value: odd_data_hi,
@@ -880,7 +888,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 6u32
     };
-    func.blocks[0u64].instructions[6u64] = |cb|::TblInstruction {
+    func_insts[6] = |cb|::TblInstruction {
         instruction_id: 7u32,
         kind_tag: |cb|::INST_PACKED_FROM_GPR64_PAIR,
         immediate_value: 0u64,
@@ -890,7 +898,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 9u32
     };
-    func.blocks[0u64].instructions[7u64] = |cb|::TblInstruction {
+    func_insts[7] = |cb|::TblInstruction {
         instruction_id: 8u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -900,7 +908,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 7u32
     };
-    func.blocks[0u64].instructions[8u64] = |cb|::TblInstruction {
+    func_insts[8] = |cb|::TblInstruction {
         instruction_id: 9u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -910,7 +918,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         has_def: true,
         def_vreg: 8u32
     };
-    func.blocks[0u64].instructions[9u64] = |cb|::TblInstruction {
+    func_insts[9] = |cb|::TblInstruction {
         instruction_id: 10u32,
         kind_tag: |cb|::INST_PACKED_TBL_U8X16,
         immediate_value: 0u64,
@@ -921,14 +929,14 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
         def_vreg: 10u32
     };
 
-    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable func, 100u32, 20u32);
-    require_true(res.changed && res.sanitizers_inserted == 0u64 && res.widens_rewritten == 1u64 && func.blocks[0u64].instruction_count == 10u64);
+    let res: |cb|::SplitTblResult = run_split(@mutable func_blocks[..], @mutable func_insts[..], 0, @func_vregs[..], 100u32, 20u32);
+    require_true(res.changed && res.sanitizers_inserted == 0u64 && res.widens_rewritten == 1u64 && func_blocks[0u64].inst_count == 10u64);
     // [7] rewritten to WIDEN(v0 -> v7) with operand_2 cleared.
-    require_true(func.blocks[0u64].instructions[7u64].kind_tag == |cb|::INST_PACKED_WIDEN_U8X8_TO_I16X8 && func.blocks[0u64].instructions[7u64].operand_0 == 0u32
-        && func.blocks[0u64].instructions[7u64].operand_1 == 7u32 && func.blocks[0u64].instructions[7u64].operand_2 == 0u32);
+    require_true(func_insts[7].kind_tag == |cb|::INST_PACKED_WIDEN_U8X8_TO_I16X8 && func_insts[7].operand_0 == 0u32 && func_insts[7].operand_1 == 7u32
+        && func_insts[7].operand_2 == 0u32);
     // [8] and [9] preserved as TBL_RAW with their original selectors.
-    require_true(func.blocks[0u64].instructions[8u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func.blocks[0u64].instructions[8u64].operand_1 == 5u32);
-    require_true(func.blocks[0u64].instructions[9u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func.blocks[0u64].instructions[9u64].operand_1 == 9u32);
+    require_true(func_insts[8].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[8].operand_1 == 5u32);
+    require_true(func_insts[9].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && func_insts[9].operand_1 == 9u32);
 }
 
 public machine test_known_widths_integer_add_and_sub_preservation()
@@ -978,24 +986,25 @@ public machine test_known_widths_integer_add_and_sub_preservation()
     require_true(!sub_min.has_cb && !sub_min.has_sb);
 }
 
-public machine test_cleanup_passes_entrypoints_wiring()
+public machine test_range_boundaries_and_empty_compare_block()
     satisfies CleanupPassesTests::run
     crashes? Trap {
-    require_true(|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
-    require_true(!|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 8u32, 8u32));
-    require_true(|ep|::cleanup_passes_is_low_bit_mask(255u64));
-    require_true(!|ep|::cleanup_passes_is_low_bit_mask(10u64));
+    require_true(|cp|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
+    require_true(!|cp|::ranges_overlap_u32(0u32, 8u32, 8u32, 8u32));
+    require_true(|cp|::is_low_bit_mask(255u64));
+    require_true(!|cp|::is_low_bit_mask(10u64));
 
     mutable blk: |cb|::CmpBranchBlock;
+    mutable blk_insts: [|cb|::CmpBranchInstruction; 1];
     blk.instruction_count = 0u64;
     let classes: [u16; 2] = [0u16, 0u16];
-    require_true(!|ep|::cleanup_passes_fuse_compare_zero_branches_block(@mutable blk, @classes[..], 0u16));
+    require_true(!|cb|::fuse_compare_zero_branches(@mutable blk, @blk_insts[..], @classes[..], 0u16));
 }
 
 public machine test_compare_branch_and_tbl_split_unbounded_csr()
     satisfies CleanupPassesTests::run
     crashes? Trap {
-    // 1. Unbounded compare-zero branch fusion on a 20-instruction block (> MAX_BLOCK_INSTS = 12).
+    // 1. Unbounded compare-zero branch fusion on a 20-instruction block.
     mutable cmp_insts: [|cb|::CmpBranchInstruction; 20];
     cmp_insts[19u64] = |cb|::CmpBranchInstruction {
         instruction_id: 20u32,
@@ -1014,7 +1023,7 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
     };
     mutable classes: [u16; 40];
     classes[35u64] = 7u16;
-    mutable hdr: |cb|::CmpBranchBlockHeader = |cb|::CmpBranchBlockHeader {
+    mutable hdr: |cb|::CmpBranchBlock = |cb|::CmpBranchBlock {
         instruction_count: 20u64,
         has_op_continuation: false,
         has_settlement_at_or_after_last: false,
@@ -1026,53 +1035,53 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
         terminator_provenance_work_units: 2u64
     };
     // Negative twin: instruction_count > instructions.length fails closed.
-    mutable bad_hdr: |cb|::CmpBranchBlockHeader = hdr;
+    mutable bad_hdr: |cb|::CmpBranchBlock = hdr;
     bad_hdr.instruction_count = 21u64;
-    require_true(!|ep|::cleanup_passes_fuse_compare_zero_branches_slice(@mutable bad_hdr, @cmp_insts[..], @classes[..], 7u16));
+    require_true(!|cb|::fuse_compare_zero_branches(@mutable bad_hdr, @cmp_insts[..], @classes[..], 7u16));
 
     // Positive twin: fuses trailing compare at index 19 (> 12) and transfers provenance.
-    require_true(|ep|::cleanup_passes_fuse_compare_zero_branches_slice(@mutable hdr, @cmp_insts[..], @classes[..], 7u16));
+    require_true(|cb|::fuse_compare_zero_branches(@mutable hdr, @cmp_insts[..], @classes[..], 7u16));
     require_true(hdr.instruction_count == 19u64 && hdr.terminator_kind == |cb|::TERM_BRANCH_IF_NONZERO_I64 && hdr.terminator_operand_count == 1u8
         && hdr.terminator_operand_0 == 35u32 && hdr.terminator_provenance_ops_mask == 0x11u64 && hdr.terminator_provenance_work_units == 5u64);
 
-    // 2. Unbounded flat-CSR x86 TBL split on 6 blocks, 40 vregs, and a 16-instruction block 0 (> MAX_BLOCK_INSTS = 12)
+    // 2. Unbounded flat-CSR x86 TBL split on 6 blocks, 40 vregs, and a 16-instruction block 0
     //    with capacity 20 for 2 hoisted sanitizers (v34 at pos 15 and v35 at pos 16) plus a zero-interleaving widen.
-    mutable blocks: [|cb|::TblBlockCsr; 6];
+    mutable blocks: [|cb|::TblBlock; 6];
     mutable insts: [|cb|::TblInstruction; 32];
     mutable vregs: [|cb|::TblVregMeta; 40];
     vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
 
-    blocks[0u64] = |cb|::TblBlockCsr {
+    blocks[0u64] = |cb|::TblBlock {
         inst_start: 0u64,
         inst_count: 16u64,
         inst_capacity: 20u64,
         has_settlement: false
     };
-    blocks[1u64] = |cb|::TblBlockCsr {
+    blocks[1u64] = |cb|::TblBlock {
         inst_start: 20u64,
         inst_count: 3u64,
         inst_capacity: 4u64,
         has_settlement: false
     };
-    blocks[2u64] = |cb|::TblBlockCsr {
+    blocks[2u64] = |cb|::TblBlock {
         inst_start: 24u64,
         inst_count: 0u64,
         inst_capacity: 2u64,
         has_settlement: false
     };
-    blocks[3u64] = |cb|::TblBlockCsr {
+    blocks[3u64] = |cb|::TblBlock {
         inst_start: 26u64,
         inst_count: 0u64,
         inst_capacity: 2u64,
         has_settlement: false
     };
-    blocks[4u64] = |cb|::TblBlockCsr {
+    blocks[4u64] = |cb|::TblBlock {
         inst_start: 28u64,
         inst_count: 0u64,
         inst_capacity: 2u64,
         has_settlement: false
     };
-    blocks[5u64] = |cb|::TblBlockCsr {
+    blocks[5u64] = |cb|::TblBlock {
         inst_start: 30u64,
         inst_count: 0u64,
         inst_capacity: 2u64,
@@ -1182,7 +1191,7 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
 
     // Negative twin: block span exceeding insts.length fails closed.
     blocks[5u64].inst_capacity = 10u64;
-    let bad_span: |cb|::SplitTblResult = |ep|::cleanup_passes_split_x86_tbl_u8x16_csr_into(
+    let bad_span: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16(
         @mutable blocks[..],
         @mutable insts[..],
         0u64,
@@ -1203,8 +1212,32 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
     require_true(!bad_span.changed && bad_span.sanitizers_inserted == 0u64);
     blocks[5u64].inst_capacity = 2u64;
 
+    // The first insertion would overwrite the next block if reserved slots overlap.
+    blocks[1].inst_start = 16;
+    let overlap: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16(
+        @mutable blocks[..],
+        @mutable insts[..],
+        0u64,
+        @vregs[..],
+        500u32,
+        40u32,
+        @mutable const_gprs[..],
+        @mutable def_sites[..],
+        @mutable tbl_index_used[..],
+        @mutable already_sanitized[..],
+        @mutable low_nibbles[..],
+        @mutable widening_masks[..],
+        @mutable planned_per_block[..],
+        @mutable sanitized_map_valid[..],
+        @mutable sanitized_map_vreg[..],
+        @mutable insertions[..]
+    );
+    require_true(!overlap.changed && overlap.sanitizers_inserted == 0u64);
+    require_true(blocks[0].inst_count == 16 && blocks[1].inst_count == 3);
+    blocks[1].inst_start = 20;
+
     // Positive twin: inserts 2 sanitizers into 16-inst block 0 (growing to 18 > 12), rewrites 1 widen + 2 raw TBLs.
-    let res: |cb|::SplitTblResult = |ep|::cleanup_passes_split_x86_tbl_u8x16_csr_into(
+    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16(
         @mutable blocks[..],
         @mutable insts[..],
         0u64,
@@ -1231,4 +1264,42 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
     require_true(insts[20u64].kind_tag == |cb|::INST_PACKED_WIDEN_U8X8_TO_I16X8 && insts[20u64].operand_1 == 37u32);
     require_true(insts[21u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && insts[21u64].operand_1 == 41u32);
     require_true(insts[22u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW && insts[22u64].operand_1 == 40u32);
+}
+
+machine run_split(
+    blocks: @mutable [|cb|::TblBlock],
+    insts: @mutable [|cb|::TblInstruction],
+    entry_index: u64,
+    vregs: @[|cb|::TblVregMeta],
+    next_inst: u32,
+    next_vreg: u32
+) -> |cb|::SplitTblResult {
+    mutable constants: [|cb|::ConstGprEntry; 12];
+    mutable sites: [|cb|::DefSiteInfo; 12];
+    mutable used: [bool8; 12];
+    mutable sanitized: [bool8; 12];
+    mutable low: [bool8; 12];
+    mutable widening: [bool8; 12];
+    mutable planned: [u64; 2];
+    mutable valid: [bool8; 12];
+    mutable remap: [u32; 12];
+    mutable insertions: [|cb|::InsertionItem; 12];
+    |cb|::split_x86_tbl_u8x16(
+        blocks,
+        insts,
+        entry_index,
+        vregs,
+        next_inst,
+        next_vreg,
+        @mutable constants[..],
+        @mutable sites[..],
+        @mutable used[..],
+        @mutable sanitized[..],
+        @mutable low[..],
+        @mutable widening[..],
+        @mutable planned[..],
+        @mutable valid[..],
+        @mutable remap[..],
+        @mutable insertions[..]
+    )
 }

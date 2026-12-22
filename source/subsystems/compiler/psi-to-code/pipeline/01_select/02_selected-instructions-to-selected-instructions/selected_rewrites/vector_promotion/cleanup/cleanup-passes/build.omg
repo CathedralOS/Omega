@@ -4,5 +4,5 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "cleanup_passes" };
-    _ = builder.tests.group::<|test|::CleanupPassesTests::run, |test|::run_cleanup_passes_test>();
+    _ = builder.tests.group::<|test|::CleanupPassesTests::run>();
 }
