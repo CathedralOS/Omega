@@ -342,7 +342,7 @@ impl Prover<'_> {
         // and `Falsehood` reachability probes run the arm-repair loop to prune
         // false splits.
         let mut budget = if is_falsehood {
-            20usize
+            12usize
         } else if is_speculative_scalar {
             10usize
         } else {
@@ -415,12 +415,12 @@ impl Prover<'_> {
         else {
             return false;
         };
-        let max_arms = if is_speculative_scalar || is_falsehood {
+        let max_arms = if is_speculative_scalar {
             4usize
         } else {
             3usize
         };
-        let max_repairs = if is_falsehood { 12usize } else { 8usize };
+        let max_repairs = 8usize;
         let mut tried_arms = 0usize;
         for arm in seed_arms {
             if budget == 0 || tried_arms >= max_arms {

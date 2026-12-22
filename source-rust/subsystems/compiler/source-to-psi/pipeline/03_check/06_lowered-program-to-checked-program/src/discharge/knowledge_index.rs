@@ -984,7 +984,7 @@ impl KnowledgeIndex {
         id: MachineId,
         concerns: Construct,
         block: BlockId,
-    ) -> Checked<Option<BorrowedHypotheses<'_>>> {
+    ) -> Checked<Option<(BorrowedHypotheses<'_>, Vec<usize>)>> {
         let point = ProgramPoint::BlockEntry(block);
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
@@ -999,7 +999,7 @@ impl KnowledgeIndex {
         if self.shared.has_incomplete_rows {
             return self
                 .full_borrowed(graph, tables, id, concerns, point)
-                .map(Some);
+                .map(|known| Some((known, Vec::new())));
         }
         let val_stamp = self.next_val_stamp();
         let (visit_stamp, kept_stamp) = self.next_row_stamps();
@@ -1030,9 +1030,16 @@ impl KnowledgeIndex {
         for row in &block_rows[..block_limit] {
             seed_row(row.row_idx);
         }
+        let seed_ids: Vec<KnowledgeId> = self
+            .kept_rows
+            .iter()
+            .filter_map(|&row_idx| {
+                (!shared.row_is_axiom[row_idx as usize]).then_some(shared.row_ids[row_idx as usize])
+            })
+            .collect();
         while let Some(dense) = self.queue.pop() {
-            let (start, end) = shared.val_row_ranges[dense as usize];
-            let entries = &shared.val_rows[start as usize..end as usize];
+            let (start, end) = shared.cone_val_row_ranges[dense as usize];
+            let entries = &shared.cone_val_rows[start as usize..end as usize];
             let limit = entries.partition_point(|entry| {
                 (entry.traversal_start, entry.pos) <= (used_start, used_pos)
             });
@@ -1068,7 +1075,16 @@ impl KnowledgeIndex {
         if self.kept_rows.len() > 1 && !self.kept_rows.is_sorted() {
             self.kept_rows.sort_unstable();
         }
-        Ok(Some(shared.materialize_borrowed(&self.kept_rows)))
+        let known = shared.materialize_borrowed(&self.kept_rows);
+        let mut seed_positions = Vec::with_capacity(seed_ids.len());
+        for seed_id in seed_ids {
+            if let Ok(pos) = known.assumption_rows.binary_search(&seed_id) {
+                seed_positions.push(pos);
+            } else if let Some(pos) = known.assumption_rows.iter().position(|&id| id == seed_id) {
+                seed_positions.push(pos);
+            }
+        }
+        Ok(Some((known, seed_positions)))
     }
 
     pub(crate) fn narrowed_or_full(

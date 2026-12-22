@@ -531,6 +531,18 @@ impl Prover<'_> {
     }
 
     pub(super) fn has_scalar_counterexample(&self, goal: &Proposition) -> bool {
+        self.has_scalar_counterexample_with_guided(goal, true)
+    }
+
+    pub(super) fn has_fast_scalar_counterexample(&self, goal: &Proposition) -> bool {
+        self.has_scalar_counterexample_with_guided(goal, false)
+    }
+
+    fn has_scalar_counterexample_with_guided(
+        &self,
+        goal: &Proposition,
+        allow_guided: bool,
+    ) -> bool {
         if self
             .assumptions
             .iter()
@@ -633,7 +645,7 @@ impl Prover<'_> {
         {
             return true;
         }
-        if !self.active_cuts.is_empty() {
+        if !allow_guided || !self.active_cuts.is_empty() {
             return false;
         }
         self.find_guided_scalar_counterexample(&prep, &seeds, goal)
