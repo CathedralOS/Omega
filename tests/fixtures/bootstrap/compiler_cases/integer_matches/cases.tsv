@@ -4,6 +4,8 @@ max-word	exit	42
 wide	exit	42
 nested	exit	42
 subject-once	exit	42
+guarded-repeat	exit	42
+guarded-block	exit	42
 transition-second-negative	exit	42
 transition-minimum-i32	exit	42
 transition-fallback	exit	42
@@ -19,6 +21,7 @@ match-wide-transition-word	exit	42
 out-of-range-pattern	refuse	1
 unreachable-bad-arm	refuse	1
 boolean-subject	refuse	1
+guard-type	refuse	1
 missing-fallback	refuse	2
 after-fallback	refuse	2
 transition-below-minimum	refuse	1

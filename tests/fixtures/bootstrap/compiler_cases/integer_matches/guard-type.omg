@@ -1,0 +1,1 @@
+machine main() -> u8 { match 0u8 { 0u8 if 2u8 -> 42, _ -> 3 } }

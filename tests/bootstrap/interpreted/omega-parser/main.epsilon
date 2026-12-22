@@ -138,6 +138,7 @@ machine Main::main(@mutable self) {
     self.check_complete();
     self.parser.parse_view("machine f()->u8{first([u8;])}");
     self.check_syntax_refused(26, 27);
+    self.check_guarded_integer_arm("machine f(x:u8,ok:bool8)->u8 {match x {0u8 if ok -> 1, 0u8 -> 2, _ -> 3}}");
     self.check_named_patterns("machine f(a:A,b:B)->u8 { transition a { A::Wrap { x } -> match b { |defs|::B::First { n as alias, ignored as _ } -> match b { B::Last -> 1, _ -> 2 }, B::Last -> x, }, _ -> 7 } }");
     self.check_callable_types();
     self.parser.parse_view("data Bad = machine(x: u8) { 42 }");
@@ -2699,6 +2700,38 @@ machine Main::check_policy_selections(@mutable self, source: @[u8]) {
     }
 }
 
+
+machine Main::check_guarded_integer_arm(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.match_arm_count == 2;
+    let first: OmegaValueMatchArm = self.parser.match_arms[0];
+    let second: OmegaValueMatchArm = self.parser.match_arms[first.next_arm];
+    let condition: OmegaExpressionSyntax = self.parser.expressions[first.condition];
+    assert (first.guard < 0) && (second.guard < 0) && (second.next_arm < 0);
+    transition condition.kind {
+        OmegaExpressionKind::Binary -> conjunction(self.parser.binary_expressions[condition.payload0], second.condition)
+        _ -> self.console.exit_process(1)
+    }
+    machine conjunction(row: OmegaBinaryExpressionSyntax, later: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> cached(self.parser.expressions[row.left], self.parser.expressions[later])
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine cached(first: OmegaExpressionSyntax, second: OmegaExpressionSyntax) {
+        assert (first.payload0 == second.payload0) && (first.payload2 == 1) && (second.payload2 == 0);
+        self.check_integer_pattern_span(source, first.payload1, "0u8");
+        self.check_integer_pattern_span(source, second.payload1, "0u8");
+        transition first.kind {
+            OmegaExpressionKind::MatchPatternTest -> repeated(second.kind)
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine repeated(kind: OmegaExpressionKind) {
+        transition kind { OmegaExpressionKind::MatchPatternTest -> {} _ -> self.console.exit_process(1) }
+    }
+}
 
 machine Main::check_named_patterns(@mutable self, source: @[u8]) {
     self.parser.parse_view(source);
