@@ -45,8 +45,18 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
     machine profile(index: i32, row: OmegaTypeAliasSyntax) {
         transition (row.static_parameter_count == 0) && (row.asserts_multiplicity == 0) {
             true -> target(index, row, self.parser.type_references[row.target])
+            _ -> storage_family(index, row, self.layout_family(source, index))
+        }
+    }
+    machine storage_family(index: i32, row: OmegaTypeAliasSyntax, resolution: OmegaAliasResolution) {
+        transition resolution {
+            OmegaAliasResolution::LayoutFamily{storage, policy} -> retain_family(index, resolution)
             _ -> unsupported(row.start)
         }
+    }
+    machine retain_family(index: i32, resolution: OmegaAliasResolution) {
+        self.aliases[index] = resolution;
+        transition true { true -> header(index + 1) }
     }
     machine target(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         transition ref.kind {
@@ -60,6 +70,19 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         }
     }
     machine fixed_array(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
+        let element: OmegaTypeReferenceSyntax = self.parser.type_references[ref.payload0];
+        transition element.kind {
+            OmegaTypeReferenceKind::Applied -> applied_element(index, row, self.record_application(source, element, row.is_public))
+            _ -> ordinary_element(index, row, ref)
+        }
+    }
+    machine applied_element(index: i32, row: OmegaTypeAliasSyntax, element: i32) {
+        transition element < 0 {
+            true -> rejected(row.start)
+            _ -> fixed_array_shape(index, row, element, self.array_count(source, self.array_handle(row.target)))
+        }
+    }
+    machine ordinary_element(index: i32, row: OmegaTypeAliasSyntax, ref: OmegaTypeReferenceSyntax) {
         transition row.is_public {
             1 -> fixed_array_visibility(index, row, ref, self.public_type(source, ref.payload0))
             _ -> fixed_array_shape(index, row, self.scalar_type(source, ref.payload0),
@@ -251,8 +274,15 @@ machine OmegaScalarCompiler::resolve_type_aliases(@mutable self, source: @[u8]) 
         transition resolution {
             OmegaAliasResolution::Forward{target, policy} -> follow(first, index, previous, target, policy)
             OmegaAliasResolution::Visiting{prior, policy} -> cycle(self.declaration_name(OmegaDeclarationKind::Alias, index))
+            OmegaAliasResolution::LayoutFamily{storage, policy} -> unapplied(first, previous)
             OmegaAliasResolution::Unresolved -> unsupported(self.declaration_name(OmegaDeclarationKind::Alias, index).start)
             _ -> publish(first, previous, resolution)
+        }
+    }
+    machine unapplied(first: i32, previous: i32) {
+        transition previous < 0 {
+            true -> expand(first + 1)
+            _ -> rejected(self.declaration_name(OmegaDeclarationKind::Alias, previous).start)
         }
     }
     machine follow(first: i32, index: i32, previous: i32, next: i32, policy: i32) {
@@ -561,12 +591,46 @@ machine OmegaScalarCompiler::record_application(
     }
     machine constructor(base: OmegaTypeReferenceSyntax, first: i32, second: i32) {
         transition base.kind {
-            OmegaTypeReferenceKind::Named -> lookup(first, second,
+            OmegaTypeReferenceKind::Named -> lookup(base, first, second,
                 self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Data))
             _ -> 0
         }
     }
-    machine lookup(first: i32, second: i32, owner: i32) {
+    machine lookup(base: OmegaTypeReferenceSyntax, first: i32, second: i32, owner: i32) {
+        transition (owner == -1) && (second < 0) {
+            true -> alias(self.resolve_declaration(source, base.payload0, base.payload1, OmegaDeclarationKind::Alias), first)
+            _ -> record(first, second, owner)
+        }
+    }
+    machine alias(index: i32, first: i32) {
+        transition (index >= 0) && (self.demand.aliases[index] == 1) {
+            true -> visible_alias(index, first)
+            _ -> 0
+        }
+    }
+    machine visible_alias(index: i32, first: i32) {
+        transition (expose == 0) || (self.declaration_public(OmegaDeclarationKind::Alias, index) == 1) {
+            true -> family(index, self.closed_record_argument(source, first, expose), self.aliases[index])
+            _ -> -1
+        }
+    }
+    // The declaring unit may follow this use. Its policy is resolved there,
+    // while the argument above is resolved in the applying unit.
+    machine family(index: i32, first: i32, resolution: OmegaAliasResolution) {
+        transition resolution {
+            OmegaAliasResolution::Unresolved -> storage(first, self.layout_family(source, index))
+            _ -> storage(first, resolution)
+        }
+    }
+    machine storage(first: i32, resolution: OmegaAliasResolution) {
+        transition resolution {
+            // Policy identity belongs to the storage application. Zero is
+            // reserved by the record application table.
+            OmegaAliasResolution::LayoutFamily{owner, policy} -> arguments(owner, first, policy + 1)
+            _ -> 0
+        }
+    }
+    machine record(first: i32, second: i32, owner: i32) {
         transition (owner >= 0) && (self.demand.types[owner] == 1) {
             true -> arity(first, second, owner)
             _ -> 0
@@ -910,73 +974,82 @@ machine OmegaScalarCompiler::named_alias_carrier(@mutable self, source: @[u8], s
 // Resolve LayoutStorage<T, Policy<T>> where the alias was written. Keep
 // the selected implementation distinct from evidence of a physical layout.
 machine OmegaScalarCompiler::layout_family_policy(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition self.layout_family(source, index) {
+        OmegaAliasResolution::LayoutFamily{storage, policy} -> policy
+        _ -> -1
+    }
+}
+
+machine OmegaScalarCompiler::layout_family(@mutable self, source: @[u8], index: i32) -> OmegaAliasResolution {
     let caller: i32 = self.parser.unit_index;
     transition index >= 0 {
         true -> select_alias(caller)
-        _ -> -1
+        _ -> OmegaAliasResolution::Unresolved
     }
     machine select_alias(unit: i32) {
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Alias, index)) {
             1 -> restore(unit, self.layout_alias_policy(source, self.parser.type_aliases[index]))
-            _ -> restore(unit, -1)
+            _ -> restore(unit, OmegaAliasResolution::Unresolved)
         }
     }
-    machine restore(unit: i32, result: i32) {
-        transition self.select_construction_unit(source, unit) { 1 -> result _ -> -1 }
+    machine restore(unit: i32, result: OmegaAliasResolution) {
+        transition self.select_construction_unit(source, unit) { 1 -> result _ -> OmegaAliasResolution::Unresolved }
     }
 }
 
-machine OmegaScalarCompiler::layout_alias_policy(@mutable self, source: @[u8], alias: OmegaTypeAliasSyntax) -> i32 {
+machine OmegaScalarCompiler::layout_alias_policy(@mutable self, source: @[u8], alias: OmegaTypeAliasSyntax) -> OmegaAliasResolution {
     transition true { true -> family(alias) }
     machine family(row: OmegaTypeAliasSyntax) {
         transition (row.static_parameter_count == 1) && (row.asserts_multiplicity == 0) {
             true -> parameter(self.parser.static_parameters[row.first_static_parameter], self.parser.type_references[row.target])
-            _ -> -1
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
     machine parameter(param: OmegaStaticParameterSyntax, row: OmegaTypeReferenceSyntax) {
         transition param.kind {
             OmegaStaticParameterKind::Type -> application(param.name, row)
-            _ -> -1
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
     machine application(name: OmegaRelativeSpan, row: OmegaTypeReferenceSyntax) {
         transition row.kind {
             OmegaTypeReferenceKind::Applied -> storage(name, row,
                 self.layout_application_head(source, name, row.payload0, OmegaDeclarationKind::Data))
-            _ -> -1
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
     machine storage(name: OmegaRelativeSpan, row: OmegaTypeReferenceSyntax, data_id: i32) {
-        transition (data_id >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, data_id),
+        transition (data_id >= 0) && (self.parser.data_items[data_id].is_opaque == 1) &&
+            (self.parser.data_items[data_id].static_parameter_count == 2) &&
+            (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, data_id),
             "memory/layout.omg", "LayoutStorage") == 1) {
-            true -> policy(self.layout_application_head(source, name, row.payload1, OmegaDeclarationKind::Implementation))
-            _ -> -1
+            true -> policy(data_id, self.layout_application_head(source, name, row.payload1, OmegaDeclarationKind::Implementation))
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
-    machine policy(id: i32) {
+    machine policy(data_id: i32, id: i32) {
         transition (id >= 0) && (self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, id)) == 1) {
-            true -> signature(id, self.parser.implementations[id])
-            _ -> -1
+            true -> signature(data_id, id, self.parser.implementations[id])
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
-    machine signature(id: i32, row: OmegaImplementationSyntax) {
+    machine signature(data_id: i32, id: i32, row: OmegaImplementationSyntax) {
         transition (row.static_parameter_count == 1) && (row.member_count > 0) {
-            true -> binder(id, self.parser.static_parameters[row.first_static_parameter], row.trait_type)
-            _ -> -1
+            true -> binder(data_id, id, self.parser.static_parameters[row.first_static_parameter], row.trait_type)
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
-    machine binder(id: i32, param: OmegaStaticParameterSyntax, ref: i32) {
+    machine binder(data_id: i32, id: i32, param: OmegaStaticParameterSyntax, ref: i32) {
         transition param.kind {
-            OmegaStaticParameterKind::Type -> contract(id, self.layout_application_head(source, param.name, ref, OmegaDeclarationKind::OrdinaryTrait))
-            _ -> -1
+            OmegaStaticParameterKind::Type -> contract(data_id, id, self.layout_application_head(source, param.name, ref, OmegaDeclarationKind::OrdinaryTrait))
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
-    machine contract(id: i32, requirement: i32) {
+    machine contract(data_id: i32, id: i32, requirement: i32) {
         transition (requirement >= 0) && (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::OrdinaryTrait, requirement),
             "memory/layout.omg", "Layout") == 1) {
-            true -> id
-            _ -> -1
+            true -> OmegaAliasResolution::LayoutFamily(data_id, id)
+            _ -> OmegaAliasResolution::Unresolved
         }
     }
 }
