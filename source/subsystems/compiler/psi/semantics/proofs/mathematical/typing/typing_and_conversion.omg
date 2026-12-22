@@ -389,13 +389,13 @@ public machine infer_leaf_type(
                         true -> error_judgment(TYPE_ERR_UNBOUND_VAR, term_len, level_len, budget),
                         _ -> {
                             let stored_type: u32 = ctx[binding_pos.position];
-                            let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                            let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::shift(
                                 @|terms_mod|::NO_SUMMARIES[..],
                                 terms,
                                 term_len,
                                 stored_type,
                                 0u32,
-                                |terms_mod|::Remapping::Shift { amount: binding_pos.distance },
+                                binding_pos.distance,
                                 remap_slots,
                                 remap_frames,
                                 remap_steps
@@ -1138,13 +1138,13 @@ machine enter_heads_once(
                                                         true -> right,
                                                         _ -> left
                                                     };
-                                                    let lifted: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                                                    let lifted: |terms_mod|::TermOpResult = |terms_mod|::shift(
                                                         @|terms_mod|::NO_SUMMARIES[..],
                                                         terms,
                                                         whnf_type.next_len,
                                                         other,
                                                         0u32,
-                                                        |terms_mod|::Remapping::Shift { amount: 1u32 },
+                                                        1u32,
                                                         remap_slots,
                                                         remap_frames,
                                                         remap_steps
@@ -2362,13 +2362,13 @@ machine resume_inferred_once(
                 budget
             ),
         7u8 -> {
-            let shifted_second: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+            let shifted_second: |terms_mod|::TermOpResult = |terms_mod|::shift(
                 @|terms_mod|::NO_SUMMARIES[..],
                 terms,
                 term_len,
                 value_state.term,
                 0u32,
-                |terms_mod|::Remapping::Shift { amount: 1u32 },
+                1u32,
                 remap_slots,
                 remap_frames,
                 remap_steps
@@ -2450,13 +2450,12 @@ machine resume_inferred_once(
             }
         },
         9u8 -> {
-            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                 @|terms_mod|::NO_SUMMARIES[..],
                 terms,
                 term_len,
                 frame.b,
-                0,
-                |terms_mod|::Remapping::Substitute { argument: frame.a },
+                frame.a,
                 remap_slots,
                 remap_frames,
                 remap_steps
@@ -2526,13 +2525,12 @@ machine resume_inferred_once(
                                     match !fst_node.ok {
                                         true -> step_error(TYPE_ERR_ARENA_FULL, fst_node.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                                         _ -> {
-                                            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                                            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                                                 @|terms_mod|::NO_SUMMARIES[..],
                                                 terms,
                                                 fst_node.next_len,
                                                 codomain_type,
-                                                0,
-                                                |terms_mod|::Remapping::Substitute { argument: fst_node.handle },
+                                                fst_node.handle,
                                                 remap_slots,
                                                 remap_frames,
                                                 remap_steps
@@ -2907,13 +2905,12 @@ machine resume_conv_once(
             step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, prev_ctx_len, frame_top, budget)
         },
         22u8 -> {
-            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                 @|terms_mod|::NO_SUMMARIES[..],
                 terms,
                 term_len,
                 frame.c,
-                0,
-                |terms_mod|::Remapping::Substitute { argument: frame.a },
+                frame.a,
                 remap_slots,
                 remap_frames,
                 remap_steps
@@ -3037,13 +3034,12 @@ machine resume_conv_once(
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
-                    let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                    let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                         @|terms_mod|::NO_SUMMARIES[..],
                         terms,
                         term_len,
                         frame.c,
-                        0,
-                        |terms_mod|::Remapping::Substitute { argument: frame.d },
+                        frame.d,
                         remap_slots,
                         remap_frames,
                         remap_steps

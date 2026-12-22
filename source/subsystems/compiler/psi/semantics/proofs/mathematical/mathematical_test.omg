@@ -585,13 +585,12 @@ public machine test_assumption_closure_and_binding_position()
     ) == 2u64);
 
     // Relocate constants shifts c0 -> Constant(5).
-    let reloc: |tw|::TermOpResult = |tw|::remap_term(
+    let reloc: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         c0.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 5u32 },
+        5u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -3311,25 +3310,24 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     len = r_c_oob.next_len;
 
     // 1. Zero shifts and zero-offset relocation reject OOB roots.
-    let sh0_oob: |tw|::TermOpResult = |tw|::remap_term(
+    let sh0_oob: |tw|::TermOpResult = |tw|::shift(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         29u32,
         0u32,
-        |tw|::Remapping::Shift { amount: 0u32 },
+        0u32,
         @mutable remap_slots[..],
         @mutable remap_frames[..],
         65536
     );
     require_true(sh0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
-    let rel0_oob: |tw|::TermOpResult = |tw|::remap_term(
+    let rel0_oob: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         29u32,
-        0,
-        |tw|::Remapping::Relocate { offset: 0u32 },
+        0u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096
@@ -3337,13 +3335,12 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(rel0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // 2. `term_relocate_constants` preserves `c0`/`c1` universe level handles on `TERM_CONSTANT`.
-    let rel_lv: |tw|::TermOpResult = |tw|::remap_term(
+    let rel_lv: |tw|::TermOpResult = |tw|::relocate(
         @|tw|::NO_SUMMARIES[..],
         @mutable arena[..],
         len,
         r_c0_lv.handle,
-        0,
-        |tw|::Remapping::Relocate { offset: 3u32 },
+        3u32,
         @mutable memo_slots[..],
         @mutable remap_work[..],
         4096

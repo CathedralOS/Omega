@@ -1012,13 +1012,13 @@ public machine build_plain_case_hypothesis_binder(
                                     let shift_amt: PlainIndexResult = checked_add_u32(depth, 1u32);
                                     match shift_amt.ok {
                                         true -> {
-                                            let m_shifted: |tw|::TermOpResult = |tw|::remap_term(
+                                            let m_shifted: |tw|::TermOpResult = |tw|::shift(
                                                 @|tw|::NO_SUMMARIES[..],
                                                 nodes,
                                                 len,
                                                 motive_for_member,
                                                 0u32,
-                                                |tw|::Remapping::Shift { amount: shift_amt.index },
+                                                shift_amt.index,
                                                 remap_slots,
                                                 remap_frames,
                                                 remap_steps
@@ -1089,13 +1089,13 @@ public machine build_plain_case_hypothesis_binder(
                                     }
                             },
                         _ -> {
-                            let m_shifted: |tw|::TermOpResult = |tw|::remap_term(
+                            let m_shifted: |tw|::TermOpResult = |tw|::shift(
                                 @|tw|::NO_SUMMARIES[..],
                                 nodes,
                                 len,
                                 motive_for_member,
                                 0u32,
-                                |tw|::Remapping::Shift { amount: depth },
+                                depth,
                                 remap_slots,
                                 remap_frames,
                                 remap_steps
@@ -1866,13 +1866,13 @@ public machine build_indexed_induction_motive(
                             let idx1: |tw|::TermOpResult = push_var(nodes, major_dom.next_len, 1u32);
                             match idx1.status == |tw|::KERNEL_OK {
                                 true -> {
-                                    let inv2: |tw|::TermOpResult = |tw|::remap_term(
+                                    let inv2: |tw|::TermOpResult = |tw|::shift(
                                         @|tw|::NO_SUMMARIES[..],
                                         nodes,
                                         idx1.next_len,
                                         invariant,
                                         0u32,
-                                        |tw|::Remapping::Shift { amount: 2u32 },
+                                        2u32,
                                         remap_slots,
                                         remap_frames,
                                         remap_steps

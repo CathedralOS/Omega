@@ -104,17 +104,7 @@ machine shift(
         arena.status != |tw|::KERNEL_OK || amount == 0 -> root,
         len >(|lv|::U32_MAX as u64) || cutoff >(|lv|::U32_MAX as u64) || amount >(|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
         _ -> {
-            let mapped: |tw|::TermOpResult = |tw|::remap_term(
-                @|tw|::NO_SUMMARIES[..],
-                terms,
-                len as u32,
-                root,
-                cutoff as u32,
-                |tw|::Remapping::Shift { amount: amount as u32 },
-                slots,
-                work,
-                steps
-            );
+            let mapped: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], terms, len as u32, root, cutoff as u32, amount as u32, slots, work, steps);
             arena.status = mapped.status;
             arena.term_count = mapped.next_len as u64;
             mapped.handle
