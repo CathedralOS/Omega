@@ -75,6 +75,9 @@ public data RetainedProductApplication [copy] {
     name_len: u64;
     operand_start: u64;
     operand_len: u64;
+    // Source IDs in this graph are local to its captured source map.
+    source_start: u64;
+    source_len: u64;
     identity: |cu|::TextSpan;
 }
 

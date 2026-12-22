@@ -1,0 +1,142 @@
+// All paths are spans in the same retained text pool. Compare their bytes,
+// since two captures of the same path need not occupy the same span.
+use {source_admission}/custody.omg as cu;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+
+public data Outcome [copy] {
+    case Ready(count: u64);
+    case Full(count: u64);
+    case MissingCapture;
+    case Malformed;
+}
+
+data Ordering [copy] {
+    case Less;
+    case Equal;
+    case Greater;
+}
+
+machine compare(
+    text: @[u8],
+    a: |cu|::TextSpan,
+    b: |cu|::TextSpan
+) -> Ordering {
+    bytes(text, a, b, 0)
+
+    machine bytes(
+        text: @[u8],
+        a: |cu|::TextSpan,
+        b: |cu|::TextSpan,
+        at: u64
+    ) -> Ordering
+        requires at <= a.len
+        terminates by a.len - at {
+        let left: u64 = a.start +| at;
+        let right: u64 = b.start +| at;
+        transition {
+            at == a.len && at == b.len -> Ordering::Equal,
+            at == a.len || left >= text.length -> Ordering::Less,
+            at == b.len || right >= text.length -> Ordering::Greater,
+            text[left] < text[right] -> Ordering::Less,
+            text[left] > text[right] -> Ordering::Greater,
+            _ -> bytes(text, a, b, at + 1)
+        }
+    }
+}
+
+machine valid(
+    text: @[u8],
+    path: |cu|::TextSpan
+) -> bool8 {
+    path.len > 0 && path.start <= text.length && path.len <= text.length - path.start
+}
+
+machine loaded(
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    path: |cu|::TextSpan
+) -> bool8 {
+    valid(text, path) && contains (text, selected, path, 0)
+
+    machine contains(
+        text: @[u8],
+        selected: @[|cu|::SourceFile],
+        path: |cu|::TextSpan,
+        index: u64
+    ) -> bool8
+        requires index <= selected.length
+        terminates by selected.length - index {
+        transition {
+            index == selected.length -> false,
+            selected[index].dependency_scope == |provenance|::DEP_SCOPE_BUILD && valid(text, selected[index].path) && compare(text, selected[index].path, path) in Ordering::Equal ->
+                true,
+            _ -> contains (text, selected, path, index + 1)
+        }
+    }
+}
+
+// Only base files must be reopened. Generated files arrive with their trees.
+machine require_file(
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    file: |cu|::SourceFile,
+    paths: @mutable [|cu|::TextSpan],
+    state: Outcome
+) -> Outcome {
+    transition state {
+        Outcome::Ready { count } -> {
+            transition {
+                count > paths.length || !valid(text, file.path) -> Outcome::Malformed,
+                file.resolution_stratum == |cu|::STRATUM_CURRENT_ACTIVATION_EXT || file.resolution_stratum == |cu|::STRATUM_DEP_ACTIVATION_EXT -> state,
+                file.resolution_stratum != |cu|::STRATUM_BASE -> Outcome::Malformed,
+                loaded(text, selected, file.path) -> state,
+                _ -> insert(text, file.path, paths, count, 0, count)
+            }
+        },
+        _ -> state
+    }
+
+    machine insert(
+        text: @[u8],
+        path: |cu|::TextSpan,
+        paths: @mutable [|cu|::TextSpan],
+        count: u64,
+        start: u64,
+        end: u64
+    ) -> Outcome
+        requires start <= end && end <= count && count <= paths.length
+        terminates by end - start {
+        transition {
+            start == end && count == paths.length -> Outcome::Full { count: count },
+            start == end -> {
+                shift(paths, start, count);
+                paths[start] = path;
+                Outcome::Ready { count: count + 1 }
+            },
+            _ -> {
+                let mid: u64 = start + (end - start) / 2;
+                transition compare(text, paths[mid], path) {
+                    Ordering::Less -> insert(text, path, paths, count, mid + 1, end),
+                    Ordering::Greater -> insert(text, path, paths, count, start, mid),
+                    Ordering::Equal -> Outcome::Ready { count: count }
+                }
+            }
+        }
+    }
+
+    machine shift(
+        paths: @mutable [|cu|::TextSpan],
+        first: u64,
+        index: u64
+    )
+        requires first <= index && index < paths.length
+        terminates by index - first {
+        transition index > first {
+            true -> {
+                paths[index] = paths[index - 1];
+                shift(paths, first, index - 1)
+            },
+            false -> {}
+        }
+    }
+}

@@ -1,398 +1,326 @@
-/*
-source-to-psi/driver/registered_tests_and_package_handoff/package_handoff.omg:
-1:1 Omega port of interpreted provider selection handoff, package-default
-filtering/deduplication, and required base-stratum source path computation from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/package_handoff.rs`
+// Selections are canonical slots in the retained product. Keep overrides
+// separate from defaults until the receiving Build activates each subject.
+use {retained_product_selections}/selections.omg as sel;
+use {source_admission}/custody.omg as cu;
+use {source_declarations}/selections/product_operands.omg as po;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as targets;
+use source_paths.omg as paths;
 
-Zero `terminates?`: every binary search and traversal uses a proved `terminates by` bound.
-*/
+public machine extend_package_defaults(
+    choices: @[|sel|::RetainedProviderSelection],
+    incoming: @[u64],
+    defaults: @mutable [u64],
+    count: u64
+) -> |paths|::Outcome {
+    transition count > defaults.length {
+        true -> |paths|::Outcome::Malformed,
+        false -> append(choices, incoming, defaults, count, 0)
+    }
 
-public const TARGET_INTERPRETER: u8 = 0u8;
-public const TARGET_NATIVE: u8 = 1u8;
+    machine append(
+        choices: @[|sel|::RetainedProviderSelection],
+        incoming: @[u64],
+        defaults: @mutable [u64],
+        count: u64,
+        index: u64
+    ) -> |paths|::Outcome
+        requires index <= incoming.length && count <= defaults.length
+        terminates by incoming.length - index {
+        transition {
+            index == incoming.length -> |paths|::Outcome::Ready { count: count },
+            incoming[index] >= choices.length -> |paths|::Outcome::Malformed,
+            _ -> {
+                let slot: u64 = incoming[index];
+                let target: u8 = choices[slot].target;
+                transition {
+                    target != |targets|::TARGET_NONE && target >= |targets|::TARGET_COUNT -> |paths|::Outcome::Malformed,
+                    (target != |targets|::TARGET_NONE && target != |targets|::TARGET_INTERPRETER) || has_default(@defaults[..], count, slot) ->
+                        append(choices, incoming, defaults, count, index + 1),
+                    count == defaults.length -> |paths|::Outcome::Full { count: count },
+                    _ -> {
+                        defaults[count] = slot;
+                        append(choices, incoming, defaults, count + 1, index + 1)
+                    }
+                }
+            }
+        }
+    }
 
-public const STRATUM_BASE: u8 = 0u8;
-public const STRATUM_GENERATED: u8 = 1u8;
-
-public const HANDOFF_OK: u8 = 0u8;
-public const HANDOFF_MISSING_CAPTURED_SOURCE: u8 = 1u8;
-public const HANDOFF_CAPACITY_EXCEEDED: u8 = 2u8;
-
-public const MAX_HANDOFF_DEFAULTS: u64 = 16u64;
-public const MAX_REQUIRED_PATHS: u64 = 16u64;
-
-public data RetainedProviderEntry [copy] {
-    selection_id: u64;
-    subject_path_id: u64;
-    record_path_id: u64;
-    application_path_id: u64;
-    has_target: bool8;
-    target_kind: u8;
-    subject_stratum: u8;
-    record_stratum: u8;
-    has_application_anchor: bool8;
-    application_source_present: bool8;
-    application_stratum: u8;
+    machine has_default(
+        defaults: @[u64],
+        remaining: u64,
+        slot: u64
+    ) -> bool8
+        requires remaining <= defaults.length
+        terminates by remaining {
+        transition {
+            remaining == 0 -> false,
+            defaults[remaining - 1] == slot -> true,
+            _ -> has_default(defaults, remaining - 1, slot)
+        }
+    }
 }
 
-public data InterpretedDefaultTable [copy] {
-    count: u64;
-    entries: [RetainedProviderEntry; 16];
-}
+public machine required_source_paths(
+    choices: @[|sel|::RetainedProviderSelection],
+    overrides: @[u64],
+    defaults: @[u64],
+    coordinates: @[|sel|::RetainedOperatorCoordinate],
+    constants: @[|cu|::RetainedDeclaration],
+    applications: @[|sel|::RetainedProductApplication],
+    names: @[|po|::ProductOperandName],
+    operands: @[|po|::ProductStaticOperand],
+    captures: @[|cu|::SourceFile],
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    out: @mutable [|cu|::TextSpan]
+) -> |paths|::Outcome {
+    let initial: |paths|::Outcome = |paths|::Outcome::Ready { count: 0 };
+    let explicit: |paths|::Outcome = collect(
+        choices,
+        overrides,
+        false,
+        coordinates,
+        constants,
+        applications,
+        names,
+        operands,
+        captures,
+        text,
+        selected,
+        out,
+        initial,
+        0
+    );
+    collect(choices, defaults, true, coordinates, constants, applications, names, operands, captures, text, selected, out, explicit, 0)
 
-public data RequiredSourcePathTable [copy] {
-    status: u8;
-    count: u64;
-    path_ids: [u64; 16];
-}
-
-public data HandoffCollectionOutcome [copy] {
-    status: u8;
-    count: u64;
-}
-
-data InsertPathOutcome [copy] {
-    overflowed: bool8;
-    count: u64;
-}
-
-public machine provider_applies_to_interpreter(
-    entry: RetainedProviderEntry
-) -> bool8
-    reaches none {
-    !entry.has_target || entry.target_kind == TARGET_INTERPRETER
-}
-
-machine defaults_contains_id_in_slice(
-    entries: @[RetainedProviderEntry],
-    remaining: u64,
-    selection_id: u64
-) -> bool8
-    reaches none
-    requires remaining <= entries.length
-    terminates by remaining {
-    match remaining == 0u64 {
-        true -> false,
-        false -> {
-            let row_index: u64 = remaining - 1u64;
-            match entries[row_index].selection_id == selection_id {
-                true -> true,
-                false -> defaults_contains_id_in_slice(entries, row_index, selection_id)
+    machine collect(
+        choices: @[|sel|::RetainedProviderSelection],
+        slots: @[u64],
+        conditional: bool8,
+        coordinates: @[|sel|::RetainedOperatorCoordinate],
+        constants: @[|cu|::RetainedDeclaration],
+        applications: @[|sel|::RetainedProductApplication],
+        names: @[|po|::ProductOperandName],
+        operands: @[|po|::ProductStaticOperand],
+        captures: @[|cu|::SourceFile],
+        text: @[u8],
+        selected: @[|cu|::SourceFile],
+        out: @mutable [|cu|::TextSpan],
+        state: |paths|::Outcome,
+        index: u64
+    ) -> |paths|::Outcome
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition {
+            index == slots.length || !(state in |paths|::Outcome::Ready) -> state,
+            slots[index] >= choices.length -> |paths|::Outcome::Malformed,
+            _ -> {
+                let choice: |sel|::RetainedProviderSelection = choices[slots[index]];
+                let subject: |sel|::RetainedProviderSubject = choice.subject;
+                let active: Activation = activate(subject, coordinates, text, selected, conditional);
+                let result: |paths|::Outcome = match active {
+                    Activation::Invalid -> |paths|::Outcome::Malformed,
+                    Activation::Inactive -> state,
+                    Activation::Active -> {
+                        let from_subject: |paths|::Outcome = subject_files(subject, coordinates, text, selected, out, state, 0);
+                        let records: |paths|::Outcome = record_files(choice, constants, text, selected, out, from_subject, 0);
+                        let left: |paths|::Outcome = application_files(
+                            |sel|::subject_has_application(subject),
+                            subject.application_idx,
+                            applications,
+                            names,
+                            operands,
+                            captures,
+                            text,
+                            selected,
+                            out,
+                            records
+                        );
+                        application_files(
+                            choice.has_provider_application,
+                            choice.provider_application_idx,
+                            applications,
+                            names,
+                            operands,
+                            captures,
+                            text,
+                            selected,
+                            out,
+                            left
+                        )
+                    }
+                };
+                collect(choices, slots, conditional, coordinates, constants, applications, names, operands, captures, text, selected, out, result, index + 1)
             }
         }
     }
 }
 
-public machine extend_interpreter_package_defaults_into(
-    incoming_defaults: @[RetainedProviderEntry],
-    out_entries: @mutable [RetainedProviderEntry],
-    count: u64
-) -> HandoffCollectionOutcome
-    reaches none
-    requires count <= out_entries.length
-    ensures result.count <= out_entries.length {
-    walk(incoming_defaults, 0u64, out_entries, count)
+data Activation [copy] {
+    case Invalid;
+    case Inactive;
+    case Active;
+}
+
+machine activate(
+    subject: |sel|::RetainedProviderSubject,
+    coords: @[|sel|::RetainedOperatorCoordinate],
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    conditional: bool8
+) -> Activation {
+    let first: u64 = subject.family.coord_start;
+    let len: u64 = subject.family.coord_len;
+    transition {
+        subject.kind == |sel|::SUBJECT_DECLARATION ->
+            match !conditional || |paths|::loaded(text, selected, subject.declaration.source.path) {
+                true -> Activation::Active,
+                false -> Activation::Inactive
+            },
+        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || len == 0 || first > coords.length || len > coords.length - first -> Activation::Invalid,
+        !conditional || any_loaded(coords, text, selected, first, len) -> Activation::Active,
+        _ -> Activation::Inactive
+    }
+
+    machine any_loaded(
+        coords: @[|sel|::RetainedOperatorCoordinate],
+        text: @[u8],
+        selected: @[|cu|::SourceFile],
+        index: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= coords.length -> false,
+            |paths|::loaded(text, selected, coords[index].declaration.source.path) -> true,
+            _ -> any_loaded(coords, text, selected, index + 1, remaining - 1)
+        }
+    }
+}
+
+machine subject_files(
+    subject: |sel|::RetainedProviderSubject,
+    coordinates: @[|sel|::RetainedOperatorCoordinate],
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    out: @mutable [|cu|::TextSpan],
+    state: |paths|::Outcome,
+    index: u64
+) -> |paths|::Outcome
+    terminates by subject.family.coord_len -| index {
+    let first: u64 = subject.family.coord_start;
+    let len: u64 = subject.family.coord_len;
+    transition {
+        !(state in |paths|::Outcome::Ready) -> state,
+        subject.kind == |sel|::SUBJECT_DECLARATION -> |paths|::require_file(text, selected, subject.declaration.source, out, state),
+        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || first > coordinates.length || len > coordinates.length - first -> |paths|::Outcome::Malformed,
+        index >= len -> state,
+        _ -> {
+            let member: |cu|::RetainedDeclaration = |sel|::subject_declaration_at(subject, coordinates, index);
+            let result: |paths|::Outcome = |paths|::require_file(text, selected, member.source, out, state);
+            subject_files(subject, coordinates, text, selected, out, result, index + 1)
+        }
+    }
+}
+
+machine record_files(
+    choice: |sel|::RetainedProviderSelection,
+    constants: @[|cu|::RetainedDeclaration],
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    out: @mutable [|cu|::TextSpan],
+    state: |paths|::Outcome,
+    index: u64
+) -> |paths|::Outcome
+    terminates by choice.record_const_len -| index {
+    let first: u64 = choice.record_const_start;
+    transition {
+        !(state in |paths|::Outcome::Ready) -> state,
+        first > constants.length || choice.record_const_len > constants.length - first || index > choice.record_const_len -> |paths|::Outcome::Malformed,
+        _ -> {
+            let record: |cu|::RetainedDeclaration = |sel|::selection_record_declaration_at(choice, constants, index);
+            let result: |paths|::Outcome = |paths|::require_file(text, selected, record.source, out, state);
+            transition index == choice.record_const_len {
+                true -> result,
+                false -> record_files(choice, constants, text, selected, out, result, index + 1)
+            }
+        }
+    }
+}
+
+machine application_files(
+    present: bool8,
+    index: u64,
+    applications: @[|sel|::RetainedProductApplication],
+    names: @[|po|::ProductOperandName],
+    operands: @[|po|::ProductStaticOperand],
+    captures: @[|cu|::SourceFile],
+    text: @[u8],
+    selected: @[|cu|::SourceFile],
+    out: @mutable [|cu|::TextSpan],
+    state: |paths|::Outcome
+) -> |paths|::Outcome {
+    transition {
+        !present || !(state in |paths|::Outcome::Ready) -> state,
+        index >= applications.length -> |paths|::Outcome::MissingCapture,
+        _ -> {
+            let app: |sel|::RetainedProductApplication = applications[index];
+            let n: u64 = app.name_start +| app.name_len;
+            let o: u64 = app.operand_start +| app.operand_len;
+            let c: u64 = app.source_start +| app.source_len;
+            transition {
+                n > names.length || o > operands.length || c > captures.length || app.name_start > n || app.operand_start > o || app.source_start > c ->
+                    |paths|::Outcome::Malformed,
+                _ -> {
+                    mutable cursor: |sel|::Declarations;
+                    walk(
+                        @names[app.name_start..n],
+                        @operands[app.operand_start..o],
+                        @captures[app.source_start..c],
+                        text,
+                        selected,
+                        out,
+                        state,
+                        @mutable cursor,
+                        app.name_len +| app.operand_len
+                    )
+                }
+            }
+        }
+    }
 
     machine walk(
-        incoming_defaults: @[RetainedProviderEntry],
-        incoming_index: u64,
-        out_entries: @mutable [RetainedProviderEntry],
-        count: u64
-    ) -> HandoffCollectionOutcome
-        reaches none
-        requires incoming_index <= incoming_defaults.length
-        requires count <= out_entries.length
-        ensures result.count <= out_entries.length
-        terminates by incoming_defaults.length - incoming_index {
-        match incoming_index == incoming_defaults.length {
-            true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
-            false -> {
-                let entry: RetainedProviderEntry = incoming_defaults[incoming_index];
-                match provider_applies_to_interpreter(entry) && !defaults_contains_id_in_slice(@out_entries[..], count, entry.selection_id) {
-                    false -> walk(incoming_defaults, incoming_index + 1u64, out_entries, count),
-                    true ->
-                        match count >= out_entries.length {
-                            true -> HandoffCollectionOutcome { status: HANDOFF_CAPACITY_EXCEEDED, count: count },
-                            false -> {
-                                out_entries[count] = entry;
-                                walk(incoming_defaults, incoming_index + 1u64, out_entries, count + 1u64)
+        names: @[|po|::ProductOperandName],
+        operands: @[|po|::ProductStaticOperand],
+        sources: @[|cu|::SourceFile],
+        text: @[u8],
+        selected: @[|cu|::SourceFile],
+        out: @mutable [|cu|::TextSpan],
+        state: |paths|::Outcome,
+        cursor: @mutable |sel|::Declarations,
+        remaining: u64
+    ) -> |paths|::Outcome
+        terminates by remaining {
+        transition {
+            remaining == 0 || !(state in |paths|::Outcome::Ready) -> state,
+            _ -> {
+                transition |sel|::next_declaration(names, operands, cursor) {
+                    |sel|::Declaration::End -> state,
+                    |sel|::Declaration::Span { value } -> {
+                        let source: u64 = value.source_id.index;
+                        transition source < sources.length && sources[source].source_id.index == source {
+                            false -> |paths|::Outcome::MissingCapture,
+                            true -> {
+                                let next: |paths|::Outcome = |paths|::require_file(text, selected, sources[source], out, state);
+                                walk(names, operands, sources, text, selected, out, next, cursor, remaining - 1)
                             }
                         }
-                }
-            }
-        }
-    }
-}
-
-public machine extend_interpreter_package_defaults(
-    incoming_defaults: @[RetainedProviderEntry],
-    table: @mutable InterpretedDefaultTable
-) -> u8
-    reaches none {
-    let bounded_count: u64 = match table.count <= MAX_HANDOFF_DEFAULTS {
-        true -> table.count,
-        false -> MAX_HANDOFF_DEFAULTS
-    };
-    let outcome: HandoffCollectionOutcome = extend_interpreter_package_defaults_into(incoming_defaults, @mutable table.entries[..], bounded_count);
-    table.count = outcome.count;
-    outcome.status
-}
-
-machine sorted_paths_contains(
-    sorted_build_paths: @[u64],
-    target_path_id: u64
-) -> bool8
-    reaches none {
-    search(sorted_build_paths, 0u64, sorted_build_paths.length, target_path_id)
-
-    machine search(
-        sorted_build_paths: @[u64],
-        low_index: u64,
-        high_index: u64,
-        target_path_id: u64
-    ) -> bool8
-        reaches none
-        requires high_index <= sorted_build_paths.length
-        requires low_index <= high_index
-        terminates by high_index - low_index {
-        match low_index == high_index {
-            true -> false,
-            false -> {
-                let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
-                let next_low: u64 = midpoint + 1u64;
-                match low_index <= midpoint && midpoint < high_index && next_low <= high_index && high_index - next_low < high_index - low_index
-                        && midpoint - low_index < high_index - low_index {
-                    false -> false,
-                    true -> {
-                        let candidate: u64 = sorted_build_paths[midpoint];
-                        match candidate == target_path_id {
-                            true -> true,
-                            false ->
-                                match candidate < target_path_id {
-                                    true -> search(sorted_build_paths, next_low, high_index, target_path_id),
-                                    false -> search(sorted_build_paths, low_index, midpoint, target_path_id)
-                                }
-                        }
                     }
                 }
             }
         }
     }
-}
-
-machine insert_sorted_unique_path(
-    items: @mutable [u64],
-    current_count: u64,
-    value: u64
-) -> InsertPathOutcome
-    reaches none
-    requires current_count <= items.length
-    ensures result.count <= items.length {
-    let insert_pos: u64 = find_pos(@items[..], current_count, 0u64, value);
-    match insert_pos < current_count && items[insert_pos] == value {
-        true -> InsertPathOutcome { overflowed: false, count: current_count },
-        false ->
-            match current_count >= items.length {
-                true -> InsertPathOutcome { overflowed: true, count: current_count },
-                false -> {
-                    shift_right(items, current_count, insert_pos);
-                    items[insert_pos] = value;
-                    InsertPathOutcome { overflowed: false, count: current_count + 1u64 }
-                }
-            }
-    }
-
-    machine find_pos(
-        items: @[u64],
-        count: u64,
-        scan_index: u64,
-        value: u64
-    ) -> u64
-        reaches none
-        requires count <= items.length
-        requires scan_index <= count
-        ensures result <= count
-        terminates by count - scan_index {
-        match scan_index == count {
-            true -> count,
-            false ->
-                match items[scan_index] >= value {
-                    true -> scan_index,
-                    false -> find_pos(items, count, scan_index + 1u64, value)
-                }
-        }
-    }
-
-    machine shift_right(
-        items: @mutable [u64],
-        write_index: u64,
-        stop_index: u64
-    )
-        reaches none
-        requires write_index < items.length
-        requires stop_index <= write_index
-        terminates by write_index - stop_index {
-        match write_index == stop_index {
-            true -> {},
-            false -> {
-                let prev_index: u64 = write_index - 1u64;
-                items[write_index] = items[prev_index];
-                shift_right(items, prev_index, stop_index)
-            }
-        }
-    }
-}
-
-machine record_missing_base_path_into(
-    sorted_build_paths: @[u64],
-    path_id: u64,
-    stratum: u8,
-    out_path_ids: @mutable [u64],
-    count: u64
-) -> HandoffCollectionOutcome
-    reaches none
-    requires count <= out_path_ids.length
-    ensures result.count <= out_path_ids.length {
-    match stratum == STRATUM_BASE && !sorted_paths_contains(sorted_build_paths, path_id) {
-        false -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
-        true -> {
-            let inserted: InsertPathOutcome = insert_sorted_unique_path(out_path_ids, count, path_id);
-            match inserted.overflowed {
-                true -> HandoffCollectionOutcome { status: HANDOFF_CAPACITY_EXCEEDED, count: count },
-                false -> HandoffCollectionOutcome { status: HANDOFF_OK, count: inserted.count }
-            }
-        }
-    }
-}
-
-machine collect_entry_required_paths_into(
-    sorted_build_paths: @[u64],
-    entry: RetainedProviderEntry,
-    out_path_ids: @mutable [u64],
-    count: u64
-) -> HandoffCollectionOutcome
-    reaches none
-    requires count <= out_path_ids.length
-    ensures result.count <= out_path_ids.length {
-    let o1: HandoffCollectionOutcome = record_missing_base_path_into(sorted_build_paths, entry.subject_path_id, entry.subject_stratum, out_path_ids, count);
-    match o1.status != HANDOFF_OK {
-        true -> o1,
-        false -> {
-            let o2: HandoffCollectionOutcome = record_missing_base_path_into(
-                sorted_build_paths,
-                entry.record_path_id,
-                entry.record_stratum,
-                out_path_ids,
-                o1.count
-            );
-            match o2.status != HANDOFF_OK {
-                true -> o2,
-                false ->
-                    match !entry.has_application_anchor {
-                        true -> o2,
-                        false ->
-                            match !entry.application_source_present {
-                                true -> HandoffCollectionOutcome { status: HANDOFF_MISSING_CAPTURED_SOURCE, count: o2.count },
-                                false ->
-                                    record_missing_base_path_into(
-                                        sorted_build_paths,
-                                        entry.application_path_id,
-                                        entry.application_stratum,
-                                        out_path_ids,
-                                        o2.count
-                                    )
-                            }
-                    }
-            }
-        }
-    }
-}
-
-public machine collect_required_handoff_source_paths_into(
-    overrides: @[RetainedProviderEntry],
-    defaults: @[RetainedProviderEntry],
-    sorted_build_paths: @[u64],
-    out_path_ids: @mutable [u64]
-) -> HandoffCollectionOutcome
-    reaches none
-    ensures result.count <= out_path_ids.length {
-    match overrides.length == 0u64 && defaults.length == 0u64 {
-        true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: 0u64 },
-        false -> {
-            let after_overrides: HandoffCollectionOutcome = walk_overrides(overrides, sorted_build_paths, 0u64, out_path_ids, 0u64);
-            match after_overrides.status != HANDOFF_OK {
-                true -> after_overrides,
-                false -> walk_defaults(defaults, sorted_build_paths, 0u64, out_path_ids, after_overrides.count)
-            }
-        }
-    }
-
-    machine walk_overrides(
-        overrides: @[RetainedProviderEntry],
-        sorted_build_paths: @[u64],
-        override_index: u64,
-        out_path_ids: @mutable [u64],
-        count: u64
-    ) -> HandoffCollectionOutcome
-        reaches none
-        requires override_index <= overrides.length
-        requires count <= out_path_ids.length
-        ensures result.count <= out_path_ids.length
-        terminates by overrides.length - override_index {
-        match override_index == overrides.length {
-            true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
-            false -> {
-                let next: HandoffCollectionOutcome = collect_entry_required_paths_into(sorted_build_paths, overrides[override_index], out_path_ids, count);
-                match next.status != HANDOFF_OK {
-                    true -> next,
-                    false -> walk_overrides(overrides, sorted_build_paths, override_index + 1u64, out_path_ids, next.count)
-                }
-            }
-        }
-    }
-
-    machine walk_defaults(
-        defaults: @[RetainedProviderEntry],
-        sorted_build_paths: @[u64],
-        default_index: u64,
-        out_path_ids: @mutable [u64],
-        count: u64
-    ) -> HandoffCollectionOutcome
-        reaches none
-        requires default_index <= defaults.length
-        requires count <= out_path_ids.length
-        ensures result.count <= out_path_ids.length
-        terminates by defaults.length - default_index {
-        match default_index == defaults.length {
-            true -> HandoffCollectionOutcome { status: HANDOFF_OK, count: count },
-            false -> {
-                let entry: RetainedProviderEntry = defaults[default_index];
-                // Package defaults enter only when their subject is already loaded in Build.
-                match !sorted_paths_contains(sorted_build_paths, entry.subject_path_id) {
-                    true -> walk_defaults(defaults, sorted_build_paths, default_index + 1u64, out_path_ids, count),
-                    false -> {
-                        let next: HandoffCollectionOutcome = collect_entry_required_paths_into(sorted_build_paths, entry, out_path_ids, count);
-                        match next.status != HANDOFF_OK {
-                            true -> next,
-                            false -> walk_defaults(defaults, sorted_build_paths, default_index + 1u64, out_path_ids, next.count)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine collect_required_handoff_source_paths(
-    overrides: @[RetainedProviderEntry],
-    defaults: @[RetainedProviderEntry],
-    sorted_build_paths: @[u64],
-    output: @mutable RequiredSourcePathTable
-) -> u8
-    reaches none {
-    let outcome: HandoffCollectionOutcome = collect_required_handoff_source_paths_into(overrides, defaults, sorted_build_paths, @mutable output.path_ids[..]);
-    output.status = outcome.status;
-    output.count = outcome.count;
-    outcome.status
 }
 
 public const OUTPUT_MODE_EMIT_PSI: u8 = 0u8;
