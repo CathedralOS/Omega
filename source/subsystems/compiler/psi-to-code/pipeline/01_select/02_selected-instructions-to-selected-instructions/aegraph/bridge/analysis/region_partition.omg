@@ -136,96 +136,62 @@ public machine clobbers_live_unit_at(
     }
 }
 
-machine has_known_const(
-    valid: @[u8],
-    v: u32
-) -> bool8 {
-    let i: u64 = v as u64;
-    transition i < valid.length {
-        true -> {
-            valid[i] != 0u8
-        },
-        false -> false
+// The evidence needed to fold a compare belongs to one register.
+// A constant always carries its value, including a genuine zero.
+public data RegisterFact [copy] {
+    case Unknown;
+    case SingleDefinition;
+    case Constant(value: u64);
+}
+
+machine fact_at(
+    facts: @[RegisterFact],
+    id: u32
+) -> RegisterFact {
+    let i: u64 = id as u64;
+    match i < facts.length {
+        true -> facts[i],
+        false -> RegisterFact::Unknown
     }
 }
 
-machine get_known_const(
-    vals: @[u64],
-    v: u32
-) -> u64 {
-    let i: u64 = v as u64;
-    transition i < vals.length {
-        true -> vals[i],
-        false -> 0u64
-    }
-}
-
-machine get_def_count(
-    defs: @[u32],
-    v: u32
-) -> u32 {
-    let i: u64 = v as u64;
-    transition i < defs.length {
-        true -> defs[i],
-        false -> 0u32
-    }
-}
-
-public machine known_flag_outcome_from_compare(
+machine known_flag_outcome_from_compare(
     inst: BridgeInst,
-    known_consts: @[u64],
-    known_const_valid: @[u8],
-    def_count: @[u32]
+    facts: @[RegisterFact]
 ) -> FlagOutcome {
-    let unknown: FlagOutcome = FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 };
-    transition inst.kind == BK_CMP_REG && inst.use_count == 2u8 {
-        true -> {
-            let l: u32 = inst.op0;
-            let r: u32 = inst.op1;
-            transition has_known_const(known_const_valid, l) && has_known_const(known_const_valid, r) {
-                true -> FlagOutcome {
-                        known: true,
-                        lhs: get_known_const(known_consts, l),
-                        rhs: get_known_const(known_consts, r)
-                    },
-                false -> {
-                    transition l == r && get_def_count(def_count, l) == 1u32 {
-                        true -> FlagOutcome { known: true, lhs: 0u64, rhs: 0u64 },
-                        false -> unknown
-                    }
-                }
-            }
-        },
-        false -> {
-            transition inst.kind == BK_CMP_ZERO && inst.use_count == 1u8 {
-                true -> {
-                    transition has_known_const(known_const_valid, inst.op0) {
-                        true -> FlagOutcome {
-                                known: true,
-                                lhs: get_known_const(known_consts, inst.op0),
-                                rhs: 0u64
-                            },
-                        false -> unknown
-                    }
-                },
-                false -> {
-                    transition inst.kind == BK_CMP_IMM && inst.use_count == 1u8 {
-                        true -> {
-                            transition has_known_const(known_const_valid, inst.op0) {
-                                true -> FlagOutcome {
-                                        known: true,
-                                        lhs: get_known_const(known_consts, inst.op0),
-                                        rhs: inst.cmp_imm
-                                    },
-                                false -> unknown
-                            }
-                        },
-                        false -> unknown
-                    }
-                }
-            }
-        }
+    let unknown: FlagOutcome = FlagOutcome { .. };
+    match fact_at(facts, inst.op0) {
+        RegisterFact::Unknown -> unknown,
+        RegisterFact::SingleDefinition ->
+            match inst.kind == BK_CMP_REG && inst.use_count == 2 && inst.op0 == inst.op1 {
+                true -> FlagOutcome { known: true, lhs: 0, rhs: 0 },
+                false -> unknown
+            },
+        RegisterFact::Constant { value } -> compare_constant(inst, value, facts)
     }
+}
+
+machine compare_constant(
+    inst: BridgeInst,
+    lhs: u64,
+    facts: @[RegisterFact]
+) -> FlagOutcome {
+    transition {
+        inst.kind == BK_CMP_REG && inst.use_count == 2 ->
+            match fact_at(facts, inst.op1) {
+                RegisterFact::Constant { value } -> FlagOutcome { known: true, lhs: lhs, rhs: value },
+                RegisterFact::Unknown -> FlagOutcome { .. },
+                RegisterFact::SingleDefinition -> FlagOutcome { .. }
+            },
+        inst.kind == BK_CMP_ZERO && inst.use_count == 1 -> FlagOutcome { known: true, lhs: lhs, rhs: 0 },
+        inst.kind == BK_CMP_IMM && inst.use_count == 1 -> FlagOutcome { known: true, lhs: lhs, rhs: inst.cmp_imm },
+        _ -> FlagOutcome { .. }
+    }
+}
+
+public data Partition [copy] {
+    case Complete(count: u64);
+    case InsufficientStorage;
 }
 
 data RegionGrow [copy] {
@@ -277,49 +243,32 @@ machine grow_pure_region_loop(
     }
 }
 
-machine push_region_if(
-    out: @mutable [RegionSpan],
-    count: u64,
-    span: RegionSpan
-) -> u64 {
-    let olen: u64 = out.length;
-    transition count < olen {
-        true -> {
-            out[count] = span;
-            count + 1u64
-        },
-        false -> count
-    }
-}
-
 machine partition_loop(
     insts: @[BridgeInst],
     live_after: @[u64],
-    known_consts: @[u64],
-    known_const_valid: @[u8],
-    def_count: @[u32],
+    facts: @[RegisterFact],
     i: u64,
     len: u64,
     out_regions: @mutable [RegionSpan],
     out_count: u64
-) -> u64
+) -> Partition
     requires len <= insts.length
     requires len <= live_after.length
     requires i <= len
     terminates by len - i {
     transition i >= len {
-        true -> out_count,
+        true -> Partition::Complete { count: out_count },
         false -> {
             let inst: BridgeInst = insts[i];
             transition !inst.is_eligible_pure {
-                true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, i + 1u64, len, out_regions, out_count),
+                true -> partition_loop(insts, live_after, facts, i + 1u64, len, out_regions, out_count),
                 false -> {
                     let start: u64 = i;
                     let init_sel: bool8 = inst.kind == BK_SELECT;
                     let init_clob: bool8 = inst.clobber_mask != 0u64;
                     let init_mask: u64 = live_after[i] | inst.implicit_use_mask;
                     let grown: RegionGrow = grow_pure_region_loop(insts, live_after, i + 1u64, len, init_sel, init_clob, init_mask);
-                    let flags: FlagOutcome = resolve_region_flags(insts, start, grown.has_select, known_consts, known_const_valid, def_count);
+                    let flags: FlagOutcome = resolve_region_flags(insts, start, grown.has_select, facts);
                     let span: RegionSpan = RegionSpan {
                         start: start,
                         end: grown.end,
@@ -327,11 +276,12 @@ machine partition_loop(
                         has_select: grown.has_select,
                         flags: flags
                     };
-                    let next_count: u64 = push_region_if(out_regions, out_count, span);
-                    let next_i: u64 = grown.end;
-                    transition len - next_i < len - i {
-                        true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
-                        false -> next_count
+                    transition out_count < out_regions.length {
+                        false -> Partition::InsufficientStorage,
+                        true -> {
+                            out_regions[out_count] = span;
+                            partition_loop(insts, live_after, facts, grown.end, len, out_regions, out_count + 1)
+                        }
                     }
                 }
             }
@@ -343,29 +293,26 @@ machine resolve_region_flags(
     insts: @[BridgeInst],
     start: u64,
     has_select: bool8,
-    known_consts: @[u64],
-    known_const_valid: @[u8],
-    def_count: @[u32]
+    facts: @[RegisterFact]
 ) -> FlagOutcome
     requires start <= insts.length {
     transition has_select && start > 0u64 {
-        true -> known_flag_outcome_from_compare(insts[start - 1u64], known_consts, known_const_valid, def_count),
+        true -> known_flag_outcome_from_compare(insts[start - 1u64], facts),
         false -> FlagOutcome { known: false, lhs: 0u64, rhs: 0u64 }
     }
 }
 
+// Only a complete partition publishes a region count.
 public machine partition_block_pure_regions(
     insts: @[BridgeInst],
     len: u64,
     term_implicit_use_mask: u64,
-    known_consts: @[u64],
-    known_const_valid: @[u8],
-    def_count: @[u32],
+    facts: @[RegisterFact],
     live_after: @mutable [u64],
     out_regions: @mutable [RegionSpan]
-) -> u64
+) -> Partition
     requires len <= insts.length
     requires len <= live_after.length {
     _ = compute_live_implicit_units_masks(insts, len, term_implicit_use_mask, live_after);
-    partition_loop(insts, live_after, known_consts, known_const_valid, def_count, 0u64, len, out_regions, 0u64)
+    partition_loop(insts, live_after, facts, 0u64, len, out_regions, 0u64)
 }
