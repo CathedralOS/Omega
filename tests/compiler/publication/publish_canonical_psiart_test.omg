@@ -1058,7 +1058,7 @@ public machine test_layout_queries_require_checked_fixed_layouts()
     verdict.ranges[1] = |checked_verdict|::unsigned_interval(5, 5);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    program.insts[1].arg_a = |typed_table|::TYPE_USIZE;
+    program.insts[1].arg_a = |typed_table|::TYPE_ADDRESS;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
@@ -2638,10 +2638,21 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
     program.fields[0].type_id = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 1, 14, 0);
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    program.machines[0].return_type = |typed_table|::TYPE_USIZE;
-    program.insts[4].type_id = |typed_table|::TYPE_USIZE;
-    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_USIZE;
-    program.fields[0].type_id = |typed_table|::TYPE_USIZE;
+    program.machines[0].return_type = |typed_table|::TYPE_ADDRESS;
+    program.insts[4].type_id = |typed_table|::TYPE_ADDRESS;
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_ADDRESS;
+    program.fields[0].type_id = |typed_table|::TYPE_ADDRESS;
+    |handoff|::freeze(@resolved, @typed, @mutable program.types);
+    let location: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_semantic_round_trip(bufs, location);
+    require_ok(|scalar_body|::same_type(bufs.workspace.input.ops[4].result.scalar_type, |scalar_body|::address_type()));
+    // An equally wide count cannot stand in for the declared address.
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.machines[0].return_type = |typed_table|::TYPE_U64;
@@ -12435,7 +12446,7 @@ machine check_narrowing_cast(
     bufs: @mutable CanonicalPsiartTestBufs
 )
     crashes? Trap {
-    // `TYPE_UNTYPED_INT -> TYPE_U32` exact narrowing cast publishes cleanly; `TYPE_USIZE -> TYPE_U32` stays refused.
+    // A literal may narrow exactly. An address still needs an explicit fit proof.
     mutable resolved_c: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed_c: |typed_table|::TypedSyntaxSideTable;
     mutable program_c: |lowered_ir|::LoweredProgram;
@@ -12506,7 +12517,7 @@ machine check_narrowing_cast(
     verdict_c.exact_arithmetic_proved[4] = true;
     match untyped_lit > 0u32 && (untyped_lit as u64) <= program_c.insts.length {
         true -> {
-            program_c.insts[(untyped_lit as u64) - 1u64].type_id = |typed_table|::TYPE_USIZE;
+            program_c.insts[(untyped_lit as u64) - 1u64].type_id = |typed_table|::TYPE_ADDRESS;
         },
         false -> {
             require_ok(false);
