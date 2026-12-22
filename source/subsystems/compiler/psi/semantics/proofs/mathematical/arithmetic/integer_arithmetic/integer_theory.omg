@@ -13,6 +13,8 @@ use bitwise/operations.omg as bitwise_ops;
 use binary/int_bridge.omg;
 use binary/order.omg as binary_order;
 use binary/arithmetic.omg as binary_arithmetic;
+use ieee/narrow_widen.omg;
+use ieee/basic.omg as ieee_basic;
 use ieee/order.omg as ieee_order;
 use ieee/operations.omg as ieee_operations;
 use binary/operations.omg as binary_operations;
@@ -443,6 +445,69 @@ public machine ensure_ieee_order_laws(
                 true -> {
                     theory.ieee_order_laws = result;
                     theory.has_ieee_order_laws = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_ieee_basic_ops(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_ieee_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_arith_ops(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_ieee_basic_ops -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            let result: |ico|::IeeeBasicOps = |ieee_basic|::emit(arena, terms, memo, work, decls, theory.binary_ops, theory.binary_arith_ops, theory.ieee_ops);
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.ieee_basic_ops = result;
+                    theory.has_ieee_basic_ops = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_ieee_narrow_widen_law(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_ieee_basic_ops(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_ieee_narrow_widen_law -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            let result: |ico|::IeeeNarrowWidenLaw = |narrow_widen|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                decls,
+                theory.binary_ops,
+                theory.binary_arith_ops,
+                theory.ieee_ops,
+                @theory.ieee_basic_ops
+            );
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.ieee_narrow_widen_law = result;
+                    theory.has_ieee_narrow_widen_law = true;
                     true
                 }
             }
