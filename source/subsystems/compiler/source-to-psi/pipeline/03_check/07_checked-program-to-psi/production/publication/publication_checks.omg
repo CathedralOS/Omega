@@ -7,13 +7,42 @@ use {stage07_build_bindings}/bindings.omg as stage07_bindings;
 use {stage07_build_custody}/custody.omg as stage07_custody;
 use {stage07_production_and_build}/production_verification.omg as stage07_production;
 use {stage07_source}/selections.omg as stage07_source_selections;
-use {stage07_publication_provider_supply}/validation.omg as stage07_provider_supply;
 
 machine default_package_key(
 ) -> [u8; 32] {
     [
-        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8,
-        11u8, 11u8, 11u8, 11u8, 11u8, 11u8, 11u8
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8
     ]
 }
 
@@ -109,7 +138,9 @@ machine validate_publication_custody(
                 custody.artifact_custody_lo,
                 custody.artifact_custody_hi
             );
-            let target_ok: bool8 = |stage07_provider_supply|::selection_applies_to_target(custody.selection_target_id, custody.requested_target_id);
+            // A zero selection is target-independent. A qualified selection
+            // needs the same concrete deployment at publication.
+            let target_ok: bool8 = custody.selection_target_id == 0 || custody.selection_target_id == custody.requested_target_id;
 
             binding_custody_ok && portable_seal.status == |stage07_custody|::CUSTODY_OK && consent_status == |stage07_custody|::CUSTODY_OK && production_status == |stage07_production|::PRODUCTION_OK
                 && selection_custody_ok && target_ok

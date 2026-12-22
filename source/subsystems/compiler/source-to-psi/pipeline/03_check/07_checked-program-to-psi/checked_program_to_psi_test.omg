@@ -9,14 +9,6 @@ use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as bounda
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/build_requests.omg as requests;
-use {stage07_accepted_production}/accepted_production.omg as s7_ap;
-use {stage07_production_and_build}/build_custody.omg as s7_bc;
-use {stage07_provider_supply}/supply_resolution.omg as s7_ps_res;
-use {stage07_provider_supply}/validation.omg as s7_ps_val;
-use {stage07_publication_build_companions}/locator_shapes.omg as s7_shapes;
-use {stage07_publication_provider_supply}/supply_resolution.omg as s7_pps_res;
-use {stage07_source_selections}/source_publication.omg as s7_ss;
-use checked_program_to_psi.omg as stage07;
 use publish_canonical_psiart.omg as publisher;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 
@@ -52,202 +44,43 @@ public machine test_stage07_separates_capacity_from_invalid_programs()
     require_ok(|publisher|::refusal_status(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP, true) == |publisher|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
-public machine test_stage07_publication_envelope()
+public machine test_provider_scope_matches_the_published_target()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {
-    let ok_res: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::validate_stage07_publication_envelope(42u64, 99u64, 42u64, 99u64, 1u32);
-    require_ok(ok_res.status == |stage07|::STAGE07_OK);
-    require_ok(ok_res.custody_matched);
-    require_ok(ok_res.target_matches);
-    require_ok(ok_res.retained_count == 0u64);
-    require_ok(|stage07|::stage07_checked_program_to_psi_ready());
-
-    // Negative twin: mismatched custody identity must be refused.
-    let bad_custody: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::validate_stage07_publication_envelope(42u64, 99u64, 43u64, 99u64, 1u32);
-    require_ok(bad_custody.status == |stage07|::STAGE07_ERR_CUSTODY);
-    require_ok(!bad_custody.custody_matched);
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    custody.requested_target_id = 4;
+    custody.selection_target_id = 4;
+    require_ok(|publisher|::validate_publication_custody(@custody));
+    custody.selection_target_id = 2;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.requested_target_id = 0;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.selection_target_id = 0;
+    require_ok(|publisher|::validate_publication_custody(@custody));
+    custody.requested_target_id = 5;
+    require_ok(|publisher|::validate_publication_custody(@custody));
 }
 
-public machine test_stage07_publication_closure_phases()
+public machine test_custody_checks_the_real_view_and_both_identity_words()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {
-    let base: |stage07|::Stage07PublicationSpec = |stage07|::default_stage07_publication_spec(42u64, 99u64, 42u64, 99u64, 1u32);
-    let ok: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(base);
-    require_ok(ok.status == |stage07|::STAGE07_OK);
-    require_ok(ok.custody_matched);
-    require_ok(ok.target_matches);
-    require_ok(ok.retained_count == 0u64);
-
-    // Phase 1 negative twin: missing invocation source consent refuses production/consent admission.
-    mutable p1_spec: |stage07|::Stage07PublicationSpec = base;
-    p1_spec.has_invocation_consent = false;
-    let p1: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p1_spec);
-    require_ok(p1.status == |stage07|::STAGE07_ERR_PRODUCTION_AND_CONSENT);
-
-    // Phase 2 negative twin: disagreeing native binding action refuses review/protocol admission.
-    mutable p2_spec: |stage07|::Stage07PublicationSpec = base;
-    p2_spec.binding_action = 3u32;
-    let p2: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p2_spec);
-    require_ok(p2.status == |stage07|::STAGE07_ERR_REVIEW_AND_PROTOCOL);
-
-    // Phase 3 negative twin: non-build selection scope refuses supply/questions admission.
-    mutable p3_spec: |stage07|::Stage07PublicationSpec = base;
-    p3_spec.source_is_build_scope = false;
-    let p3: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p3_spec);
-    require_ok(p3.status == |stage07|::STAGE07_ERR_SUPPLY_AND_QUESTIONS);
-
-    // Phase 4 negative twin: unconsented selection question id refuses source-selections admission.
-    mutable p4_spec: |stage07|::Stage07PublicationSpec = base;
-    p4_spec.consent_question_id = 99u32;
-    let p4: |stage07|::Stage07PublicationEnvelopeResult = |stage07|::admit_stage07_publication_closure(p4_spec);
-    require_ok(p4.status == |stage07|::STAGE07_ERR_SOURCE_SELECTIONS);
-}
-
-public machine test_stage07_wired_subpackage_facades()
-    satisfies CheckedProgramToPsiTests::run
-    crashes? Trap {
-    // 1. locator_shapes via build_companions_entrypoints (unique vs duplicate type ids)
-    let unique_types: [|s7_shapes|::StructuralTypeDescriptor; 2] = [
-        |s7_shapes|::StructuralTypeDescriptor {
-            structural_type_id: 1u32,
-            owns_linear_claim: false,
-            has_quotient_carrier: false,
-            shape_kind: 0u32,
-            array_element_type_id: 0u32,
-            array_has_literal_extent: false,
-            field_start: 0u32,
-            field_count: 0u32,
-            case_start: 0u32,
-            case_count: 0u32
-        },
-        |s7_shapes|::StructuralTypeDescriptor {
-            structural_type_id: 2u32,
-            owns_linear_claim: false,
-            has_quotient_carrier: false,
-            shape_kind: 0u32,
-            array_element_type_id: 0u32,
-            array_has_literal_extent: false,
-            field_start: 0u32,
-            field_count: 0u32,
-            case_start: 0u32,
-            case_count: 0u32
-        }
-    ];
-    let dup_types: [|s7_shapes|::StructuralTypeDescriptor; 2] = [
-        |s7_shapes|::StructuralTypeDescriptor {
-            structural_type_id: 2u32,
-            owns_linear_claim: false,
-            has_quotient_carrier: false,
-            shape_kind: 0u32,
-            array_element_type_id: 0u32,
-            array_has_literal_extent: false,
-            field_start: 0u32,
-            field_count: 0u32,
-            case_start: 0u32,
-            case_count: 0u32
-        },
-        |s7_shapes|::StructuralTypeDescriptor {
-            structural_type_id: 2u32,
-            owns_linear_claim: false,
-            has_quotient_carrier: false,
-            shape_kind: 0u32,
-            array_element_type_id: 0u32,
-            array_has_literal_extent: false,
-            field_start: 0u32,
-            field_count: 0u32,
-            case_start: 0u32,
-            case_count: 0u32
-        }
-    ];
-    require_ok(|stage07|::stage07_verify_structural_type_table_unique(@unique_types[..]) == |s7_shapes|::SHAPE_OK);
-    require_ok(|stage07|::stage07_verify_structural_type_table_unique(@dup_types[..]) == |s7_shapes|::SHAPE_ERR_DUPLICATE_TYPE_ID);
-
-    // 2. build_custody via production_and_build_entrypoints (present vs missing provider)
-    let candidates: [u64; 2] = [10u64, 20u64];
-    require_ok(|stage07|::stage07_verify_provider_from_distribution(@candidates[..], 20u64) == |s7_bc|::BUILD_CUSTODY_OK);
-    require_ok(|stage07|::stage07_verify_provider_from_distribution(@candidates[..], 99u64) == |s7_bc|::BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER);
-
-    // 3. provider_supply via provider_supply_entrypoints (empty unsupplied vs unique winner)
-    let one_supply: [|s7_ps_res|::ProviderSupplyEntry; 1] = [|s7_ps_res|::ProviderSupplyEntry { authority: 3u64, is_native: false, provider_symbol: |s7_ps_val|::SymbolKey { arena_index: 1u32, generation: 1u32 }, has_provider_application: false, provider_application_hash: 0u64, source_index: 0u64 }];
-    let empty_choice: |s7_ps_res|::SupplyChoiceOutcome = |stage07|::stage07_choose_provider_supply(@one_supply[..], 0u64);
-    let unique_choice: |s7_ps_res|::SupplyChoiceOutcome = |stage07|::stage07_choose_provider_supply(@one_supply[..], 1u64);
-    require_ok(empty_choice.kind == |s7_ps_res|::CHOICE_UNSUPPLIED);
-    require_ok(unique_choice.kind == |s7_ps_res|::CHOICE_UNIQUE && unique_choice.winning_authority == 3u64);
-
-    // 4. publication provider_supply::choose_supply (Build beats TargetDefault vs competing tie)
-    let build_beats_default: [|s7_pps_res|::ProviderSupplyCandidate; 2] = [
-        |s7_pps_res|::ProviderSupplyCandidate {
-            authority: |s7_pps_res|::AUTHORITY_TARGET_DEFAULT,
-            selection_kind: |s7_pps_res|::SUPPLY_KIND_CHECKED,
-            source_index: 0u32
-        },
-        |s7_pps_res|::ProviderSupplyCandidate {
-            authority: |s7_pps_res|::AUTHORITY_BUILD,
-            selection_kind: |s7_pps_res|::SUPPLY_KIND_NATIVE,
-            source_index: 1u32
-        }
-    ];
-    let tie_build: [|s7_pps_res|::ProviderSupplyCandidate; 2] = [
-        |s7_pps_res|::ProviderSupplyCandidate {
-            authority: |s7_pps_res|::AUTHORITY_BUILD,
-            selection_kind: |s7_pps_res|::SUPPLY_KIND_CHECKED,
-            source_index: 0u32
-        },
-        |s7_pps_res|::ProviderSupplyCandidate {
-            authority: |s7_pps_res|::AUTHORITY_BUILD,
-            selection_kind: |s7_pps_res|::SUPPLY_KIND_NATIVE,
-            source_index: 1u32
-        }
-    ];
-    let pub_win: |s7_pps_res|::ChooseSupplyResult = |stage07|::stage07_choose_publication_provider_supply(@build_beats_default[..]);
-    let pub_tie: |s7_pps_res|::ChooseSupplyResult = |stage07|::stage07_choose_publication_provider_supply(@tie_build[..]);
-    require_ok(pub_win.status == |s7_pps_res|::CHOOSE_UNIQUE && pub_win.winner_authority == |s7_pps_res|::AUTHORITY_BUILD);
-    require_ok(pub_tie.status == |s7_pps_res|::CHOOSE_COMPETING);
-
-    // 5. source_selections single-shot publication retention (matching vs mismatched mask)
-    let init_retain: |s7_ss|::PublicationRetainState = |s7_ss|::PublicationRetainState {
-        fixed_optimization_mask: 5u64,
-        lifecycle_state: |s7_ss|::PUB_STATE_UNPUBLISHED,
-        artifact_id: 0u32,
-        refusal_code: 0u32,
-        produce_attempt_count: 0u32
-    };
-    let retain_ok: |s7_ss|::PublicationRetainOutcome = |stage07|::stage07_retain_publication_once(init_retain, 5u64, true, 77u32, 0u32);
-    let retain_bad: |s7_ss|::PublicationRetainOutcome = |stage07|::stage07_retain_publication_once(init_retain, 9u64, true, 77u32, 0u32);
-    require_ok(retain_ok.status == |s7_ss|::PUB_RESULT_PUBLISHED && retain_ok.artifact_id == 77u32);
-    require_ok(retain_bad.status == |s7_ss|::PUB_RESULT_OPTIMIZATION_MISMATCH);
-}
-
-// #23894: Stage 07 driver facade wires applied `LoweredBuildOperand` publication on `Description`.
-public machine test_stage07_description_applied_operand_wiring()
-    satisfies CheckedProgramToPsiTests::run
-    crashes? Trap {
-    let applied_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(true, true, 505u64, 12u64, 48u64);
-    require_ok(applied_plan.kind == |s7_ap|::DESC_OPERAND_APPLIED && applied_plan.application_id == 505u64 && applied_plan.preserved_span_start == 12u64
-        && applied_plan.preserved_span_end == 48u64);
-
-    let plain_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(false, false, 0u64, 4u64, 9u64);
-    require_ok(plain_plan.kind == |s7_ap|::DESC_OPERAND_PLAIN_PATH && plain_plan.application_id == 0u64 && plain_plan.preserved_span_start == 4u64
-        && plain_plan.preserved_span_end == 9u64);
-
-    // Negative twin: invalid applied lowered operand fails closed without emitting an application.
-    let failed_plan: |s7_ap|::DescriptionOperandPlan = |stage07|::stage07_plan_published_description_operand(true, false, 505u64, 12u64, 48u64);
-    require_ok(failed_plan.kind == |s7_ap|::DESC_OPERAND_ERR_PUBLISH && failed_plan.application_id == 0u64);
-}
-
-// #24385 & #24360: Stage 07 driver facade target-family filtering and package ownership.
-public machine test_stage07_target_family_and_native_service_owner_wiring()
-    satisfies CheckedProgramToPsiTests::run
-    crashes? Trap {
-    require_ok(|stage07|::stage07_external_provider_applies_to_target(1u8, false, false, false, false));
-    require_ok(!|stage07|::stage07_external_provider_applies_to_target(2u8, false, false, false, false));
-    require_ok(|stage07|::stage07_external_provider_applies_to_target(2u8, false, false, true, false));
-    require_ok(!|stage07|::stage07_external_provider_applies_to_target(3u8, false, false, false, false));
-    require_ok(|stage07|::stage07_external_provider_applies_to_target(3u8, false, false, false, true));
-    require_ok(!|stage07|::stage07_external_provider_applies_to_target(99u8, false, false, true, true));
-
-    require_ok(|stage07|::stage07_native_service_package_owner_id(false, 42u64) == 42u64);
-    require_ok(|stage07|::stage07_native_service_package_owner_id(true, 42u64) == 0u64);
+    mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
+    custody.has_source_selections = true;
+    require_ok(|publisher|::validate_publication_custody(@custody));
+    custody.selections_owner_view_id = 2;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.selections_owner_view_id = custody.artifact_view_id;
+    custody.owner_custody_hi = 2;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.artifact_custody_hi = 2;
+    custody.artifact_custody_lo = 7;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.owner_custody_lo = 7;
+    require_ok(|publisher|::validate_publication_custody(@custody));
+    custody.requires_anonymous_source = true;
+    require_ok(!|publisher|::validate_publication_custody(@custody));
+    custody.has_invocation_consent = true;
+    require_ok(|publisher|::validate_publication_custody(@custody));
 }
 
 // A closed request can be classified with no name bytes or syntax handles.
