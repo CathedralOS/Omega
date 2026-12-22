@@ -174,26 +174,18 @@ fn parses_domain_requires_and_access_policy_independently() {
 }
 
 #[test]
-fn rejects_retired_established_by_domain_clause() {
+fn rejects_unrecognized_clauses_before_and_after_domain_access() {
     for source in [
+        "domain D::Issued dropped by M;",
+        "domain D::Issued requires self > 0 dropped by M;",
+        "domain D::Issued access Policy dropped by M;",
         "domain D::Issued established by M;",
         "domain u64::Issued established by issue, Factory::issue;",
         "domain u64::Issued requires self > 0 established by issue;",
         "domain u64::Issued access Issuers established by issue;",
         "domain u64::Issued established by issue access Issuers;",
     ] {
-        let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "the `established by` domain clause is retired");
-        assert!(
-            error.message.contains("access |layout|::IssuedBy<"),
-            "got: {}",
-            error.message
-        );
-        assert!(
-            error.message.contains("IssuedByAny<"),
-            "got: {}",
-            error.message
-        );
+        crate::tests::parse_error(source);
     }
     let error = crate::tests::parse_error("domain u64::Issued access;");
     crate::tests::expect_error(&error, "identifier");
@@ -310,41 +302,26 @@ fn parses_issued_by_any_access_policy_with_array_literal_argument() {
 }
 
 #[test]
-fn rejects_legacy_domain_route_bodies_with_migration_guidance() {
-    let source = r#"
-        domain Reservation::Issued {
-            Reservations::issue;
-        }
-        "#;
-
-    let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(&error, "domain route bodies are retired");
-    assert!(error.message.contains("access |layout|::IssuedBy<"));
-}
-
-#[test]
-fn rejects_legacy_domain_body_predicates_with_migration_guidance() {
-    let source = r#"
-        domain Player::Alive {
-            self.health > 0;
-        }
-        "#;
-
-    let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(&error, "write domain predicates in `requires`");
-    assert!(error.message.contains("access |layout|::IssuedBy<"));
-}
-
-#[test]
-fn rejects_empty_domain_bodies_with_migration_guidance() {
+fn domain_bodies_require_a_clause_instead_of_braces() {
     for source in [
+        "domain Reservation::Issued { Reservations::issue; }",
+        "domain Player::Alive { self.health > 0; }",
         "domain u64::Tagged {}",
         "domain u64::Positive requires self > 0 { }",
         "domain<T> T::Tagged {}",
     ] {
         let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "empty domain bodies are retired");
+        crate::tests::expect_error(&error, "write domain predicates in `requires`");
         assert!(error.message.contains("end the declaration with `;`"));
+    }
+}
+
+#[test]
+fn domain_facts_can_use_ordinary_identifiers() {
+    for name in ["established", "dropped"] {
+        let parsed = crate::tests::parse_source(&format!("domain u8::Ready requires {name};"));
+        let domain = crate::tests::root_domain(&parsed, "domain");
+        assert_eq!(parsed.items.proof_facts(domain.facts).len(), 1);
     }
 }
 

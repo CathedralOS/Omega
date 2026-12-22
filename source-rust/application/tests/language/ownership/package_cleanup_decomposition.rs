@@ -1,4 +1,4 @@
-// Tests selected-cleanup (`dropped by`) lifecycle, owner-package decomposition,
+// Tests selected-cleanup (`auto_cleanup`) lifecycle, owner-package decomposition,
 // address stability, `some` package cleanup, and foreign-package decomposition
 // refusals per `wiki/spec/language/ownership.md` ("Paths and control flow").
 //
@@ -711,15 +711,21 @@ machine main() { let _t: Ticket = Ticket { id: 1u64 }; }
     assert!(!output.status.success(), "{report}");
 
     // Negative 4: retired `dropped by` syntax rejects on both `data` and `domain`.
-    for retired in [
-        "data Ticket dropped by close { id: u64; }\nmachine close(t: Ticket) { let Ticket { id as _ } = move t; }\nmachine main() {}",
-        "data Guard { id: u64; }\ndomain Guard::Held dropped by close;\nmachine close(g: Guard) {}\nmachine main() {}",
+    for (source, expected) in [
+        (
+            "data Ticket dropped by close { id: u64; }\nmachine close(t: Ticket) { let Ticket { id as _ } = move t; }\nmachine main() {}",
+            "expected `{`, found identifier `dropped`",
+        ),
+        (
+            "data Guard { id: u64; }\ndomain Guard::Held dropped by close;\nmachine close(g: Guard) {}\nmachine main() {}",
+            "expected `;` to end the domain declaration or an `access` clause",
+        ),
     ] {
-        let (output, report) = program::invoke(retired, &["--check"]);
+        let (output, report) = program::invoke(source, &["--check"]);
         assert!(!output.status.success(), "{report}");
         assert!(
-            report.contains("`dropped by` is retired"),
-            "expected retired syntax refusal, got:\n{report}"
+            report.contains(expected),
+            "expected {expected}, got:\n{report}"
         );
     }
 }

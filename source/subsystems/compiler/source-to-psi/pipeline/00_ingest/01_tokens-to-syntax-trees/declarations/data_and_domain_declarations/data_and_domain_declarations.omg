@@ -26,24 +26,6 @@ public machine validate_data_identity_scope(
     |dim|::validate(scope, retired_end)
 }
 
-public machine domain_requires_terminator(
-    kinds: @[u8],
-    word: @[u8],
-    after_separator: bool8,
-    named_implementation: bool8
-) -> bool8 {
-    |rules|::domain_requires_terminator(kinds, word, after_separator, named_implementation)
-}
-
-public machine classify_domain_access_policy(
-    kinds: @[u8],
-    word: @[u8],
-    requires_consumed: bool8,
-    named_implementation: bool8
-) -> |rules|::DomainAccess {
-    |rules|::classify_domain_access_policy(kinds, word, requires_consumed, named_implementation)
-}
-
 public machine classify_capability_contract(
     code: u8,
     word: @[u8]

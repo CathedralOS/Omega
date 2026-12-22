@@ -1,5 +1,7 @@
 // declarations/domains.rs. A named target ends before the first ::.
 // Its own arguments and the domain indices belong to separate spans.
+use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
+use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_machines_and_math_bindings}/clauses/facts.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
 use {omega_source_text}/source_text.omg as src;
@@ -622,7 +624,7 @@ machine classification(
         code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
             },
-        !|keywords|::lexeme_equals(word, "satisfies") -> cleanup(source, stream, cursor, generation, declaration, clauses, tables, stack),
+        !|keywords|::lexeme_equals(word, "satisfies") -> alias_or_predicate(source, stream, cursor, generation, declaration, clauses, tables, stack),
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             transition |input|::take_identifier(stream, start, generation) {
@@ -641,7 +643,7 @@ machine classification(
                         _ -> {
                             mutable owner: |decl|::DomainDefinition = declaration;
                             owner.classification = |decl|::DomainClassification::ProgressProfile;
-                            cleanup(source, stream, rest, generation, owner, clauses, tables, stack)
+                            alias_or_predicate(source, stream, rest, generation, owner, clauses, tables, stack)
                         }
                     }
                 }
@@ -650,7 +652,7 @@ machine classification(
     }
 }
 
-machine cleanup(
+machine alias_or_predicate(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -661,16 +663,13 @@ machine cleanup(
     stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
-        |keywords|::lexeme_equals(word, "dropped") ->
-            Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
-            },
         declaration.requires_facts.count > 0u32 && |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RefinementAlias)
             },
+        |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
+            parse_alias_targets(source, stream, |input|::cursor_advance(stream, cursor), generation, declaration, tables, stack, cursor.end),
         _ -> predicate(source, stream, cursor, generation, declaration, clauses, tables, stack)
     }
 }
@@ -683,7 +682,7 @@ public data Selection [copy] {
 
 // Data declarations may select an access policy before `=` / `requires` / `{`
 // or after `requires` (and on `boundary data` before `;`). An absent clause
-// consumes no tokens or syntax rows; retired `dropped by` is refused.
+// consumes no tokens or syntax rows.
 public machine parse_data_access_policy(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -694,26 +693,10 @@ public machine parse_data_access_policy(
 ) -> Selection {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
-        |keywords|::lexeme_equals(word, "dropped") ->
-            Selection::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
-            },
         !|keywords|::lexeme_equals(word, "access") -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
         _ -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition selection(source, stream, after, generation, tables, stack, |expected|::DomainError::PolicyApplication) {
-                Selection::Incomplete -> Selection::Incomplete,
-                Selection::Refused { error } -> Selection::Refused { error: error },
-                Selection::Parsed { handle, rest } -> {
-                    let trailing: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
-                    transition |keywords|::lexeme_equals(trailing, "dropped") {
-                        true -> Selection::Refused {
-                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredDroppedBy)
-                            },
-                        false -> Selection::Parsed { handle: handle, rest: rest }
-                    }
-                }
-            }
+            selection(source, stream, after, generation, tables, stack, |expected|::DomainError::PolicyApplication)
         }
     }
 }
@@ -754,20 +737,11 @@ machine access_policy(
         Selection::Parsed { handle, rest } -> {
             mutable owner: |decl|::DomainDefinition = declaration;
             owner.access_policy = handle;
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
             transition {
                 |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON ->
                     Result::Parsed {
                         declaration: owner,
                         rest: |input|::cursor_advance(stream, rest)
-                    },
-                |keywords|::lexeme_equals(word, "established") ->
-                    Result::Refused {
-                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
-                    },
-                |keywords|::lexeme_equals(word, "dropped") ->
-                    Result::Refused {
-                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredDroppedBy)
                     },
                 _ -> Result::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
@@ -819,36 +793,35 @@ machine finish(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result {
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let first: u64 = cursor.pos;
+    let end: u64 = cursor.end;
     transition {
-        code == |input|::PUNCT_SEMICOLON -> Result::Parsed { declaration: declaration, rest: after },
-        |keywords|::lexeme_equals(word, "satisfies") ->
-            Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::LateClassification)
-            },
-        code == |input|::PUNCT_LEFT_BRACE && |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACE ->
-            Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::EmptyBody)
-            },
-        |keywords|::lexeme_equals(word, "established") ->
-            Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
-            },
-        |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables, stack),
-        |keywords|::lexeme_equals(word, "dropped") ->
-            Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
-            },
-        // Never drop a body or late requires clause.
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> parse_alias_targets(source, stream, after, generation, declaration, tables, stack, 64),
-        code == |input|::PUNCT_LEFT_BRACE || |keywords|::lexeme_equals(word, "requires") -> Result::Incomplete,
-        // The fact parser can finish at EOF or the first token of a successor.
-        declaration.requires_facts.count > 0u32 -> Result::Parsed { declaration: declaration, rest: cursor },
-        _ -> Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+        !stream.finished || first > end || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > stream.kinds.length ->
+            Result::Incomplete,
+        _ -> {
+            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, first));
+            let has_facts: bool8 = declaration.requires_facts.count > 0u32;
+            let named: bool8 = has_facts && first < end && |items|::named_implementation_prefix(source, stream, first, end);
+            transition |rules|::classify_domain_access_policy(@stream.kinds[first..end], word, has_facts, named) {
+                |rules|::DomainAccess::Semicolon -> Result::Parsed {
+                        declaration: declaration,
+                        rest: |input|::cursor_advance(stream, cursor)
+                    },
+                |rules|::DomainAccess::NextDeclaration -> Result::Parsed { declaration: declaration, rest: cursor },
+                |rules|::DomainAccess::Policy -> access_policy(source, stream, |input|::cursor_advance(stream, cursor), generation, declaration, tables, stack),
+                |rules|::DomainAccess::LateSatisfies ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, cursor, |expected|::DomainError::LateClassification)
+                    },
+                |rules|::DomainAccess::BodyBlock -> Result::Refused {
+                        error: |expected|::domain_error(stream, cursor, |expected|::DomainError::Body)
+                    },
+                |rules|::DomainAccess::ExpectedSemicolon ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+                    }
             }
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 // Parses `domain` declarations, refinement chains (`Carrier::Parent::Child`),
-// domain aliases, `requires` predicates, `dropped by` cleanup selections, and
+// domain aliases, `requires` predicates and
 // `access` issuance policies.
 
 use crate::contracts::facts::parse_required_logical_proof_facts_until;
@@ -87,9 +87,6 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         ));
     }
     let (classification, input) = parse_domain_classification(input)?;
-    if input.at_contextual("dropped") {
-        return Err(input.error_here(RETIRED_DROPPED_BY));
-    }
     let parent_members = syntax_trees.items.identifier_path_members(parent_path);
     let parameters = syntax_trees
         .items
@@ -272,7 +269,7 @@ fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bo
         return true;
     }
     let word = input.current_word_spelling();
-    if matches!(word, Some("established" | "access" | "satisfies")) {
+    if matches!(word, Some("access" | "satisfies")) {
         return true;
     }
     // A comma continues the facts. At a semicolon the fact parser already
@@ -377,14 +374,7 @@ fn type_reference_target_label(
     label
 }
 
-// Who may introduce the domain: the clause after the predicates. `access
-// Policy` selects the named policy whose plan states the issuance
-// (`domains.md`, "Domain-owned read and write authority"). The `established by`
-// clause is retired (`access.md`).
-const RETIRED_ESTABLISHED_BY: &str = "the `established by` domain clause is retired; \
-        use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
-        `access |layout|::IssuedByAny<N, [...]>;`";
-
+// A domain selects one issuance policy after its predicates.
 fn parse_domain_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -397,24 +387,13 @@ fn parse_domain_access_policy<'tokens, 'source>(
         }
         Some(PunctuationKind::LeftBrace) => {
             let body = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-            if body.at_punctuation(PunctuationKind::RightBrace) {
-                return Err(input
-                    .error_here("empty domain bodies are retired; end the declaration with `;`"));
-            }
-            if at_legacy_authored_route(body) {
-                return Err(input.error_here(
-                    "domain route bodies are retired; use \
-                     `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
-                     `access |layout|::IssuedByAny<N, [...]>;`",
-                ));
-            }
             if matches!(body.current_word_spelling(), Some("operator" | "boundary")) {
                 return Err(body.error_here(
                     "domain operators must be top-level declarations; write `machine <token> Type::Domain::operation ...` outside the domain",
                 ));
             }
-            return Err(body.error_here(
-                "write domain predicates in `requires`; for issuer restrictions use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`",
+            return Err(input.error_here(
+                "write domain predicates in `requires` and select a policy with `access`; end the declaration with `;`",
             ));
         }
         _ => {}
@@ -428,9 +407,6 @@ fn parse_domain_access_policy<'tokens, 'source>(
                 input,
                 "access requires a complete policy application",
             )?;
-            if input.at_contextual("established") {
-                return Err(input.error_here(RETIRED_ESTABLISHED_BY));
-            }
             let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
             Ok((Some(Box::new(policy)), input))
         }
@@ -439,9 +415,6 @@ fn parse_domain_access_policy<'tokens, 'source>(
                 "a domain classification must appear immediately after the domain head, before `requires`",
             ))
         }
-        Some("established") => {
-            Err(input.error_here(RETIRED_ESTABLISHED_BY))
-        }
         word if requires_consumed && (input.is_empty() || starts_domain_successor(input, word)) => {
             Ok((None, input))
         }
@@ -449,29 +422,7 @@ fn parse_domain_access_policy<'tokens, 'source>(
     }
 }
 
-fn at_legacy_authored_route(mut input: Input<'_, '_>) -> bool {
-    if !input.at_identifier() {
-        return false;
-    }
-    let Ok((_, rest)) = input.take_identifier() else {
-        return false;
-    };
-    input = rest;
-    let mut members = 1usize;
-    while input.at_path_member() {
-        let Ok(rest) = input.take_path_separator() else {
-            return false;
-        };
-        let Ok((_, rest)) = rest.take_identifier() else {
-            return false;
-        };
-        input = rest;
-        members += 1;
-    }
-    members >= 2 && input.at_punctuation(PunctuationKind::Semicolon)
-}
-
-fn parse_authored_route<'tokens, 'source>(
+fn parse_policy_path<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Box<[Identifier]>> {
     let (head, mut input) = input.take_path_head()?;
@@ -488,16 +439,10 @@ fn parse_authored_route<'tokens, 'source>(
     Ok((route.into_boxed_slice(), input))
 }
 
-pub(crate) const RETIRED_DROPPED_BY: &str = "`dropped by` is retired; use `access |layout|::DroppedBy<|reflect|::callable(...)>` \
-     or an `AccessPolicy` with `allow_consumers` and `auto_cleanup`";
-
 pub(crate) fn parse_data_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Option<Box<syntax_trees::expression::StaticMachineArgument>>> {
-    if input.at_contextual("dropped") {
-        return Err(input.error_here(RETIRED_DROPPED_BY));
-    }
     if !input.at_contextual("access") {
         return Ok((None, input));
     }
@@ -507,9 +452,6 @@ pub(crate) fn parse_data_access_policy<'tokens, 'source>(
         input,
         "access requires a complete policy application",
     )?;
-    if input.at_contextual("dropped") {
-        return Err(input.error_here(RETIRED_DROPPED_BY));
-    }
     Ok((Some(Box::new(policy)), input))
 }
 
@@ -520,7 +462,7 @@ fn parse_static_selection<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     incomplete_application: &'static str,
 ) -> ParseResult<'tokens, 'source, syntax_trees::expression::StaticMachineArgument> {
-    let (path, input) = parse_authored_route(input)?;
+    let (path, input) = parse_policy_path(input)?;
     let (application, input) = match try_parse_static_symbol_application(syntax_trees, input)? {
         Some((application, input)) => (Some(application), input),
         None if input.at_punctuation(PunctuationKind::Less) => {

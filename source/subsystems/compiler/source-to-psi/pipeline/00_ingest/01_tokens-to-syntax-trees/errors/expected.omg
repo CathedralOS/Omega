@@ -38,12 +38,10 @@ public data DomainError [copy] {
     case Lifetimes;
     case SubjectBinder;
     case RefinementAlias;
-    case EmptyBody;
-    case RetiredEstablished;
+    case Body;
     case UnknownClassification(name: |spans|::SyntaxSpan);
     case DuplicateClassification;
     case LateClassification;
-    case RetiredDroppedBy;
     case PolicyApplication;
     case ExpectedEnd;
 }
@@ -1046,13 +1044,8 @@ public machine error_message(
                     |src|::append_bytes(out, 0, "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly"),
                 DomainError::SubjectBinder ->
                     |src|::append_bytes(out, 0, "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates"),
-                DomainError::EmptyBody -> |src|::append_bytes(out, 0, "empty domain bodies are retired; end the declaration with `;`"),
-                DomainError::RetiredEstablished ->
-                    |src|::append_bytes(
-                        out,
-                        0,
-                        "the `established by` domain clause is retired; use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`"
-                    ),
+                DomainError::Body ->
+                    |src|::append_bytes(out, 0, "write domain predicates in `requires` and select a policy with `access`; end the declaration with `;`"),
                 DomainError::UnknownClassification { name } -> {
                     let start: u64 = |src|::append_bytes(out, 0, "unknown compiler-owned domain classification `");
                     let end: u64 = append_name(source, name, start, out);
@@ -1061,12 +1054,6 @@ public machine error_message(
                 DomainError::DuplicateClassification -> |src|::append_bytes(out, 0, "a domain may select at most one compiler-owned classification"),
                 DomainError::LateClassification ->
                     |src|::append_bytes(out, 0, "a domain classification must appear immediately after the domain head, before `requires`"),
-                DomainError::RetiredDroppedBy ->
-                    |src|::append_bytes(
-                        out,
-                        0,
-                        "`dropped by` is retired; use `access |layout|::DroppedBy<|reflect|::callable(...)>` or an `AccessPolicy` with `allow_consumers` and `auto_cleanup`"
-                    ),
                 DomainError::PolicyApplication -> |src|::append_bytes(out, 0, "access requires a complete policy application"),
                 DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
             },
