@@ -5,6 +5,7 @@
 // {typing/typing.rs, typing/judgments/{driver.rs, operations.rs,
 // inferred_frames.rs, compared.rs, comparison.rs}}` 1:1 with zero heap allocation.
 
+use remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use term/structural_equality.omg as seq_eq;
 use term/levels.omg as levels_mod;
@@ -271,9 +272,21 @@ public machine check_inferred_sort(
     term_len: u32,
     decls: @[|terms_mod|::Declaration],
     inferred: u32,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> SortCheckResult {
-    let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, inferred, budget);
+    let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+        terms,
+        term_len,
+        decls,
+        inferred,
+        budget,
+        remap_slots,
+        remap_frames,
+        remap_steps
+    );
     match whnf_result.status != |terms_mod|::KERNEL_OK {
         true ->
             SortCheckResult {
@@ -346,7 +359,10 @@ public machine infer_leaf_type(
     ctx_len: u64,
     level_arity: u32,
     term: u32,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> JudgmentResult
     requires ctx_len <= ctx.length {
     let term_index: u64 = term as u64;
@@ -362,7 +378,17 @@ public machine infer_leaf_type(
                         true -> error_judgment(TYPE_ERR_UNBOUND_VAR, term_len, level_len, budget),
                         _ -> {
                             let stored_type: u32 = ctx[binding_pos.position];
-                            let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::term_shift(terms, term_len, stored_type, 0u32, binding_pos.distance);
+                            let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                                @|terms_mod|::NO_SUMMARIES[..],
+                                terms,
+                                term_len,
+                                stored_type,
+                                0u32,
+                                |terms_mod|::Remapping::Shift { amount: binding_pos.distance },
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
+                            );
                             match shifted_type.status == |terms_mod|::KERNEL_OK {
                                 true ->
                                     JudgmentResult {
@@ -550,7 +576,10 @@ machine enter_heads_once(
     right: u32,
     shared_type: u32,
     budget: |terms_mod|::Budget,
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -694,7 +723,16 @@ machine enter_heads_once(
                                         budget
                                     ),
                                 4u8 -> {
-                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        shared_type,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
@@ -743,7 +781,16 @@ machine enter_heads_once(
                                     }
                                 },
                                 7u8 -> {
-                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        shared_type,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
@@ -870,7 +917,16 @@ machine enter_heads_once(
                                         budget
                                     ),
                                 15u8 -> {
-                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        shared_type,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
@@ -932,7 +988,16 @@ machine enter_heads_once(
                                         budget
                                     ),
                                 23u8 -> {
-                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        shared_type,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
@@ -972,7 +1037,16 @@ machine enter_heads_once(
                         _ ->
                             match left_node.tag == |terms_mod|::TERM_LAMBDA || right_node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
-                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, shared_type, budget);
+                                    let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        shared_type,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_type.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(map_kernel_error(whnf_type.status), whnf_type.next_len, level_len, ctx_len, frame_top, whnf_type.budget),
@@ -991,12 +1065,16 @@ machine enter_heads_once(
                                                         true -> right,
                                                         _ -> left
                                                     };
-                                                    let lifted: |terms_mod|::TermOpResult = |terms_mod|::term_shift(
+                                                    let lifted: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                                                        @|terms_mod|::NO_SUMMARIES[..],
                                                         terms,
                                                         whnf_type.next_len,
                                                         other,
                                                         0u32,
-                                                        1u32
+                                                        |terms_mod|::Remapping::Shift { amount: 1u32 },
+                                                        remap_slots,
+                                                        remap_frames,
+                                                        remap_steps
                                                     );
                                                     match lifted.status != |terms_mod|::KERNEL_OK {
                                                         true ->
@@ -1106,7 +1184,10 @@ machine enter_heads_once(
                                                 term_len,
                                                 decls,
                                                 shared_type,
-                                                budget
+                                                budget,
+                                                remap_slots,
+                                                remap_frames,
+                                                remap_steps
                                             );
                                             match whnf_type.status != |terms_mod|::KERNEL_OK {
                                                 true ->
@@ -1254,7 +1335,10 @@ machine start_non_strict_once(
     shared_type: u32,
     budget: |terms_mod|::Budget,
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -1266,7 +1350,16 @@ machine start_non_strict_once(
             match delta_result.outcome in |delta|::Outcome::Proven {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, delta_result.budget),
                 _ -> {
-                    let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, left, delta_result.budget);
+                    let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                        terms,
+                        term_len,
+                        decls,
+                        left,
+                        delta_result.budget,
+                        remap_slots,
+                        remap_frames,
+                        remap_steps
+                    );
                     match whnf_left.status != |terms_mod|::KERNEL_OK {
                         true -> step_error(map_kernel_error(whnf_left.status), whnf_left.next_len, level_len, ctx_len, frame_top, whnf_left.budget),
                         _ -> {
@@ -1275,7 +1368,10 @@ machine start_non_strict_once(
                                 whnf_left.next_len,
                                 decls,
                                 right,
-                                whnf_left.budget
+                                whnf_left.budget,
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
                             );
                             match whnf_right.status != |terms_mod|::KERNEL_OK {
                                 true -> step_error(map_kernel_error(whnf_right.status), whnf_right.next_len, level_len, ctx_len, frame_top, whnf_right.budget),
@@ -1294,7 +1390,10 @@ machine start_non_strict_once(
                                         whnf_right.handle,
                                         shared_type,
                                         whnf_right.budget,
-                                        visits
+                                        visits,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
                                     )
                             }
                         }
@@ -1320,7 +1419,10 @@ machine step_op_once(
     operation: Judgment,
     budget: |terms_mod|::Budget,
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -1599,7 +1701,21 @@ machine step_op_once(
                                 budget
                             ),
                         _ -> {
-                            let leaf: JudgmentResult = infer_leaf_type(terms, term_len, levels, level_len, decls, @ctx[..], ctx_len, level_arity, term, budget);
+                            let leaf: JudgmentResult = infer_leaf_type(
+                                terms,
+                                term_len,
+                                levels,
+                                level_len,
+                                decls,
+                                @ctx[..],
+                                ctx_len,
+                                level_arity,
+                                term,
+                                budget,
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
+                            );
                             match leaf.status == TYPE_OK {
                                 true ->
                                     step_value(
@@ -1625,7 +1741,16 @@ machine step_op_once(
                     let node: |terms_mod|::TermNode = terms[term_index];
                     match node.tag == |terms_mod|::TERM_PAIR {
                         true -> {
-                            let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, expected, budget);
+                            let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                terms,
+                                term_len,
+                                decls,
+                                expected,
+                                budget,
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
+                            );
                             match whnf_expected.status != |terms_mod|::KERNEL_OK {
                                 true ->
                                     step_error(
@@ -1687,7 +1812,16 @@ machine step_op_once(
                         _ ->
                             match node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
-                                    let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, expected, budget);
+                                    let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        terms,
+                                        term_len,
+                                        decls,
+                                        expected,
+                                        budget,
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match whnf_expected.status != |terms_mod|::KERNEL_OK {
                                         true ->
                                             step_error(
@@ -1804,7 +1938,10 @@ machine step_op_once(
                                 shared_type,
                                 budget,
                                 applications,
-                                visits
+                                visits,
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
                             ),
                         _ ->
                             push_frame_and_next(
@@ -1845,13 +1982,16 @@ machine resume_inferred_once(
     frame_top: u64,
     frame: JudgmentFrame,
     value_state: ValueState,
-    budget: |terms_mod|::Budget
+    budget: |terms_mod|::Budget,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
     match frame.kind {
         1u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -1882,7 +2022,7 @@ machine resume_inferred_once(
             }
         },
         2u8 -> {
-            let codomain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let codomain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match codomain_sort.status != TYPE_OK {
                 true -> step_error(codomain_sort.status, codomain_sort.next_term_len, level_len, ctx_len, frame_top, codomain_sort.budget),
                 _ -> {
@@ -1921,7 +2061,7 @@ machine resume_inferred_once(
             }
         },
         3u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -1978,7 +2118,7 @@ machine resume_inferred_once(
             }
         },
         4u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2058,7 +2198,17 @@ machine resume_inferred_once(
                 budget
             ),
         7u8 -> {
-            let shifted_second: |terms_mod|::TermOpResult = |terms_mod|::term_shift(terms, term_len, value_state.term, 0u32, 1u32);
+            let shifted_second: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                @|terms_mod|::NO_SUMMARIES[..],
+                terms,
+                term_len,
+                value_state.term,
+                0u32,
+                |terms_mod|::Remapping::Shift { amount: 1u32 },
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match shifted_second.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(shifted_second.status), shifted_second.next_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
@@ -2090,7 +2240,16 @@ machine resume_inferred_once(
             }
         },
         8u8 -> {
-            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, value_state.term, budget);
+            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                terms,
+                term_len,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                 _ -> {
@@ -2124,7 +2283,17 @@ machine resume_inferred_once(
             }
         },
         9u8 -> {
-            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::term_substitute(terms, term_len, frame.b, frame.a);
+            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                @|terms_mod|::NO_SUMMARIES[..],
+                terms,
+                term_len,
+                frame.b,
+                0,
+                |terms_mod|::Remapping::Substitute { argument: frame.a },
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match substituted_type.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                 _ ->
@@ -2143,7 +2312,16 @@ machine resume_inferred_once(
             }
         },
         10u8 -> {
-            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, value_state.term, budget);
+            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                terms,
+                term_len,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                 _ -> {
@@ -2178,11 +2356,16 @@ machine resume_inferred_once(
                                     match !fst_node.ok {
                                         true -> step_error(TYPE_ERR_ARENA_FULL, fst_node.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                                         _ -> {
-                                            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::term_substitute(
+                                            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                                                @|terms_mod|::NO_SUMMARIES[..],
                                                 terms,
                                                 fst_node.next_len,
                                                 codomain_type,
-                                                fst_node.handle
+                                                0,
+                                                |terms_mod|::Remapping::Substitute { argument: fst_node.handle },
+                                                remap_slots,
+                                                remap_frames,
+                                                remap_steps
                                             );
                                             match substituted_type.status != |terms_mod|::KERNEL_OK {
                                                 true ->
@@ -2219,7 +2402,7 @@ machine resume_inferred_once(
             }
         },
         11u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2330,7 +2513,7 @@ machine resume_inferred_once(
             }
         },
         15u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2393,7 +2576,7 @@ machine resume_inferred_once(
             }
         },
         17u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ -> {
@@ -2494,7 +2677,10 @@ machine resume_conv_once(
     value_state: ValueState,
     budget: |terms_mod|::Budget,
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
@@ -2512,7 +2698,17 @@ machine resume_conv_once(
             step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, prev_ctx_len, frame_top, budget)
         },
         22u8 -> {
-            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::term_substitute(terms, term_len, frame.c, frame.a);
+            let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                @|terms_mod|::NO_SUMMARIES[..],
+                terms,
+                term_len,
+                frame.c,
+                0,
+                |terms_mod|::Remapping::Substitute { argument: frame.a },
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match substituted_type.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                 _ ->
@@ -2527,7 +2723,7 @@ machine resume_conv_once(
             }
         },
         23u8 -> {
-            let shared_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget);
+            let shared_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
             match shared_sort.status != TYPE_OK {
                 true -> step_error(shared_sort.status, shared_sort.next_term_len, level_len, ctx_len, frame_top, shared_sort.budget),
                 _ ->
@@ -2557,7 +2753,10 @@ machine resume_conv_once(
                                 frame.c,
                                 shared_sort.budget,
                                 applications,
-                                visits
+                                visits,
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
                             )
                     }
             }
@@ -2615,7 +2814,17 @@ machine resume_conv_once(
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
-                    let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::term_substitute(terms, term_len, frame.c, frame.d);
+                    let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::remap_term(
+                        @|terms_mod|::NO_SUMMARIES[..],
+                        terms,
+                        term_len,
+                        frame.c,
+                        0,
+                        |terms_mod|::Remapping::Substitute { argument: frame.d },
+                        remap_slots,
+                        remap_frames,
+                        remap_steps
+                    );
                     match substituted_type.status != |terms_mod|::KERNEL_OK {
                         true -> step_error(map_kernel_error(substituted_type.status), substituted_type.next_len, level_len, ctx_len, frame_top, budget),
                         _ ->
@@ -2636,7 +2845,16 @@ machine resume_conv_once(
             },
         28u8 -> {
             let fn_type: u32 = value_state.term;
-            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, fn_type, budget);
+            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                terms,
+                term_len,
+                decls,
+                fn_type,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                 _ -> {
@@ -2677,7 +2895,16 @@ machine resume_conv_once(
             }
         },
         29u8 -> {
-            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(terms, term_len, decls, value_state.term, budget);
+            let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                terms,
+                term_len,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match whnf_result.status != |terms_mod|::KERNEL_OK {
                 true -> step_error(map_kernel_error(whnf_result.status), whnf_result.next_len, level_len, ctx_len, frame_top, whnf_result.budget),
                 _ -> {
@@ -2751,7 +2978,10 @@ public machine drive_judgment(
     ctx: @mutable [u32],
     frames: @mutable [JudgmentFrame],
     applications: @mutable [|delta|::Application],
-    visits: @mutable [|seq_eq|::PairVisit]
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64
 ) -> JudgmentResult {
     match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
@@ -2771,7 +3001,10 @@ public machine drive_judgment(
                 Pending::Run { judgment: initial_operation },
                 budget.remaining_steps,
                 applications,
-                visits
+                visits,
+                remap_slots,
+                remap_frames,
+                remap_steps
             )
         }
     }
@@ -2806,7 +3039,10 @@ public machine drive_judgment(
         pending: Pending,
         remaining_steps: u32,
         applications: @mutable [|delta|::Application],
-        visits: @mutable [|seq_eq|::PairVisit]
+        visits: @mutable [|seq_eq|::PairVisit],
+        remap_slots: @mutable [|rm|::RemapSlot],
+        remap_frames: @mutable [|terms_mod|::RemapFrame],
+        remap_steps: u64
     ) -> JudgmentResult
         requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
         terminates by remaining_steps {
@@ -2831,7 +3067,10 @@ public machine drive_judgment(
                             judgment,
                             step_budget,
                             applications,
-                            visits
+                            visits,
+                            remap_slots,
+                            remap_frames,
+                            remap_steps
                         ),
                     Pending::Resume { value } ->
                         match frame_top > 0 {
@@ -2853,7 +3092,10 @@ public machine drive_judgment(
                                             next_top,
                                             frame,
                                             value,
-                                            step_budget
+                                            step_budget,
+                                            remap_slots,
+                                            remap_frames,
+                                            remap_steps
                                         ),
                                     false ->
                                         resume_conv_once(
@@ -2870,7 +3112,10 @@ public machine drive_judgment(
                                             value,
                                             step_budget,
                                             applications,
-                                            visits
+                                            visits,
+                                            remap_slots,
+                                            remap_frames,
+                                            remap_steps
                                         )
                                 }
                             }
@@ -2908,7 +3153,10 @@ public machine drive_judgment(
                                     next,
                                     left,
                                     applications,
-                                    visits
+                                    visits,
+                                    remap_slots,
+                                    remap_frames,
+                                    remap_steps
                                 )
                         }
                     }

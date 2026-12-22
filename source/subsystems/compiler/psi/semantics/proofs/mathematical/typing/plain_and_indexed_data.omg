@@ -4,6 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
 // inductive/{plain_data.rs, indexed_data.rs}` 1:1 with zero heap allocation.
 
+use remap_memo.omg as rm;
 use term/levels.omg as lv;
 use term/terms_and_whnf.omg as tw;
 
@@ -993,7 +994,10 @@ public machine build_plain_case_hypothesis_binder(
     field: PlainFieldSpec,
     arity: u32,
     hypothesis_idx: u32,
-    field_idx: u32
+    field_idx: u32,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|tw|::RemapFrame],
+    remap_steps: u64
 ) -> |tw|::TermOpResult {
     match field_idx < arity && plain_field_is_recursive(field) {
         true -> {
@@ -1008,7 +1012,17 @@ public machine build_plain_case_hypothesis_binder(
                                     let shift_amt: PlainIndexResult = checked_add_u32(depth, 1u32);
                                     match shift_amt.ok {
                                         true -> {
-                                            let m_shifted: |tw|::TermOpResult = |tw|::term_shift(nodes, len, motive_for_member, 0u32, shift_amt.index);
+                                            let m_shifted: |tw|::TermOpResult = |tw|::remap_term(
+                                                @|tw|::NO_SUMMARIES[..],
+                                                nodes,
+                                                len,
+                                                motive_for_member,
+                                                0u32,
+                                                |tw|::Remapping::Shift { amount: shift_amt.index },
+                                                remap_slots,
+                                                remap_frames,
+                                                remap_steps
+                                            );
                                             match m_shifted.status == |tw|::KERNEL_OK {
                                                 true -> {
                                                     let fn_db: u64 = ((arity - field_idx) as u64) + (hypothesis_idx as u64);
@@ -1075,7 +1089,17 @@ public machine build_plain_case_hypothesis_binder(
                                     }
                             },
                         _ -> {
-                            let m_shifted: |tw|::TermOpResult = |tw|::term_shift(nodes, len, motive_for_member, 0u32, depth);
+                            let m_shifted: |tw|::TermOpResult = |tw|::remap_term(
+                                @|tw|::NO_SUMMARIES[..],
+                                nodes,
+                                len,
+                                motive_for_member,
+                                0u32,
+                                |tw|::Remapping::Shift { amount: depth },
+                                remap_slots,
+                                remap_frames,
+                                remap_steps
+                            );
                             match m_shifted.status == |tw|::KERNEL_OK {
                                 true -> {
                                     let val_db: u64 = (((arity - 1u32) - field_idx) as u64) + (hypothesis_idx as u64);
@@ -1826,7 +1850,10 @@ public machine build_indexed_induction_motive(
     index_type: u32,
     inductive_decl: u32,
     uniform_args: @[u32],
-    invariant: u32
+    invariant: u32,
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|tw|::RemapFrame],
+    remap_steps: u64
 ) -> |tw|::TermOpResult {
     match index_type < len && invariant < len && (index_type as u64) < nodes.length && (invariant as u64) < nodes.length {
         true -> {
@@ -1839,7 +1866,17 @@ public machine build_indexed_induction_motive(
                             let idx1: |tw|::TermOpResult = push_var(nodes, major_dom.next_len, 1u32);
                             match idx1.status == |tw|::KERNEL_OK {
                                 true -> {
-                                    let inv2: |tw|::TermOpResult = |tw|::term_shift(nodes, idx1.next_len, invariant, 0u32, 2u32);
+                                    let inv2: |tw|::TermOpResult = |tw|::remap_term(
+                                        @|tw|::NO_SUMMARIES[..],
+                                        nodes,
+                                        idx1.next_len,
+                                        invariant,
+                                        0u32,
+                                        |tw|::Remapping::Shift { amount: 2u32 },
+                                        remap_slots,
+                                        remap_frames,
+                                        remap_steps
+                                    );
                                     match inv2.status == |tw|::KERNEL_OK {
                                         true -> {
                                             let res: |tw|::TermOpResult = push_binary(nodes, inv2.next_len, |tw|::TERM_APPLY, inv2.handle, idx1.handle);

@@ -133,11 +133,24 @@ public machine relocation_preserves_shared_pairs()
 public machine substitution_preserves_shared_pairs()
     satisfies TermRemapTests::run
     crashes? Trap {
+    mutable remap_slots: [|rm|::RemapSlot; 96];
+    mutable remap_frames: [|tw|::RemapFrame; 96];
+
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
     nodes[6] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::term_substitute(@mutable nodes[..], 7u32, 5u32, 6u32);
+    let result: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        7u32,
+        5u32,
+        0,
+        |tw|::Remapping::Substitute { argument: 6u32 },
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536
+    );
     match result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[7].c0 == 6u32
             && nodes[7].c1 == 6u32 {
         true -> {},
@@ -177,11 +190,24 @@ public machine unchanged_graph_needs_no_slots()
 public machine substitution_distinguishes_binder_depth()
     satisfies TermRemapTests::run
     crashes? Trap {
+    mutable remap_slots: [|rm|::RemapSlot; 96];
+    mutable remap_frames: [|tw|::RemapFrame; 96];
+
     mutable nodes: [|tw|::TermNode; 4];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
     nodes[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
-    let result: |tw|::TermOpResult = |tw|::term_substitute(@mutable nodes[..], 3u32, 1u32, 2u32);
+    let result: |tw|::TermOpResult = |tw|::remap_term(
+        @|tw|::NO_SUMMARIES[..],
+        @mutable nodes[..],
+        3u32,
+        1u32,
+        0,
+        |tw|::Remapping::Substitute { argument: 2u32 },
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536
+    );
     match result.status == |tw|::KERNEL_OK && result.handle == 3u32 && nodes[3].c0 == 2u32 && nodes[3].c1 == 0u32 {
         true -> {},
         false -> {
@@ -599,34 +625,31 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             kind: |tw|::DECL_ORDINARY
         };
 
-        mutable f_parent: [u32; 128];
         mutable memo_slots: [|rm|::RemapSlot; 32];
-        mutable subst_work: [|tw|::RemapFrame; 32];
-        fill_u32(@mutable f_parent[..], 666666u32, 0u64);
+        mutable subst_work: [|tw|::RemapFrame; 128];
+        dirty_frames(@mutable subst_work[..], 666666u32, 0u64);
 
-        let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
+        let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
             @mutable nodes[..],
             162u32,
             @decls[..],
             161u32,
             |tw|::budget_default(),
-            @mutable f_parent[..],
             @mutable memo_slots[..],
             @mutable subst_work[..],
             65536u64
         );
         assert_true(whnf.status == |tw|::KERNEL_OK && whnf.handle == 0u32);
 
-        // A shorter focus stack cannot reach the leaf.
-        let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
+        // A shorter stack cannot reach the leaf.
+        let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
             @mutable nodes[..],
             162u32,
             @decls[..],
             161u32,
             |tw|::budget_default(),
-            @mutable f_parent[..32],
             @mutable memo_slots[..],
-            @mutable subst_work[..],
+            @mutable subst_work[..32],
             65536u64
         );
         assert_true(bad_whnf.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
@@ -1274,4 +1297,43 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
             }
         }
     }
+}
+
+// The projection waits while beta reduction reuses the application frame.
+// Substituting the pair needs two frames in addition to that projection.
+public machine beta_preserves_waiting_projection()
+    satisfies TermRemapTests::run
+    crashes? Trap {
+    mutable nodes: [|tw|::TermNode; 9];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 0, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c1: 2, .. };
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 1, .. };
+    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 4, .. };
+    mutable decls: [|tw|::Declaration; 1];
+    mutable work: [|tw|::RemapFrame; 3];
+    mutable slots: [|rm|::RemapSlot; 4];
+    let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable nodes[..],
+        6,
+        @decls[..0],
+        5,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..2],
+        100
+    );
+    require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
+    let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @mutable nodes[..],
+        6,
+        @decls[..0],
+        5,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        100
+    );
+    require_true(result.status == |tw|::KERNEL_OK && result.handle == 1);
 }

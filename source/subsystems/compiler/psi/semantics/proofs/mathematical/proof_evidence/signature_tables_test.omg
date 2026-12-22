@@ -1,3 +1,4 @@
+use remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
 use term/structural_equality.omg as seq_eq;
 use proof_evidence/signature_prefixes.omg as prefixes;
@@ -551,6 +552,9 @@ machine fill_fst_chain_300(
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
+    mutable remap_slots: [|rm|::RemapSlot; 96];
+    mutable remap_frames: [|tw|::RemapFrame; 96];
+
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
     // Verify proof evidence with 40 context bindings.
@@ -610,7 +614,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536
     );
     assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
 
@@ -632,7 +639,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable scratch_ctx[0u64..32u64],
         @mutable scratch_frames[..],
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536
     );
     assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
 
@@ -654,7 +664,10 @@ public machine test_evidence_context_and_signature_prefix_storage()
         @mutable scratch_ctx[..],
         @mutable scratch_frames[..],
         @mutable applications[..],
-        @mutable visits[..]
+        @mutable visits[..],
+        @mutable remap_slots[..],
+        @mutable remap_frames[..],
+        65536
     );
     assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
 
