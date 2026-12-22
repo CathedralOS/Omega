@@ -209,11 +209,11 @@ public machine test_verify_integer_theory()
     }
 }
 
-public machine test_verify_binary_order_and_arithmetic()
+public machine test_verify_binary_order_arithmetic_and_conversions()
     satisfies BinarySignatureTests::run
     crashes? Trap {
     mutable terms: [|tw|::TermNode; 131072];
-    mutable decls: [|tw|::Declaration; 88];
+    mutable decls: [|tw|::Declaration; 139];
     mutable slots: [|rm|::RemapSlot; 512];
     mutable work: [|tw|::RemapFrame; 320];
     mutable arena: |ints|::IntegerProofState;
@@ -237,6 +237,15 @@ public machine test_verify_binary_order_and_arithmetic()
         @mutable theory
     ));
     require_true(!theory.has_core && arena.declaration_count == 77);
+    require_true(|theory|::ensure_binary_int_bridge(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(theory.has_core && arena.declaration_count == 125);
     let ops: |ints|::BinaryOps = theory.binary_ops;
     let arith: |ints|::BinaryArithOps = theory.binary_arith_ops;
     let positive: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.bin_pos);
@@ -293,12 +302,25 @@ public machine test_verify_binary_order_and_arithmetic()
     equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_lt, gt);
     equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_eq, eq);
     equation(@mutable arena, @mutable terms[..], @mutable decls[..], ordering, flipped_gt, lt);
+
+    // Reduce both directions using the integer core in the same signature.
+    let bridge: |ints|::BinaryIntBridge = theory.binary_int_bridge;
+    let unary: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.int_type);
+    let unary_minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.core.int_neg_two);
+    let unary_minus_three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.core.int_pred, unary_minus_two);
+    let decoded: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.bin_to_int, minus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], unary, decoded, unary_minus_three);
+    let encoded: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.int_to_bin, unary_minus_three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, encoded, minus_three);
+    let decoded_pos: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.bin_to_int, plus_three);
+    let roundtrip: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], bridge.int_to_bin, decoded_pos);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], signed, roundtrip, plus_three);
     mutable levels: [|lv|::LevelNode; 1024];
     let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
     levels[0] = initial[0];
     levels[1] = initial[1];
     levels[2] = initial[2];
-    mutable checked_entries: [|tw|::SignatureEntry; 88];
+    mutable checked_entries: [|tw|::SignatureEntry; 139];
     let n: u64 = arena.term_count;
     transition n <= 131072 {
         false -> {
@@ -306,11 +328,11 @@ public machine test_verify_binary_order_and_arithmetic()
         },
         true -> {
             let len: u32 = n as u32;
-            require_true(arena.declaration_count == 88);
+            require_true(arena.declaration_count == 139);
             let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
                 @mutable terms[..],
                 len,
-                @decls[..88],
+                @decls[..139],
                 0,
                 @mutable levels[..],
                 3,

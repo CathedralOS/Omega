@@ -58,7 +58,7 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
         @mutable buffers.theory
     ));
     require_true(buffers.theory.has_base && buffers.theory.has_bitwise_ops);
-    require_true(!buffers.theory.has_bitwise_laws && !buffers.theory.has_binary_int_bridge && !buffers.theory.has_binary_div_sqrt);
+    require_true(!buffers.theory.has_bitwise_laws && !buffers.theory.has_binary_div_sqrt);
     require_true(buffers.arena.declaration_count == 54u64);
 
     // 2. `ensure_integer_bitwise_laws` adds all 39 `IntegerBitwiseLaws` -> 93 decls.
@@ -71,17 +71,7 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     require_true(buffers.theory.has_bitwise_laws);
     require_true(buffers.arena.declaration_count == 93u64);
 
-    // 3. `ensure_binary_int_bridge` adds all 9 `BinaryIntBridge` decls -> 102 decls.
-    require_true(|bbds|::ensure_binary_int_bridge(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
-    require_true(buffers.theory.has_binary_int_bridge);
-    require_true(buffers.arena.declaration_count == 102u64);
-
-    // 4. `ensure_binary_div_sqrt_ops` adds all 7 `BinaryDivSqrtOps` decls -> 109 decls.
+    // 3. `ensure_binary_div_sqrt_ops` adds all 7 `BinaryDivSqrtOps` decls -> 100 decls.
     require_true(|bbds|::ensure_binary_div_sqrt_ops(
         @mutable buffers.arena,
         @mutable buffers.declarations[..],
@@ -91,10 +81,10 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     require_true(buffers.theory.has_binary_div_sqrt);
     let total_decls: u64 = buffers.arena.declaration_count;
     let total_terms: u64 = buffers.arena.term_count;
-    require_true(total_decls == 109u64);
+    require_true(total_decls == 100u64);
     require_true(total_terms > 0u64 && total_terms < buffers.terms.length);
 
-    // Idempotence across all 4 layers.
+    // Idempotence across all 3 layers.
     require_true(|bol|::ensure_integer_bitwise_ops(
         @mutable buffers.arena,
         @mutable buffers.declarations[..],
@@ -102,12 +92,6 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
         @mutable buffers.theory
     ));
     require_true(|bol|::ensure_integer_bitwise_laws(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
-    require_true(|bbds|::ensure_binary_int_bridge(
         @mutable buffers.arena,
         @mutable buffers.declarations[..],
         @mutable buffers.terms[..],
@@ -125,7 +109,7 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     // Check scope, binder arity and conclusion shape for each declaration.
     let report: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..], @mutable buffers.work[..], 4096);
     require_true(report.status == |tw|::KERNEL_OK);
-    require_true(report.checked_declarations == 109u64);
+    require_true(report.checked_declarations == 100u64);
 
     // Spot-check Pi arities & conclusion kinds.
     let div_uniq_decl_index: u64 = buffers.theory.binary_div_sqrt.pos_div_rem_unique as u64;
@@ -239,19 +223,12 @@ public machine test_executable_twos_complement_bitwise_laws_and_split_pow2(
     require_true(!|bol|::verify_bitwise_split_pow2(4u8, 13i64, 16i64, 7i64, 14i64));
 }
 
-public machine test_executable_binary_bridge_div_and_64bit_isqrt_witnesses(
+public machine test_executable_binary_div_and_64bit_isqrt_witnesses(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
     crashes? Trap {
     buffers.arena = |shape|::State { .. };
-
-    // BinaryIntBridge roundtrip and double/odd/neg homomorphisms.
-    require_true(|bbds|::verify_int_to_bin_roundtrip_and_homomorphisms(0i64));
-    require_true(|bbds|::verify_int_to_bin_roundtrip_and_homomorphisms(1i64));
-    require_true(|bbds|::verify_int_to_bin_roundtrip_and_homomorphisms(-1i64));
-    require_true(|bbds|::verify_int_to_bin_roundtrip_and_homomorphisms(42i64));
-    require_true(|bbds|::verify_int_to_bin_roundtrip_and_homomorphisms(-1234567i64));
 
     // Binary Euclidean division `pos_div_rem` + uniqueness witness verification (including 53-bit+ operands).
     let div_small: |bbds|::BinDivRemResult = |bbds|::eval_pos_div_rem(1000003u64, 97u64);

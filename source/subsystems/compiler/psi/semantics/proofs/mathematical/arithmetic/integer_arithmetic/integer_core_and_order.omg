@@ -344,6 +344,7 @@ public data BinaryArithOps [copy] {
     bin_add: u32;
     bin_sub: u32;
     bin_mul: u32;
+    pos_pred_double_succ: u32;
     pos_sub_add_cancel: u32;
 }
 
@@ -359,6 +360,29 @@ public data BinaryOrderLaws [copy] {
     bin_le_lt_trans: u32;
     bin_pos_ne_zero: u32;
     bin_neg_ne_zero: u32;
+}
+
+public data BinaryIntBridge [copy] {
+    pos_to_int: u32;
+    bin_to_int: u32;
+    nat_to_bin: u32;
+    int_to_bin: u32;
+    bin_neg_neg: u32;
+    bin_neg_succ: u32;
+    bin_neg_pred: u32;
+    bin_succ_succ_double: u32;
+    nat_to_bin_double: u32;
+    bin_neg_double: u32;
+    bin_pred_pred_double: u32;
+    bin_succ_double_eq_odd: u32;
+    bin_pred_double_eq_odd_pred: u32;
+    int_to_bin_zero: u32;
+    int_to_bin_one: u32;
+    int_to_bin_double: u32;
+    int_to_bin_odd: u32;
+    int_to_bin_neg: u32;
+    int_to_bin_pos_to_int: u32;
+    int_to_bin_bin_to_int: u32;
 }
 
 public data IntegerTheory [copy] {
@@ -388,6 +412,8 @@ public data IntegerTheory [copy] {
     binary_arith_ops: BinaryArithOps;
     has_binary_order_laws: bool8;
     binary_order_laws: BinaryOrderLaws;
+    has_binary_int_bridge: bool8;
+    binary_int_bridge: BinaryIntBridge;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
 }
@@ -460,6 +486,7 @@ public machine integer_theory_reset(
     theory.has_binary_ops = false;
     theory.has_binary_arith_ops = false;
     theory.has_binary_order_laws = false;
+    theory.has_binary_int_bridge = false;
     theory.has_pow2_laws = false;
 }
 
