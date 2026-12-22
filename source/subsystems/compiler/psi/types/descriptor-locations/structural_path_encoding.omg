@@ -1,117 +1,102 @@
-// Shared structural path segment byte vocabulary and little-endian encoding.
-// 1:1 port of source-rust/subsystems/compiler/psi/types/structural_path_encoding.rs.
+// Segment tags and canonical identity encodings belong to semantic records.
+// Terminal paths use a field table index and add selectors and views.
+use {compiler_foundation}/semantic-records/storage/structural_path_encoding.omg as path;
+use {wire}/codec_bytes.omg as bytes;
 
-public const TAG_FIELD: u8 = 1u8;
-public const TAG_FIXED_INDEX: u8 = 2u8;
-public const TAG_REFERENT: u8 = 3u8;
-public const TAG_FIXED_RANGE: u8 = 4u8;
-public const TAG_RUNTIME_INDEX: u8 = 6u8;
-public const TAG_CASE: u8 = 7u8;
-public const TAG_REPRESENTATION_VIEW: u8 = 8u8;
-public const TAG_ALL_ELEMENTS: u8 = 10u8;
-
-public data EncodableSegment [copy] {
-    tag: u8;
-    u32_payload: u32;
-    u64_a: u64;
-    u64_b: u64;
-    has_scalar: bool8;
-    scalar_byte: u8;
+public data StructuralPathSegment [copy] {
+    case Field(index: u32);
+    case FixedIndex(index: u64);
+    case Referent;
+    case FixedRange(start: u64, end: u64);
+    case RuntimeIndex(index: u64, obligation: u64);
+    case Case(id: u64);
+    case RepresentationView(structural_type: u64, stored_scalar: bool8);
+    case AllElements;
 }
 
-public machine segment_tag_is_valid(
-    byte: u8
-) -> bool8 {
-    byte == TAG_FIELD || byte == TAG_FIXED_INDEX || byte == TAG_REFERENT || byte == TAG_FIXED_RANGE || byte == TAG_RUNTIME_INDEX || byte == TAG_CASE
-        || byte == TAG_REPRESENTATION_VIEW || byte == TAG_ALL_ELEMENTS
-}
-
-machine write_u32_le(
-    val: u32,
-    out: @mutable [u8],
-    pos: u64
-)
-    requires pos <= 16u64
-    requires 24u64 <= out.length {
-    out[pos] = (val & 255u32) as u8;
-    out[pos + 1u64] = ((val >> 8u32) & 255u32) as u8;
-    out[pos + 2u64] = ((val >> 16u32) & 255u32) as u8;
-    out[pos + 3u64] = ((val >> 24u32) & 255u32) as u8;
-}
-
-machine write_u64_le(
-    val: u64,
-    out: @mutable [u8],
-    pos: u64
-)
-    requires pos <= 16u64
-    requires 24u64 <= out.length {
-    out[pos] = (val & 255u64) as u8;
-    out[pos + 1u64] = ((val >> 8u64) & 255u64) as u8;
-    out[pos + 2u64] = ((val >> 16u64) & 255u64) as u8;
-    out[pos + 3u64] = ((val >> 24u64) & 255u64) as u8;
-    out[pos + 4u64] = ((val >> 32u64) & 255u64) as u8;
-    out[pos + 5u64] = ((val >> 40u64) & 255u64) as u8;
-    out[pos + 6u64] = ((val >> 48u64) & 255u64) as u8;
-    out[pos + 7u64] = ((val >> 56u64) & 255u64) as u8;
-}
-
-// Encodes one structural path segment into `out` (cap >= 24) and returns bytes written.
+// The enclosing format supplies the bytes of a stored scalar. Check the
+// complete size before writing a tag, including any variable scalar payload.
 public machine encode_structural_path_segment(
-    seg: EncodableSegment,
+    segment: StructuralPathSegment,
+    scalar: @[u8],
     out: @mutable [u8]
-) -> u64
-    requires 24u64 <= out.length {
-    transition seg.tag == TAG_FIELD {
-        true -> {
-            out[0u64] = TAG_FIELD;
-            write_u32_le(seg.u32_payload, out, 1u64);
-            5u64
-        },
-        false -> {
-            transition seg.tag == TAG_FIXED_INDEX || seg.tag == TAG_CASE {
+) -> |bytes|::WriteResult {
+    match segment {
+        StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> view(structural_type, stored_scalar, scalar, out),
+        _ ->
+            match scalar.length == 0u64 {
+                true -> fixed(segment, out),
+                false -> |bytes|::WriteResult { .. }
+            }
+    }
+}
+
+machine fixed(
+    segment: StructuralPathSegment,
+    out: @mutable [u8]
+) -> |bytes|::WriteResult {
+    let invalid: |bytes|::WriteResult = |bytes|::WriteResult { .. };
+    match segment {
+        StructuralPathSegment::Field { index } ->
+            match out.length >= 5u64 {
+                false -> invalid,
                 true -> {
-                    out[0u64] = seg.tag;
-                    write_u64_le(seg.u64_a, out, 1u64);
-                    9u64
-                },
-                false -> {
-                    transition seg.tag == TAG_REFERENT || seg.tag == TAG_ALL_ELEMENTS {
-                        true -> {
-                            out[0u64] = seg.tag;
-                            1u64
-                        },
-                        false -> {
-                            transition seg.tag == TAG_FIXED_RANGE || seg.tag == TAG_RUNTIME_INDEX {
-                                true -> {
-                                    out[0u64] = seg.tag;
-                                    write_u64_le(seg.u64_a, out, 1u64);
-                                    write_u64_le(seg.u64_b, out, 9u64);
-                                    17u64
-                                },
-                                false -> {
-                                    transition seg.tag == TAG_REPRESENTATION_VIEW {
-                                        true -> {
-                                            out[0u64] = TAG_REPRESENTATION_VIEW;
-                                            write_u64_le(seg.u64_a, out, 1u64);
-                                            transition seg.has_scalar {
-                                                true -> {
-                                                    out[9u64] = 1u8;
-                                                    out[10u64] = seg.scalar_byte;
-                                                    11u64
-                                                },
-                                                false -> {
-                                                    out[9u64] = 0u8;
-                                                    10u64
-                                                }
-                                            }
-                                        },
-                                        false -> 0u64
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    out[0u64] = |path|::SEG_TAG_FIELD;
+                    |bytes|::write_u32(out, 1u64, index)
+                }
+            },
+        StructuralPathSegment::FixedIndex { index } ->
+            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::FixedIndex { index: index }, out, 0u64),
+        StructuralPathSegment::Case { id } ->
+            |path|::encode_canonical_structural_path_segment(|path|::CanonicalStructuralPathSegment::Case { id: id }, out, 0u64),
+        StructuralPathSegment::Referent -> |bytes|::write_byte(out, 0u64, |path|::SEG_TAG_REFERENT),
+        StructuralPathSegment::AllElements -> |bytes|::write_byte(out, 0u64, |path|::SEG_TAG_ALL_ELEMENTS),
+        StructuralPathSegment::FixedRange { start, end } -> pair(|path|::SEG_TAG_FIXED_RANGE, start, end, out),
+        StructuralPathSegment::RuntimeIndex { index, obligation } ->
+            match index != 0u64 && obligation != 0u64 {
+                true -> pair(|path|::SEG_TAG_RUNTIME_INDEX, index, obligation, out),
+                false -> invalid
+            },
+        StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> invalid
+    }
+}
+
+machine pair(
+    tag: u8,
+    left: u64,
+    right: u64,
+    out: @mutable [u8]
+) -> |bytes|::WriteResult {
+    match out.length >= 17u64 {
+        false -> |bytes|::WriteResult { .. },
+        true -> {
+            out[0u64] = tag;
+            let first: |bytes|::WriteResult = |bytes|::write_u64(out, 1u64, left);
+            match first.ok {
+                true -> |bytes|::write_u64(out, first.next_pos, right),
+                false -> first
+            }
+        }
+    }
+}
+
+machine view(
+    id: u64,
+    present: bool8,
+    scalar: @[u8],
+    out: @mutable [u8]
+) -> |bytes|::WriteResult {
+    transition {
+        id == 0u64 || (!present && scalar.length != 0u64) -> |bytes|::WriteResult { .. },
+        out.length < 10u64 || scalar.length > out.length - 10u64 -> |bytes|::WriteResult { .. },
+        _ -> {
+            out[0u64] = |path|::SEG_TAG_REPRESENTATION_VIEW;
+            let identity: |bytes|::WriteResult = |bytes|::write_u64(out, 1u64, id);
+            transition identity.ok {
+                false -> identity,
+                true -> {
+                    out[9u64] = present as u8;
+                    |bytes|::write_bytes(out, 10u64, scalar)
                 }
             }
         }
