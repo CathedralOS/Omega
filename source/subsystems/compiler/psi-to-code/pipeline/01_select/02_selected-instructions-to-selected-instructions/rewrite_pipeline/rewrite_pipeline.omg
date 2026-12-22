@@ -3,6 +3,7 @@
 
 use pack_selected_blocks.omg as packing;
 use jump_targets.omg as jumps;
+use compare_flags.omg as flags;
 use instruction_uses.omg as operands;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
@@ -34,6 +35,7 @@ data RewriteRules [copy] {
     stored_loads: bool8;
     fold_booleans: bool8;
     fold_branches: bool8;
+    dead_compares: bool8;
 }
 
 machine rewrite_rules(
@@ -48,6 +50,7 @@ machine rewrite_rules(
         call_operands: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_COPIED_CALL_OPERAND_FOLD),
         stored_loads: scalar || |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_STORED_LOAD_FORWARDING),
         fold_booleans: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD),
+        dead_compares: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_DEAD_COMPARE_REMOVAL),
         fold_branches: |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD)
     }
 }
@@ -2734,6 +2737,12 @@ machine rewrite_block_instructions_loop(
                     // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
                     let fold_outcome: ConstantFoldOutcome = try_fold_constant_or_self_cancel(inst, constants);
                     let simplify_scalar: bool8 = constants.rules.scalar && fold_outcome.kind == 0u8;
+                    match fold_outcome.kind != 0 && (inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL || inst.opcode == |selected_ir|::SEL_OP_CSEL) {
+                        true -> {
+                            program.instructions[cursor].reads_flags = false;
+                        },
+                        false -> {}
+                    };
                     match fold_outcome.kind {
                         1u8 -> {
                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
@@ -4054,29 +4063,6 @@ machine compact_block(
     }
 }
 
-machine drop_trailing_compare_if_present(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_cursor: u64,
-    start_pos: u64
-)
-    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let cur_len: u64 = program.blocks[block_cursor].instructions_len;
-    transition cur_len > 0u64 && cur_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
-        false -> {},
-        true -> {
-            let last_opc: u8 = program.instructions[start_pos + cur_len - 1u64].opcode;
-            match last_opc == |selected_ir|::SEL_OP_CMP_RR || last_opc == |selected_ir|::SEL_OP_CMP_RI || last_opc == |selected_ir|::SEL_OP_CMP_ZERO
-                    || last_opc == |selected_ir|::SEL_OP_TEST_RR || last_opc == |selected_ir|::SEL_OP_TEST_RI {
-                true -> {
-                    program.blocks[block_cursor].instructions_len = cur_len - 1u64;
-                    program.redundant_copies_removed = saturating_inc_u64(program.redundant_copies_removed);
-                },
-                false -> {}
-            };
-        }
-    }
-}
-
 machine map_mat_bool_aux_to_branch_cond(
     aux_kind: u8,
     invert_branch: bool8
@@ -4321,7 +4307,6 @@ machine rewrite_blocks_loop(
                                                 inverted_condition_code: 0u8
                                             };
                                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                            drop_trailing_compare_if_present(program, block_cursor, start_pos);
                                         },
                                         constants.rules.scalar && is_cond_branch -> {
                                             let fused_branch: bool8 = try_fuse_trailing_cmp_mat_bool_branch(program, block_cursor, start_pos);
@@ -4373,11 +4358,11 @@ machine rewrite_blocks_loop(
     }
 }
 
-machine sweep_range_dead_pure_ops(
+machine compact_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_cursor: u64,
     block_end: u64,
-    uses: @|operands|::LiveValues
+    used: @[bool8]
 )
     requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
     terminates by block_end - block_cursor {
@@ -4390,14 +4375,14 @@ machine sweep_range_dead_pure_ops(
             transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
                 false -> {},
                 true -> {
-                    let new_end: u64 = compact_block(program, start_pos, start_pos, start_pos + inst_len, @uses.used[..]);
+                    let new_end: u64 = compact_block(program, start_pos, start_pos, start_pos + inst_len, used);
                     match new_end >= start_pos {
                         true -> {
                             program.blocks[block_cursor].instructions_len = new_end - start_pos;
                         },
                         false -> {}
                     };
-                    sweep_range_dead_pure_ops(program, block_cursor + 1u64, block_end, uses)
+                    compact_range(program, block_cursor + 1u64, block_end, used)
                 }
             }
         }
@@ -4413,7 +4398,7 @@ machine eliminate_in_range(
     requires first <= limit && limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
     match |operands|::trace_uses(program, first, limit, live) {
         false -> {},
-        true -> sweep_range_dead_pure_ops(program, first, limit, live)
+        true -> compact_range(program, first, limit, @live.used[..])
     }
 }
 
@@ -4817,7 +4802,8 @@ machine rewrite_function(
     block_start: u64,
     block_end: u64,
     entry_block_id: u64,
-    pass: FunctionPass
+    pass: FunctionPass,
+    rules: RewriteRules
 ) -> bool8
     requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS {
     match pass in FunctionPass::ReturnBranches && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
@@ -4829,9 +4815,17 @@ machine rewrite_function(
     mutable graph: Successors;
     mutable reachable: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
     mutable worklist: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
+    let cleanup: bool8 = pass in FunctionPass::Cleanup;
     transition {
         entry < block_start || entry >= block_end -> false,
         !collect_successors(program, @mutable graph, block_start, block_end, block_start) -> false,
+        cleanup && rules.dead_compares && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && !|flags|::remove_dead(program, block_start, @graph.spans[..count], @graph.targets[..count * 2]) ->
+            false,
+        cleanup && !rules.scalar -> {
+            let unknown: [bool8; 0] = [];
+            compact_range(program, block_start, block_end, @unknown[..]);
+            true
+        },
         _ -> {
             let live: u64 = |reachability|::mark_reachable_blocks(
                 @graph.spans[..count],
@@ -5691,7 +5685,8 @@ machine rewrite_functions(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     index: u64,
     limit: u64,
-    pass: FunctionPass
+    pass: FunctionPass,
+    rules: RewriteRules
 ) -> bool8
     requires index <= limit && limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS
     terminates by limit - index {
@@ -5705,10 +5700,10 @@ machine rewrite_functions(
                 false -> false,
                 true -> {
                     let end: u64 = start + len;
-                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, pass);
+                    let ok: bool8 = rewrite_function(program, start, end, row.entry_block_id, pass, rules);
                     transition ok {
                         false -> false,
-                        true -> rewrite_functions(program, index + 1, limit, pass)
+                        true -> rewrite_functions(program, index + 1, limit, pass, rules)
                     }
                 }
             }
@@ -5781,6 +5776,9 @@ public machine rewrite_selected_instructions(
     let blocks: u64 = program.block_count;
     let functions: u64 = program.function_count;
     let rules: RewriteRules = rewrite_rules(selections);
+    let local: bool8 = !alpha && (rules.copies || rules.extensions || rules.addresses || rules.call_operands || rules.stored_loads || rules.fold_booleans
+        || rules.fold_branches);
+    let cleanup: bool8 = rules.scalar || (!alpha && rules.dead_compares);
 
     transition {
         !program.admitted -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0),
@@ -5789,25 +5787,23 @@ public machine rewrite_selected_instructions(
         blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !valid_function_ranges(program, blocks) ->
             record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
         pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-        !rules.copies && !rules.extensions && !rules.addresses && !rules.call_operands && !rules.stored_loads && !rules.fold_booleans && !rules.fold_branches ->
-            finish_rewrite(program),
+        !local && !cleanup -> finish_rewrite(program),
         _ -> {
-            mutable constants: ConstantTrackTable;
-            init_constant_track(@mutable constants);
-            constants.rules = rules;
-
-            // Alpha shares control flow and liveness but has no hosted
-            // addressing modes, flags or conditional selects.
-            let status: u32 = match alpha {
-                true -> |selected_ir|::REWRITE_OK,
-                false -> rewrite_blocks_loop(program, to_addr_arch(arch), 0, blocks, @mutable constants)
+            let status: u32 = match local {
+                false -> |selected_ir|::REWRITE_OK,
+                true -> {
+                    mutable constants: ConstantTrackTable;
+                    init_constant_track(@mutable constants);
+                    constants.rules = rules;
+                    rewrite_blocks_loop(program, to_addr_arch(arch), 0, blocks, @mutable constants)
+                }
             };
             transition {
                 status != |selected_ir|::REWRITE_OK -> status,
-                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup) ->
+                cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, rules) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches) ->
+                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, rules) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 _ -> finish_rewrite(program)
             }

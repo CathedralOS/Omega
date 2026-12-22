@@ -1,0 +1,272 @@
+// Selected instructions publish a single condition-code unit. A flag read
+// before the first writer makes that unit live on entry. Only blocks with
+// no writer can carry another block's demand back to their predecessors.
+use {native_selected_instructions}/selected_instruction_program.omg as ir;
+use {selected_analyses_dataflow}/dataflow/reachability.omg;
+
+const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
+const EDGES: u64 = 2 * BLOCKS;
+
+data Block [copy] {
+    first_predecessor: u64;
+    live_out: bool8;
+    passes_input: bool8;
+}
+
+data Flow {
+    blocks: [Block; BLOCKS];
+    // Successor slots are numbered 2 * source + arm. One-based reverse
+    // links point to strictly earlier slots, including on self edges.
+    previous: [u64; EDGES];
+    queue: [u32; BLOCKS];
+    tail: u64;
+}
+
+machine reads(
+    inst: |ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.reads_flags || inst.opcode == |ir|::SEL_OP_MAT_BOOL || inst.opcode == |ir|::SEL_OP_CSEL
+}
+
+machine removable(
+    inst: |ir|::SelectedInstructionEntry
+) -> bool8 {
+    let op: u8 = inst.opcode;
+    (op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO) && inst.writes_flags && !reads(inst) && inst.destination_vreg == 0
+        && inst.high_result_vreg == 0 && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0
+        && inst.local_storage_bytes == 0 && inst.trapping.psi_operation == 0
+}
+
+data Input [copy] {
+    case Read;
+    case Defined;
+    case Forwarded;
+}
+
+machine first_effect(
+    rows: @[|ir|::SelectedInstructionEntry],
+    i: u64
+) -> Input
+    requires i <= rows.length
+    terminates by rows.length - i {
+    transition {
+        i == rows.length -> Input::Forwarded,
+        reads(rows[i]) -> Input::Read,
+        rows[i].writes_flags -> Input::Defined,
+        _ -> first_effect(rows, i + 1)
+    }
+}
+
+machine demand(
+    flow: @mutable Flow,
+    local: u64
+) -> bool8
+    requires local < BLOCKS {
+    let tail: u64 = flow.tail;
+    transition tail < BLOCKS {
+        false -> false,
+        true -> {
+            flow.queue[tail] = local as u32;
+            flow.tail = tail + 1;
+            true
+        }
+    }
+}
+
+machine seed(
+    program: @|ir|::SelectedInstructionProgram,
+    start: u64,
+    count: u64,
+    local: u64,
+    flow: @mutable Flow
+) -> bool8
+    requires start <= BLOCKS && count <= BLOCKS - start && local <= count
+    terminates by count - local {
+    transition local < count && local < BLOCKS && start + local < BLOCKS {
+        false -> true,
+        true -> {
+            let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+            let first: u64 = block.instructions_start;
+            let len: u64 = block.instructions_len;
+            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+                false -> false,
+                true -> {
+                    let input: Input = first_effect(@program.instructions[first..first + len], 0);
+                    let fused: bool8 = program.terminators[start + local].terminator_kind == |ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                    let forwarded: bool8 = input in Input::Forwarded;
+                    flow.blocks[local] = Block {
+                        first_predecessor: 0,
+                        live_out: fused,
+                        passes_input: forwarded
+                    };
+                    transition {
+                        (input in Input::Read || (forwarded && fused)) && !demand(flow, local) -> false,
+                        _ -> seed(program, start, count, local + 1, flow)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine link(
+    flow: @mutable Flow,
+    targets: @[u32],
+    count: u64,
+    edge: u64
+) -> bool8 {
+    transition {
+        edge >= EDGES || edge >= targets.length -> false,
+        _ -> {
+            let to: u64 = targets[edge] as u64;
+            transition to < count && to < BLOCKS {
+                false -> false,
+                true -> {
+                    flow.previous[edge] = flow.blocks[to].first_predecessor;
+                    flow.blocks[to].first_predecessor = edge + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine reverse_edges(
+    flow: @mutable Flow,
+    spans: @[|reachability|::BlockSuccessorSpan],
+    targets: @[u32],
+    i: u64
+) -> bool8
+    requires i <= spans.length && spans.length <= BLOCKS
+    terminates by spans.length - i {
+    transition i < spans.length {
+        false -> true,
+        true -> {
+            let arms: u32 = spans[i].successor_count;
+            transition {
+                arms > 2 -> false,
+                arms >= 1 && !link(flow, targets, spans.length, 2 * i) -> false,
+                arms == 2 && !link(flow, targets, spans.length, 2 * i + 1) -> false,
+                _ -> reverse_edges(flow, spans, targets, i + 1)
+            }
+        }
+    }
+}
+
+machine propagate(
+    flow: @mutable Flow,
+    edge: u64
+) -> bool8
+    terminates by edge {
+    transition {
+        edge == 0 -> true,
+        edge > EDGES -> false,
+        _ -> {
+            let previous: u64 = flow.previous[edge - 1];
+            let from: u64 = (edge - 1) / 2;
+            transition {
+                previous >= edge || from >= BLOCKS -> false,
+                _ -> {
+                    let block: Block = flow.blocks[from];
+                    flow.blocks[from].live_out = true;
+                    transition {
+                        !block.live_out && block.passes_input && !demand(flow, from) -> false,
+                        _ -> propagate(flow, previous)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine solve(
+    flow: @mutable Flow,
+    head: u64
+) -> bool8
+    requires head <= BLOCKS
+    terminates by BLOCKS - head {
+    transition {
+        head == flow.tail -> true,
+        head >= BLOCKS -> false,
+        _ -> {
+            let block: u64 = flow.queue[head] as u64;
+            transition {
+                block >= BLOCKS -> false,
+                _ -> {
+                    let first: u64 = flow.blocks[block].first_predecessor;
+                    transition propagate(flow, first) {
+                        false -> false,
+                        true -> solve(flow, head + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sweep(
+    rows: @mutable [|ir|::SelectedInstructionEntry],
+    end: u64,
+    live: bool8
+)
+    requires end <= rows.length
+    terminates by end {
+    transition end > 0 {
+        false -> {},
+        true -> {
+            let inst: |ir|::SelectedInstructionEntry = rows[end - 1];
+            match !live && removable(inst) {
+                true -> {
+                    rows[end - 1] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
+                },
+                false -> {}
+            };
+            sweep(rows, end - 1, reads(inst) || (live && !inst.writes_flags))
+        }
+    }
+}
+
+machine sweep_blocks(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    blocks: @[Block],
+    i: u64
+) -> bool8
+    requires start <= BLOCKS &&
+    blocks.length <= BLOCKS - start && i <=
+    blocks.length
+    terminates by
+    blocks.length - i {
+    transition i < blocks.length && start + i < BLOCKS {
+        false -> true,
+        true -> {
+            let block: |ir|::SelectedBlockEntry = program.blocks[start + i];
+            let first: u64 = block.instructions_start;
+            let len: u64 = block.instructions_len;
+            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+                false -> false,
+                true -> {
+                    sweep(@mutable program.instructions[first..first + len], len, blocks[i].live_out);
+                    sweep_blocks(program, start, blocks, i + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine remove_dead(
+    program: @mutable |ir|::SelectedInstructionProgram,
+    start: u64,
+    spans: @[|reachability|::BlockSuccessorSpan],
+    targets: @[u32]
+) -> bool8
+    requires start <= BLOCKS && spans.length <= BLOCKS - start && spans.length <= BLOCKS {
+    mutable flow: Flow;
+    flow.tail = 0;
+    transition {
+        !seed(program, start, spans.length, 0, @mutable flow) -> false,
+        !reverse_edges(@mutable flow, spans, targets, 0) -> false,
+        !solve(@mutable flow, 0) -> false,
+        _ -> sweep_blocks(program, start, @flow.blocks[..spans.length], 0)
+    }
+}
