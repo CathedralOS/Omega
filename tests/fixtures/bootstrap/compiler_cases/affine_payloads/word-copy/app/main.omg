@@ -1,0 +1,7 @@
+use {lib}/limits.omg;
+
+data View [copy] {
+    case Enclosed(item: |limits|::Frame);
+}
+
+machine main() -> u8 { |limits|::test() }

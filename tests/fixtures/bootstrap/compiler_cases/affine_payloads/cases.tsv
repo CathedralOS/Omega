@@ -10,9 +10,16 @@ copy-owner	refuse	2	0	item: Item
 copy-nested	refuse	2	0	item: Box
 linear-field	refuse	2	0	machine main
 linear-owner	refuse	2	0	data Choice
-implicit	refuse	2
+implicit	exit	42
+implicit-reuse	refuse	2
 reference	refuse	2	0	item: @Item
 cycle	refuse	2
 wrong	refuse	1	0	false
 missing	refuse	1	0	Choice::Stored {
 duplicate	refuse	1	0	item: Item { value: 4
+word	exit	42
+word-copy	refuse	2
+word-wrong	refuse	2
+word-make	refuse	2
+word-subject	refuse	2
+word-access	refuse	2
