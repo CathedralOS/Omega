@@ -3133,6 +3133,45 @@ public machine test_source_publication_escape_and_constant_pooling(
         @forged_published_calls[..],
         2u64
     ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_CALL_KEY);
+
+    // Reordered tables exercise the fallback scan while preserving exact bijection parity,
+    // and non-adjacent unsorted duplicates exercise the pairwise duplicate fallback.
+    let reordered_sites: [|source_publication|::PublicationSiteRow; 2] = [sites[1u64], sites[0u64]];
+    let literals2: [|source_publication|::ByteLiteralRow; 2] = [literals[0u64], forged_published_literals[1u64]];
+    let reordered_literals2: [|source_publication|::ByteLiteralRow; 2] = [forged_published_literals[1u64], literals[0u64]];
+    let calls2: [|source_publication|::PublicationCallRow; 2] = [calls[0u64], forged_published_calls[1u64]];
+    let reordered_calls2: [|source_publication|::PublicationCallRow; 2] = [forged_published_calls[1u64], calls[0u64]];
+    require_true(|source_publication|::verify_publication_tables(
+        @sites[..],
+        2u64,
+        @reordered_sites[..],
+        2u64,
+        @literals2[..],
+        2u64,
+        @reordered_literals2[..],
+        2u64,
+        @calls2[..],
+        2u64,
+        @reordered_calls2[..],
+        2u64
+    ) == |source_publication|::PUBLICATION_OK);
+
+    let non_adj_dup_sites: [|source_publication|::PublicationSiteRow; 3] = [sites[1u64], sites[0u64], sites[1u64]];
+    let unique_sites3: [|source_publication|::PublicationSiteRow; 3] = [sites[0u64], sites[1u64], forged_published_sites[1u64]];
+    require_true(|source_publication|::verify_publication_tables(
+        @non_adj_dup_sites[..],
+        3u64,
+        @unique_sites3[..],
+        3u64,
+        @literals[..],
+        1u64,
+        @literals[..],
+        1u64,
+        @calls[..],
+        1u64,
+        @calls[..],
+        1u64
+    ) == |source_publication|::PUBLICATION_ERR_DUPLICATE_SITE_KEY);
 }
 
 public machine test_invariant_block_params_early_exit_without_non_entry_params(
