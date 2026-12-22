@@ -1,3 +1,5 @@
+use typing/delta_congruence.omg as delta;
+use term/structural_equality.omg as seq_eq;
 use proof_evidence/signature_prefixes.omg as prefixes;
 // Unit & parity tests for `signature_tables.omg` and `signature_and_proof_evidence.omg`.
 
@@ -583,6 +585,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
     mutable ctx40: [u32; 40];
     fill_u32_const(@mutable ctx40[..], 0u32, 0u64);
     mutable scratch_ctx: [u32; 48];
+    mutable applications: [|delta|::Application; 48];
+    mutable visits: [|seq_eq|::PairVisit; 48];
     mutable scratch_frames: [|tc|::JudgmentFrame; 80];
     let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4096u32 };
 
@@ -604,7 +608,9 @@ public machine test_evidence_context_and_signature_prefix_storage()
         0u32,
         budget,
         @mutable scratch_ctx[..],
-        @mutable scratch_frames[..]
+        @mutable scratch_frames[..],
+        @mutable applications[..],
+        @mutable visits[..]
     );
     assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
 
@@ -624,7 +630,9 @@ public machine test_evidence_context_and_signature_prefix_storage()
         0u32,
         budget,
         @mutable scratch_ctx[0u64..32u64],
-        @mutable scratch_frames[..]
+        @mutable scratch_frames[..],
+        @mutable applications[..],
+        @mutable visits[..]
     );
     assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
 
@@ -644,7 +652,9 @@ public machine test_evidence_context_and_signature_prefix_storage()
         0u32,
         budget,
         @mutable scratch_ctx[..],
-        @mutable scratch_frames[..]
+        @mutable scratch_frames[..],
+        @mutable applications[..],
+        @mutable visits[..]
     );
     assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
 
