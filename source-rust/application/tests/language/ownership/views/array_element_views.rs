@@ -691,20 +691,29 @@ public machine main()
         &["build.omg"],
     );
 
-    let conflict = main
+    let held = main
         .replace("rows: @[Row]", "rows: @mutable [Row]")
         .replace("first(@rows", "first(@mutable rows")
         .replace(
             "read(select(labels))",
             "let selected: @[u8] = select(labels);
-            rows[index].labels.entries[0].bytes[0] = 99;
             read(selected)",
         );
+    observations::assert_silent_return(
+        || stage("nested-indexed-field-held", &held),
+        &["build.omg"],
+    );
+    let conflict = held.replace(
+        "read(selected)",
+        "rows[index].labels.entries[0].bytes[0] = 99;
+            read(selected)",
+    );
     let scratch = stage("nested-indexed-field-conflict", &conflict);
     let (output, report) = observations::run(&scratch, &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("storage is changed while a conflicting reference remains live"),
+        report.contains("borrow one place as both mutable and read-only")
+            && report.contains("conflicting loans"),
         "{report}"
     );
 }

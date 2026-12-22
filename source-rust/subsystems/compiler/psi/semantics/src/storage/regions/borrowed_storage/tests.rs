@@ -269,11 +269,15 @@ fn a_returned_element_window_keeps_only_the_callers_captured_array() {
         Projection::new(&[selector(2), field])
             .at(later)
             .then(&slice)
-            .without_runtime_coordinates()
     };
-    let view = array.then(&result(StructuralPathSegment::Field(
-        TerminalIdentityIndex(9),
-    )));
+    let inner = result(StructuralPathSegment::Field(TerminalIdentityIndex(9)));
+    let uncaptured = array.then(&inner.clone().without_runtime_coordinates());
+    assert!(
+        uncaptured
+            .captured_window_element_enclosure(|_| true)
+            .is_none()
+    );
+    let view = array.then(&inner.without_runtime_coordinates_with(|_| None, |at| at == later));
     let bound = view.captured_window_element_enclosure(|_| true).unwrap();
     assert_eq!(bound, array);
     assert!(row(first).captured_address_is_prefix_of(&bound));
@@ -282,7 +286,10 @@ fn a_returned_element_window_keeps_only_the_callers_captured_array() {
     assert!(view.captured_window_element_enclosure(|_| false).is_none());
     assert!(
         array
-            .then(&result(StructuralPathSegment::Referent))
+            .then(
+                &result(StructuralPathSegment::Referent)
+                    .without_runtime_coordinates_with(|_| None, |at| at == later)
+            )
             .captured_window_element_enclosure(|_| true)
             .is_none()
     );
