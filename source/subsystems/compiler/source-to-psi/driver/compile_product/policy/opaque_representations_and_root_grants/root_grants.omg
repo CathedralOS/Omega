@@ -1,351 +1,88 @@
-/*
-source-to-psi/driver/opaque_representations_and_root_grants/root_grants.omg:
-1:1 Omega port of product root-grant subject classification and target-scoped vs
-universal provider grant narrowing from:
-- `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/root_grants.rs`
+// Grant subjects come from the resolved Product. Only a named provider
+// narrows a grant to the targets selecting that exact application.
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg as names;
 
-Zero `terminates?`: every traversal carries a proved `terminates by` bound.
-*/
-
-public const SUBJECT_KIND_CONFORMANCE: u8 = 0u8;
-public const SUBJECT_KIND_TRAIT_REQUIREMENT: u8 = 1u8;
-public const SUBJECT_KIND_ADMISSION_CLAIM_MACHINE: u8 = 2u8;
-public const SUBJECT_KIND_MACHINE_REQUIREMENT: u8 = 3u8;
-public const SUBJECT_KIND_UNKNOWN: u8 = 4u8;
-
-public const GRANT_SUBJECT_PROVIDER: u8 = 0u8;
-public const GRANT_SUBJECT_BOUNDARY_REQUIREMENT: u8 = 1u8;
-public const GRANT_SUBJECT_ACCEPTED_MACHINE: u8 = 2u8;
-public const GRANT_SUBJECT_INVALID: u8 = 3u8;
-
-public const MAX_GRANT_TARGETS: u64 = 16u64;
-
-public data RootGrantSubjectInput [copy] {
-    kind: u8;
-    has_application: bool8;
-    has_generic_parameters: bool8;
-    has_complete_callable_identity: bool8;
+public data Subject [copy] {
+    case Provider(item: |syntax|::ConformanceItem, identity: |choices|::ProviderSelectionIdentity);
+    case Requirement(owner: |syntax|::TraitDefinition, member: |symbols|::SymbolHandle);
+    case Callable(item: |syntax|::Machine, symbol: |symbols|::SymbolHandle);
 }
 
-public data ProviderSelectionTargetRow [copy] {
-    provider_symbol_id: u64;
-    has_target: bool8;
-    target_id: u64;
-}
-
-public data GrantSelectedTargets [copy] {
+// A zero count is the unrestricted scope in the published grant. It
+// still requires a matching plan when checked by the receiving target.
+public data Targets [copy] {
     count: u64;
-    overflowed: bool8;
-    target_ids: [u64; 16];
+    selected: [bool8; |catalog|::TARGET_COUNT];
 }
 
-public data GrantTargetCollectOutcome [copy] {
-    count: u64;
-    overflowed: bool8;
+public data Admission [copy] {
+    case Invalid;
+    case Provider(identity: |choices|::ProviderSelectionIdentity, targets: Targets);
+    case BoundaryRequirement(member: |symbols|::SymbolHandle);
+    case AcceptedMachine(symbol: |symbols|::SymbolHandle);
 }
 
-public machine classify_root_grant_subject(
-    input: RootGrantSubjectInput
-) -> u8
-    reaches none {
-    match input.kind {
-        0u8 ->
-            match !input.has_application && input.has_generic_parameters {
-                true -> GRANT_SUBJECT_INVALID,
-                false -> GRANT_SUBJECT_PROVIDER
-            },
-        1u8 -> GRANT_SUBJECT_BOUNDARY_REQUIREMENT,
-        2u8 -> GRANT_SUBJECT_ACCEPTED_MACHINE,
-        3u8 ->
-            match input.has_complete_callable_identity {
-                true -> GRANT_SUBJECT_BOUNDARY_REQUIREMENT,
-                false -> GRANT_SUBJECT_INVALID
-            },
-        _ -> GRANT_SUBJECT_INVALID
-    }
-}
-
-machine lower_bound_u64(
-    items: @[u64],
-    lo: u64,
-    span: u64,
-    value: u64
-) -> u64
-    reaches none
-    requires lo <= items.length && span <= items.length - lo
-    ensures result <= items.length
-    terminates by span {
-    match span == 0u64 {
-        true -> lo,
+machine provider_scope(
+    identity: |choices|::ProviderSelectionIdentity,
+    selections: @[|choices|::ProviderSelection],
+    text: @[u8],
+    index: u64,
+    targets: Targets
+) -> Admission
+    requires index <= selections.length
+    terminates by selections.length - index {
+    transition index == selections.length {
+        true -> Admission::Provider { identity: identity, targets: targets },
         false -> {
-            let span_m1: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_m1 && half < items.length - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match items[mid] < value {
-                        true -> lower_bound_u64(items, mid + 1u64, span_m1 - half, value),
-                        false -> lower_bound_u64(items, lo, half, value)
-                    }
+            let row: |choices|::ProviderSelection = selections[index];
+            let target: u64 = row.target as u64;
+            transition {
+                row.provider_type.symbol.raw != identity.symbol.raw -> provider_scope(identity, selections, text, index + 1, targets),
+                !|choices|::identity_valid(row.provider_type, text) -> Admission::Invalid,
+                !|choices|::same_declaration(identity, row.provider_type, text) -> provider_scope(identity, selections, text, index + 1, targets),
+                !row.has_target -> Admission::Provider { identity: identity, targets: zero_value::<Targets>() },
+                target >= targets.selected.length -> Admission::Invalid,
+                targets.selected[target] -> provider_scope(identity, selections, text, index + 1, targets),
+                _ -> {
+                    mutable next: Targets = targets;
+                    next.selected[target] = true;
+                    next.count = targets.count +| 1;
+                    provider_scope(identity, selections, text, index + 1, next)
                 }
             }
         }
     }
 }
 
-machine shift_right_u64(
-    items: @mutable [u64],
-    write_index: u64,
-    stop_index: u64
-)
-    reaches none
-    requires write_index < items.length
-    requires stop_index <= write_index
-    terminates by write_index - stop_index {
-    match write_index == stop_index {
-        true -> {},
-        false -> {
-            let prev_index: u64 = write_index - 1u64;
-            items[write_index] = items[prev_index];
-            shift_right_u64(items, prev_index, stop_index)
-        }
-    }
-}
-
-machine sift_down_u64(
-    items: @mutable [u64],
-    root_index: u64,
-    heap_size: u64
-)
-    reaches none
-    requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index {
-    let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
-        false -> {},
-        true -> {
-            let tail_count: u64 = remaining_after_root - root_index;
-            let left_child: u64 = heap_size - tail_count;
-            let largest_child: u64 = match tail_count > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match items[left_child] < items[right_child] {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            transition heap_size - largest_child < heap_size - root_index && items[root_index] < items[largest_child] {
-                true -> {
-                    let saved_root: u64 = items[root_index];
-                    items[root_index] = items[largest_child];
-                    items[largest_child] = saved_root;
-                    sift_down_u64(items, largest_child, heap_size)
-                },
-                false -> {}
+public machine admit(
+    subject: Subject,
+    selections: @[|choices|::ProviderSelection],
+    text: @[u8]
+) -> Admission {
+    transition subject {
+        Subject::Provider { item, identity } -> {
+            transition {
+                item.alias.kind == |names|::IDENT_KIND_MISSING || !|choices|::identity_valid(identity, text) -> Admission::Invalid,
+                !identity.applied && (item.generics.type_parameters.count != 0 || item.generics.lifetime_parameters.count != 0) -> Admission::Invalid,
+                _ -> provider_scope(identity, selections, text, 0, zero_value::<Targets>())
+            }
+        },
+        Subject::Requirement { owner, member } -> {
+            transition {
+                !owner.is_boundary || !|symbols|::symbol_handle_is_valid(member) -> Admission::Invalid,
+                _ -> Admission::BoundaryRequirement { member: member }
+            }
+        },
+        Subject::Callable { item, symbol } -> {
+            transition {
+                !|symbols|::symbol_handle_is_valid(symbol) -> Admission::Invalid,
+                item.bodyless && item.boundary -> Admission::AcceptedMachine { symbol: symbol },
+                _ -> Admission::BoundaryRequirement { member: symbol }
             }
         }
     }
-}
-
-machine build_heap_u64(
-    items: @mutable [u64],
-    next_root_plus_one: u64,
-    heap_size: u64
-)
-    reaches none
-    requires heap_size <= items.length && next_root_plus_one <= heap_size
-    terminates by next_root_plus_one {
-    transition next_root_plus_one == 0u64 {
-        true -> {},
-        false -> {
-            let root_index: u64 = next_root_plus_one - 1u64;
-            sift_down_u64(items, root_index, heap_size);
-            build_heap_u64(items, root_index, heap_size)
-        }
-    }
-}
-
-machine extract_heap_u64(
-    items: @mutable [u64],
-    end_index: u64
-)
-    reaches none
-    requires end_index <= items.length
-    terminates by end_index {
-    transition end_index <= 1u64 {
-        true -> {},
-        false -> {
-            let last_index: u64 = end_index - 1u64;
-            let saved_root: u64 = items[0u64];
-            items[0u64] = items[last_index];
-            items[last_index] = saved_root;
-            sift_down_u64(items, 0u64, last_index);
-            extract_heap_u64(items, last_index)
-        }
-    }
-}
-
-machine dedup_sorted_u64(
-    items: @mutable [u64],
-    count: u64,
-    read_idx: u64,
-    write_idx: u64
-) -> u64
-    reaches none
-    requires count <= items.length && read_idx <= count && write_idx <= read_idx
-    ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx < count {
-        false -> write_idx,
-        true -> {
-            let cur: u64 = items[read_idx];
-            match write_idx > 0u64 && items[write_idx - 1u64] == cur {
-                true -> dedup_sorted_u64(items, count, read_idx + 1u64, write_idx),
-                false -> {
-                    items[write_idx] = cur;
-                    dedup_sorted_u64(items, count, read_idx + 1u64, write_idx + 1u64)
-                }
-            }
-        }
-    }
-}
-
-machine sort_and_dedup_u64(
-    items: @mutable [u64],
-    count: u64
-) -> u64
-    reaches none
-    requires count <= items.length
-    ensures result <= count {
-    match count <= 1u64 {
-        true -> count,
-        false -> {
-            build_heap_u64(items, count / 2u64, count);
-            extract_heap_u64(items, count);
-            dedup_sorted_u64(items, count, 0u64, 0u64)
-        }
-    }
-}
-
-public machine collect_grant_selected_targets_into(
-    grant_subject_kind: u8,
-    provider_declaration_id: u64,
-    selections: @[ProviderSelectionTargetRow],
-    out_target_ids: @mutable [u64]
-) -> GrantTargetCollectOutcome
-    reaches none
-    ensures result.count <= out_target_ids.length {
-    match grant_subject_kind != GRANT_SUBJECT_PROVIDER {
-        true -> GrantTargetCollectOutcome { count: 0u64, overflowed: false },
-        false -> walk(provider_declaration_id, selections, 0u64, out_target_ids, 0u64, true)
-    }
-
-    machine walk(
-        provider_declaration_id: u64,
-        selections: @[ProviderSelectionTargetRow],
-        selection_index: u64,
-        out_ids: @mutable [u64],
-        count: u64,
-        strictly_sorted: bool8
-    ) -> GrantTargetCollectOutcome
-        reaches none
-        requires selection_index <= selections.length
-        requires count <= out_ids.length
-        ensures result.count <= out_ids.length
-        terminates by selections.length - selection_index {
-        match selection_index == selections.length {
-            true -> {
-                let final_count: u64 = match strictly_sorted {
-                    true -> count,
-                    false -> sort_and_dedup_u64(out_ids, count)
-                };
-                GrantTargetCollectOutcome { count: final_count, overflowed: false }
-            },
-            false -> {
-                let row: ProviderSelectionTargetRow = selections[selection_index];
-                match row.provider_symbol_id != provider_declaration_id {
-                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count, strictly_sorted),
-                    false ->
-                        match !row.has_target {
-                            // Any target-agnostic selection makes the grant universal (empty target list).
-                            true -> GrantTargetCollectOutcome { count: 0u64, overflowed: false },
-                            false ->
-                                match count > 0u64 && out_ids[count - 1u64] == row.target_id {
-                                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count, strictly_sorted),
-                                    false ->
-                                        match count < out_ids.length {
-                                            true -> {
-                                                let next_sorted: bool8 = strictly_sorted && (count == 0u64 || out_ids[count - 1u64] < row.target_id);
-                                                out_ids[count] = row.target_id;
-                                                walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, count + 1u64, next_sorted)
-                                            },
-                                            false -> {
-                                                let compacted: u64 = match strictly_sorted {
-                                                    true -> count,
-                                                    false -> sort_and_dedup_u64(out_ids, count)
-                                                };
-                                                let slot: u64 = lower_bound_u64(@out_ids[0u64..compacted], 0u64, compacted, row.target_id);
-                                                match slot < compacted && out_ids[slot] == row.target_id {
-                                                    true -> walk(provider_declaration_id, selections, selection_index + 1u64, out_ids, compacted, true),
-                                                    false ->
-                                                        match compacted >= out_ids.length {
-                                                            true -> GrantTargetCollectOutcome { count: compacted, overflowed: true },
-                                                            false ->
-                                                                match compacted <= out_ids.length / 2u64 {
-                                                                    true -> {
-                                                                        let next_sorted: bool8 = compacted == 0u64 || out_ids[compacted - 1u64] < row.target_id;
-                                                                        out_ids[compacted] = row.target_id;
-                                                                        walk(
-                                                                            provider_declaration_id,
-                                                                            selections,
-                                                                            selection_index + 1u64,
-                                                                            out_ids,
-                                                                            compacted + 1u64,
-                                                                            next_sorted
-                                                                        )
-                                                                    },
-                                                                    false -> {
-                                                                        shift_right_u64(out_ids, compacted, slot);
-                                                                        out_ids[slot] = row.target_id;
-                                                                        walk(
-                                                                            provider_declaration_id,
-                                                                            selections,
-                                                                            selection_index + 1u64,
-                                                                            out_ids,
-                                                                            compacted + 1u64,
-                                                                            true
-                                                                        )
-                                                                    }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                }
-            }
-        }
-    }
-}
-
-public machine collect_grant_selected_targets(
-    grant_subject_kind: u8,
-    provider_declaration_id: u64,
-    selections: @[ProviderSelectionTargetRow],
-    output: @mutable GrantSelectedTargets
-) -> u64
-    reaches none {
-    let outcome: GrantTargetCollectOutcome = collect_grant_selected_targets_into(
-        grant_subject_kind,
-        provider_declaration_id,
-        selections,
-        @mutable output.target_ids[..]
-    );
-    output.count = outcome.count;
-    output.overflowed = outcome.overflowed;
-    outcome.count
 }

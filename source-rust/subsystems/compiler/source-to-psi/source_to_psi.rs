@@ -1,6 +1,6 @@
 // Public facade for checking and publishing Omega source as portable Terminal Psi
 // (`PublishedPsi`) or target-bound programs (`PublishedTargetProgram`). Each entry point
-// (`check`, `compile`, `publish_product_source`, `compile_for_target`, `review_package`,
+// (`check`, `compile`, `publish_product_source`, `compile_for_target`,
 // `inspect`) names its stopping point and delegates numbered stage transformations to
 // `driver/` while enforcing deployment-target selection, retained-declaration continuity,
 // and portable dependency admission.
@@ -311,7 +311,8 @@ pub fn publish_product_source(
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let targets = source.product.deployment_targets();
-    let mut publication = publish_product(
+    let subject = source.product.subject;
+    let (artifact, checked) = driver::publish_stage(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
@@ -324,49 +325,14 @@ pub fn publish_product_source(
         advisories,
         declaration_usage,
         timings,
+        None,
     )?;
-    publication.unavailable = targets.unavailable;
-    Ok(publication)
-}
-
-pub fn review_package(
-    source: StageSource<'_>,
-    target: &str,
-) -> Result<(CheckedPackageDeclarations, PublishedTargetProgram), Vec<Diagnostic>> {
-    let package = source.product.subject.ok_or_else(|| {
-        vec![
-            Diagnostic::error("package review requires a named source subject")
-                .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
-        ]
-    })?;
-    verify_deployment(&source, target)?;
-    let PublishedProductSource {
+    Ok(PublishedProductSource {
+        unavailable: targets.unavailable,
         artifact,
-        mut checked,
+        checked,
         subject,
-        ..
-    } = publish_product(
-        source,
-        ProductEntry::PackageReview,
-        None,
-        None,
-        &mut CompileTimings::default(),
-    )?;
-    checked.retain_package_review_bindings(package, target)?;
-    let declarations = CheckedPackageDeclarations {
-        published_program: artifact.view().identity(),
-        explicit_providers: checked.explicit_providers.clone(),
-        native_supplies: checked
-            .native_supplies
-            .iter()
-            .map(|row| row.supply.clone())
-            .collect(),
-        service_audits: std::mem::take(&mut checked.declarations.service_audits),
-        root_grants: checked.grants.clone(),
-        supplied_providers: checked.supplied_providers.clone(),
-    };
-    let target = driver::published_target(artifact, &checked, target, subject)?;
-    Ok((declarations, target))
+    })
 }
 
 pub fn verify_deployment(source: &StageSource<'_>, target: &str) -> Result<(), Vec<Diagnostic>> {
@@ -384,83 +350,6 @@ fn unselected_deployment(target: &str) -> Vec<Diagnostic> {
         ))
         .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
     ]
-}
-
-fn publish_product(
-    source: StageSource<'_>,
-    entry: ProductEntry<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    let subject = source.product.subject;
-    let (artifact, checked) =
-        driver::publish_stage(source, entry, advisories, declaration_usage, timings, None)?;
-    Ok(PublishedProductSource {
-        unavailable: Vec::new(),
-        artifact,
-        checked,
-        subject,
-    })
-}
-
-/// A complete source judgment and its deployment share one frozen owner.
-pub struct CheckedPackageDeclarations {
-    published_program: terminal_psi::TerminalPsiIdentity,
-    explicit_providers: Vec<compile_product::provider_declarations::ProviderSelection>,
-    native_supplies: Vec<provider_choice_inputs::NativeBuildSupply>,
-    service_audits: Vec<symbols::SymbolHandle>,
-    root_grants: Vec<symbols::root_grants::AuthoredRootGrant>,
-    supplied_providers: Vec<(Option<String>, SuppliedProviderDeclaration)>,
-}
-
-impl CheckedPackageDeclarations {
-    pub fn published_program(&self) -> terminal_psi::TerminalPsiIdentity {
-        self.published_program
-    }
-    pub fn explicit_providers(
-        &self,
-    ) -> &[compile_product::provider_declarations::ProviderSelection] {
-        &self.explicit_providers
-    }
-    pub fn native_supplies(&self) -> &[provider_choice_inputs::NativeBuildSupply] {
-        &self.native_supplies
-    }
-    pub fn service_audits(&self) -> &[symbols::SymbolHandle] {
-        &self.service_audits
-    }
-    pub fn root_grants(&self) -> &[symbols::root_grants::AuthoredRootGrant] {
-        &self.root_grants
-    }
-}
-
-/// A checked provider supply from the accepted roster, preserving exact static
-/// applications for both explicit Build selections and dependency defaults.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SuppliedProviderDeclaration {
-    pub slot: symbols::SymbolHandle,
-    pub slot_application: Option<String>,
-    pub provider: symbols::SymbolHandle,
-    pub provider_application: Option<String>,
-}
-
-impl CheckedPackageDeclarations {
-    pub fn supplied_declarations(
-        &self,
-        target: &str,
-    ) -> Result<Vec<SuppliedProviderDeclaration>, Vec<Diagnostic>> {
-        let mut declarations = Vec::new();
-        for (entry_target, declaration) in &self.supplied_providers {
-            if entry_target
-                .as_deref()
-                .is_none_or(|selected| selected == target)
-                && !declarations.contains(declaration)
-            {
-                declarations.push(declaration.clone());
-            }
-        }
-        Ok(declarations)
-    }
 }
 
 pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, Vec<Diagnostic>> {

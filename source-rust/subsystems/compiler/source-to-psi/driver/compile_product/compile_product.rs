@@ -375,12 +375,8 @@ pub fn compile_product_for_review(
     })?;
     let prepared = product.prepared.clone();
     let psi = Arc::clone(&product.psi);
-    let mut completed = CompletedProductSource::from_side_table_compiled(
-        product,
-        &source.parsed.files,
-        &source.product,
-        true,
-    )?;
+    let mut completed =
+        CompletedProductSource::from_side_table_compiled(product, &source.product, true);
     let subject = source.product.subject.ok_or_else(|| {
         vec![Diagnostic::error(
             "package review requires a named source subject",
@@ -444,11 +440,7 @@ pub(crate) struct CompletedNativeSupply {
 
 pub(crate) struct CompletedProductSource {
     lowered_requirements: Vec<LoweredRequirement>,
-    pub grants: Vec<symbols::root_grants::AuthoredRootGrant>,
-    pub declarations: crate::compile_product::declarations::AdmittedProductDeclarations,
-    pub(crate) explicit_providers: Vec<provider_choice_inputs::ProviderSelection>,
     pub(crate) native_supplies: Vec<CompletedNativeSupply>,
-    pub(crate) supplied_providers: Vec<(Option<String>, crate::SuppliedProviderDeclaration)>,
     pub(crate) runtime_declarations: crate::RuntimePermissionDeclarations,
     pub(crate) exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub(crate) deployments: Vec<String>,
@@ -457,7 +449,7 @@ pub(crate) struct CompletedProductSource {
     pub(crate) unsafe_services: semantic_vocabulary::dependency_reach::UnsafeServices,
     pub(crate) review_package: bool,
     pub(crate) requires_dependency_check: bool,
-    pub(crate) side_table_explicit_providers: Vec<SideTableProviderSelection>,
+    pub(crate) explicit_providers: Vec<SideTableProviderSelection>,
     exports: Vec<LoweredExport>,
     pub(crate) summary: Arc<crate::publication::AcceptedTerminalSummary>,
 }
@@ -466,7 +458,6 @@ pub(crate) struct CompletedProductSource {
 #[derive(Clone, Copy)]
 pub(crate) enum ProductEntry<'a> {
     BuildBindings,
-    PackageReview,
     Inspection(&'a str),
 }
 

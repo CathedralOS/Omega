@@ -73,10 +73,9 @@ pub(crate) fn publish_stage(
     stats: Option<&mut frontend_stats::FrontendStageStats>,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
-    let (entry_name, review_package) = match entry {
-        ProductEntry::BuildBindings => (None, false),
-        ProductEntry::PackageReview => (None, true),
-        ProductEntry::Inspection(machine) => (Some(machine), false),
+    let entry_name = match entry {
+        ProductEntry::BuildBindings => None,
+        ProductEntry::Inspection(machine) => Some(machine),
     };
     let compiled = compile_product::compile_product_via_side_tables_with_entry(
         &source,
@@ -94,12 +93,8 @@ pub(crate) fn publish_stage(
         advisories.extend_from_slice(&compiled.advisories);
     }
     let psi = std::sync::Arc::clone(&compiled.psi);
-    let completed = CompletedProductSource::from_side_table_compiled(
-        compiled,
-        &source.parsed.files,
-        &source.product,
-        review_package,
-    )?;
+    let completed =
+        CompletedProductSource::from_side_table_compiled(compiled, &source.product, false);
     Ok((psi, completed))
 }
 
@@ -333,7 +328,7 @@ machine main() -> u64 { helper(41u64) }
     }
 
     #[test]
-    fn published_target_and_package_review_cutover_work_without_legacy_stubs() {
+    fn published_target_and_package_review_share_the_selected_deployment() {
         let source_text = "\
 machine helper(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }
 machine main() -> u64 { helper(41u64) }
@@ -353,45 +348,14 @@ machine main() -> u64 { helper(41u64) }
             },
         };
         let mut timings = CompileTimings::default();
-        let (psi, mut completed) = publish_stage(
-            stage,
-            ProductEntry::PackageReview,
-            None,
-            None,
-            &mut timings,
-            None,
-        )
-        .expect("PackageReview publish_stage must route through side-table product compilation");
-
-        completed
-            .retain_package_review_bindings(package, "linux_x86_64")
-            .expect("retain_package_review_bindings must succeed on side-table publication");
-        let target_program =
-            published_target(psi.clone(), &completed, "linux_x86_64", Some(package))
-                .expect("published_target must succeed for selected deployment");
-        assert_eq!(target_program.subject(), Some(package));
-
-        // Fail-closed negative twin: unselected deployment target is refused.
-        let unselected = published_target(psi, &completed, "windows_x86_64", Some(package));
-        assert!(unselected.is_err());
-
-        // CheckedPackageDeclarations::supplied_declarations succeeds on side-table review.
-        let stage_review = StageSource {
-            parsed: Box::new(parse_standalone_stage(source_text)),
-            product: ProductSourceInputs {
-                targets: &targets,
-                calling_targets: &calling_targets,
-                realization_targets: &calling_targets,
-                subject: Some(package),
-                ..standalone_product_inputs()
-            },
-        };
-        let (declarations, reviewed_target) = crate::review_package(stage_review, "linux_x86_64")
-            .expect("review_package must succeed end-to-end on side-table publication");
-        assert_eq!(reviewed_target.subject(), Some(package));
-        let supplied = declarations
-            .supplied_declarations("linux_x86_64")
-            .expect("supplied_declarations must succeed without legacy stub error");
-        assert!(supplied.is_empty());
+        let (review, _declarations) =
+            crate::compile_product::compile_product_for_review(&stage, &mut timings)
+                .expect("review the package and retain its declarations");
+        let target = review
+            .deployment("linux_x86_64")
+            .expect("publish the selected deployment")
+            .expect("package has a selected deployment");
+        assert_eq!(target.subject(), Some(package));
+        assert!(review.deployment("windows_x86_64").is_err());
     }
 }

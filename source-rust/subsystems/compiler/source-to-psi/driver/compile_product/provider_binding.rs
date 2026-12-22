@@ -1,5 +1,5 @@
+use super::Diagnostic;
 use super::root_selection::is_subject_root_file;
-use super::{Diagnostic, SideTableProviderSelection};
 
 pub(in crate::driver) fn collect_user_providers(
     typed: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
@@ -109,72 +109,6 @@ pub(in crate::driver) fn collect_user_providers(
         });
     }
     Ok(())
-}
-
-pub(super) fn side_table_provider_to_selection(
-    selection: &SideTableProviderSelection,
-    activation: Option<&source_admission::RetainedDeclaration>,
-    package: Option<semantic_vocabulary::PackageKeyIdentity>,
-) -> Option<provider_choice_inputs::ProviderSelection> {
-    let activation = activation?;
-    let origin =
-        source_declarations::declaration_selection::BuildSelectionOrigin::from_retained_parts(
-            activation.clone(),
-            activation.clone(),
-            activation.span(),
-            None,
-        )
-        .ok()?;
-    Some(provider_choice_inputs::ProviderSelection {
-        target: selection.target,
-        subject: provider_choice_inputs::ProviderSelectionSubject::BoundaryTrait(
-            provider_choice_inputs::ProviderSelectionIdentity {
-                symbol: symbols::SymbolHandle::from_parts(selection.subject.symbol.raw(), 1),
-                application: provider_choice_inputs::ProviderApplicationId::default(),
-                applied: false,
-                application_identity: None,
-                package,
-                canonical_path: selection.subject.path.clone(),
-                authored_path: selection.subject.path.clone(),
-            },
-        ),
-        provider_type: provider_choice_inputs::ProviderSelectionIdentity {
-            symbol: symbols::SymbolHandle::from_parts(selection.provider.symbol.raw(), 1),
-            application: provider_choice_inputs::ProviderApplicationId::default(),
-            applied: false,
-            application_identity: None,
-            package,
-            canonical_path: selection.provider.path.clone(),
-            authored_path: selection.provider.path.clone(),
-        },
-        record_constants: Vec::new(),
-        composition_mode: selection.composition_mode,
-        origin,
-    })
-}
-
-pub(super) fn collect_supplied_provider_declarations(
-    explicit: &[SideTableProviderSelection],
-    defaults: &[SideTableProviderSelection],
-) -> Vec<(Option<String>, crate::SuppliedProviderDeclaration)> {
-    let mut rows = Vec::with_capacity(explicit.len() + defaults.len());
-    for selection in explicit.iter().chain(defaults.iter()) {
-        let target = selection
-            .target
-            .map(|target| target.canonical_name().to_owned());
-        let declaration = crate::SuppliedProviderDeclaration {
-            slot: symbols::SymbolHandle::from_parts(selection.subject.symbol.raw(), 1),
-            slot_application: None,
-            provider: symbols::SymbolHandle::from_parts(selection.provider.symbol.raw(), 1),
-            provider_application: None,
-        };
-        if !rows.iter().any(|(existing_target, existing_decl)| {
-            existing_target == &target && existing_decl == &declaration
-        }) {
-            rows.push((target, declaration));
-        }
-    }
-    rows
 }
 
 pub(super) fn resolve_provider_application_type_args(

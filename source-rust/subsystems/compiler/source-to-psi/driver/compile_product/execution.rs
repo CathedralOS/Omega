@@ -800,7 +800,7 @@ pub(super) fn compile_product_for_extent_target(
     {
         let exported = prepared_product.provider_exports.iter().any(|candidate| {
             candidate.subject.same_slot(&selection.subject)
-                && candidate.provider.symbol == selection.provider.symbol
+                && candidate.provider.same_slot(&selection.provider)
         });
         let Some(trait_def) = typed.ast.root_item_handles().iter().find_map(|&handle| {
             if typed.resolved.item_symbol(&typed.dense_index, handle)
@@ -1109,7 +1109,7 @@ pub(super) fn compile_product_for_extent_target(
                 .chain(prepared_product.default_providers.iter())
                 .any(|candidate| {
                     candidate.subject.same_slot(&selection.subject)
-                        && candidate.provider.symbol == selection.provider.symbol
+                        && candidate.provider.same_slot(&selection.provider)
                         && candidate
                             .target
                             .is_none_or(|target| target.canonical_name() == target_name)
@@ -1745,7 +1745,16 @@ pub(super) fn compile_product_for_extent_target(
         .policy
         .grants
         .iter()
-        .map(|grant| authored_root_grant_from_side_table(grant, &source.parsed.files))
+        .map(|grant| {
+            authored_root_grant_from_side_table(
+                grant,
+                prepared_product
+                    .providers
+                    .iter()
+                    .chain(&prepared_product.default_providers),
+                &source.parsed.files,
+            )
+        })
         .collect();
     let runtime_declarations = crate::RuntimePermissionDeclarations::from_side_tables(
         &typed.ast,

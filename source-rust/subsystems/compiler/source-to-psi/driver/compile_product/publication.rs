@@ -1,7 +1,4 @@
 use super::dependency_reach::close_and_check_target_dependency_reach;
-use super::provider_binding::{
-    collect_supplied_provider_declarations, side_table_provider_to_selection,
-};
 use super::{
     Arc, CompletedProductSource, Diagnostic, DriverRefusalKind, ProductSourceInputs,
     SideTableAuthoredBehaviorExclusion, SideTableAuthoredRootGrant, SideTableBehaviorExclusionKind,
@@ -165,24 +162,47 @@ pub(super) fn publish_side_table_behavior_exclusion(
     }
 }
 
-pub(super) fn authored_root_grant_from_side_table(
+pub(super) fn authored_root_grant_from_side_table<'a>(
     grant: &SideTableAuthoredRootGrant,
+    selections: impl Iterator<Item = &'a super::SideTableProviderSelection>,
     sources: &crate::source_inputs::SourceMap,
 ) -> (
     symbols::root_grants::AuthoredRootGrant,
     Option<semantic_vocabulary::PackageKeyIdentity>,
 ) {
-    let package = sources
+    let issuer = sources
         .get(grant.source_span.source_id)
         .and_then(|file| file.package_identity);
+    let subject_package = sources
+        .get(grant.declaration_span.source_id)
+        .and_then(|file| file.package_identity);
+    let mut selected_targets = Vec::new();
     let (selector, subject) = match &grant.subject {
-        SideTableRootGrantSubject::Provider { path, .. } => (
-            path.clone(),
-            symbols::root_grants::RootGrantSubject::Provider {
-                declaration: path.clone(),
-                application: None,
-            },
-        ),
+        SideTableRootGrantSubject::Provider { symbol, path } => {
+            // Match the same declaration and canonical application used by
+            // package review. One unqualified row covers all targets.
+            for selection in selections {
+                if selection.provider.symbol != *symbol
+                    || selection.provider.application != grant.application
+                {
+                    continue;
+                }
+                let Some(target) = selection.target else {
+                    selected_targets.clear();
+                    break;
+                };
+                selected_targets.push(target.canonical_name().to_owned());
+            }
+            selected_targets.sort_unstable();
+            selected_targets.dedup();
+            (
+                path.clone(),
+                symbols::root_grants::RootGrantSubject::Provider {
+                    declaration: grant.declaration_path.clone(),
+                    application: grant.application.clone(),
+                },
+            )
+        }
         SideTableRootGrantSubject::BoundaryRequirement { path, .. } => (
             path.clone(),
             symbols::root_grants::RootGrantSubject::BoundaryRequirement {
@@ -202,56 +222,21 @@ pub(super) fn authored_root_grant_from_side_table(
         symbols::root_grants::AuthoredRootGrant {
             selector,
             subject,
-            subject_package: package,
+            subject_package,
             selecting_machine: symbols::SymbolHandle::from_parts(grant.selecting_machine.raw(), 1),
             source_span: grant.source_span,
-            selected_targets: Vec::new(),
+            selected_targets,
         },
-        package,
+        issuer,
     )
 }
 
 impl CompletedProductSource {
     pub(crate) fn from_side_table_compiled(
         compiled: SideTableCompiledProduct,
-        sources: &crate::source_inputs::SourceMap,
         inputs: &ProductSourceInputs<'_>,
         review_package: bool,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        let grants: Vec<symbols::root_grants::AuthoredRootGrant> = compiled
-            .prepared
-            .policy
-            .grants
-            .iter()
-            .map(|grant| authored_root_grant_from_side_table(grant, sources).0)
-            .collect();
-        let declarations = crate::compile_product::declarations::AdmittedProductDeclarations {
-            service_audits: compiled
-                .prepared
-                .policy
-                .declarations
-                .service_audits
-                .iter()
-                .map(|symbol| symbols::SymbolHandle::from_parts(symbol.raw(), 1))
-                .collect(),
-        };
-        let explicit_providers: Vec<provider_choice_inputs::ProviderSelection> = compiled
-            .prepared
-            .providers
-            .iter()
-            .filter_map(|selection| {
-                side_table_provider_to_selection(
-                    selection,
-                    inputs.policy.activation,
-                    inputs.subject,
-                )
-            })
-            .collect();
-        let native_supplies = compiled.native_supplies;
-        let supplied_providers = collect_supplied_provider_declarations(
-            &compiled.prepared.providers,
-            &compiled.prepared.default_providers,
-        );
+    ) -> Self {
         let deployments: Vec<String> = if !inputs.calling_targets.is_empty() {
             inputs
                 .calling_targets
@@ -277,13 +262,9 @@ impl CompletedProductSource {
                 .unsafe_services
                 .iter()
                 .any(|(_, atom)| atom.is_some());
-        Ok(Self {
-            grants,
-            declarations,
-            explicit_providers,
+        Self {
             lowered_requirements: compiled.lowered_requirements,
-            native_supplies,
-            supplied_providers,
+            native_supplies: compiled.native_supplies,
             runtime_declarations: compiled.runtime_declarations,
             exclusions: compiled.behavior_exclusions,
             deployments,
@@ -292,10 +273,10 @@ impl CompletedProductSource {
             unsafe_services: compiled.unsafe_services,
             review_package,
             requires_dependency_check,
-            side_table_explicit_providers: compiled.prepared.providers,
+            explicit_providers: compiled.prepared.providers,
             exports: compiled.exports,
             summary: Arc::new(compiled.summary),
-        })
+        }
     }
 
     /// Keeps native supplies for `target` owned by `package` or matching a
@@ -397,7 +378,7 @@ impl CompletedProductSource {
             identity,
             target,
             &self.exports,
-            &self.side_table_explicit_providers,
+            &self.explicit_providers,
             &self.lowered_requirements,
             &self.numeric_supports,
             &self.reach_policy,
@@ -476,5 +457,95 @@ impl CompletedProductSource {
             applications,
             unused_generic_imports,
         ))
+    }
+}
+
+#[cfg(test)]
+mod grant_publication_tests {
+    use super::*;
+    use crate::compile_product::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
+    use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+    use source_text::{SourceSpan, Span};
+    use symbol_resolved_trees::side_table::SymbolId;
+    use symbols::root_grants::RootGrantSubject;
+
+    #[test]
+    fn grant_uses_the_selected_application_and_distinguishes_issuer_from_provider() {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let mut file = |name: &str, byte, scope| {
+            let owner = semantic_vocabulary::PackageKeyIdentity::from_digest([byte; 32]).unwrap();
+            let id = sources
+                .add_checked_instance(
+                    format!("{name}/main.omg").into(),
+                    "machine entry() {}",
+                    name.into(),
+                    Some(owner),
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+            (SourceSpan::new(id, Span::new(8, 13)), owner)
+        };
+        let (source_span, issuer) = file("root", 1, source_provenance::DependencyScope::Build);
+        let (declaration_span, subject) =
+            file("child", 2, source_provenance::DependencyScope::Product);
+        let symbol = SymbolId::new(3).unwrap();
+        let grant = SideTableAuthoredRootGrant {
+            subject: SideTableRootGrantSubject::Provider {
+                symbol,
+                path: "|child|::Driver".into(),
+            },
+            declaration_span,
+            declaration_path: "Driver".into(),
+            application: Some("Driver<Word>".into()),
+            source_span,
+            selecting_machine: SymbolId::new(1).unwrap(),
+        };
+        let identity = |index, name: &str, application: &str| SideTableProviderSelectionIdentity {
+            symbol: SymbolId::new(index).unwrap(),
+            path: name.into(),
+            application: Some(application.into()),
+            application_graph: None,
+        };
+        let choice = |index, application: &str, target| SideTableProviderSelection {
+            subject: identity(2, "Slot", "Slot<Word>"),
+            provider: identity(index, "Driver", application),
+            target,
+            composition_mode: CompositionMode::Fused,
+            source_span,
+        };
+        let linux = Some(ProductTarget::LinuxX86_64);
+        let windows = Some(ProductTarget::WindowsX86_64);
+        let mut rows = vec![
+            choice(3, "Driver<Word>", windows),
+            choice(4, "Driver<Word>", None),
+            choice(3, "Driver<Other>", None),
+            choice(3, "Driver<Word>", linux),
+            choice(3, "Driver<Word>", windows),
+        ];
+        let (published, package) =
+            authored_root_grant_from_side_table(&grant, rows.iter(), &sources);
+        assert_eq!(package, Some(issuer));
+        assert_eq!(published.subject_package, Some(subject));
+        assert_eq!(published.selector, "|child|::Driver");
+        assert_eq!(
+            published.subject,
+            RootGrantSubject::Provider {
+                declaration: "Driver".into(),
+                application: Some("Driver<Word>".into())
+            }
+        );
+        assert_eq!(
+            published.selected_targets,
+            ["linux_x86_64", "windows_x86_64"]
+        );
+        rows.push(choice(3, "Driver<Word>", None));
+        assert!(
+            authored_root_grant_from_side_table(&grant, rows.iter(), &sources)
+                .0
+                .selected_targets
+                .is_empty()
+        );
     }
 }

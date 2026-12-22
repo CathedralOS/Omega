@@ -1,3 +1,8 @@
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg as names;
 use opaque_representations.omg as opaque;
 use root_grants.omg as grants;
 
@@ -127,207 +132,100 @@ public machine test_carrier_graph_walks_all_payloads_and_reuses_finished_nodes()
     }
 }
 
-public machine test_root_grant_classification_and_target_narrowing()
+public machine test_grants_distinguish_requirements_and_accepted_machines()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
     crashes? Trap {
-    require_true(|grants|::classify_root_grant_subject(|grants|::RootGrantSubjectInput {
-        kind: |grants|::SUBJECT_KIND_CONFORMANCE,
-        has_application: false,
-        has_generic_parameters: true,
-        has_complete_callable_identity: false
-    }) == |grants|::GRANT_SUBJECT_INVALID);
-    require_true(|grants|::classify_root_grant_subject(|grants|::RootGrantSubjectInput {
-        kind: |grants|::SUBJECT_KIND_CONFORMANCE,
-        has_application: true,
-        has_generic_parameters: true,
-        has_complete_callable_identity: false
-    }) == |grants|::GRANT_SUBJECT_PROVIDER);
-
-    // Target-keyed selections narrow the grant to sorted unique targets [1, 3]
-    let keyed_selections: [|grants|::ProviderSelectionTargetRow; 4] = [
-        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 },
-        |grants|::ProviderSelectionTargetRow {
-            provider_symbol_id: 99u64,
-            has_target: false,
-            target_id: 0u64
-        },
-        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 1u64 },
-        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 }
-    ];
-    mutable targets: |grants|::GrantSelectedTargets;
-    let count: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 42u64, keyed_selections[0u64..4u64], @mutable targets);
-    require_true(count == 2u64 && !targets.overflowed);
-    require_true(targets.target_ids[0u64] == 1u64 && targets.target_ids[1u64] == 3u64);
-
-    // Any target-agnostic selection for the same provider clears to universal (count == 0)
-    let universal_selections: [|grants|::ProviderSelectionTargetRow; 2] = [
-        |grants|::ProviderSelectionTargetRow { provider_symbol_id: 42u64, has_target: true, target_id: 3u64 },
-        |grants|::ProviderSelectionTargetRow {
-            provider_symbol_id: 42u64,
-            has_target: false,
-            target_id: 0u64
-        }
-    ];
-    mutable universal_out: |grants|::GrantSelectedTargets;
-    let u_count: u64 = |grants|::collect_grant_selected_targets(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        42u64,
-        universal_selections[0u64..2u64],
-        @mutable universal_out
-    );
-    require_true(u_count == 0u64 && universal_out.count == 0u64);
+    mutable empty: [|choices|::ProviderSelection; 0];
+    let symbol: |symbols|::SymbolHandle = |symbols|::SymbolHandle { raw: 3 };
+    mutable item: |syntax|::Machine;
+    item.boundary = true;
+    item.bodyless = true;
+    require_true(|grants|::admit(|grants|::Subject::Callable { item: item, symbol: symbol }, @empty[..], "") in |grants|::Admission::AcceptedMachine);
+    item.bodyless = false;
+    require_true(|grants|::admit(|grants|::Subject::Callable { item: item, symbol: symbol }, @empty[..], "") in |grants|::Admission::BoundaryRequirement);
+    mutable owner: |syntax|::TraitDefinition;
+    require_true(|grants|::admit(|grants|::Subject::Requirement { owner: owner, member: symbol }, @empty[..], "") in |grants|::Admission::Invalid);
+    owner.is_boundary = true;
+    require_true(|grants|::admit(|grants|::Subject::Requirement { owner: owner, member: symbol }, @empty[..], "") in |grants|::Admission::BoundaryRequirement);
 }
 
-public machine test_grant_selection_by_provider()
-    satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap {
-    let sels: [|grants|::ProviderSelectionTargetRow; 1] = [|grants|::ProviderSelectionTargetRow { provider_symbol_id: 7u64, has_target: true, target_id: 4u64 }];
-    mutable out: |grants|::GrantSelectedTargets;
-    let cnt: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 7u64, @sels[..], @mutable out);
-    require_true(cnt == 1u64 && out.target_ids[0u64] == 4u64);
-    let miss_cnt: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 99u64, @sels[..], @mutable out);
-    require_true(miss_cnt == 0u64);
-}
-
-machine init_24_targets_loop(
-    rows: @mutable [|grants|::ProviderSelectionTargetRow],
-    idx: u64
-)
-    requires idx <= 24u64 && rows.length == 24u64
-    terminates by 24u64 - idx {
-    match idx == 24u64 {
-        true -> {},
-        false -> {
-            rows[idx] = |grants|::ProviderSelectionTargetRow {
-                provider_symbol_id: 77u64,
-                has_target: true,
-                target_id: 24u64 - idx
-            };
-            init_24_targets_loop(rows, idx + 1u64)
-        }
+machine scoped(
+    outcome: |grants|::Admission,
+    count: u64,
+    target: u8
+) -> bool8 {
+    match outcome {
+        |grants|::Admission::Provider { identity, targets } ->
+            identity.symbol.raw == 7 && targets.count == count && (count == 0 || ((target as u64) < targets.selected.length && targets.selected[target as u64])),
+        _ -> false
     }
 }
 
-public machine test_root_grants_output_extent()
+public machine test_grants_use_only_the_exact_provider_application()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
     crashes? Trap {
-    mutable rows24: [|grants|::ProviderSelectionTargetRow; 24];
-    init_24_targets_loop(@mutable rows24[..], 0u64);
-    mutable out24: [u64; 24];
-    let res24: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        77u64,
-        @rows24[..],
-        @mutable out24[..]
-    );
-    require_true(!res24.overflowed && res24.count == 24u64 && out24[0u64] == 1u64 && out24[23u64] == 24u64);
-
-    mutable legacy_targets: |grants|::GrantSelectedTargets;
-    let legacy_cnt: u64 = |grants|::collect_grant_selected_targets(|grants|::GRANT_SUBJECT_PROVIDER, 77u64, @rows24[..], @mutable legacy_targets);
-    require_true(legacy_targets.overflowed && legacy_cnt == 16u64);
-    mutable empty_out: [u64; 0];
-    require_true(|grants|::collect_grant_selected_targets_into(|grants|::GRANT_SUBJECT_PROVIDER, 77u64, @rows24[..], @mutable empty_out[..]).overflowed);
+    mutable item: |syntax|::ConformanceItem;
+    mutable provider: |choices|::ProviderSelectionIdentity;
+    provider.symbol.raw = 7;
+    mutable rows: [|choices|::ProviderSelection; 4];
+    let text: @[u8] = "appappbad";
+    require_true(|grants|::admit(|grants|::Subject::Provider { item: item, identity: provider }, @rows[..0], text) in |grants|::Admission::Invalid);
+    item.alias.kind = |names|::IDENT_KIND_SOURCE_BACKED;
+    item.generics.type_parameters.count = 1;
+    require_true(|grants|::admit(|grants|::Subject::Provider { item: item, identity: provider }, @rows[..0], text) in |grants|::Admission::Invalid);
+    provider.applied = true;
+    provider.has_application_identity = true;
+    provider.application_identity.len = 3;
+    let subject: |grants|::Subject = |grants|::Subject::Provider { item: item, identity: provider };
+    rows[0].provider_type = provider;
+    rows[0].provider_type.application_identity.start = 3;
+    rows[0].has_target = true;
+    rows[0].target = |catalog|::TARGET_LINUX_X86_64;
+    rows[1] = rows[0];
+    rows[2].provider_type = provider;
+    rows[2].provider_type.symbol.raw = 8;
+    rows[3].provider_type = provider;
+    rows[3].provider_type.application_identity.start = 6;
+    require_true(scoped(|grants|::admit(subject, @rows[..], text), 1, |catalog|::TARGET_LINUX_X86_64));
+    rows[3].provider_type = provider;
+    require_true(scoped(|grants|::admit(subject, @rows[..], text), 0, 0));
+    rows[0].target = |catalog|::TARGET_NONE;
+    require_true(|grants|::admit(subject, @rows[..1], text) in |grants|::Admission::Invalid);
 }
 
-machine init_rev128_grant_rows_loop(
-    rows: @mutable [|grants|::ProviderSelectionTargetRow],
-    i: u64
-)
-    requires rows.length == 128u64 && i <= 128u64
-    terminates by 128u64 - i {
-    transition i == 128u64 {
-        true -> {},
-        false -> {
-            rows[i] = |grants|::ProviderSelectionTargetRow {
-                provider_symbol_id: 55u64,
-                has_target: true,
-                target_id: 64u64 - (i % 64u64)
-            };
-            init_rev128_grant_rows_loop(rows, i + 1u64)
-        }
-    }
-}
-
-machine init_asc64_grant_rows_loop(
-    rows: @mutable [|grants|::ProviderSelectionTargetRow],
-    i: u64
-)
-    requires rows.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i {
-    transition i == 64u64 {
-        true -> {},
-        false -> {
-            rows[i] = |grants|::ProviderSelectionTargetRow {
-                provider_symbol_id: 55u64,
-                has_target: true,
-                target_id: i + 1u64
-            };
-            init_asc64_grant_rows_loop(rows, i + 1u64)
-        }
-    }
-}
-
-machine verify_sorted_1_to_64(
-    items: @[u64],
-    i: u64
-)
-    requires items.length >= 64u64 && i <= 64u64
-    terminates by 64u64 - i
-    crashes? Trap {
-    transition i == 64u64 {
-        true -> {},
-        false -> {
-            require_true(items[i] == i + 1u64);
-            verify_sorted_1_to_64(items, i + 1u64)
-        }
-    }
-}
-
-public machine test_root_grants_sorting_and_deduplication()
+public machine test_grant_scope_covers_the_complete_target_catalog()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
     crashes? Trap {
-    mutable rev128: [|grants|::ProviderSelectionTargetRow; 128];
-    init_rev128_grant_rows_loop(@mutable rev128[..], 0u64);
-    mutable wide_out: [u64; 128];
-    let wide_res: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        55u64,
-        @rev128[..],
-        @mutable wide_out[..]
-    );
-    require_true(!wide_res.overflowed && wide_res.count == 64u64);
-    verify_sorted_1_to_64(@wide_out[..], 0u64);
+    mutable rows: [|choices|::ProviderSelection; |catalog|::TARGET_COUNT];
+    mutable item: |syntax|::ConformanceItem;
+    item.alias.kind = |names|::IDENT_KIND_SOURCE_BACKED;
+    mutable provider: |choices|::ProviderSelectionIdentity;
+    provider.symbol.raw = 7;
+    provider.applied = true;
+    provider.application = |choices|::provider_application_id_from_parts(1, 7);
+    fill(@mutable rows[..], provider, 0);
+    let subject: |grants|::Subject = |grants|::Subject::Provider { item: item, identity: provider };
+    require_true(scoped(|grants|::admit(subject, @rows[..], ""), rows.length, |catalog|::TARGET_COUNT - 1));
+    rows[0].has_target = false;
+    rows[0].provider_type.application.generation = 8;
+    require_true(scoped(|grants|::admit(subject, @rows[..], ""), rows.length - 1, 1));
 
-    // Tight-buffer compaction: 128 raw rows into an exact 64-slot buffer must succeed with identical output.
-    mutable tight_out: [u64; 64];
-    let tight_res: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        55u64,
-        @rev128[..],
-        @mutable tight_out[..]
-    );
-    require_true(!tight_res.overflowed && tight_res.count == 64u64);
-    verify_sorted_1_to_64(@tight_out[..], 0u64);
-
-    // Ascending O(N) fast path.
-    mutable asc64: [|grants|::ProviderSelectionTargetRow; 64];
-    init_asc64_grant_rows_loop(@mutable asc64[..], 0u64);
-    let asc_res: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        55u64,
-        @asc64[..],
-        @mutable tight_out[..]
-    );
-    require_true(!asc_res.overflowed && asc_res.count == 64u64);
-    verify_sorted_1_to_64(@tight_out[..], 0u64);
-
-    // Negative twin: 63-slot buffer for 64 distinct targets fails closed with overflowed == true.
-    mutable small_out: [u64; 63];
-    let ov_res: |grants|::GrantTargetCollectOutcome = |grants|::collect_grant_selected_targets_into(
-        |grants|::GRANT_SUBJECT_PROVIDER,
-        55u64,
-        @rev128[..],
-        @mutable small_out[..]
-    );
-    require_true(ov_res.overflowed && ov_res.count == 63u64);
+    machine fill(
+        rows: @mutable [|choices|::ProviderSelection],
+        provider: |choices|::ProviderSelectionIdentity,
+        index: u64
+    )
+        requires index <= rows.length
+        requires rows.length <= 255
+        terminates by rows.length - index {
+        transition index == rows.length {
+            true -> {},
+            false -> {
+                rows[index].provider_type = provider;
+                rows[index].has_target = true;
+                rows[index].target = index as u8;
+                fill(rows, provider, index + 1)
+            }
+        }
+    }
 }
