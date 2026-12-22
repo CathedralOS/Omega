@@ -12638,7 +12638,7 @@ public machine test_packed_regions_replay_unbounded_slices(
     }
 }
 
-public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
+public machine test_algebra_values_bitops_heapsort_and_bounds(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
@@ -12661,7 +12661,7 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     let diff_c: |av|::AlgebraConstResult = |av|::algebra_value_constant(@bufs.alg_ws, diff_res.value_id);
     require_true(diff_c.is_const && diff_c.bits == 0u64);
 
-    // Part 3: `ab_algebra_bounds_slice` on a 16-term, 288-symbol polynomial (> legacy 256-sym cap).
+    // Part 3. Compute full and leaf bounds for 16 terms with 288 symbols.
     // (x0^8 * x1^8) * (x2 + x3 + x4 + x5) * (x6 + x7 + x8 + x9), with each x_i in [0, 1] -> [0, 16].
     |av|::algebra_reset(@mutable bufs.alg_ws);
     let one_s128: |av|::Signed128 = |av|::s128_from_u64(1u64);
@@ -12681,19 +12681,32 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     let poly288: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, p8.value_id, prod16.value_id);
     require_true(poly288.status == |av|::ALG_STATUS_OK);
 
-    // Legacy 256-symbol stack buffer cannot hold 288 symbols -> invalid.
-    let legacy_iv: |av|::Interval128 = |av|::algebra_bounds(@mutable bufs.alg_ws, poly288.value_id);
-    require_true(!legacy_iv.valid);
+    let iv: |av|::Interval128 = |av|::algebra_bounds(@bufs.alg_ws, poly288.value_id);
+    require_true(iv.valid && iv.low.high == 0 && iv.low.low == 0 && iv.high.high == 0 && iv.high.low == 16);
+    require_true(|av|::algebra_unsigned_limit(@bufs.alg_ws, poly288.value_id) == 16);
+    require_true(!|av|::algebra_masked_bounds(@bufs.alg_ws, poly288.value_id).valid);
+    let mask: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 5, poly288.value_id);
+    require_true(mask.status == |av|::ALG_STATUS_OK && mask.value_id == poly288.value_id);
 
-    // Caller-owned 288-symbol slice succeeds and peels all 16 common factors -> exact [0, 16].
-    mutable local_terms: [|av|::AlgebraTerm; 16];
-    mutable local_syms: [u32; 288];
-    let slice_iv: |av|::Interval128 = |abe|::ab_algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[..], @mutable local_syms[..]);
-    require_true(slice_iv.valid && slice_iv.low.high == 0u64 && slice_iv.low.low == 0u64 && slice_iv.high.high == 0u64 && slice_iv.high.low == 16u64);
-
-    // Fail-closed twins for undersized `local_terms` and `local_syms`.
-    require_true(!|av|::algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[0u64..15u64], @mutable local_syms[..]).valid);
-    require_true(!|av|::algebra_bounds_slice(@mutable bufs.alg_ws, poly288.value_id, @mutable local_terms[..], @mutable local_syms[0u64..287u64]).valid);
+    // The final product fits even though multiplying x by itself first
+    // would overflow signed 128-bit arithmetic. Both y and z equal zero.
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let x: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 0);
+    let y: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1);
+    let z: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 2);
+    let zero_iv: |av|::Signed128 = |av|::s128_zero();
+    let big: |av|::Signed128 = |av|::s128_from_u64(0xFFFFFFFFFFFFFFFFu64);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 0, big, big));
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 1, zero_iv, zero_iv));
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 2, zero_iv, zero_iv));
+    let square: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, x.value_id, x.value_id);
+    let sum_yz: |av|::AlgebraValueResult = |av|::algebra_sum(@mutable bufs.alg_ws, y.value_id, z.value_id);
+    let cancelled: |av|::AlgebraValueResult = |av|::algebra_product(@mutable bufs.alg_ws, square.value_id, sum_yz.value_id);
+    require_true(square.status == |av|::ALG_STATUS_OK && sum_yz.status == |av|::ALG_STATUS_OK && cancelled.status == |av|::ALG_STATUS_OK);
+    require_true(!|av|::algebra_bounds(@bufs.alg_ws, square.value_id).valid);
+    require_true(|av|::algebra_unsigned_limit(@bufs.alg_ws, cancelled.value_id) == 0);
+    bufs.alg_ws.term_sym_count = 0;
+    require_true(!|av|::algebra_bounds(@bufs.alg_ws, cancelled.value_id).valid);
 
     machine check_bitops_all_64(
         bit: u64

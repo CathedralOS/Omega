@@ -84,15 +84,6 @@ public machine ab_leading_zeros_u64(
     |av|::leading_zeros_u64(value)
 }
 
-public machine ab_algebra_bounds_slice(
-    ws: @mutable |av|::AlgebraWorkspace,
-    value_id: u32,
-    local_terms: @mutable [|av|::AlgebraTerm],
-    local_syms: @mutable [u32]
-) -> |av|::Interval128 {
-    |av|::algebra_bounds_slice(ws, value_id, local_terms, local_syms)
-}
-
 public machine ab_known_bits_unknown(
 ) -> |kb|::KnownBits {
     |kb|::known_bits_unknown()
