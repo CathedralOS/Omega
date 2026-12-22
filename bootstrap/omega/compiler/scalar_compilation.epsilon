@@ -3387,8 +3387,8 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine bitwise_retain() {
-        transition expected == 128 {
-            true -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
+        transition omega_is_wide_int(expected) {
+            1 -> retain(OmegaCheckedValueKind::Wide128Binary, expression)
             _ -> retain(OmegaCheckedValueKind::WordOperation, expression)
         }
     }
@@ -18418,7 +18418,8 @@ machine OmegaScalarCompiler::prove_wide128_cast(
     }
     machine i128_to_u128() {
         transition (kind == 129) && (target == 128) {
-            true -> self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0)
+            true -> (self.wide128_u_bits(source, state_index, before, expr, 0) <= 127) ||
+                (self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1)
             _ -> 0
         }
     }
@@ -18438,8 +18439,9 @@ machine OmegaScalarCompiler::prove_wide128_cast(
         }
     }
     machine signed_to_unsigned(uw: i32, origin: i32) {
-        transition (self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1) &&
-            (self.prove_wide128_upper_u(source, state_index, before, expr, 129, uw) == 1) {
+        transition ((uw <= 64) && (self.wide128_u_bits(source, state_index, before, expr, 0) <= uw)) ||
+            ((self.prove_wide128_bound(source, state_index, before, expr, 129, 0, 0, 0, 0, 0) == 1) &&
+             (self.prove_wide128_upper_u(source, state_index, before, expr, 129, uw) == 1)) {
             true -> 1
             _ -> inspect_difference(uw, origin)
         }
