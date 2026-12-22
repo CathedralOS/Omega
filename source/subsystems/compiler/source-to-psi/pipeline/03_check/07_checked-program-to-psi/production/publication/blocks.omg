@@ -68,7 +68,7 @@ machine translate_machine_blocks(
                     // An earlier block need not dominate this one; only clear when a prior block touched byte constants.
                     match workspace.block_byte_values_dirty {
                         true -> {
-                            workspace.block_byte_values = zero_value::<[u64; |publisher|::BLOCK_BYTE_VALUE_CAPACITY]>();
+                            clear_block_byte_values(@mutable workspace.block_byte_values[..], 0u64);
                             workspace.block_byte_values_dirty = false;
                         },
                         false -> {}
@@ -494,6 +494,21 @@ machine clear_join_moved(
         true -> {
             slots[index] = false;
             clear_join_moved(slots, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine clear_block_byte_values(
+    slots: @mutable [u64],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
+        true -> {
+            slots[index] = 0u64;
+            clear_block_byte_values(slots, index + 1u64)
         },
         false -> {}
     }
