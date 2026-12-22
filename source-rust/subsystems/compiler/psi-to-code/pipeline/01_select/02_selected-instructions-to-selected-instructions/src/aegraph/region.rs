@@ -1513,17 +1513,26 @@ pub(super) fn optimize_pure_region_with_lanes(
         );
         schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes) < old_peak
     };
-    let improved = match bottleneck {
-        std::cmp::Ordering::Less => true,
-        std::cmp::Ordering::Greater => false,
-        std::cmp::Ordering::Equal => match prices
-            .get_mut()
-            .sequence_bytes(model.arch, region)
-            .zip(prices.get_mut().sequence_bytes(model.arch, &emitted))
-        {
-            Some((before, after)) if before != after => after < before,
-            _ => wins_tie(),
-        },
+    let lowered_bool_select = region.len() == 1
+        && emitted.len() == 1
+        && matches!(region[0].kind, SelectedInstructionKind::SelectI64 { .. })
+        && selected_instructions::SelectI64Condition::from_materialize_boolean(emitted[0].kind)
+            .is_some();
+    let improved = if lowered_bool_select {
+        true
+    } else {
+        match bottleneck {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Greater => false,
+            std::cmp::Ordering::Equal => match prices
+                .get_mut()
+                .sequence_bytes(model.arch, region)
+                .zip(prices.get_mut().sequence_bytes(model.arch, &emitted))
+            {
+                Some((before, after)) if before != after => after < before,
+                _ => wins_tie(),
+            },
+        }
     };
     #[cfg(feature = "dag-trial")]
     let improved = scratch.decision.as_ref().map_or(improved, |control| {

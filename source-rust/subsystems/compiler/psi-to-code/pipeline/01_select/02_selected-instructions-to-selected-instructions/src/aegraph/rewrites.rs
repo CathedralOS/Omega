@@ -43,6 +43,7 @@ pub(crate) struct TargetRewriteCaps {
     /// Whether `ShiftedAluI64` is available (AArch64).
     pub(crate) has_shifted_alu: bool,
     pub(crate) has_select_transform: bool,
+    pub(crate) has_materialize_boolean: bool,
     pub(crate) architecture: target::Architecture,
     /// The row must preserve all live units in addition to encoding the offset.
     pub(crate) has_add_imm: bool,
@@ -845,18 +846,50 @@ fn collect_node_rewrites(
                         equivs.push((class, ENode::Const(0)));
                     } else if c == u64::MAX {
                         unions.push((class, var));
-                    } else if let Some(next) = c.checked_add(1)
-                        && next.is_power_of_two()
-                    {
-                        let w = next.trailing_zeros() as u8;
-                        // Zero-extension preserves flags even where an AND
-                        // would clobber them. The x86-64 mask immediate also
-                        // sign-extends, so it cannot express a low 32-bit mask.
-                        if super::egraph::valid_extension_width(w) {
-                            equivs.push((class, ENode::Zext(var, w)));
+                    } else {
+                        if let Some(next) = c.checked_add(1)
+                            && next.is_power_of_two()
+                        {
+                            let w = next.trailing_zeros() as u8;
+                            // Zero-extension preserves flags even where an AND
+                            // would clobber them. The x86-64 mask immediate also
+                            // sign-extends, so it cannot express a low 32-bit mask.
+                            if super::egraph::valid_extension_width(w) {
+                                equivs.push((class, ENode::Zext(var, w)));
+                            }
+                            if (1..=63).contains(&w) && caps.can_introduce_shift_or_mask {
+                                equivs.push((class, ENode::AndMask(var, w)));
+                            }
                         }
-                        if (1..=63).contains(&w) && caps.can_introduce_shift_or_mask {
-                            equivs.push((class, ENode::AndMask(var, w)));
+                        // Redundant double mask: `(x & C1) & C2 -> x & (C1 & C2)`.
+                        operand_scratch.clear();
+                        operand_scratch.extend_from_slice(eg.class_nodes(var));
+                        for &child_nid in &*operand_scratch {
+                            let child = eg.node(child_nid);
+                            let inner_masked = if let ENode::And(x, y) = child {
+                                if let Some(c1) = eg.const_val(y) {
+                                    Some((x, c1))
+                                } else {
+                                    eg.const_val(x).map(|c1| (y, c1))
+                                }
+                            } else if let ENode::AndMask(x, w) | ENode::Zext(x, w) = child
+                                && child.valid_projection_width()
+                            {
+                                Some((x, u64::MAX >> (64 - w)))
+                            } else {
+                                None
+                            };
+                            if let Some((inner_x, c1)) = inner_masked {
+                                let combined = c1 & c;
+                                if combined == 0 {
+                                    equivs.push((class, ENode::Const(0)));
+                                } else if combined == c1 {
+                                    unions.push((class, var));
+                                } else {
+                                    let combined_const = eg.add(ENode::Const(combined));
+                                    equivs.push((class, ENode::And(inner_x, combined_const)));
+                                }
+                            }
                         }
                     }
                 }
@@ -884,6 +917,36 @@ fn collect_node_rewrites(
             if eg.const_val(a) == Some(u64::MAX) || eg.const_val(b) == Some(u64::MAX) {
                 equivs.push((class, ENode::Const(u64::MAX)));
             }
+            // Associative constant fold: `(x | C1) | C2 -> x | (C1 | C2)`.
+            for (var, c_class) in [(a, b), (b, a)] {
+                if let Some(c2) = eg.const_val(c_class)
+                    && c2 != 0
+                    && c2 != u64::MAX
+                {
+                    operand_scratch.clear();
+                    operand_scratch.extend_from_slice(eg.class_nodes(var));
+                    for &child_nid in &*operand_scratch {
+                        if let ENode::Or(x, y) = eg.node(child_nid) {
+                            let inner_or = if let Some(c1) = eg.const_val(y) {
+                                Some((x, c1))
+                            } else {
+                                eg.const_val(x).map(|c1| (y, c1))
+                            };
+                            if let Some((inner_x, c1)) = inner_or {
+                                let combined = c1 | c2;
+                                if combined == u64::MAX {
+                                    equivs.push((class, ENode::Const(u64::MAX)));
+                                } else if combined == c1 {
+                                    unions.push((class, var));
+                                } else {
+                                    let combined_const = eg.add(ENode::Const(combined));
+                                    equivs.push((class, ENode::Or(inner_x, combined_const)));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if caps.has_shifted_alu {
                 add_shifted_bitwise_rewrites(eg, class, ShiftedAluOp::BitwiseOr, a, b, equivs);
             }
@@ -902,7 +965,30 @@ fn collect_node_rewrites(
                 match eg.const_val(mask) {
                     Some(0) => unions.push((class, source)),
                     Some(u64::MAX) => equivs.push((class, ENode::Not(source))),
-                    _ => {}
+                    Some(c2) => {
+                        // Associative constant fold: `(x ^ C1) ^ C2 -> x ^ (C1 ^ C2)`.
+                        operand_scratch.clear();
+                        operand_scratch.extend_from_slice(eg.class_nodes(source));
+                        for &child_nid in &*operand_scratch {
+                            if let ENode::Xor(x, y) = eg.node(child_nid) {
+                                let inner_xor = if let Some(c1) = eg.const_val(y) {
+                                    Some((x, c1))
+                                } else {
+                                    eg.const_val(x).map(|c1| (y, c1))
+                                };
+                                if let Some((inner_x, c1)) = inner_xor {
+                                    let combined = c1 ^ c2;
+                                    if combined == 0 {
+                                        unions.push((class, inner_x));
+                                    } else {
+                                        let combined_const = eg.add(ENode::Const(combined));
+                                        equivs.push((class, ENode::Xor(inner_x, combined_const)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None => {}
                 }
             }
             if caps.has_shifted_alu {
@@ -1017,7 +1103,27 @@ fn collect_node_rewrites(
                 } else {
                     unions.push((class, false_val));
                 }
-            } else if caps.has_select_transform {
+                return;
+            }
+            // Boolean select: `select(cond, 1, 0) -> MaterializeBool(cond)` and
+            // `select(cond, 0, 1) -> MaterializeBool(cond.invert())` (`setcc`/`cset`).
+            if caps.has_materialize_boolean {
+                match (eg.const_val(true_val), eg.const_val(false_val)) {
+                    (Some(1), Some(0))
+                        if super::emit_rows::materialize_boolean_kind(cond).is_some() =>
+                    {
+                        equivs.push((class, ENode::MaterializeBool(cond)));
+                    }
+                    (Some(0), Some(1)) => {
+                        let inverted = cond.invert();
+                        if super::emit_rows::materialize_boolean_kind(inverted).is_some() {
+                            equivs.push((class, ENode::MaterializeBool(inverted)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if caps.has_select_transform {
                 use selected_instructions::SelectArmTransform;
                 for (cond, plain, arm) in [
                     (cond, true_val, false_val),
@@ -1051,6 +1157,12 @@ fn collect_node_rewrites(
                         ));
                     }
                 }
+            }
+        }
+
+        ENode::MaterializeBool(cond) => {
+            if let Some(flags) = caps.known_flags {
+                equivs.push((class, ENode::Const(u64::from(flags.eval(cond)))));
             }
         }
 
@@ -1547,8 +1659,8 @@ mod tests {
     use crate::aegraph::{EmitRows, optimize_function_aegraph, tests::build_single_block_fn};
     use register_environment::baseline_target_register_environment;
     use selected_instructions::{
-        SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-        VirtualRegisterId, verify_selected_function_invariants,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, VirtualRegisterId, verify_selected_function_invariants,
     };
     use target::NativeTarget;
 
@@ -1964,5 +2076,213 @@ mod tests {
         assert!(!has_wrapping_i16_add(cross_narrow_pack));
         assert!(has_wrapping_i16_add(safe_sat_add));
         assert!(has_wrapping_i16_add(safe_narrow_pack));
+    }
+
+    #[test]
+    fn select_boolean_lowers_to_materialize_boolean_across_targets() {
+        for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let keys = environment.selected_keys();
+            let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
+            let select_row = environment.constraint(keys.select_i64.unwrap()).unwrap();
+            let mat_row = environment.constraint(keys.materialize_i64).unwrap();
+            let cmp_row = environment.constraint(keys.compare_i64).unwrap();
+
+            let make_ops = |row: &register_model::RegisterInstructionConstraint,
+                            vregs: &[VirtualRegisterId]| {
+                row.operands
+                    .iter()
+                    .zip(vregs)
+                    .map(|(op, &vreg)| selected_instructions::SelectedOperand {
+                        operand: op.operand,
+                        virtual_register: vreg,
+                        class: op.class,
+                        access: op.access,
+                        early_clobber: op.early_clobber,
+                        fixed_view: op.fixed_view,
+                        tied_to: op.tied_to,
+                    })
+                    .collect()
+            };
+
+            let build_case = |cond: SelectI64Condition, true_const: u64, false_const: u64| {
+                let instructions = vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(0),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                true_const,
+                            )),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: make_ops(mat_row, &[VirtualRegisterId(2)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(
+                                false_const,
+                            )),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: make_ops(mat_row, &[VirtualRegisterId(3)]),
+                        implicit_uses: mat_row.implicit_uses.clone(),
+                        implicit_defs: mat_row.implicit_defs.clone(),
+                        clobbers: mat_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::CompareI64,
+                        constraint: keys.compare_i64,
+                        operands: make_ops(cmp_row, &[VirtualRegisterId(0), VirtualRegisterId(1)]),
+                        implicit_uses: cmp_row.implicit_uses.clone(),
+                        implicit_defs: cmp_row.implicit_defs.clone(),
+                        clobbers: cmp_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::SelectI64 { condition: cond },
+                        constraint: keys.select_i64.unwrap(),
+                        operands: make_ops(
+                            select_row,
+                            &[
+                                VirtualRegisterId(2),
+                                VirtualRegisterId(3),
+                                VirtualRegisterId(4),
+                            ],
+                        ),
+                        implicit_uses: select_row.implicit_uses.clone(),
+                        implicit_defs: select_row.implicit_defs.clone(),
+                        clobbers: select_row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ];
+                build_single_block_fn(target, 2, 3, instructions, VirtualRegisterId(4))
+            };
+
+            // Positive 1: `SelectI64(U64LessOrEqual, 1, 0)` -> `MaterializeBooleanU64LessOrEqual`.
+            let (mut direct_fn, env, keys, class) =
+                build_case(SelectI64Condition::U64LessOrEqual, 1, 0);
+            assert!(optimize_function_aegraph(
+                &mut direct_fn,
+                &env,
+                &keys,
+                class,
+                None
+            ));
+            assert_eq!(
+                direct_fn.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                "{target:?}: SelectI64(U64LessOrEqual, 1, 0) must lower to MaterializeBooleanU64LessOrEqual"
+            );
+            verify_selected_function_invariants(&direct_fn).unwrap();
+
+            // Positive 2: `SelectI64(U64GreaterThan, 0, 1)` -> inverted `MaterializeBooleanU64LessOrEqual`.
+            let (mut inv_fn, env, keys, class) =
+                build_case(SelectI64Condition::U64GreaterThan, 0, 1);
+            assert!(optimize_function_aegraph(
+                &mut inv_fn,
+                &env,
+                &keys,
+                class,
+                None
+            ));
+            assert_eq!(
+                inv_fn.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
+                "{target:?}: SelectI64(U64GreaterThan, 0, 1) must invert to MaterializeBooleanU64LessOrEqual"
+            );
+            verify_selected_function_invariants(&inv_fn).unwrap();
+
+            // Negative 1: non-boolean arms `(2, 0)` must stay `SelectI64`.
+            let (mut non_bool_fn, env, keys, class) =
+                build_case(SelectI64Condition::U64LessOrEqual, 2, 0);
+            let _ = optimize_function_aegraph(&mut non_bool_fn, &env, &keys, class, None);
+            assert_eq!(
+                non_bool_fn.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64LessOrEqual
+                },
+                "{target:?}: SelectI64(cond, 2, 0) must remain SelectI64"
+            );
+
+            // Negative 2: unsupported `U64GreaterThan` with `(1, 0)` fails closed in aegraph.
+            let (mut unsupported_fn, env, keys, class) =
+                build_case(SelectI64Condition::U64GreaterThan, 1, 0);
+            let _ = optimize_function_aegraph(&mut unsupported_fn, &env, &keys, class, None);
+            assert_eq!(
+                unsupported_fn.blocks[0].instructions.last().unwrap().kind,
+                SelectedInstructionKind::SelectI64 {
+                    condition: SelectI64Condition::U64GreaterThan
+                },
+                "{target:?}: SelectI64(U64GreaterThan, 1, 0) must fail closed in aegraph"
+            );
+            let _ = rows;
+        }
+    }
+
+    #[test]
+    fn double_mask_and_associative_bitwise_rewrites_fold_cleanly() {
+        for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+            let environment = baseline_target_register_environment(target).unwrap();
+            let rows = EmitRows::resolve(
+                &environment,
+                &environment.selected_keys(),
+                target.architecture,
+            )
+            .unwrap();
+            let caps = rows.rewrite_caps(&[], None);
+            let mut graph = AeGraph::with_capacity(32);
+            let x = graph.add(ENode::External(VirtualRegisterId(0)));
+            let c_ff00 = graph.add(ENode::Const(0xff00));
+            let c_0ff0 = graph.add(ENode::Const(0x0ff0));
+            let c_00ff = graph.add(ENode::Const(0x00ff));
+            let c_0f00 = graph.add(ENode::Const(0x0f00));
+            let c_0f = graph.add(ENode::Const(0x0f));
+            let c_f0 = graph.add(ENode::Const(0xf0));
+            let c_ff = graph.add(ENode::Const(0xff));
+            let c_55 = graph.add(ENode::Const(0x55));
+
+            let inner_and = graph.add(ENode::And(x, c_ff00));
+            let double_and = graph.add(ENode::And(inner_and, c_0ff0));
+            let expected_and = graph.add(ENode::And(x, c_0f00));
+            let disjoint_and = graph.add(ENode::And(inner_and, c_00ff));
+
+            let inner_or = graph.add(ENode::Or(x, c_0f));
+            let double_or = graph.add(ENode::Or(inner_or, c_f0));
+            let expected_or = graph.add(ENode::Or(x, c_ff));
+
+            let inner_xor = graph.add(ENode::Xor(x, c_55));
+            let double_xor = graph.add(ENode::Xor(inner_xor, c_55));
+
+            saturate(&mut graph, caps, 4);
+
+            assert_eq!(
+                graph.find_const(double_and),
+                graph.find_const(expected_and),
+                "{target:?}: (x & 0xff00) & 0x0ff0 must fold to x & 0x0f00"
+            );
+            assert_eq!(
+                graph.const_val(graph.find_const(disjoint_and)),
+                Some(0),
+                "{target:?}: (x & 0xff00) & 0x00ff must fold to 0"
+            );
+            assert_eq!(
+                graph.find_const(double_or),
+                graph.find_const(expected_or),
+                "{target:?}: (x | 0x0f) | 0xf0 must fold to x | 0xff"
+            );
+            assert_eq!(
+                graph.find_const(double_xor),
+                graph.find_const(x),
+                "{target:?}: (x ^ 0x55) ^ 0x55 must fold to x"
+            );
+        }
     }
 }

@@ -1228,6 +1228,26 @@ pub(super) fn fold_scalar_immediates(
                             }
                             continue;
                         }
+                        if lhs == rhs
+                            && let Some(row) = copy_row
+                            && can_rewrite(row, 2, inst)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[lhs, dst],
+                            );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            continue;
+                        }
                         let pair = get_const(rhs, &consts)
                             .map(|c| (lhs, c))
                             .or_else(|| get_const(lhs, &consts).map(|c| (rhs, c)));
@@ -1360,6 +1380,31 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
+                        if lhs == rhs
+                            && let Some(row) = mat_row
+                            && can_rewrite(row, 1, inst)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(0),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, 0);
+                            }
+                            continue;
+                        }
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
@@ -1427,6 +1472,26 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
+                        if lhs == rhs
+                            && let Some(row) = copy_row
+                            && can_rewrite(row, 2, inst)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[lhs, dst],
+                            );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            continue;
+                        }
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
@@ -1759,6 +1824,31 @@ pub(super) fn fold_scalar_immediates(
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
+                        if lhs == rhs
+                            && let Some(row) = mat_row
+                            && can_rewrite(row, 1, inst)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(0),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            clear_dst_facts(
+                                dst,
+                                &mut consts,
+                                &mut clean_bits,
+                                &mut masked_mod64,
+                                &mut linear_offset,
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                record_const_and_bits(&mut consts, &mut clean_bits, dst, 0);
+                            }
+                            continue;
+                        }
                         if let (Some(a), Some(b), Some(row)) =
                             (get_const(lhs, &consts), get_const(rhs, &consts), mat_row)
                             && can_rewrite(row, 1, inst)
@@ -2620,5 +2710,142 @@ mod tests {
             1,
             "must not move folded constant work across a boundary settlement"
         );
+    }
+
+    #[test]
+    fn self_identity_ops_fold_while_trapping_ops_fail_closed() {
+        use register_environment::baseline_target_register_environment;
+        use selected_instructions::{
+            SelectedBlockOrigin, SelectedFunctionContracts, TrappingForm,
+            verify_selected_function_invariants,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, ValueId};
+        use target::NativeTarget;
+
+        for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+            let env = baseline_target_register_environment(target).unwrap();
+            let keys = env.selected_keys();
+            let sub_row = env.constraint(keys.subtract_i64).unwrap();
+            let ret_row = env.constraint(keys.return_i64).unwrap();
+            let gpr = sub_row.operands[0].class;
+            let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+            let run_case = |kind: SelectedInstructionKind| {
+                let mut function = SelectedFunction {
+                    contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                        structural_block_parameters: Vec::new(),
+                        machine: MachineId::new(1).unwrap(),
+                        attachment: None,
+                        provenance: Default::default(),
+                        structural: None,
+                        local_storage_slots: Vec::new(),
+                        outgoing_arguments: Vec::new(),
+                        calls: Vec::new(),
+                        normalized_foreign_calls: Vec::new(),
+                        memory_accesses: Vec::new(),
+                        boundary_settlements: Vec::new(),
+                        virtual_registers: vec![
+                            VirtualRegister {
+                                id: VirtualRegisterId(0),
+                                class: gpr,
+                                scalar_type: ty,
+                                origin: VirtualRegisterOrigin::EntryParameter {
+                                    source_value: ValueId::new(1).unwrap(),
+                                    parameter_index: 0,
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                            VirtualRegister {
+                                id: VirtualRegisterId(1),
+                                class: gpr,
+                                scalar_type: ty,
+                                origin: VirtualRegisterOrigin::InstructionResult {
+                                    instruction: SelectedInstructionId(0),
+                                    source_value: ValueId::new(2).unwrap(),
+                                },
+                                definition_site: None,
+                                entry_fixed_view: None,
+                            },
+                        ],
+                    }),
+                    entry_block: SelectedBlockId(0),
+                    blocks: SelectedBlocks::from(vec![SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![SelectedInstruction {
+                            id: SelectedInstructionId(0),
+                            kind,
+                            constraint: keys.subtract_i64,
+                            operands: super::cleanup::make_operands(
+                                sub_row,
+                                &[
+                                    VirtualRegisterId(0),
+                                    VirtualRegisterId(0),
+                                    VirtualRegisterId(1),
+                                ],
+                            ),
+                            implicit_uses: sub_row.implicit_uses.clone(),
+                            implicit_defs: sub_row.implicit_defs.clone(),
+                            clobbers: sub_row.clobbers.clone(),
+                            provenance: SelectedInstructionProvenance::default(),
+                        }],
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(1),
+                                kind: SelectedInstructionKind::ReturnScalar,
+                                constraint: keys.return_i64,
+                                operands: super::cleanup::make_operands(
+                                    ret_row,
+                                    &[VirtualRegisterId(1)],
+                                ),
+                                implicit_uses: ret_row.implicit_uses.clone(),
+                                implicit_defs: ret_row.implicit_defs.clone(),
+                                clobbers: ret_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(1).unwrap(),
+                        },
+                    }]),
+                };
+                fold_scalar_immediates(&mut function, &env, &keys, |_| false);
+                verify_selected_function_invariants(&function).unwrap();
+                function.blocks[0].instructions[0].kind
+            };
+
+            assert_eq!(
+                run_case(SelectedInstructionKind::WrappingSubtractI64),
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0)
+                },
+                "{target:?}: x - x must fold to 0"
+            );
+            assert_eq!(
+                run_case(SelectedInstructionKind::BitwiseXorI64),
+                SelectedInstructionKind::MaterializeI64 {
+                    value: IntegerValue::Unsigned(0)
+                },
+                "{target:?}: x ^ x must fold to 0"
+            );
+            assert_eq!(
+                run_case(SelectedInstructionKind::BitwiseAndI64),
+                SelectedInstructionKind::CopyI64,
+                "{target:?}: x & x must fold to CopyI64"
+            );
+            assert_eq!(
+                run_case(SelectedInstructionKind::BitwiseOrI64),
+                SelectedInstructionKind::CopyI64,
+                "{target:?}: x | x must fold to CopyI64"
+            );
+            // Negative twin: trapping integer operations must fail closed.
+            let trapping = SelectedInstructionKind::TrappingInteger {
+                form: TrappingForm::ALL[0],
+            };
+            assert_eq!(
+                run_case(trapping),
+                trapping,
+                "{target:?}: trapping integer op must fail closed"
+            );
+        }
     }
 }

@@ -226,7 +226,7 @@ impl TargetCostModel {
             | ENode::ExtractBits(..) => t.shift_bitwise,
             ENode::Mul(_, _) | ENode::MulImm(_, _) => t.mul,
             ENode::Madd { .. } => t.madd,
-            ENode::Select { .. } => t.select,
+            ENode::Select { .. } | ENode::MaterializeBool(_) => t.select,
             ENode::VecZero => simd.zero,
             ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
@@ -293,7 +293,7 @@ impl TargetCostModel {
             | ENode::ExtractBits(..) => Class::ScalarShift,
             ENode::Mul(_, _) | ENode::MulImm(_, _) => Class::ScalarMul,
             ENode::Madd { .. } => Class::ScalarMadd,
-            ENode::Select { .. } => Class::ScalarSelect,
+            ENode::Select { .. } | ENode::MaterializeBool(_) => Class::ScalarSelect,
             ENode::VecZero => Class::VecZero,
             ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
@@ -1185,6 +1185,7 @@ const fn node_tie_rank(node: ENode) -> u8 {
         ENode::AddShiftedLeft { .. }
         | ENode::ShiftedAlu { .. }
         | ENode::Madd { .. }
+        | ENode::MaterializeBool(_)
         | ENode::VecMulAddI16x8 { .. }
         | ENode::VecMulSubI16x8 { .. }
         | ENode::VecMulAddI32x4 { .. }

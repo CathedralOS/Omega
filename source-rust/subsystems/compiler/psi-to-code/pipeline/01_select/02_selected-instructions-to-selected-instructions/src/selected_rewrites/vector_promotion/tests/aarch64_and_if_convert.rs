@@ -10903,10 +10903,27 @@ fn strength_reduce_power_of_two_unsigned_div_and_rem_across_targets() {
             &keys,
             gpr_class,
         );
-        assert_eq!(
-            reduced_2p33, !is_x86,
-            "{target:?}: u64 % 2^33 reduces on AArch64 only"
+        assert!(
+            reduced_2p33,
+            "{target:?}: u64 % 2^33 must reduce to mask/and without hardware divide"
         );
+        assert_eq!(
+            rem2p33.blocks[0].instructions.last().unwrap().kind,
+            if is_x86 {
+                SelectedInstructionKind::BitwiseAndI64
+            } else {
+                SelectedInstructionKind::BitwiseAndI64Mask { width: 33 }
+            }
+        );
+        if is_x86 {
+            assert!(rem2p33.blocks[0].instructions.iter().any(|inst| {
+                inst.kind
+                    == SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned((1u128 << 33) - 1),
+                    }
+            }));
+        }
+        selected_instructions::verify_selected_function_invariants(&rem2p33).unwrap();
 
         let mut div10 = build_fn(false, 10);
         assert!(
