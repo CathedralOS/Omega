@@ -38,7 +38,6 @@
 1 source/subsystems/compiler/build/providers/validation/acceptance.omg
 1 source/subsystems/compiler/build/publication/publication.omg
 1 source/subsystems/compiler/build/settings/optimization_requests.omg
-1 source/subsystems/compiler/facade/standalone_request/standalone_request.omg
 1 source/subsystems/compiler/foundation/language-core/core_vocabulary.omg
 1 source/subsystems/compiler/foundation/language-core/intrinsics/byte_predicates.omg
 1 source/subsystems/compiler/foundation/language-core/machine/cpu_features.omg

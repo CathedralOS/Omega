@@ -112,6 +112,18 @@ public data PackageOrigin [copy] {
     case Named(name: u64, name_end: u64, lineage_end: u64, location: PackageLocation);
 }
 
+// Package lineage identifies a declaration owner across revisions.
+// Only a complete named row publishes these exact resolution fields.
+public data Field [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Resolution [copy] {
+    case Absent;
+    case Named(revision: Field, tree: Field, content: Field, member: Field);
+}
+
 // All offsets refer to the original request. A local Build carries
 // just the core revision. A default Build carries both revisions.
 public data PackageHeader [copy] {
@@ -121,6 +133,7 @@ public data PackageHeader [copy] {
     build_offset: u64;
     build_kind: u32;
     origin: PackageOrigin;
+    resolution: Resolution;
     role_offset: u64;
     role: u32;
     snapshot_count: u32;
@@ -347,21 +360,7 @@ machine write_le_u64_public(
     write_le_u32(output, byte_offset + 4u64, 0u32);
 }
 
-machine ocreq_identity_byte(
-    byte_index: u64
-) -> u8
-    reaches none {
-    match byte_index {
-        0u64 -> 79u8,
-        1u64 -> 67u8,
-        2u64 -> 82u8,
-        3u64 -> 69u8,
-        4u64 -> 81u8,
-        5u64 -> 1u8,
-        6u64 -> 0u8,
-        _ -> 0u8
-    }
-}
+const OCREQ_IDENTITY: [u8; 8] = [79u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
 
 machine check_identity_prefix(
     request_bytes: @[u8],
@@ -370,17 +369,10 @@ machine check_identity_prefix(
     requires byte_index <= 8u64
     reaches none
     terminates by 8u64 - byte_index {
-    transition byte_index < 8u64 {
-        true ->
-            match byte_index < request_bytes.length {
-                true ->
-                    match request_bytes[byte_index] == ocreq_identity_byte(byte_index) {
-                        true -> check_identity_prefix(request_bytes, byte_index + 1u64),
-                        _ -> byte_index
-                    },
-                _ -> request_bytes.length
-            },
-        _ -> 8u64
+    transition {
+        byte_index == 8 || byte_index >= request_bytes.length -> byte_index,
+        request_bytes[byte_index] != OCREQ_IDENTITY[byte_index] -> byte_index,
+        _ -> check_identity_prefix(request_bytes, byte_index + 1)
     }
 }
 
@@ -408,48 +400,35 @@ public machine frame_ocreq(
     ensures !result.complete
         || (result.subject_start <= result.subject_end && result.subject_end <= request_bytes.length && result.invocation_start <= result.invocation_end && result.invocation_end <= request_bytes.length) {
     let identity_result: u64 = check_identity_prefix(request_bytes, 0u64);
-    match identity_result < 8u64 {
-        true -> envelope_reject(identity_result),
-        _ ->
-            match request_bytes.length < OCREQ_HEADER_BYTES {
-                true -> envelope_reject(request_bytes.length),
-                _ ->
-                    match request_bytes[11u64] >= 128u8 {
-                        true -> envelope_reject(8u64),
+    transition {
+        identity_result < 8 -> envelope_reject(identity_result),
+        request_bytes.length < OCREQ_HEADER_BYTES -> envelope_reject(request_bytes.length),
+        request_bytes[11] >= 128 -> envelope_reject(8),
+        request_bytes[15] >= 128 -> envelope_reject(12),
+        _ -> {
+            let subject_length: u64 = read_le_u32(request_bytes, 8) as u64;
+            let invocation_length: u64 = read_le_u32(request_bytes, 12) as u64;
+            transition subject_length <= request_bytes.length - OCREQ_HEADER_BYTES {
+                false -> envelope_reject(8),
+                true -> {
+                    let subject_end: u64 = OCREQ_HEADER_BYTES + subject_length;
+                    let remaining: u64 = request_bytes.length - subject_end;
+                    transition {
+                        invocation_length > remaining -> envelope_reject(12),
+                        invocation_length < remaining -> envelope_reject(subject_end + invocation_length),
                         _ ->
-                            match request_bytes[15u64] >= 128u8 {
-                                true -> envelope_reject(12u64),
-                                _ -> {
-                                    let subject_length: u64 = read_le_u32(request_bytes, 8u64) as u64;
-                                    let invocation_length: u64 = read_le_u32(request_bytes, 12u64) as u64;
-                                    match subject_length <= request_bytes.length - OCREQ_HEADER_BYTES {
-                                        false -> envelope_reject(8u64),
-                                        _ -> {
-                                            let subject_end: u64 = OCREQ_HEADER_BYTES + subject_length;
-                                            match invocation_length <= request_bytes.length - subject_end {
-                                                false -> envelope_reject(12u64),
-                                                _ -> {
-                                                    let invocation_end: u64 = subject_end + invocation_length;
-                                                    match invocation_end == request_bytes.length {
-                                                        false -> envelope_reject(invocation_end),
-                                                        _ ->
-                                                            RequestEnvelope {
-                                                                complete: true,
-                                                                error_offset: 0u64,
-                                                                subject_start: OCREQ_HEADER_BYTES,
-                                                                subject_end: subject_end,
-                                                                invocation_start: subject_end,
-                                                                invocation_end: invocation_end
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            RequestEnvelope {
+                                complete: true,
+                                error_offset: 0,
+                                subject_start: OCREQ_HEADER_BYTES,
+                                subject_end: subject_end,
+                                invocation_start: subject_end,
+                                invocation_end: request_bytes.length
                             }
                     }
+                }
             }
+        }
     }
 }
 
@@ -901,7 +880,8 @@ machine walk_snapshot_rows(
 machine decode_named_identity(
     request_bytes: @[u8],
     state: CursorState,
-    origin: @mutable PackageOrigin
+    origin: @mutable PackageOrigin,
+    resolution: @mutable Resolution
 ) -> CursorState
     requires state.section_end <= request_bytes.length && state.cursor <= state.section_end
     reaches none
@@ -915,6 +895,15 @@ machine decode_named_identity(
     let after_member: CursorState = take_bytes(request_bytes, after_content);
     match after_member.ok {
         true -> {
+            $resolution = Resolution::Named {
+                revision: Field {
+                    start: field_start(after_revision),
+                    end: after_revision.cursor
+                },
+                tree: Field { start: field_start(after_tree), end: after_tree.cursor },
+                content: Field { start: field_start(after_content), end: after_content.cursor },
+                member: Field { start: field_start(after_member), end: after_member.cursor }
+            };
             $origin = PackageOrigin::Named {
                 name: state.cursor +| 4,
                 name_end: after_name.cursor,
@@ -952,8 +941,9 @@ public machine read_package_header(
         _ -> after_core
     };
     mutable origin: PackageOrigin = PackageOrigin::Anonymous;
+    mutable resolution: Resolution = Resolution::Absent;
     let after_identity: CursorState = match after_default.ok && owner_kind == OWNER_NAMED {
-        true -> decode_named_identity(request_bytes, after_default, @mutable origin),
+        true -> decode_named_identity(request_bytes, after_default, @mutable origin, @mutable resolution),
         _ -> after_default
     };
     let after_role: CursorState = take_tag(request_bytes, after_identity, ROLE_PACKAGE, ROLE_APPLICATION);
@@ -967,6 +957,7 @@ public machine read_package_header(
                 build_offset: after_owner.cursor,
                 build_kind: build_kind,
                 origin: origin,
+                resolution: resolution,
                 role_offset: after_identity.cursor,
                 role: after_role.value,
                 snapshot_count: after_snapshot_count.value,
@@ -980,6 +971,7 @@ public machine read_package_header(
                 build_offset: cursor,
                 build_kind: 0u32,
                 origin: PackageOrigin::Anonymous,
+                resolution: Resolution::Absent,
                 role_offset: cursor,
                 role: 0u32,
                 snapshot_count: 0u32,
@@ -1324,7 +1316,7 @@ public machine encode_ocout_frame(
                     write_le_u32(output, 40u64, package_ordinal);
                     write_le_u32(output, 44u64, unit_ordinal);
                 },
-                _ -> {}
+                false -> {}
             };
             OcoutEncodeResult { encoded: true, length: frame_length }
         }

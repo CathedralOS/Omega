@@ -260,7 +260,6 @@
 2 source/subsystems/compiler/build/publication/output.omg
 1 source/subsystems/compiler/build/publication/publication.omg
 1 source/subsystems/compiler/build/settings/optimization_requests.omg
-1 source/subsystems/compiler/facade/standalone_request/standalone_request.omg
 1 source/subsystems/compiler/foundation/check-site/check_site.omg
 2 source/subsystems/compiler/foundation/compiler-identity/compiler_identity.omg
 1 source/subsystems/compiler/foundation/declaration-identity/builtin.omg
