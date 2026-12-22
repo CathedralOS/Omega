@@ -684,7 +684,6 @@
 6 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inferred_types.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/plain_and_indexed_data.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/strict_and_conversion.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing_and_conversion.omg
 15 source/subsystems/compiler/psi/semantics/proofs/membership_facts/analysis/membership_analysis.omg
 1 source/subsystems/compiler/psi/semantics/references/completion/reference_completion.omg
