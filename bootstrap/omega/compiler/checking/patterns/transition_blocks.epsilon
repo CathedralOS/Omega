@@ -623,8 +623,7 @@ machine OmegaScalarCompiler::retain_statement_fact_at(
         }
     }
     machine expires() {
-        self.expire_volatile_facts(state);
-        return 1;
+        return self.expire_volatile_facts_after_expr(source, state, before, expression);
     }
 }
 
@@ -681,7 +680,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         }
     }
     machine scalar_arms() {
-        let after_subject: i32 = self.retain_statement_fact(state, stable, subject);
+        let after_subject: i32 = self.retain_statement_fact_at(source, state, first, stable, subject);
         transition true { true -> arm_loop(first, 0) }
     }
     machine arm_loop(arm: i32, covered: i32) {
@@ -752,7 +751,7 @@ machine OmegaScalarCompiler::check_nested_subject_transition(
         }
     }
     machine sum_check(declaration: i32) {
-        let after_subject: i32 = self.retain_statement_fact(state, stable, subject);
+        let after_subject: i32 = self.retain_statement_fact_at(source, state, first, stable, subject);
         return self.check_case_transition(source, owner, state, first, last, declaration);
     }
     machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
