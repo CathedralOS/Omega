@@ -120,6 +120,7 @@ pub(crate) fn optimize_program_loops(
             X86TargetFeature::Avx512f,
             X86TargetFeature::Avx512vl,
             X86TargetFeature::Avx512bw,
+            X86TargetFeature::Avx512dq,
         ],
     );
     let mut machines = contracts.map(|program| super::MachineContexts::new(program, environment));
@@ -720,9 +721,15 @@ fn evaluate_loop_candidate(
         if !explicit_ymm {
             candidates.push(LoopShape::vector_group(2, 2, 1, false));
         }
+        let header_features = machine.x86_features_at_block(candidate.header_block);
         if legality_target.supports_zmm_widening()
             && plan.body_specs.iter().all(|(_, spec)| {
-                widening::widen_lane_equivalent_256_to_512(spec.kind_256, keys).is_some()
+                widening::widen_lane_equivalent_256_to_512(spec.kind_256, keys).is_some_and(
+                    |(wide, _, _)| {
+                        !wide.requires_avx512dq()
+                            || header_features.contains(X86TargetFeature::Avx512dq)
+                    },
+                )
             })
         {
             candidates.push(LoopShape::vector_group(4, 1, 1, false));

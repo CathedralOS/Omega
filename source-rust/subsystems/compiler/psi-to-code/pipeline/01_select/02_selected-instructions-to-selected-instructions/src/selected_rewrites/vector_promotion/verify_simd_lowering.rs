@@ -72,9 +72,9 @@ pub fn verify_simd_lowering(
         kind,
         widest_bits,
     };
-    let (architecture, compose, maximum_bits) = match request.proof {
+    let (architecture, compose, maximum_bits, has_avx512dq) = match request.proof {
         SimdProof::X86(features) => {
-            use target::X86TargetFeature::{Avx, Avx512f, Sse2};
+            use target::X86TargetFeature::{Avx, Avx512dq, Avx512f, Sse2};
             let available = features.with_implied();
             let maximum = if available.contains(Avx512f) {
                 512
@@ -85,7 +85,12 @@ pub fn verify_simd_lowering(
             } else {
                 0
             };
-            (Architecture::X86_64, false, maximum)
+            (
+                Architecture::X86_64,
+                false,
+                maximum,
+                available.contains(Avx512dq),
+            )
         }
         SimdProof::Neon {
             features,
@@ -96,7 +101,7 @@ pub fn verify_simd_lowering(
             } else {
                 0
             };
-            (Architecture::Aarch64, allow_composition, maximum)
+            (Architecture::Aarch64, allow_composition, maximum, false)
         }
     };
     if request.machine != function.machine
@@ -139,6 +144,7 @@ pub fn verify_simd_lowering(
             );
             if bits > maximum_bits
                 || (maximum_bits < 512 && metadata.is_some_and(|vector| vector.requires_avx512))
+                || (instruction.kind.requires_avx512dq() && !has_avx512dq)
             {
                 return Err(violation(SimdFailureKind::InvalidProof, bits));
             }

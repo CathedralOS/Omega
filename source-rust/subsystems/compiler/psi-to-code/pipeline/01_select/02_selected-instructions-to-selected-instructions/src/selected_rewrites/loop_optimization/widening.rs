@@ -142,6 +142,14 @@ pub(crate) fn widen_lane_equivalent_instruction(
                 is_shuffle: false,
             },
         ),
+        SelectedInstructionKind::PackedCmpGtI8x16Reg => (
+            SelectedInstructionKind::PackedCmpGtI8x32Reg,
+            keys.packed_add_f32x8_reg,
+            WidenedOpRole::Arithmetic {
+                recip_throughput_q4: 1,
+                is_shuffle: false,
+            },
+        ),
         SelectedInstructionKind::PackedTblU8x16Reg => (
             SelectedInstructionKind::PackedShuffleBytesU8x32Reg,
             keys.packed_add_f32x8_reg,
@@ -258,6 +266,14 @@ pub(crate) fn widen_lane_equivalent_instruction(
         ),
         SelectedInstructionKind::PackedMaxI16x8Reg => (
             SelectedInstructionKind::PackedMaxI16x16Reg,
+            keys.packed_add_f32x8_reg,
+            WidenedOpRole::Arithmetic {
+                recip_throughput_q4: 1,
+                is_shuffle: false,
+            },
+        ),
+        SelectedInstructionKind::PackedCmpEqI16x8Reg => (
+            SelectedInstructionKind::PackedCmpEqI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
                 recip_throughput_q4: 1,
@@ -422,6 +438,22 @@ pub(crate) fn widen_lane_equivalent_instruction(
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
                 recip_throughput_q4: 2,
+                is_shuffle: false,
+            },
+        ),
+        SelectedInstructionKind::PackedCmpEqU64x2Reg => (
+            SelectedInstructionKind::PackedCmpEqI64x4Reg,
+            keys.packed_add_f32x8_reg,
+            WidenedOpRole::Arithmetic {
+                recip_throughput_q4: 1,
+                is_shuffle: false,
+            },
+        ),
+        SelectedInstructionKind::PackedCmpGtI64x2Reg => (
+            SelectedInstructionKind::PackedCmpGtI64x4Reg,
+            keys.packed_add_f32x8_reg,
+            WidenedOpRole::Arithmetic {
+                recip_throughput_q4: 1,
                 is_shuffle: false,
             },
         ),
@@ -697,6 +729,12 @@ fn explicit_ymm_spec(
                         | Kind::PackedMulI32x8Reg
                         | Kind::PackedMulF32x8Reg
                         | Kind::PackedFmaF32x8Reg
+                        | Kind::PackedEqualU8x32Reg
+                        | Kind::PackedCmpGtI8x32Reg
+                        | Kind::PackedCmpEqI16x16Reg
+                        | Kind::PackedCmpGtI16x16Reg
+                        | Kind::PackedCmpEqI64x4Reg
+                        | Kind::PackedCmpGtI64x4Reg
                 );
             WidenedOpRole::Arithmetic {
                 recip_throughput_q4: if expensive { 2 } else { 1 },
@@ -807,9 +845,15 @@ pub(super) fn widen_lane_equivalent_256_to_512(
         Kind::PackedMulAddBytesU8I8SatToI16x16Reg => Binary::MulAddBytesSaturating,
         Kind::PackedMulHighRoundScaleI16x16RawReg => Binary::MulHighRoundScaleWord,
         // Only lane-local packs preserve the concatenation order. Linear
-        // packs, mask comparisons and cross-half shuffles have no such form.
+        // packs and cross-half shuffles have no such form.
         Kind::PackedNarrowPairInLanesI16x16ToU8x32Reg => Binary::PackUnsignedBytes,
         Kind::PackedPackInLanesI32x8ToI16x16Reg => Binary::PackSignedWords,
+        Kind::PackedEqualU8x32Reg => Binary::CmpEqByte,
+        Kind::PackedCmpGtI8x32Reg => Binary::CmpGtSignedByte,
+        Kind::PackedCmpEqI16x16Reg => Binary::CmpEqWord,
+        Kind::PackedCmpGtI16x16Reg => Binary::CmpGtSignedWord,
+        Kind::PackedCmpEqI64x4Reg => Binary::CmpEqQword,
+        Kind::PackedCmpGtI64x4Reg => Binary::CmpGtSignedQword,
         Kind::PackedAddU8x32Reg => Binary::AddByte,
         Kind::PackedSubU8x32Reg => Binary::SubByte,
         Kind::PackedMinU8x32Reg => Binary::MinUnsignedByte,

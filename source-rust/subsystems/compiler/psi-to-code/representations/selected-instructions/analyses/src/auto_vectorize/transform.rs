@@ -69,6 +69,46 @@ pub(super) fn emit_vector_select(
     when_false: VirtualRegisterId,
     out: &mut Vec<SelectedInstruction>,
 ) -> Result<VirtualRegisterId, VectorizationError> {
+    if memory.width == VectorWidth::Bits512 {
+        use selected_instructions::instructions::IntegerBinary512 as Binary;
+        let key = emit
+            .constraints
+            .packed_add_f32x16
+            .ok_or(VectorizationError::MalformedLoop)?;
+        let mask = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedIntegerBinary512 {
+                operation: compare.zmm_operation(),
+            },
+            key,
+            &[cmp_lhs, cmp_rhs, mask],
+        )?);
+        let true_part = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedIntegerBinary512 {
+                operation: Binary::And,
+            },
+            key,
+            &[mask, when_true, true_part],
+        )?);
+        let false_part = emit.scratch(when_false, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedIntegerBinary512 {
+                operation: Binary::AndNot,
+            },
+            key,
+            &[mask, when_false, false_part],
+        )?);
+        let result = emit.scratch(when_true, 2)?;
+        out.push(emit.instruction(
+            SelectedInstructionKind::PackedIntegerBinary512 {
+                operation: Binary::Or,
+            },
+            key,
+            &[true_part, false_part, result],
+        )?);
+        return Ok(result);
+    }
     if memory.wide() {
         let cmp_kind = compare
             .avx2_kind()

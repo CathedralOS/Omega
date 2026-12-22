@@ -706,6 +706,14 @@ impl SelectedInstructionKind {
             requires_avx512,
         })
     }
+
+    /// Whether lowering this instruction requires `AVX512DQ` (`vpmovm2d`/`vpmovm2q`).
+    pub const fn requires_avx512dq(&self) -> bool {
+        matches!(
+            self,
+            Self::PackedIntegerBinary512 { operation } if operation.requires_avx512dq()
+        )
+    }
 }
 
 #[cfg(test)]

@@ -69,6 +69,17 @@ register_opcodes!(ZmmBinary {
     Xor => (1, 0xef),
 });
 
+register_opcodes!(ZmmCompare {
+    EqualByte => (1, 0x74),
+    GreaterSignedByte => (1, 0x64),
+    EqualWord => (1, 0x75),
+    GreaterSignedWord => (1, 0x65),
+    EqualDword => (1, 0x76),
+    GreaterSignedDword => (1, 0x66),
+    EqualQword => (2, 0x29),
+    GreaterSignedQword => (2, 0x37),
+});
+
 register_opcodes!(ZmmUnary {
     AbsByte => (2, 0x1c),
     AbsWord => (2, 0x1d),
@@ -301,6 +312,50 @@ impl Instruction {
                     opcode,
                     false,
                 )
+            }
+            Self::CompareZmmToMask {
+                operation,
+                destination_k,
+                left_zmm,
+                right_zmm,
+            } => {
+                if destination_k >= 8 {
+                    return None;
+                }
+                let (map, opcode) = operation.encoding();
+                let prefix = if matches!(
+                    operation,
+                    ZmmCompare::EqualQword | ZmmCompare::GreaterSignedQword
+                ) {
+                    0x81
+                } else {
+                    0x01
+                };
+                (
+                    destination_k,
+                    left_zmm,
+                    right_zmm,
+                    map,
+                    prefix,
+                    opcode,
+                    false,
+                )
+            }
+            Self::MaskToZmm {
+                lane,
+                destination_zmm,
+                source_k,
+            } => {
+                if source_k >= 8 {
+                    return None;
+                }
+                let (prefix, opcode) = match lane {
+                    ZmmLane::Byte => (0x02, 0x28),
+                    ZmmLane::Word => (0x82, 0x28),
+                    ZmmLane::Dword => (0x02, 0x38),
+                    ZmmLane::Qword => (0x82, 0x38),
+                };
+                (destination_zmm, 0, source_k, 2, prefix, opcode, false)
             }
             Self::UnaryZmm {
                 operation,
@@ -617,6 +672,30 @@ impl Instruction {
                     disp: displacement,
                 },
                 _ => return None,
+            }
+        } else if map == 2
+            && (source & 3) == 2
+            && (opcode == 0x28 || opcode == 0x38)
+            && operands >> 6 == 3
+        {
+            let lane = match (opcode, source & 0x80 != 0) {
+                (0x28, false) => ZmmLane::Byte,
+                (0x28, true) => ZmmLane::Word,
+                (0x38, false) => ZmmLane::Dword,
+                (0x38, true) => ZmmLane::Qword,
+                _ => return None,
+            };
+            Self::MaskToZmm {
+                lane,
+                destination_zmm: register,
+                source_k: operand,
+            }
+        } else if let Some(operation) = ZmmCompare::decode(map, opcode) {
+            Self::CompareZmmToMask {
+                operation,
+                destination_k: register,
+                left_zmm: first_source,
+                right_zmm: operand,
             }
         } else if let Some(operation) = ZmmBinary::decode(map, opcode) {
             Self::BinaryZmm {
