@@ -33,6 +33,7 @@ use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/stored_views.omg;
 
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use {compiler_compile_time_fixed_layouts_reflection}/reflection.omg;
@@ -2335,6 +2336,7 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
+                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
                 !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
             }

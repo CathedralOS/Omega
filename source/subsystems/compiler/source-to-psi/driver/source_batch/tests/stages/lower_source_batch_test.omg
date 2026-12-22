@@ -29,6 +29,23 @@ public trait LowerSourceBatchTests {
         crashes? Trap;
 }
 
+// Keep the Stage 06 and publication workspaces in separate native frames.
+// Together they exceed the range of a signed 32-bit stack displacement.
+public trait PublicationTests {
+    machine run(
+        publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+    )
+        crashes? Trap;
+}
+
+public data PublicationTest = machine(publishing: @mutable |envelope|::ApplicationPublicationWorkspace) crashes? Trap;
+
+public machine with_publication<const Test: PublicationTest>()
+    crashes? Trap {
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    Test(@mutable publication);
+}
+
 machine check(
     ok: bool8
 )
@@ -257,8 +274,10 @@ machine check_provider_pair(
     check(|checking|::is_admitted(@checked));
 }
 
-public machine test_checked_application_uses_the_selected_entry_alias()
-    satisfies ImportedApplicationTests::run
+public machine test_checked_application_uses_the_selected_entry_alias(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     let entry: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }";
     let bytes: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }public machine value() -> u64 { 31u64 }";
@@ -333,25 +352,24 @@ public machine test_checked_application_uses_the_selected_entry_alias()
     check(!|envelope|::load_application_entry(@first, @types[0], @facts[1], @mutable work));
     check(|envelope|::load_application_entry(@first, @types[0], @facts[0], @mutable work));
     check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable output: [u8; 65536];
-    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable output[..]);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]);
     check(accepted.ok && accepted.written > 0 && accepted.entry_machine_id != 0);
     check(work.resolved.file_alias_count == 1);
     let binding: |side|::FileAlias = work.resolved.file_aliases[0];
     work.resolved.file_aliases[0].importer = 1;
-    refuse(@work, @mutable publication, @mutable output[..]);
+    refuse(@work, publishing, @mutable output[..]);
     work.resolved.file_aliases[0] = binding;
     work.resolved.file_aliases[0].import_ordinal = 0;
-    refuse(@work, @mutable publication, @mutable output[..]);
+    refuse(@work, publishing, @mutable output[..]);
     work.resolved.file_aliases[0] = binding;
     work.resolved.file_aliases[0].generation = 2;
-    refuse(@work, @mutable publication, @mutable output[..]);
+    refuse(@work, publishing, @mutable output[..]);
     work.resolved.file_aliases[0] = binding;
     work.resolved.file_aliases[0].scope = |side|::SYMBOL_NONE;
-    refuse(@work, @mutable publication, @mutable output[..]);
+    refuse(@work, publishing, @mutable output[..]);
     work.resolved.file_alias_count = 0;
-    refuse(@work, @mutable publication, @mutable output[..]);
+    refuse(@work, publishing, @mutable output[..]);
 
     machine refuse(
         workspace: @|envelope|::Stage06Workspace,
@@ -423,19 +441,20 @@ public trait MachineValueTests {
         crashes? Trap;
 }
 
-public machine test_publication_requires_closed_machine_instances()
-    satisfies MachineValueTests::run
+public machine test_publication_requires_closed_machine_instances(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { transition identity::<bool8>(true) && identity::<u64>(77u64) == 77u64 { true -> {}, false -> { crash Trap; } } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.machine_count == 3 && work.prepared.specs.type_args_count == 2);
-    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable bytes[..]);
     check(accepted.ok && accepted.written > 0);
     work.prepared.specs.type_args[1] = 0;
-    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable bytes[..]);
     check(!missing.ok && missing.written == 0);
 }
 
@@ -879,64 +898,60 @@ public machine test_wide_integer_literals_retain_both_words()
     }
 }
 
-public machine test_application_preserves_open_termination()
-    satisfies LowerSourceBatchTests::run
+public machine test_application_preserves_open_termination(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine main() terminates? {}";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let opened: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let opened: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(opened.ok && opened.written > 0 && opened.written <= bytes.length && opened.entry_machine_id == 1);
-    check(publication.publication.input.machine_count == 1 && !publication.publication.input.machines[0].promises.termination);
+    check(publishing.publication.input.machine_count == 1 && !publishing.publication.input.machines[0].promises.termination);
 
     let finite: @[u8] = "machine main() {}";
     check(|envelope|::parse_through_check_text(finite, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let closed: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let closed: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(closed.ok && closed.written > 0 && closed.written <= bytes.length && closed.entry_machine_id == 1);
-    check(publication.publication.input.machine_count == 1 && publication.publication.input.machines[0].promises.termination);
+    check(publishing.publication.input.machine_count == 1 && publishing.publication.input.machines[0].promises.termination);
 }
 
-public machine test_publish_bound_cli_requires_the_checked_process_list()
-    satisfies LowerSourceBatchTests::run
+public machine test_publish_bound_cli_requires_the_checked_process_list(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine start(arguments: @[@[u8]]) { let count: u64 = arguments.length; }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     check(work.lowered.machine_count == 1);
     check(!|envelope|::has_checked_application_entry(@work, "start"));
-    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, publishing, @mutable bytes[..]);
     check(launch.ok && launch.entry_machine_id == 1 && launch.written > 0 && launch.written <= bytes.length);
-    let other: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("main", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    let other: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("main", 1, 1, @work, publishing, @mutable bytes[..]);
     check(!other.ok && other.written == 0);
-    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application(
-        "start",
-        2,
-        1,
-        @work,
-        @mutable publication,
-        @mutable bytes[..]
-    );
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 2, 1, @work, publishing, @mutable bytes[..]);
     check(!missing.ok && missing.written == 0);
 
     let scalar: @[u8] = "machine start(arguments: @[u8]) {}";
     check(|envelope|::parse_through_check_text(scalar, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let single: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    let single: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, publishing, @mutable bytes[..]);
     check(!single.ok && single.written == 0);
 }
 
-public machine test_publish_guarded_cli_elements()
-    satisfies LowerSourceBatchTests::run
+public machine test_publish_guarded_cli_elements(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     let guarded: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let first: @[u8] = arguments[0]; let last: @[u8] = arguments[3]; match first.length == last.length { true -> {}, false -> { crash Trap; } } }, _ -> { crash Trap; } } }";
     check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, publishing, @mutable bytes[..]);
     check(launch.ok && launch.entry_machine_id == 1 && launch.written > 0 && launch.written <= bytes.length);
 
     let past_end: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let past: @[u8] = arguments[4]; }, _ -> { crash Trap; } } }";
@@ -945,53 +960,55 @@ public machine test_publish_guarded_cli_elements()
     check(|envelope|::parse_through_check_text(too_wide, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
 
-public machine test_publish_with_unused_imports()
-    satisfies LowerSourceBatchTests::run
+public machine test_publish_with_unused_imports(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "use missing.omg as helper; use {omega}/language/core/types/drip.omg as dispose; machine main() {}";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(accepted.ok && accepted.written > 0 && accepted.entry_machine_id > 0);
 
     work.parsed.roots.imports[1].qualifiers.count = 1;
-    let used: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let used: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(!used.ok && used.written == 0);
     work.parsed.roots.imports[1].qualifiers.count = 0;
     work.parsed.roots.import_count = 1;
-    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(!missing.ok && missing.written == 0);
 }
 
-public machine test_checked_trapping_arithmetic_application()
-    satisfies LowerSourceBatchTests::run
+public machine test_checked_trapping_arithmetic_application(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    publish("machine main() { let x: u8 = 19u8; let y: u8 = x +! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x +! 2u8; }", @mutable work, publishing, @mutable bytes[..]);
     publish(
         "machine main() crashes? Trap { let x: u64 = 18446744073709551615u64; let y: u64 = x +! 1u64; transition y == 0u64 { true -> {}, false -> { crash Trap; } } }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
     uncovered("machine main() { let x: u8 = 255u8; let y: u8 = x +! 2u8; }", @mutable work);
-    publish("machine main() { let x: u8 = 19u8; let y: u8 = x -! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x -! 2u8; }", @mutable work, publishing, @mutable bytes[..]);
     publish(
         "machine main() crashes? Trap { let x: u64 = 0u64; let y: u64 = x -! 1u64; transition y == 18446744073709551615u64 { true -> {}, false -> { crash Trap; } } }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
     uncovered("machine main() { let x: u8 = 0u8; let y: u8 = x -! 2u8; }", @mutable work);
-    publish("machine main() { let x: u8 = 19u8; let y: u8 = x *! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x *! 2u8; }", @mutable work, publishing, @mutable bytes[..]);
     publish(
         "machine main() crashes? Trap { let x: u64 = 18446744073709551615u64; let y: u64 = x *! 2u64; transition y == 18446744073709551614u64 { true -> {}, false -> { crash Trap; } } }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
     uncovered("machine main() { let x: u8 = 128u8; let y: u8 = x *! 2u8; }", @mutable work);
@@ -1020,11 +1037,12 @@ public machine test_checked_trapping_arithmetic_application()
     }
 }
 
-public machine test_sized_boolean_record_storage_preserves_each_carrier()
-    satisfies LowerSourceBatchTests::run
+public machine test_sized_boolean_record_storage_preserves_each_carrier(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let code: @[u8] = "data Row [copy] { ready: bool8; valid: bool<8>; flags: [bool24; 2]; } machine main() { let row: Row; let flag: bool8 = row.ready; }";
     check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -1033,7 +1051,7 @@ public machine test_sized_boolean_record_storage_preserves_each_carrier()
     let flags: u32 = work.lowered.fields[2].type_id;
     check(|types|::boolean_width(@work.typed.pool, ready) == 8 && work.lowered.fields[1].type_id == ready);
     check(|types|::boolean_width(@work.typed.pool, |types|::type_data_a(@work.typed.pool, flags)) == 24);
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
 
     let local: @[u8] = "machine fresh() -> bool8 { let flag: bool<8>; flag }";
@@ -1045,53 +1063,56 @@ public machine test_sized_boolean_record_storage_preserves_each_carrier()
     check(work.lowered.locals[0].defaulted && |types|::boolean_width(@work.typed.pool, work.lowered.fields[0].type_id) == 1);
 }
 
-public machine test_application_publishes_fixed_width_integer_projections()
-    satisfies LowerSourceBatchTests::run
+public machine test_application_publishes_fixed_width_integer_projections(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let code: @[u8] = "data Row { a: i7; b: u13; } machine get() -> Row { Row { a: -33, b: 8109 } } machine main() crashes? Trap { let r: Row = get(); transition r.a == -33 && r.b == 8109 { true -> {}, false -> { crash Trap; } } }";
     check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
 }
 
-public machine test_application_publishes_local_and_borrowed_fixed_width_field_stores()
-    satisfies LowerSourceBatchTests::run
+public machine test_application_publishes_local_and_borrowed_fixed_width_field_stores(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let code: @[u8] = "data Row { small: u24; large: i41; } machine change(p: @mutable Row) { p.large = -17; } machine main() crashes? Trap { mutable r: Row; r.small = 16777213; change(@mutable r); transition r.small == 16777213 && r.large == -17 { true -> {}, false -> { crash Trap; } } }";
     check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
 }
 
-public machine test_application_publishes_wide_integer_locals()
-    satisfies LowerSourceBatchTests::run
+public machine test_application_publishes_wide_integer_locals(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     publish(
         "machine main() crashes? Trap { let x: i128 = 85070591730234615865843651857942052864i128; let y: i128 = x <<% 1u64; }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
     publish(
         "machine main() { let x: i128 = -85070591730234615865843651857942052865i128; let y: i128 = x <<% 1u64; }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
-    publish("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x >>% 64u64; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x >>% 64u64; }", @mutable work, publishing, @mutable bytes[..]);
     publish(
         "machine main() { mutable x: u128 = 36893488147419103232u128; x = ~x; let flag: bool8 = x == 0u128; }",
         @mutable work,
-        @mutable publication,
+        publishing,
         @mutable bytes[..]
     );
     check(|envelope|::parse_through_check_text("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x <<% true; }", @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
@@ -1510,8 +1531,28 @@ public machine test_lower_calls_across_pages()
     check(program.machine_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
-public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file()
-    satisfies LowerSourceBatchTests::run
+public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    lower_byte_domain(@mutable work);
+    check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+    mutable output: [u8; 65536];
+    let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]);
+    check(published.ok && published.written > 0 && published.entry_machine_id != 0);
+    work.lowered.literal_bytes[2] = 255;
+    check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    check(!|envelope|::publish_checked_application("main", 2, @work, publishing, @mutable output[..]).ok);
+}
+
+// Keep the prepared pair in its own frame. Its typed and resolved
+// tables move into the Stage 06 workspace before publication.
+machine lower_byte_domain(
+    work: @mutable |envelope|::Stage06Workspace
+)
     crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text; domain[u8; 2]::Text requires |obs|::valid_utf8(@self[..]); public machine main() { let a: [u8; 2] in Text = \"ok\" as +Text; let b: [u8; 2] in Text = [195u8, 169u8] as +Text; }core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool8 reaches none;";
     let entry: @[u8] = @bytes[..259];
@@ -1521,13 +1562,12 @@ public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file()
             source_id: |source_text|::source_id_new(1),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             path: |custody|::TextSpan { start: entry.length, len: 37 },
-            source: |custody|::TextSpan { start: 296, len: 76 },
+            source: |custody|::TextSpan { start: 296, len: bytes.length -| 296 },
             ..
         }
     ];
     mutable pair: PreparedPair;
     prepare_files(bytes, entry, @files[..], @mutable pair);
-    mutable work: |envelope|::Stage06Workspace;
     check(lower_files(bytes, entry, @mutable pair, @mutable work.lowered) in |lower|::ModuleResult::Complete);
     check(work.lowered.literal_count == 4 && pair.symbols.domain_count == 2);
     check(work.lowered.literal_bytes[0] == 111 && work.lowered.literal_bytes[1] == 107);
@@ -1536,16 +1576,7 @@ public machine test_owned_byte_domain_checks_the_literal_in_the_declaring_file()
     work.resolved = pair.symbols;
     work.typed = pair.typed;
     work.prepared = pair.prepared;
-    check(|envelope|::load_application_entry(@pair.bindings[0], @pair.output[0], @pair.facts[0], @mutable work));
-    check(|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
-    mutable output: [u8; 65536];
-    let published: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable output[..]);
-    check(published.ok && published.written > 0 && published.entry_machine_id != 0);
-    work.lowered.literal_bytes[2] = 255;
-    check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
-    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
-    check(!|envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable output[..]).ok);
+    check(|envelope|::load_application_entry(@pair.bindings[0], @pair.output[0], @pair.facts[0], work));
 }
 
 public machine test_decoded_bytes_from_distinct_pages()
@@ -2418,15 +2449,16 @@ public machine test_nested_transition_refuses_missing_or_closed_exits()
     check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
-public machine test_saved_case_patterns_publish_on_borrowed_subjects()
-    satisfies LowerSourceBatchTests::run
+public machine test_saved_case_patterns_publish_on_borrowed_subjects(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; transition selected(@v) { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool8 { match v { Variant::Data { .. } -> true, _ -> false } }";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
 }
 
@@ -2464,7 +2496,9 @@ public machine test_applied_record_projections_require_the_exact_application()
     check(work.typed.field_application_count == 2);
     check(work.typed.field_applications[0].symbol == work.typed.field_applications[1].symbol);
     check(work.typed.field_applications[0].receiver != work.typed.field_applications[1].receiver);
-    work.typed.field_application_count = 1;
+    // Stage 06 reads the field applications captured by lowering.
+    check(work.lowered.types.field_application_count == 2);
+    work.lowered.types.field_application_count = 1;
     |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
@@ -2563,20 +2597,21 @@ machine expect_projected_length(
     };
 }
 
-public machine test_prefix_read_uses_the_checked_window_end()
-    satisfies ProjectedLengthTests::run
+public machine test_prefix_read_uses_the_checked_window_end(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let text: @[u8] = "machine last(xs: @[u8], n: u64) -> u8 requires n > 0 && n <= xs.length { let part: @[u8] = @xs[0..n]; let len: u64 = part.length; part[len - 1] } machine main() crashes? Trap { let a: [u8; 4] = [4, 7, 8, 9]; transition last(@a[..], 3) == 8 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
     check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.written > 0 && result.written <= bytes.length);
     let slot: u64 = prefix(@work, work.lowered.inst_count as u64);
     check(slot < work.verdict.window_end.length && work.verdict.window_end[slot] != 0);
     work.verdict.window_end[slot] = 0;
-    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
     check(!stale.ok);
 
     machine prefix(
@@ -3734,11 +3769,12 @@ public machine test_direct_recursion_cannot_hide_a_negative_array_element()
 
 // The prepared page is already gone when streaming starts. All the
 // selected record facts must come from the module-wide preparation table.
-public machine test_selected_layout_policy_publication()
-    satisfies LowerSourceBatchTests::run
+public machine test_selected_layout_policy_publication(
+    publishing: @mutable |envelope|::ApplicationPublicationWorkspace
+)
+    satisfies PublicationTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
-    mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     let source: @[u8] = "data Sample [copy] { value: u64; } boundary data Context; trait Layout<T> { machine plan(schema: Sample, target: Context) -> Sample reaches none; } boundary data Storage<T, const P: Layout<T>>; Other satisfies Layout<Sample> { machine plan(schema: Sample, target: Context) -> Sample { schema } } Selected satisfies Layout<Sample> { machine plan(schema: Sample, target: Context) -> Sample { schema } } data View = Storage<Sample, Selected>;";
     check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3750,13 +3786,13 @@ public machine test_selected_layout_policy_publication()
     check(owner != 0 && member != 0 && work.lowered.machine_count == 2 && work.lowered.machines[1].sym_id == member);
     let record: u32 = work.typed.sym_types[alias - 1];
     check(record != |types|::TYPE_NONE);
-    check(!|envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]).ok);
+    check(!|envelope|::publish_selected_layout(record, 2, @work, publishing, @mutable bytes[..]).ok);
     // Supply the installed vocabulary fact on the otherwise local fixture.
     work.resolved.layout_types[storage - 1] = |side|::LAYOUT_STORAGE;
-    let result: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, publishing, @mutable bytes[..]);
     check(result.ok && result.entry_machine_id == 2 && result.written > 0 && result.written <= bytes.length);
     work.lowered.machines[1].sym_id = work.lowered.machines[0].sym_id;
-    let stale: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]);
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, publishing, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0 && stale.entry_machine_id == 0);
     let wrong: @[u8] = "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; Selected satisfies Layout<u8> {} data View = Storage<i8, Selected>;";
     check(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
