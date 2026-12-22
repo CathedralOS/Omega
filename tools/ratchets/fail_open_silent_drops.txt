@@ -394,7 +394,7 @@
 7 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/results_and_case_conditions.omg
 6 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/storage_and_access.omg
 15 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_adapter.omg
-50 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_operations_and_calls.omg
+48 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics/unit_flow_operations_and_calls.omg
 58 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/dominance.omg
 6 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/proof_and_graph.omg
 1 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/identity/operation_and_unit_identity.omg

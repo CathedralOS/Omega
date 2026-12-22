@@ -308,7 +308,7 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
             carrier_is_linear: true,
             declared_type_id: 77u32,
             carrier_identity: 88u32,
-            byte_size: 24u64,
+            byte_size: 16u64,
             alignment: 8u64,
             is_shared_byte_slice_of_slices: false,
             base_offset: 0u64,
@@ -359,7 +359,19 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     );
     require_ok(ok.verdict == |pe|::VERDICT_OK);
     require_ok(ok.accepted_count == 2u64);
-    require_ok(ok.total_extent_bytes == 40u64);
+    require_ok(ok.total_extent_bytes == 32u64);
+    mutable malformed: |pe|::EntryStructuralParam = params[1];
+    malformed.byte_size = 24;
+    require_ok(|pe|::validate_acquired_region_layout(malformed) == |pe|::VERDICT_ACQUIRED_REGION_FIELD_LAYOUT);
+    malformed = params[1];
+    malformed.alignment = 4;
+    require_ok(|pe|::validate_acquired_region_layout(malformed) == |pe|::VERDICT_ACQUIRED_REGION_FIELD_LAYOUT);
+    malformed = params[1];
+    malformed.length_offset = 18446744073709551615u64;
+    require_ok(|pe|::validate_acquired_region_layout(malformed) == |pe|::VERDICT_ACQUIRED_REGION_FIELD_LAYOUT);
+    malformed = params[1];
+    malformed.base_size = 4;
+    require_ok(|pe|::validate_acquired_region_layout(malformed) == |pe|::VERDICT_ACQUIRED_REGION_FIELD_LAYOUT);
 
     // Negative twin: legacy ProgramStorageGrant method_claims are retired and refused.
     let legacy_method_claims: [|pe|::MethodEntryClaim; 1] = [|pe|::MethodEntryClaim { parameter_index: 0u32, carrier_identity: 88u32, domain: |pe|::DOMAIN_SURFACE_GRANT, authority_flow: |pe|::FLOW_ACCEPTS }];

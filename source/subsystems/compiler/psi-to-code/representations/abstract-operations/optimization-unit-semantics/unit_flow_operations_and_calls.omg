@@ -1837,6 +1837,21 @@ machine record_resident_slice_derivation(
     }
 }
 
+// Only these operations form the returned reference directly. Other
+// reference outputs are modeled by the provider invocation.
+machine boundary_reference_origin(
+    execution_kind: u8
+) -> u8 {
+    match execution_kind == BOUNDARY_EXECUTION_VIEW || execution_kind == BOUNDARY_EXECUTION_LEASE_GET {
+        true -> CALL_ORIGIN_ACCESS_FORMATION,
+        false ->
+            match execution_kind == BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_REF {
+                true -> CALL_ORIGIN_NATIVE_ADDRESS,
+                false -> CALL_ORIGIN_EMPTY
+            }
+    }
+}
+
 machine record_boundary_access_origination(
     output: @mutable UnitGraphOutput,
     types: @[StructuralTypeMetadataRow],
@@ -1848,72 +1863,42 @@ machine record_boundary_access_origination(
     requires output.origination_count <= MAX_ORIGINATIONS
     requires boundary_lookup.match_count == 0u64 || boundary_lookup.boundary_index < boundaries.length
     ensures output.origination_count <= MAX_ORIGINATIONS {
-    let current_machine_id: u64 = output.machine_id;
     match slot_kind == SLOT_KIND_REFERENCES && node.has_structural_result && boundary_lookup.match_count > 0u64 {
+        false -> ADAPT_STATUS_OK,
         true -> {
-            let boundary_row: BoundaryDeclarationRow = boundaries[boundary_lookup.boundary_index];
-            match boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW {
-                true ->
+            let boundary: BoundaryDeclarationRow = boundaries[boundary_lookup.boundary_index];
+            let origin: u8 = boundary_reference_origin(boundary.execution_kind);
+            let view: bool8 = boundary.execution_kind == BOUNDARY_EXECUTION_VIEW;
+            let direct: bool8 = match view || origin == CALL_ORIGIN_EMPTY {
+                true -> view,
+                false -> {
+                    let lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
+                    lookup.found && types[lookup.type_index].is_reference
+                }
+            };
+            match direct {
+                false -> ADAPT_STATUS_OK,
+                true -> {
+                    let current_machine_id: u64 = output.machine_id;
+                    let path: u64 = match view {
+                        true -> boundary.access_view_slot_path_hash,
+                        false -> 0u64
+                    };
                     append_origination(
                         output,
                         DescriptorOriginationRow {
                             block_id: node.block_id,
                             node_index: node.node_index,
                             place_id: node.result_place_id,
-                            path_hash: boundary_row.access_view_slot_path_hash,
-                            origin_kind: CALL_ORIGIN_ACCESS_FORMATION,
+                            path_hash: path,
+                            origin_kind: origin,
                             origin_machine_id: current_machine_id,
                             origin_place_id: node.result_place_id
                         }
-                    ),
-                _ ->
-                    match boundary_row.execution_kind == BOUNDARY_EXECUTION_LEASE_GET {
-                        true -> {
-                            let result_type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
-                            match result_type_lookup.found && types[result_type_lookup.type_index].is_reference {
-                                true ->
-                                    append_origination(
-                                        output,
-                                        DescriptorOriginationRow {
-                                            block_id: node.block_id,
-                                            node_index: node.node_index,
-                                            place_id: node.result_place_id,
-                                            path_hash: 0u64,
-                                            origin_kind: CALL_ORIGIN_ACCESS_FORMATION,
-                                            origin_machine_id: current_machine_id,
-                                            origin_place_id: node.result_place_id
-                                        }
-                                    ),
-                                _ -> ADAPT_STATUS_OK
-                            }
-                        },
-                        _ ->
-                            match boundary_row.execution_kind == BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_REF {
-                                true -> {
-                                    let result_type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
-                                    match result_type_lookup.found && types[result_type_lookup.type_index].is_reference {
-                                        true ->
-                                            append_origination(
-                                                output,
-                                                DescriptorOriginationRow {
-                                                    block_id: node.block_id,
-                                                    node_index: node.node_index,
-                                                    place_id: node.result_place_id,
-                                                    path_hash: 0u64,
-                                                    origin_kind: CALL_ORIGIN_NATIVE_ADDRESS,
-                                                    origin_machine_id: current_machine_id,
-                                                    origin_place_id: node.result_place_id
-                                                }
-                                            ),
-                                        _ -> ADAPT_STATUS_OK
-                                    }
-                                },
-                                _ -> ADAPT_STATUS_OK
-                            }
-                    }
+                    )
+                }
             }
-        },
-        _ -> ADAPT_STATUS_OK
+        }
     }
 }
 
@@ -1949,16 +1934,11 @@ machine record_boundary_provider_invocation(
 ) -> u8
     requires output.call_count <= MAX_CALL_ENTRIES
     ensures output.call_count <= MAX_CALL_ENTRIES {
-    match boundary_row.execution_kind == BOUNDARY_EXECUTION_OWNED_ACTIVATION_PREPARE {
+    let prepares: bool8 = boundary_row.execution_kind == BOUNDARY_EXECUTION_OWNED_ACTIVATION_PREPARE;
+    let direct: bool8 = slot_kind == SLOT_KIND_REFERENCES && boundary_reference_origin(boundary_row.execution_kind) != CALL_ORIGIN_EMPTY;
+    match prepares || (boundary_row.has_reference_outputs && slot_kind != SLOT_KIND_ACCESS_ORIGINS && !is_resident_slice && !direct) {
         true -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64),
-        _ -> {
-            let is_reference_direct_origin: bool8 = slot_kind == SLOT_KIND_REFERENCES && (boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW
-                || boundary_row.execution_kind == BOUNDARY_EXECUTION_LEASE_GET || boundary_row.execution_kind == BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_REF);
-            match boundary_row.has_reference_outputs && slot_kind != SLOT_KIND_ACCESS_ORIGINS && !is_resident_slice && !is_reference_direct_origin {
-                true -> insert_invocation(output, node.block_id, node.node_index, INVOCATION_OWNER_OPERATION, node.psi_operation_id, 0u32, 0u64),
-                _ -> ADAPT_STATUS_OK
-            }
-        }
+        false -> ADAPT_STATUS_OK
     }
 }
 
@@ -1992,24 +1972,14 @@ public machine adapt_boundary_call_flow(
                     match origin_status != ADAPT_STATUS_OK {
                         true -> origin_status,
                         _ -> {
-                            let completion_preserves: bool8 = match boundary_unique {
-                                true -> boundaries[boundary_lookup.boundary_index].completion_preserves_descriptor_storage,
-                                _ -> false
+                            let execution: u8 = match boundary_found {
+                                true -> boundaries[boundary_lookup.boundary_index].execution_kind,
+                                false -> BOUNDARY_EXECUTION_OTHER
                             };
-                            let is_lease_get: bool8 = match boundary_found {
-                                true -> boundaries[boundary_lookup.boundary_index].execution_kind == BOUNDARY_EXECUTION_LEASE_GET,
-                                _ -> false
-                            };
-                            let is_resident_slice: bool8 = match boundary_found {
-                                true -> boundaries[boundary_lookup.boundary_index].execution_kind == BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_SLICE,
-                                _ -> false
-                            };
-                            let is_core_resident_borrow: bool8 = match boundary_found {
-                                true -> is_core_resident_borrow_execution(boundaries[boundary_lookup.boundary_index].execution_kind),
-                                _ -> false
-                            };
-                            let is_preserved: bool8 = completion_preserves || is_lease_get || is_core_resident_borrow || (slot_kind_tracks_references(slot_kind)
-                                && node.has_boundary_preservation);
+                            let completion_preserves: bool8 = boundary_unique && boundaries[boundary_lookup.boundary_index].completion_preserves_descriptor_storage;
+                            let is_resident_slice: bool8 = execution == BOUNDARY_EXECUTION_CORE_RESIDENT_BORROW_SLICE;
+                            let is_preserved: bool8 = completion_preserves || execution == BOUNDARY_EXECUTION_LEASE_GET || is_core_resident_borrow_execution(execution)
+                                || (slot_kind_tracks_references(slot_kind) && node.has_boundary_preservation);
                             let escape_status: u8 = record_boundary_escape_if_unpreserved(
                                 output,
                                 is_preserved,
