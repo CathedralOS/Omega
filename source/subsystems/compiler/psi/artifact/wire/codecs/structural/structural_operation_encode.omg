@@ -86,6 +86,7 @@ public const OP_STORAGE_ADDRESS: u8 = 123u8;
 public const OP_STORAGE_ALIGNMENT: u8 = 141u8;
 public const OP_FIXED_ARRAY_LENGTH: u8 = 147u8;
 public const OP_BYTE_SEQUENCE_READ: u8 = 151u8;
+public const OP_BYTE_SEQUENCE_WRITE: u8 = 152u8;
 
 // `IeeeFloatComparisonOperation` tags for operation 65 (`wire_fields.rs`).
 public const FLOAT_CMP_EQUAL: u8 = 0u8;
@@ -2531,24 +2532,40 @@ public machine encode_byte_sequence_read(
     }
 }
 
-// A subslice adds an exclusive end between the start and the length.
-// Check the entire payload before writing the tag or any path bytes.
+public machine encode_byte_sequence_write(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: @|operands|::StructuralArgument,
+    index: u64,
+    value: u64,
+    length: u64,
+    obligation: u64
+) -> u8 {
+    transition {
+        destination.access != |tags|::ACCESS_MUTABLE_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> encode_measured_access(writer, buf, OP_BYTE_SEQUENCE_WRITE, destination, index, value, length, obligation)
+    }
+}
+
+// A subslice carries an exclusive end and a write carries the value id
+// in the same position. Only a read omits this operand. Check the entire
+// payload before writing the tag or any path bytes.
 machine encode_measured_access(
     writer: @mutable |wire|::WireWriter,
     buf: @mutable [u8],
     opcode: u8,
     source: @|operands|::StructuralArgument,
     start: u64,
-    end: u64,
+    second: u64,
     length: u64,
     obligation: u64
 ) -> u8 {
-    let range: bool8 = opcode != OP_BYTE_SEQUENCE_READ;
-    let fixed: u64 = match range {
+    let has_second: bool8 = opcode != OP_BYTE_SEQUENCE_READ;
+    let fixed: u64 = match has_second {
         true -> 33,
         false -> 25
     };
-    match start == 0u64 || (range && end == 0u64) || length == 0u64 || obligation == 0u64 {
+    match start == 0u64 || (has_second && second == 0u64) || length == 0u64 || obligation == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_source: SizeCheck = validate_structural_arg_size(source);
@@ -2570,8 +2587,8 @@ machine encode_measured_access(
                         true -> |wire|::write_id(@mutable cursor, buf, start),
                         false -> s1
                     };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK && range {
-                        true -> |wire|::write_id(@mutable cursor, buf, end),
+                    let s3: u8 = match s2 == |codec|::CODEC_OK && has_second {
+                        true -> |wire|::write_id(@mutable cursor, buf, second),
                         false -> s2
                     };
                     let s4: u8 = match s3 == |codec|::CODEC_OK {
