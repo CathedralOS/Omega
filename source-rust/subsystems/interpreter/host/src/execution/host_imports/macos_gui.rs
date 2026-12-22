@@ -130,6 +130,16 @@ impl MacosGuiImport {
         let Some(symbol) = select(locator) else {
             return Ok(None);
         };
+        // The in-process GUI model owns only its own service. Calls with
+        // additional package reach need an explicitly sponsored adapter,
+        // including object creation and destruction in the same worker.
+        // Never forward a synchronous guest entry to the worker.
+        if delegation == crate::execution::TerminalNativeServiceDelegation::MatchingHost
+            && declaration.reach_beyond_owning_supply().next().is_some()
+            && declaration.published_synchronous_entries.is_empty()
+        {
+            return Ok(None);
+        }
         if Some(locator.target()) != TargetProfile::host_if_supported() {
             return Err(TerminalRuntimeError::missing(
                 "runtime-macos-gui",

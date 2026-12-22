@@ -15,7 +15,7 @@ Use the platform directory directly when you need a native API.
 | Processes | [Launch](program_launch/program_launch.omg), [exit](process_exit/process_exit.omg), [enumeration](process_list/process_list.omg) | [macOS snapshots](process_list/platforms/darwin/process_list.omg), [Linux snapshots](process_list/platforms/linux/process_list.omg), [Windows snapshots](process_list/platforms/windows/tool_help.omg) |
 | Console | [Standard streams](console/console.omg) and [standard error](console/stderr.omg) | [Darwin bindings](console/platforms/darwin/bindings.omg) |
 | Scheduling | [Threads](thread/thread.omg), [workers](worker_pool/worker_pool.omg), [strips](strip_pool/strip_pool.omg) | [Wait and wake](wait_wake/platforms), [CPU topology](cpu_topology/platforms) |
-| Audio input and output | [Service permissions](audio/audio.omg); [portable streams and WAV playback](../audio/README.md) | [WinMM](audio/platforms/windows/wave.omg), [Audio Queue](audio/platforms/darwin/queue.omg) |
+| Audio input and output | [Service permissions](audio/audio.omg); [portable streams and WAV playback](../audio/README.md) | [WinMM](audio/platforms/windows/wave.omg), [Audio Queue](audio/platforms/darwin/queue.omg), [NSSound](audio/platforms/darwin/sound.omg) |
 | Windows and events | [Portable window package](../window/README.md) | [Win32](window/platforms/windows/gui.omg), [AppKit](window/platforms/darwin/gui.omg) |
 
 Native input calls live under [input/platforms](input/platforms). The portable [window package](../window/README.md) owns desktop protocols. This package exposes native OS services.

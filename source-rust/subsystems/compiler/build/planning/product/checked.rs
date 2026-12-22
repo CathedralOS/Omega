@@ -398,6 +398,60 @@ mod tests {
     }
 
     #[test]
+    fn macos_arm64_wave_playback_admits_serial_psi_and_emits_native_audio() {
+        let root = repo_root();
+        let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+        let output = TemporaryDirectory::create("darwin-audio", false).unwrap();
+        let target = TargetProfile::MacosArm64;
+        let product = package_manager::project::open_product(
+            &root.join("samples/programs/audio/scale_melody/build.omg"),
+            target,
+            true,
+            output.path(),
+            None,
+        )
+        .expect("execute the audio sample and its dependencies' Builds");
+        let stage = product.product_stage(&[target]).unwrap();
+        let published = stage
+            .publish(
+                &mut Vec::new(),
+                &mut Default::default(),
+                &mut Default::default(),
+            )
+            .expect("publish the checked audio sample");
+        let program = published.program(target, Vec::new()).unwrap();
+        let compiler::Artifact::Native(native) = compiler::compile(
+            compiler::CompileRequest::Native {
+                program,
+                entry_memory: &[],
+            },
+            Default::default(),
+        )
+        .expect("emit native WAV playback")
+        .artifact
+        else {
+            panic!("expected a native audio executable");
+        };
+        let artifact = native.retained_native_artifact().unwrap();
+        let runtime = compiler::compile(
+            compiler::CompileRequest::Runtime {
+                program: published.program(target, Vec::new()).unwrap(),
+                entry_memory: &[],
+            },
+            Default::default(),
+        )
+        .expect("serial Psi playback must not require a reachable callback registrar");
+        assert!(matches!(runtime.artifact, compiler::Artifact::Runtime(_)));
+        assert!(
+            artifact
+                .image()
+                .output()
+                .bytes
+                .starts_with(&0xfeedfacfu32.to_le_bytes())
+        );
+    }
+
+    #[test]
     fn bubble_sort_admits_the_system_build_native_bindings() {
         let root = repo_root();
         let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));

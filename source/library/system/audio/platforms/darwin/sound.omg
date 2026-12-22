@@ -1,0 +1,155 @@
+use audio/audio.omg as output;
+
+boundary trait AppKit {
+    machine load(
+    ) -> i8
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine pool(
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine pop(
+        pool: u64
+    )
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine data(
+        allocator: u64,
+        source: @[u8]
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine release_data(
+        data: u64
+    )
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine find_class(
+        name: @[u8; 8]
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine selector(
+        name: @[u8; 16]
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine allocate(
+        class_id: u64,
+        selector: u64
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine init(
+        receiver: u64,
+        selector: u64,
+        data: u64
+    ) -> u64
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine state(
+        receiver: u64,
+        selector: u64
+    ) -> i8
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine release(
+        receiver: u64
+    )
+        blocks?
+        reaches |output|::AudioOutput;
+
+    machine pause(
+        duration: u32
+    ) -> i32
+        blocks?
+        reaches |output|::AudioOutput;
+}
+
+// CFDataCreate copies the borrowed pointer/length pair. Keep the data and
+// sound alive until playback finishes, then release both before pool teardown.
+public machine play_wave(
+    image: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    let pool: u64 = blocks? AppKit::pool();
+    let loaded: i8 = blocks? AppKit::load();
+    let status: i32 = match loaded != 0 {
+        true -> {
+            let data: u64 = blocks? AppKit::data (0, image);
+            match data != 0 {
+                true -> {
+                    let played: i32 = blocks? play_data(data);
+                    blocks? AppKit::release_data(data);
+                    played
+                },
+                false -> -1
+            }
+        },
+        false -> -1
+    };
+    blocks? AppKit::pop(pool);
+    status
+}
+
+machine play_data(
+    data: u64
+) -> i32
+    blocks?
+    terminates?
+    reaches |output|::AudioOutput {
+    let name: [u8; 8] = "NSSound\0";
+    let allocate_name: [u8; 16] = "alloc\0\0\0\0\0\0\0\0\0\0\0";
+    let init_name: [u8; 16] = "initWithData:\0\0\0";
+    let play_name: [u8; 16] = "play\0\0\0\0\0\0\0\0\0\0\0\0";
+    let state_name: [u8; 16] = "isPlaying\0\0\0\0\0\0\0";
+    let class_id: u64 = blocks? AppKit::find_class(@name);
+    let allocate: u64 = blocks? AppKit::selector(@allocate_name);
+    let init: u64 = blocks? AppKit::selector(@init_name);
+    let play: u64 = blocks? AppKit::selector(@play_name);
+    let playing: u64 = blocks? AppKit::selector(@state_name);
+    let receiver: u64 = blocks? AppKit::allocate(class_id, allocate);
+    let sound: u64 = blocks? AppKit::init(receiver, init, data);
+    transition sound != 0 {
+        true -> {
+            let started: i8 = blocks? AppKit::state (sound, play);
+            let status: i32 = match started != 0 {
+                true -> blocks? wait_for_completion(sound, playing),
+                false -> -1
+            };
+            blocks? AppKit::release(sound);
+            status
+        },
+        false -> -1
+    }
+
+    machine wait_for_completion(
+        sound: u64,
+        playing: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |output|::AudioOutput {
+        let active: i8 = blocks? AppKit::state (sound, playing);
+        transition active != 0 {
+            true -> {
+                _ = blocks? AppKit::pause(5000);
+                blocks? wait_for_completion(sound, playing)
+            },
+            false -> 0
+        }
+    }
+}

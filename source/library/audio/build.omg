@@ -1,3 +1,4 @@
+use platforms/darwin/sound.omg;
 use platforms/darwin/queue.omg;
 use platforms/windows/wave.omg;
 use pcm.omg;
@@ -17,7 +18,7 @@ machine build(
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
     Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, windows_x86_64);
-    Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, macos_x86_64);
+    Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_x86_64);
     Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, linux_x86_64);
     Build::bind_native::<|alsa|::Alsa::open>(
         builder,
@@ -75,7 +76,7 @@ machine build(
         }
     );
     Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, windows_arm64);
-    Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, macos_arm64);
+    Build::select_provider::<|audio|::AudioPlayback, |sound|::Playback>(builder, macos_arm64);
     Build::select_provider::<|audio|::AudioPlayback, |audio|::Playback>(builder, linux_arm64);
     Build::bind_native::<|alsa|::Alsa::open>(
         builder,

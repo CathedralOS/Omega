@@ -23,11 +23,12 @@ for a complete build and caller.
 whole frames. Samples may be unsigned 8-bit or signed little-endian 16-bit,
 mono or stereo. The WAV player doesn't support additional chunks or compression.
 
-The player validates the entire image before opening a device. It submits
-the payload in its original format through the same output providers as PCM
-streams, retries short transfers and drains before closing. It does not need
-a second whole-file buffer. Linux uses the default ALSA PCM through
-`libasound.so.2`.
+The player validates the entire image before opening a device. Windows and
+Linux submit frames through the PCM output providers, retry short transfers
+and drain before closing. Linux uses the default ALSA PCM through
+`libasound.so.2`. On macOS, [whole-file playback](platforms/darwin/sound.omg)
+copies the image into Core Foundation data and waits for NSSound to finish.
+This keeps asynchronous Audio Queue callbacks out of serial Psi execution.
 
 ## PCM streams
 
