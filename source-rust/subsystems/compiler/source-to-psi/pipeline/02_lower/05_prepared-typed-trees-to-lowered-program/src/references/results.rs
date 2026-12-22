@@ -321,10 +321,42 @@ fn publish_retained_call_loans(
     if callers.is_empty() {
         return Ok(Vec::new());
     }
-    // A caller's retained regions come from its callees' actual returns and
-    // stored effects, so the one closure covers every body that returns or
-    // stores a reference.
+    // A caller's retained regions come only from callees reachable from
+    // `callers`. Walk static invocations from `callers` so unreachable bodies
+    // are excluded from the closure; fall back to every returning or storing
+    // body if any visited body performs a dynamic callable invocation.
+    let mut visited = vec![false; module.machines.len()];
+    let mut worklist = Vec::with_capacity(callers.len());
+    for (slot, machine) in module.machines.iter().enumerate() {
+        if !machine.blocks.is_empty() && callers.contains(machine.id) {
+            visited[slot] = true;
+            worklist.push(slot);
+        }
+    }
+    let mut has_dynamic_call = false;
+    while let Some(slot) = worklist.pop() {
+        let body = &module.machines[slot];
+        if body
+            .operations()
+            .any(|operation| operation.kind.callable_invocation().is_some())
+        {
+            has_dynamic_call = true;
+            break;
+        }
+        for call in body.module_invocations() {
+            if let Some(callee_slot) = module.machine_position(call.inputs.callee)
+                && !visited[callee_slot]
+                && !module.machines[callee_slot].blocks.is_empty()
+            {
+                visited[callee_slot] = true;
+                worklist.push(callee_slot);
+            }
+        }
+    }
     let select_body = |slot: usize| {
+        if !has_dynamic_call && !visited[slot] {
+            return None;
+        }
         let machine = &module.machines[slot];
         (!machine.blocks.is_empty()
             && (callers.contains(machine.id)
@@ -1167,6 +1199,7 @@ fn publish_parents(
                 // choose; the query keeps that range instead of one
                 // static descriptor address.
                 let parent = contents_query_from_segments(
+                    types,
                     &module.types.structural_types,
                     root,
                     root_type,
@@ -1303,6 +1336,7 @@ fn publish_parents(
                     identity(machine.id, "successor payload parent has no source type")
                 })?;
                 let descriptor = contents_query_from_segments(
+                    types,
                     &module.types.structural_types,
                     root,
                     root_type,
@@ -1485,6 +1519,7 @@ fn publish_parents(
                             identity(machine.id, "view formation has no source storage type")
                         })?;
                         let source_query = contents_query_from_segments(
+                            types,
                             &module.types.structural_types,
                             root,
                             root_type,
@@ -1749,13 +1784,14 @@ fn publish_parents(
 }
 
 fn contents_query_from_segments(
-    types: &[terminal_psi::StructuralTypeDeclaration],
+    types: &terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    raw_types: &[terminal_psi::StructuralTypeDeclaration],
     root: semantic_vocabulary::PlaceId,
     root_type: semantic_vocabulary::StructuralTypeId,
     segments: &[terminal_check_tables::bindings::Segment],
 ) -> Option<terminal_semantics::descriptor_results::DescriptorContentsQuery> {
     use terminal_check_tables::bindings::Segment;
-    use terminal_semantics::descriptor_lifetimes::{DescriptorLocation, descriptor_location_type};
+    use terminal_semantics::descriptor_lifetimes::DescriptorLocation;
     use terminal_semantics::descriptor_results::{DescriptorContentsQuery, DescriptorContentsStep};
     if let Some(location) = DescriptorLocation::captured(root, segments) {
         return Some(DescriptorContentsQuery::from_location(&location));
@@ -1769,11 +1805,11 @@ fn contents_query_from_segments(
     for segment in segments {
         match segment {
             Segment::RuntimeIndex { .. } | Segment::AnyElement => {
-                tip = descriptor_location_type(types, tip, &static_prefix)?;
+                tip = types.descriptor_location_type(tip, &static_prefix)?;
                 query
                     .steps
                     .extend(static_prefix.drain(..).map(DescriptorContentsStep::Address));
-                let element = match terminal_psi::find_structural_type(types, tip)?.shape {
+                let element = match types.find(tip)?.shape {
                     terminal_psi::StructuralTypeShape::FixedArray { element, .. }
                     | terminal_psi::StructuralTypeShape::ElementView { element, .. } => element,
                     _ => return None,
@@ -1790,12 +1826,20 @@ fn contents_query_from_segments(
             _ => return None,
         }
     }
+    let tail_valid = static_prefix.is_empty()
+        || types
+            .descriptor_location_type(tip, &static_prefix)
+            .is_some();
     query.steps.extend(
         static_prefix
             .into_iter()
             .map(DescriptorContentsStep::Address),
     );
-    query.validate(types, root_type)?;
+    if !tail_valid {
+        // Byte-view field leaves have no standalone structural declaration;
+        // defer to the full query validator only for that rare tail form.
+        query.validate(raw_types, root_type)?;
+    }
     Some(query)
 }
 

@@ -682,6 +682,7 @@ pub(super) fn lower_program_with_parallel(
         }
     }
     let mut build_selection_calls = Vec::new();
+    module.machines.reserve(lowered_machines.len());
     for lowered in lowered_machines {
         let mut lowered = lowered?;
         let catalog = &mut module.execution.packages;
