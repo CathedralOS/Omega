@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 // Construct the integer order signature in dependency order.
@@ -8,7 +9,7 @@ public machine emit_relations(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     laws: @mutable |ico|::IntegerOrderLaws
 ) {
@@ -57,7 +58,7 @@ public machine emit_relations(
 machine prove_int_le_refl(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -69,7 +70,7 @@ machine prove_int_le_refl(
     let r: u32 = |ico|::term_refl(arena, terms, integer, bound_0);
     let pair: u32 = |ico|::term_pair(arena, terms, z, r);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, pair);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_eq_to_le : Π(a y : Int). Id Int a y -> int_le a y
@@ -78,7 +79,7 @@ machine prove_int_eq_to_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -95,7 +96,7 @@ machine prove_int_eq_to_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, equality, pair);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_lt_to_le : Π(a y : Int). int_lt a y -> int_le a y
@@ -104,7 +105,7 @@ machine prove_int_lt_to_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -148,7 +149,7 @@ machine prove_int_lt_to_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, lt, pair);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_le_trans : Π(a y z : Int). int_le a y -> int_le y z -> int_le a z
@@ -157,7 +158,7 @@ machine prove_int_le_trans(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -213,7 +214,7 @@ machine prove_int_le_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 5, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_add_monotone : Π(a y z : Int). int_le a y -> int_le (int_add a z) (int_add y z)
@@ -222,7 +223,7 @@ machine prove_int_add_monotone(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -275,7 +276,7 @@ machine prove_int_add_monotone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_lt_le_trans : Π(a y z : Int). int_lt a y -> int_le y z -> int_lt a z
@@ -284,7 +285,7 @@ machine prove_int_lt_le_trans(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -317,7 +318,7 @@ machine prove_int_lt_le_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 5, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_le_lt_trans : Π(a y z : Int). int_le a y -> int_lt y z -> int_lt a z
@@ -326,7 +327,7 @@ machine prove_int_le_lt_trans(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -362,7 +363,7 @@ machine prove_int_le_lt_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 5, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt_trans : Π(a y z : Int). int_lt a y -> int_lt y z -> int_lt a z
@@ -371,7 +372,7 @@ machine prove_int_lt_trans(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -405,7 +406,7 @@ machine prove_int_lt_trans(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 5, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt_irrefl
@@ -414,7 +415,7 @@ machine prove_int_lt_irrefl(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -458,7 +459,7 @@ machine prove_int_lt_irrefl(
     let applied_6: u32 = |ico|::term_apply(arena, terms, applied_5, equality);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_6);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 2, |ico|::CONCLUSION_EMPTY)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Empty)
 }
 
 // int_le_antisym : Π(a y : Int). int_le a y -> int_le y a -> Id Int a y
@@ -467,7 +468,7 @@ machine prove_int_le_antisym(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -555,7 +556,7 @@ machine prove_int_le_antisym(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_lt_to_add_one_le
@@ -564,7 +565,7 @@ machine prove_int_lt_to_add_one_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -581,7 +582,7 @@ machine prove_int_lt_to_add_one_le(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, prem, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_add_one_le_to_lt
@@ -590,7 +591,7 @@ machine prove_int_add_one_le_to_lt(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -607,7 +608,7 @@ machine prove_int_add_one_le_to_lt(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, prem, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_add_monotone_both : Π(a y z w : Int). int_le a y -> int_le z w -> int_le (a + z) (y + w)
@@ -616,7 +617,7 @@ machine prove_int_add_monotone_both(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -674,7 +675,7 @@ machine prove_int_add_monotone_both(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 6, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_sub_le_antitone : Π(x a y : Int). int_le a y -> int_le (x - y) (x - a)
@@ -683,7 +684,7 @@ machine prove_int_sub_le_antitone(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -763,7 +764,7 @@ machine prove_int_sub_le_antitone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_sub_antitone : Π(x a y : Int). int_lt a y -> int_lt (x - y) (x - a)
@@ -772,7 +773,7 @@ machine prove_int_sub_antitone(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -851,7 +852,7 @@ machine prove_int_sub_antitone(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_sub_monotone_antitone : Π(a y z w : Int). a <= y -> w <= z -> (a - z) <= (y - w)
@@ -860,7 +861,7 @@ machine prove_int_sub_monotone_antitone(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -904,7 +905,7 @@ machine prove_int_sub_monotone_antitone(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 6, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_sub_cancel_add_left : Π(a y z : Int). (a + z) <= y -> a <= (y - z)
@@ -913,7 +914,7 @@ machine prove_int_sub_cancel_add_left(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -951,7 +952,7 @@ machine prove_int_sub_cancel_add_left(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_sub_cancel_add_right : Π(a y z : Int). y <= (a + z) -> (y - z) <= a
@@ -960,7 +961,7 @@ machine prove_int_sub_cancel_add_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -998,14 +999,14 @@ machine prove_int_sub_cancel_add_right(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_double_zero
 machine prove_int_double_zero(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -1014,14 +1015,14 @@ machine prove_int_double_zero(
     let statement: u32 = |ico|::term_id(arena, terms, integer, dz, z);
 
     let evidence: u32 = |ico|::term_refl(arena, terms, integer, z);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 0, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_negate_zero
 machine prove_int_negate_zero(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -1030,7 +1031,7 @@ machine prove_int_negate_zero(
     let statement: u32 = |ico|::term_id(arena, terms, integer, nz, z);
 
     let evidence: u32 = |ico|::term_refl(arena, terms, integer, z);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 0, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // nat_add_succ_right
@@ -1039,7 +1040,7 @@ machine prove_nat_add_succ_right(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
@@ -1069,7 +1070,7 @@ machine prove_nat_add_succ_right(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 2, |ico|::CONCLUSION_ID_NAT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.nat })
 }
 
 // nat_double_eq_add
@@ -1078,7 +1079,7 @@ machine prove_nat_double_eq_add(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     nat_add_succ_right: u32
 ) -> u32 {
@@ -1110,7 +1111,7 @@ machine prove_nat_double_eq_add(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_ID_NAT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.nat })
 }
 
 // Id Int (int_double x) (int_add x x)
@@ -1119,7 +1120,7 @@ machine prove_int_double_eq_add(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws,
     nat_double_eq_add: u32
@@ -1186,14 +1187,14 @@ machine prove_int_double_eq_add(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // Id Int (int_odd x) (int_add (int_double x) int_one)
 machine prove_int_odd_eq_add(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -1218,7 +1219,7 @@ machine prove_int_odd_eq_add(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, refl_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_lt (int_double x) (int_odd x)
@@ -1227,7 +1228,7 @@ machine prove_int_even_before_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1247,7 +1248,7 @@ machine prove_int_even_before_odd(
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, ox);
     let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, equality);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, applied_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt x y -> int_lt (int_odd x) (int_double y)
@@ -1256,7 +1257,7 @@ machine prove_int_odd_before_next_even(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1345,7 +1346,7 @@ machine prove_int_odd_before_next_even(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_26);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt x y -> int_lt (int_neg y) (int_neg x)
@@ -1354,7 +1355,7 @@ machine prove_int_negate_order(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1393,7 +1394,7 @@ machine prove_int_negate_order(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_9);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // negsucc_succ_add_nat
@@ -1402,7 +1403,7 @@ machine prove_negsucc_succ_add_nat(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1445,7 +1446,7 @@ machine prove_negsucc_succ_add_nat(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_divisor_case_split : Π(d : Int). (d <= -2) + (d = -1) + (d = 0) + (1 <= d)
@@ -1454,7 +1455,7 @@ machine prove_int_divisor_case_split(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws,
     negsucc_succ_add_nat: u32
@@ -1526,14 +1527,14 @@ machine prove_int_divisor_case_split(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 1, |ico|::CONCLUSION_TAGGED_SUM)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::TaggedSum)
 }
 
 // int_zero_lt_one : int_lt int_zero (int_odd int_zero)
 machine prove_int_zero_lt_one(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1550,7 +1551,7 @@ machine prove_int_zero_lt_one(
     let applied_3: u32 = |ico|::term_apply(arena, terms, applied_2, one_app);
     let applied_4: u32 = |ico|::term_apply(arena, terms, applied_3, dz);
     let evidence: u32 = |ico|::term_apply(arena, terms, applied_4, ev0);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 0, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt 0 x -> int_lt 0 (int_double x)
@@ -1559,7 +1560,7 @@ machine prove_int_pos_double(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1588,7 +1589,7 @@ machine prove_int_pos_double(
     let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, p2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 2, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt 0 x -> int_lt 0 (int_odd x)
@@ -1597,7 +1598,7 @@ machine prove_int_pos_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1623,7 +1624,7 @@ machine prove_int_pos_odd(
     let applied_5: u32 = |ico|::term_apply(arena, terms, applied_4, p2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_5);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 2, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt x y -> int_lt (int_double x) (int_double y)
@@ -1632,7 +1633,7 @@ machine prove_int_double_before_double(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1664,7 +1665,7 @@ machine prove_int_double_before_double(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt x y -> int_lt (int_double x) (int_odd y)
@@ -1673,7 +1674,7 @@ machine prove_int_double_before_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1705,7 +1706,7 @@ machine prove_int_double_before_odd(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt x y -> int_lt (int_odd x) (int_odd y)
@@ -1714,7 +1715,7 @@ machine prove_int_odd_before_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerOrderLaws
 ) -> u32 {
@@ -1746,7 +1747,7 @@ machine prove_int_odd_before_odd(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, h, applied_7);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // Transport either argument of an integer relation along an equality.
@@ -1757,7 +1758,7 @@ machine substitution(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     relation: u32,
     left: bool8
@@ -1804,11 +1805,7 @@ machine substitution(
     let transported: u32 = |ico|::proof_transport(arena, terms, memo, work, integer, predicate, source, destination, v1, v0);
     let intro: u32 = |ico|::term_lambda2(arena, terms, eq, premise_type, transported);
     let evidence: u32 = |ico|::wrap_lambdas(arena, terms, integer, intro, 3);
-    let conclusion: u8 = match relation == core.int_le {
-        true -> |ico|::CONCLUSION_INT_LE,
-        false -> |ico|::CONCLUSION_INT_LT
-    };
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_ORDER, 5, conclusion)
+    |ico|::define(arena, terms, decls, statement, evidence, 5, |shape|::Conclusion::Relation { declaration: relation })
 }
 
 machine divisor_cases(

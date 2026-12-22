@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Unit and parity tests for `integer_core_and_order.omg`.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
 
@@ -17,11 +18,12 @@ public data IntegerArithmeticTestBufs {
     visits: [|seq|::PairVisit; 512];
     level_visits: [|lv|::LevelVisit; 16];
     parameters: [|lv|::NormalParameter; 16];
-    decls: [|ico|::ProofDeclaration; 256];
+    decls: [|tw|::Declaration; 256];
     theory: |ico|::IntegerTheory;
     term_stack: [u32; 256];
     pending: [|prefix|::PendingTerm; 256];
-    visited_decls: [bool8; 256];
+    visited_terms: [u64; 512];
+    visited_decls: [u64; 4];
     decl_stack: [u32; 256];
 }
 
@@ -79,34 +81,66 @@ machine matches_type(
     transition index < buffers.arena.declaration_count && index < buffers.decls.length {
         false -> false,
         true -> {
-            let entry: |ico|::ProofDeclaration = buffers.decls[index];
-            entry.kind < |ico|::PROOF_DECL_ASSUMPTION && same_term(buffers, entry.type_term, expected, capacity)
+            let entry: |tw|::Declaration = buffers.decls[index];
+            entry.has_body && entry.kind in |tw|::DeclarationKind::Ordinary && same_term(buffers, entry.ty, expected, capacity)
         }
     }
 }
 
 machine check_signature(
-    buffers: @mutable IntegerArithmeticTestBufs,
-    core: |ico|::IntegerCore
+    buffers: @mutable IntegerArithmeticTestBufs
 ) -> |ico|::VerificationReport {
-    |ico|::verify_theorem_signature(@buffers.arena, @buffers.terms[..], @buffers.decls[..], core, @mutable buffers.pending[..], buffers.terms.length)
+    |ico|::verify_theorem_signature(@buffers.arena, @buffers.terms[..], @buffers.decls[..], @mutable buffers.pending[..], buffers.terms.length)
+}
+
+machine declaration_at(
+    decls: @[|tw|::Declaration],
+    index: u32
+) -> |tw|::Declaration
+    crashes? Trap {
+    let slot: u64 = index as u64;
+    match slot < decls.length {
+        true -> decls[slot],
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine reachable_assumptions(
     buffers: @mutable IntegerArithmeticTestBufs,
     root: u32
 ) -> u64 {
-    |ico|::count_reachable_assumptions_slice(
-        @buffers.arena,
-        @buffers.terms[..],
-        @buffers.decls[..],
-        root,
-        @mutable buffers.term_stack[..],
-        @mutable buffers.visited_decls[..],
-        @mutable buffers.decl_stack[..],
-        buffers.terms.length,
-        buffers.decls.length
-    )
+    let count: u64 = buffers.arena.declaration_count;
+    let len: u64 = buffers.arena.term_count;
+    transition {
+        count > buffers.decls.length || len >= buffers.terms.length || len >= (|ico|::U32_MAXIMUM as u64) -> |tw|::ASSUMPTION_CLOSURE_ERR,
+        _ -> {
+            // A reference to the declaration includes the root itself. Keep
+            // it outside the published prefix so the test cannot grow it.
+            let ref_term: |tw|::TermOpResult = |tw|::term_push(
+                @mutable buffers.terms[..],
+                len as u32,
+                |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: root, .. }
+            );
+            let roots: [u32; 1] = [ref_term.handle];
+            match ref_term.status == |tw|::KERNEL_OK {
+                false -> |tw|::ASSUMPTION_CLOSURE_ERR,
+                true ->
+                    |tw|::assumption_closure_count_slice(
+                        @buffers.terms[..],
+                        ref_term.next_len,
+                        @buffers.decls[..count],
+                        @roots[..],
+                        @mutable buffers.visited_terms[..],
+                        @mutable buffers.visited_decls[..],
+                        @mutable buffers.term_stack[..],
+                        @mutable buffers.decl_stack[..],
+                        buffers.terms.length
+                    )
+            }
+        }
+    }
 }
 
 // Turn one lemma into an assumption. A dependent proof must now report it
@@ -121,9 +155,8 @@ machine require_proof_dependency(
     transition index < buffers.decls.length {
         false -> require_true(false),
         true -> {
-            let saved: |ico|::ProofDeclaration = buffers.decls[index];
-            require_true(saved.has_body && saved.kind == |ico|::PROOF_DECL_DEFINITION);
-            buffers.decls[index].kind = |ico|::PROOF_DECL_ASSUMPTION;
+            let saved: |tw|::Declaration = buffers.decls[index];
+            require_true(saved.has_body && saved.kind in |tw|::DeclarationKind::Ordinary);
             buffers.decls[index].has_body = false;
             require_true(reachable_assumptions(buffers, root) == 1u64);
             buffers.decls[index] = saved;
@@ -172,8 +205,7 @@ public machine test_lazy_compare_ops_layer_isolation(
     require_true(!buffers.theory.has_pow2_laws);
     require_true(buffers.arena.declaration_count == 39u64);
 
-    let core_table: |ico|::IntegerCore = buffers.theory.core;
-    let report: |ico|::VerificationReport = check_signature(buffers, core_table);
+    let report: |ico|::VerificationReport = check_signature(buffers);
     require_true(report.status == |ico|::ARITH_STATUS_OK);
     require_true(report.checked_declarations == 39u64);
     require_true(report.assumption_count == 0u64);
@@ -280,7 +312,7 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     let mul_table: |ico|::IntegerMulLaws = buffers.theory.mul_laws;
     let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
-    let report: |ico|::VerificationReport = check_signature(buffers, core_table);
+    let report: |ico|::VerificationReport = check_signature(buffers);
     require_true(report.status == |ico|::ARITH_STATUS_OK);
     require_true(report.checked_declarations == 168u64);
     require_true(report.assumption_count == 0u64);
@@ -317,15 +349,19 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     require_proof_dependency(buffers, pow2_table.int_pow2_odd_step, pow2_table.int_pow2_odd);
 
     // Spot-check Pi arity and conclusion classifications.
-    let interval_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, @buffers.decls[..], mul_table.int_mul_interval_upper);
-    let interval_stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, interval_decl.type_term);
+    let interval_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], mul_table.int_mul_interval_upper);
+    let interval_stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, interval_decl.ty);
     require_true(interval_stripped.valid && interval_stripped.binder_count == 15u64);
-    require_true(|ico|::classify_conclusion_term(@buffers.arena, @buffers.terms[..], core_table, interval_stripped.conclusion_term) == |ico|::CONCLUSION_INT_LE);
+    require_true(|shape|::matches_conclusion(
+        @buffers.terms[..],
+        interval_stripped.conclusion_term,
+        |shape|::Conclusion::Relation { declaration: core_table.int_le }
+    ));
 
-    let split_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, @buffers.decls[..], order_table.int_divisor_case_split);
-    let split_stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, split_decl.type_term);
+    let split_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], order_table.int_divisor_case_split);
+    let split_stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, split_decl.ty);
     require_true(split_stripped.valid && split_stripped.binder_count == 1u64);
-    require_true(|ico|::classify_conclusion_term(@buffers.arena, @buffers.terms[..], core_table, split_stripped.conclusion_term) == |ico|::CONCLUSION_TAGGED_SUM);
+    require_true(|shape|::matches_conclusion(@buffers.terms[..], split_stripped.conclusion_term, |shape|::Conclusion::TaggedSum));
 }
 
 public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
@@ -446,35 +482,29 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     let forged_axiom_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
+        |tw|::Declaration {
             level_arity: 0u32,
-            type_term: empty_type,
+            ty: empty_type,
             has_body: false,
-            body_term: 0u32,
-            kind: |ico|::PROOF_DECL_ASSUMPTION,
-            layer_tag: |ico|::LAYER_INTEGER_ORDER,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_EMPTY
+            body: 0u32,
+            kind: |tw|::DeclarationKind::Ordinary
         }
     );
     let derived_body: u32 = |ico|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], forged_axiom_decl);
     let derived_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
+        |tw|::Declaration {
             level_arity: 0u32,
-            type_term: empty_type,
+            ty: empty_type,
             has_body: true,
-            body_term: derived_body,
-            kind: |ico|::PROOF_DECL_DEFINITION,
-            layer_tag: |ico|::LAYER_INTEGER_ORDER,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_EMPTY
+            body: derived_body,
+            kind: |tw|::DeclarationKind::Ordinary
         }
     );
     require_true(!matches_type(buffers, forged_axiom_decl, empty_type, 512));
     require_true(reachable_assumptions(buffers, derived_decl) == 1u64);
-    let forged_report: |ico|::VerificationReport = check_signature(buffers, core_table);
+    let forged_report: |ico|::VerificationReport = check_signature(buffers);
     require_true(forged_report.status == |ico|::ARITH_STATUS_ASSUMPTION_FOUND);
     require_true(forged_report.failing_declaration == forged_axiom_decl);
 }
@@ -683,42 +713,47 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     ) == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // Negative twins: assumption closure fails closed on OOB root and unknown term tag.
-    require_true(reachable_assumptions(buffers, 999u32) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(reachable_assumptions(buffers, 999u32) == |tw|::ASSUMPTION_CLOSURE_ERR);
     let bad_tag_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
+        |tw|::Declaration {
             level_arity: 0u32,
-            type_term: unknown_tag_term,
+            ty: unknown_tag_term,
             has_body: false,
-            body_term: 0u32,
-            kind: |ico|::PROOF_DECL_INDUCTIVE,
-            layer_tag: |ico|::LAYER_INTEGER_CORE,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_GENERIC
+            body: 0u32,
+            kind: |tw|::DeclarationKind::Inductive {
+                block: |tw|::Inductive {
+                    num_mutual: 1,
+                    mutual_index: 0,
+                    num_params: 0,
+                    num_constructors: 2
+                }
+            }
         }
     );
-    require_true(reachable_assumptions(buffers, bad_tag_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
+    require_true(reachable_assumptions(buffers, bad_tag_decl) == |tw|::ASSUMPTION_CLOSURE_ERR);
 
-    // Negative twin: unknown declaration kind is rejected by signature and expected-type checks.
-    let bad_kind_decl: u32 = |ico|::arena_push_declaration(
-        @mutable buffers.arena,
-        @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
-            level_arity: 0u32,
-            type_term: int_term,
-            has_body: false,
-            body_term: 0u32,
-            kind: 99u8,
-            layer_tag: |ico|::LAYER_INTEGER_CORE,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_VALUE_TYPE
-        }
-    );
-    require_true(!matches_type(buffers, bad_kind_decl, int_term, 512));
-    require_true(reachable_assumptions(buffers, bad_kind_decl) == |ico|::INTEGER_ASSUMPTION_ERR);
-    let bad_sig_report: |ico|::VerificationReport = check_signature(buffers, core_table);
+    let bad_sig_report: |ico|::VerificationReport = check_signature(buffers);
     require_true(bad_sig_report.status == |ico|::ARITH_STATUS_INVALID_HANDLE && bad_sig_report.failing_declaration == bad_tag_decl);
+    // A constructor cannot carry a definition body.
+    let malformed: u64 = bad_tag_decl as u64;
+    match malformed < buffers.decls.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            buffers.decls[malformed].ty = int_term;
+            buffers.decls[malformed].kind = |tw|::DeclarationKind::Constructor {
+                slot: |tw|::Constructor { inductive: core_table.int_type, constructor_index: 0 }
+            };
+            buffers.decls[malformed].has_body = true;
+            buffers.decls[malformed].body = int_term;
+            require_true(!matches_type(buffers, bad_tag_decl, int_term, 512));
+            let invalid: |ico|::VerificationReport = check_signature(buffers);
+            require_true(invalid.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && invalid.failing_declaration == bad_tag_decl);
+        }
+    }
 }
 
 public machine test_kernel_int_arithmetic_compare_clamp_mul_and_pow2_laws(
@@ -841,22 +876,6 @@ machine build_nested_pi_chain_step(
     }
 }
 
-machine fill_bool_slice_step(
-    flags: @mutable [bool8],
-    val: bool8,
-    idx: u64
-)
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx == flags.length {
-        true -> {},
-        false -> {
-            flags[idx] = val;
-            fill_bool_slice_step(flags, val, idx + 1u64)
-        }
-    }
-}
-
 public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     buffers: @mutable IntegerArithmeticTestBufs
 )
@@ -874,8 +893,6 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     let stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(@buffers.terms[..], buffers.arena.term_count, deep_closed_pi);
     require_true(stripped.valid && stripped.binder_count == 300u64 && stripped.conclusion_term == inner_bound_var);
     mutable pending: [|prefix|::PendingTerm; 320];
-    mutable term_stack: [u32; 200];
-    mutable tiny_stack3: [u32; 3];
     require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, deep_closed_pi, 0, @mutable pending[..], 4096) == |tw|::KERNEL_OK);
     require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, deep_closed_pi, 0, @mutable pending[..1], 4096) == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     require_true(|prefix|::verify_term_closed_before(@buffers.terms[..], buffers.arena.term_count, deep_closed_pi, 0, @mutable pending[..], 1) == |tw|::KERNEL_ERR_STEP_CEILING);
@@ -910,7 +927,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     require_true(buffers.arena.term_count == before_shift);
 
     // 2. Signature verification, expected type checks, and
-    //    dirty-scratch count_reachable_assumptions_slice on standard integer theory.
+    //    dirty-scratch assumption_closure_count_slice on standard integer theory.
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
     require_true(|theory|::ensure_standard_integer_theory(
@@ -921,14 +938,12 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
         @mutable buffers.decls[..],
         @mutable buffers.theory
     ));
-    let core_table: |ico|::IntegerCore = buffers.theory.core;
     let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
     let sig_ok: |ico|::VerificationReport = |ico|::verify_theorem_signature(
         @buffers.arena,
         @buffers.terms[..],
         @buffers.decls[..],
-        core_table,
         @mutable pending[..],
         buffers.terms.length
     );
@@ -937,112 +952,83 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
         @buffers.arena,
         @buffers.terms[..],
         @buffers.decls[..],
-        core_table,
         @mutable pending[..0],
         buffers.terms.length
     );
     require_true(sig_bad.status == |ico|::ARITH_STATUS_STACK_OVERFLOW);
 
-    let pow2_decl: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, @buffers.decls[..], pow2_table.int_pow2_mono);
-    require_true(matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.type_term, 512));
-    require_true(!matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.type_term, 3));
+    let pow2_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], pow2_table.int_pow2_mono);
+    require_true(matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.ty, 512));
+    require_true(!matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.ty, 3));
 
-    // Dirty visited_decls scratch must be cleared cleanly by count_reachable_assumptions_slice.
-    mutable visited_decls: [bool8; 256];
-    mutable decl_stack: [u32; 256];
-    fill_bool_slice_step(@mutable visited_decls[..], true, 0u64);
-    require_true(|ico|::count_reachable_assumptions_slice(
-        @buffers.arena,
-        @buffers.terms[..],
-        @buffers.decls[..],
-        pow2_table.int_pow2_mono,
-        @mutable term_stack[..],
-        @mutable visited_decls[..],
-        @mutable decl_stack[..],
-        4096u64,
-        512u64
-    ) == 0u64);
+    buffers.visited_decls[0] = 18446744073709551615u64;
+    require_true(reachable_assumptions(buffers, pow2_table.int_pow2_mono) == 0);
 
     // Inject one assumption + dependent definition; dirty visited_decls must still detect 1 assumption.
     let empty_type: u32 = |ico|::term_empty(@mutable buffers.arena, @mutable buffers.terms[..]);
     let axiom_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
+        |tw|::Declaration {
             level_arity: 0u32,
-            type_term: empty_type,
+            ty: empty_type,
             has_body: false,
-            body_term: 0u32,
-            kind: |ico|::PROOF_DECL_ASSUMPTION,
-            layer_tag: |ico|::LAYER_INTEGER_ORDER,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_EMPTY
+            body: 0u32,
+            kind: |tw|::DeclarationKind::Ordinary
         }
     );
     let dep_body: u32 = |ico|::term_constant_zero(@mutable buffers.arena, @mutable buffers.terms[..], axiom_decl);
     let dep_decl: u32 = |ico|::arena_push_declaration(
         @mutable buffers.arena,
         @mutable buffers.decls[..],
-        |ico|::ProofDeclaration {
+        |tw|::Declaration {
             level_arity: 0u32,
-            type_term: empty_type,
+            ty: empty_type,
             has_body: true,
-            body_term: dep_body,
-            kind: |ico|::PROOF_DECL_DEFINITION,
-            layer_tag: |ico|::LAYER_INTEGER_ORDER,
-            expected_binder_count: 0u8,
-            conclusion_kind: |ico|::CONCLUSION_EMPTY
+            body: dep_body,
+            kind: |tw|::DeclarationKind::Ordinary
         }
     );
-    fill_bool_slice_step(@mutable visited_decls[..], true, 0u64);
-    require_true(|ico|::count_reachable_assumptions_slice(
-        @buffers.arena,
+    buffers.visited_decls[0] = 18446744073709551615u64;
+    require_true(reachable_assumptions(buffers, dep_decl) == 1u64);
+    // The shared walk rejects insufficient visited and traversal storage.
+    let roots: [u32; 1] = [dep_body];
+    let len: u64 = buffers.arena.term_count;
+    require_true(len <= buffers.terms.length && len <= 32768);
+    require_true(|tw|::assumption_closure_count_slice(
         @buffers.terms[..],
+        len as u32,
         @buffers.decls[..],
-        dep_decl,
-        @mutable term_stack[..],
-        @mutable visited_decls[..],
-        @mutable decl_stack[..],
-        4096u64,
-        512u64
-    ) == 1u64);
-
-    // Fail-closed negative twins: undersized visited_decls or <4 term_stack returns INTEGER_ASSUMPTION_ERR.
-    mutable small_visited: [bool8; 4];
-    require_true(|ico|::count_reachable_assumptions_slice(
-        @buffers.arena,
+        @roots[..],
+        @mutable buffers.visited_terms[..],
+        @mutable buffers.visited_decls[..0],
+        @mutable buffers.term_stack[..],
+        @mutable buffers.decl_stack[..],
+        buffers.terms.length
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count_slice(
         @buffers.terms[..],
+        len as u32,
         @buffers.decls[..],
-        dep_decl,
-        @mutable term_stack[..],
-        @mutable small_visited[..],
-        @mutable decl_stack[..],
-        4096u64,
-        512u64
-    ) == |ico|::INTEGER_ASSUMPTION_ERR);
-    require_true(|ico|::count_reachable_assumptions_slice(
-        @buffers.arena,
-        @buffers.terms[..],
-        @buffers.decls[..],
-        dep_decl,
-        @mutable tiny_stack3[..],
-        @mutable visited_decls[..],
-        @mutable decl_stack[..],
-        4096u64,
-        512u64
-    ) == |ico|::INTEGER_ASSUMPTION_ERR);
+        @roots[..],
+        @mutable buffers.visited_terms[..],
+        @mutable buffers.visited_decls[..],
+        @mutable buffers.term_stack[..1],
+        @mutable buffers.decl_stack[..],
+        buffers.terms.length
+    ) == |tw|::ASSUMPTION_CLOSURE_ERR);
 }
 
 machine check_motive_level(
     arena: @|ico|::IntegerProofState,
     terms: @[|tw|::TermNode],
-    decls: @[|ico|::ProofDeclaration],
+    decls: @[|tw|::Declaration],
     recursor: u32
 )
     crashes? Trap {
-    let declaration: |ico|::ProofDeclaration = |ico|::arena_get_declaration(arena, decls, recursor);
+    let declaration: |tw|::Declaration = declaration_at(decls, recursor);
     require_true(declaration.level_arity == 1);
-    let signature: |tw|::TermNode = |ico|::arena_get_term(arena, terms, declaration.type_term);
+    let signature: |tw|::TermNode = |ico|::arena_get_term(arena, terms, declaration.ty);
     let motive: |tw|::TermNode = |ico|::arena_get_term(arena, terms, signature.c0);
     let sort: |tw|::TermNode = |ico|::arena_get_term(arena, terms, motive.c1);
     require_true(signature.tag == |tw|::TERM_PI && motive.tag == |tw|::TERM_PI);
@@ -1070,8 +1056,8 @@ public machine test_group_proofs_use_universe_polymorphic_induction(
 
     // Commutativity uses two-sided induction with both successor and predecessor steps.
     let laws: |ico|::IntegerOrderLaws = buffers.theory.order_laws;
-    let comm: |ico|::ProofDeclaration = |ico|::arena_get_declaration(@buffers.arena, @buffers.decls[..], laws.int_add_comm);
-    let proof: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, @buffers.terms[..], comm.body_term);
+    let comm: |tw|::Declaration = declaration_at(@buffers.decls[..], laws.int_add_comm);
+    let proof: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, @buffers.terms[..], comm.body);
     require_true(comm.has_body && proof.tag == |tw|::TERM_LAMBDA);
     let pred: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, @buffers.terms[..], proof.c1);
     let succ: |tw|::TermNode = |ico|::arena_get_term(@buffers.arena, @buffers.terms[..], pred.c0);

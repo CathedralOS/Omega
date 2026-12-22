@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -7,7 +8,7 @@ public machine emit_compare(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps,
@@ -31,7 +32,7 @@ machine prove_int_le_bool_true_to_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -58,7 +59,7 @@ machine prove_int_le_bool_true_to_le(
     let ascribe: u32 = |ico|::term_ascribe(arena, terms, apply2_4, pair);
     let two_disc: u32 = |ico|::proof_two_disc(arena, terms, memo, work, false, apply2_4, bound_0);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_nonneg, two_one, apply2_3, ascribe, two_disc);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_le_to_le_bool_true
@@ -67,7 +68,7 @@ machine prove_int_le_to_le_bool_true(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -96,7 +97,7 @@ machine prove_int_le_to_le_bool_true(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, cong);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // int_le_bool_false_to_lt
@@ -105,7 +106,7 @@ machine prove_int_le_bool_false_to_lt(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -130,7 +131,7 @@ machine prove_int_le_bool_false_to_lt(
     let two_disc: u32 = |ico|::proof_two_disc(arena, terms, memo, work, true, apply2_4, bound_0);
     let derived: u32 = lt_rev_from_sub_negsucc(arena, terms, memo, work, core, order, bound_4, bound_3, bound_2, bound_1);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_nonneg, two_zero, apply2_3, two_disc, derived);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt_to_le_bool_false
@@ -139,7 +140,7 @@ machine prove_int_lt_to_le_bool_false(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -167,7 +168,7 @@ machine prove_int_lt_to_le_bool_false(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, cong);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // int_lt_bool_true_to_lt
@@ -176,7 +177,7 @@ machine prove_int_lt_bool_true_to_lt(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -239,7 +240,7 @@ machine prove_int_lt_bool_true_to_lt(
     let apply2_9: u32 = |ico|::term_apply2(arena, terms, core.int_lt, bound_4, bound_3);
     let two_disc_2: u32 = |ico|::proof_two_disc(arena, terms, memo, work, false, apply2_9, bound_0);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_pos, two_one, apply2_3, applied_2, two_disc_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_INT_LT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_lt })
 }
 
 // int_lt_to_lt_bool_true
@@ -248,7 +249,7 @@ machine prove_int_lt_to_lt_bool_true(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -277,7 +278,7 @@ machine prove_int_lt_to_lt_bool_true(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2, cong);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // int_lt_bool_false_to_le
@@ -286,7 +287,7 @@ machine prove_int_lt_bool_false_to_le(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -356,7 +357,7 @@ machine prove_int_lt_bool_false_to_le(
     let applied_7: u32 = |ico|::term_apply(arena, terms, applied_6, bound_4);
     let applied_8: u32 = |ico|::term_apply(arena, terms, applied_7, lt);
     let evidence: u32 = split_sub_pred(arena, terms, memo, work, core, ops.int_is_pos, two_zero, apply2_3, applied_5, applied_8);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // int_le_to_lt_bool_false
@@ -365,7 +366,7 @@ machine prove_int_le_to_lt_bool_false(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -427,7 +428,7 @@ machine prove_int_le_to_lt_bool_false(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, apply2, applied);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // int_eq_bool_false_to_ne : Π(a y : Int). Id Two (int_eq_bool a y) TwoZero -> (int_lt a y) + (int_lt y a)
@@ -436,7 +437,7 @@ machine prove_int_eq_bool_false_to_ne(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -523,7 +524,7 @@ machine prove_int_eq_bool_false_to_ne(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, p, applied_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_TAGGED_SUM)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TaggedSum)
 }
 
 // int_ne_to_eq_bool_false : Π(a y : Int). ((int_lt a y) + (int_lt y a)) -> Id Two (int_eq_bool a y) TwoZero
@@ -532,7 +533,7 @@ machine prove_int_ne_to_eq_bool_false(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     ops: |ico|::IntegerCompareOps
@@ -610,7 +611,7 @@ machine prove_int_ne_to_eq_bool_false(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, ne, applied_13);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_LAWS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // Evidence from a strict inequality carries the natural witness and its equation.

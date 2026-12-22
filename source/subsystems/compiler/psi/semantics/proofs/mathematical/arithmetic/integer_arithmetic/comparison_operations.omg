@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -7,7 +8,7 @@ public machine emit_ops(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     laws: @mutable |ico|::IntegerCompareOps
 ) {
@@ -30,7 +31,7 @@ machine prove_nat_eq_bool(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
@@ -59,14 +60,14 @@ machine prove_nat_eq_bool(
     let succ_branch: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, nrec, outer_motive, zero_branch, succ_branch, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 2, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 // nat_eq_bool_refl : Π(m : Nat). Id Two (nat_eq_bool m m) TwoOne
 machine prove_nat_eq_bool_refl(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -85,7 +86,7 @@ machine prove_nat_eq_bool_refl(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 1, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::TwoIdentity)
 }
 
 // nat_eq_bool_true_to_eq : Π(m k : Nat). Id Two (nat_eq_bool m k) TwoOne -> Id Nat m k
@@ -94,7 +95,7 @@ machine prove_nat_eq_bool_true_to_eq(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -160,7 +161,7 @@ machine prove_nat_eq_bool_true_to_eq(
     let s_branch: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_6);
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, nrec, outer_motive, z_branch, s_branch, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 3, |ico|::CONCLUSION_ID_NAT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.nat })
 }
 
 // int_is_nonneg : Int -> Two
@@ -169,7 +170,7 @@ machine prove_int_is_nonneg(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -186,7 +187,7 @@ machine prove_int_is_nonneg(
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 1, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // int_is_pos : Int -> Two
@@ -195,7 +196,7 @@ machine prove_int_is_pos(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
@@ -217,7 +218,7 @@ machine prove_int_is_pos(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, z);
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, irec, imotive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 1, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // int_eq_bool
@@ -226,7 +227,7 @@ machine prove_int_eq_bool(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -253,14 +254,14 @@ machine prove_int_eq_bool(
     let negsucc_a: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, outer_motive, nonneg_a, negsucc_a, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 2, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Value)
 }
 
 // int_eq_bool_refl : Π(a : Int). Id Two (int_eq_bool a a) TwoOne
 machine prove_int_eq_bool_refl(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -279,7 +280,7 @@ machine prove_int_eq_bool_refl(
     let nonneg: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, nonneg, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 1, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::TwoIdentity)
 }
 
 // int_eq_bool_true_to_eq : Π(a y : Int). Id Two (int_eq_bool a y) TwoOne -> Id Int a y
@@ -288,7 +289,7 @@ machine prove_int_eq_bool_true_to_eq(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -359,7 +360,7 @@ machine prove_int_eq_bool_true_to_eq(
     let negsucc_a: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_6);
     let apply_four_3: u32 = |ico|::term_apply_four(arena, terms, irec, outer_motive, nonneg_a, negsucc_a, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 3, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_eq_to_eq_bool_true : Π(a y : Int). Id Int a y -> Id Two (int_eq_bool a y) TwoOne
@@ -368,7 +369,7 @@ machine prove_int_eq_to_eq_bool_true(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerCompareOps
 ) -> u32 {
@@ -394,7 +395,7 @@ machine prove_int_eq_to_eq_bool_true(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, identity, transport);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_COMPARE_OPS, 3, |ico|::CONCLUSION_ID_TWO)
+    |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::TwoIdentity)
 }
 
 // Both order tests apply a sign predicate to the same difference.
@@ -403,7 +404,7 @@ machine define_comparison(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     predicate: u32
 ) -> u32 {
@@ -415,5 +416,5 @@ machine define_comparison(
     let difference: u32 = |ico|::term_apply2(arena, terms, core.int_sub, right, left);
     let result_term: u32 = |ico|::term_apply1(arena, terms, predicate, difference);
     let body: u32 = |ico|::term_lambda2(arena, terms, integer, integer, result_term);
-    |ico|::push_checked_definition(arena, decls, signature, body, |ico|::LAYER_INTEGER_COMPARE_OPS, 2, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, signature, body, 2, |shape|::Conclusion::Value)
 }

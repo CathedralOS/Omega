@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use integer_core_and_order.omg as ico;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
@@ -7,7 +8,7 @@ public machine emit_pow2(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     mul: |ico|::IntegerMulLaws,
@@ -35,7 +36,7 @@ machine prove_nat_pow2(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore
 ) -> u32 {
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
@@ -51,7 +52,7 @@ machine prove_nat_pow2(
     let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 1, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // int_pow2 : Int -> Int
@@ -60,7 +61,7 @@ machine prove_int_pow2(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerPow2Laws
 ) -> u32 {
@@ -77,7 +78,7 @@ machine prove_int_pow2(
     let negsucc: u32 = |ico|::term_lambda(arena, terms, natural, constant_zero);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, irec, motive, nonneg, negsucc, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 1, |ico|::CONCLUSION_VALUE_TYPE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
 
 // nat_pow2_nonneg : Π(k : Nat). int_le int_zero (nat_pow2 k)
@@ -86,7 +87,7 @@ machine prove_nat_pow2_nonneg(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -131,7 +132,7 @@ machine prove_nat_pow2_nonneg(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 1, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // nat_pow2_le_double : Π(k : Nat). int_le (nat_pow2 k) (nat_pow2 (Succ k))
@@ -140,7 +141,7 @@ machine prove_nat_pow2_le_double(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -175,14 +176,14 @@ machine prove_nat_pow2_le_double(
     let applied_9: u32 = |ico|::term_apply(arena, terms, applied_8, equality);
     let applied_10: u32 = |ico|::term_apply(arena, terms, applied_9, raw);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, applied_10);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 1, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // nat_pow2_mono : Π(d k : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add d k))
 machine prove_nat_pow2_mono(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -219,7 +220,7 @@ machine prove_nat_pow2_mono(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 2, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // nat_pow2_add : Π(a y : Nat). Id Int (nat_pow2 (nat_add a y)) (int_mul (nat_pow2 a) (nat_pow2 y))
@@ -228,7 +229,7 @@ machine prove_nat_pow2_add(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     mul: |ico|::IntegerMulLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -273,14 +274,14 @@ machine prove_nat_pow2_add(
     let s_case: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z_case, s_case, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_zero : Id Int (int_pow2 int_zero) int_one
 machine prove_int_pow2_zero(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerPow2Laws
 ) -> u32 {
@@ -291,7 +292,7 @@ machine prove_int_pow2_zero(
     let statement: u32 = |ico|::term_id(arena, terms, integer, pz, one);
 
     let evidence: u32 = |ico|::term_refl(arena, terms, integer, one);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 0, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 0, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_add : Π(a y : Int). 0 <= a -> 0 <= y -> Id Int (int_pow2 (a + y)) (int_pow2 a * int_pow2 y)
@@ -300,7 +301,7 @@ machine prove_int_pow2_add(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -387,7 +388,7 @@ machine prove_int_pow2_add(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, ha, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 4, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_succ : Π(a : Int). 0 <= a -> Id Int (int_pow2 (a + 1)) (int_double (int_pow2 a))
@@ -396,7 +397,7 @@ machine prove_int_pow2_succ(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     mul: |ico|::IntegerMulLaws,
@@ -446,7 +447,7 @@ machine prove_int_pow2_succ(
     let trans_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs_2, m3, rhs_2, trans_2, e4);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, ha, trans_3);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_double : Π(a : Int). 0 <= a -> Id Int (int_pow2 (int_double a)) (int_mul (int_pow2 a) (int_pow2 a))
@@ -455,7 +456,7 @@ machine prove_int_pow2_double(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -487,7 +488,7 @@ machine prove_int_pow2_double(
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs_2, mid, rhs_2, e1, e2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, ha, trans);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_odd : Π(a : Int). 0 <= a -> Id Int (int_pow2 (int_odd a)) (int_double (int_mul (int_pow2 a) (int_pow2 a)))
@@ -496,7 +497,7 @@ machine prove_int_pow2_odd(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -557,7 +558,7 @@ machine prove_int_pow2_odd(
     let trans_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs_2, mid, rhs_2, trans, e2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, ha, trans_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 2, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // int_pow2_mono : Π(a y : Int). 0 <= a -> a <= y -> int_le (int_pow2 a) (int_pow2 y)
@@ -566,7 +567,7 @@ machine prove_int_pow2_mono(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     order: |ico|::IntegerOrderLaws,
     prior: @|ico|::IntegerPow2Laws
@@ -636,7 +637,7 @@ machine prove_int_pow2_mono(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, ha, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_2);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 4, |ico|::CONCLUSION_INT_LE)
+    |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Relation { declaration: core.int_le })
 }
 
 // 0 <= a -> Id Int (int_pow2 a) pa -> Id Int (int_mul pa pa) sq -> Id Int (int_pow2 (int_double a)) sq
@@ -645,7 +646,7 @@ machine prove_int_pow2_double_step(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerPow2Laws
 ) -> u32 {
@@ -700,7 +701,7 @@ machine prove_int_pow2_double_step(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 6, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Identity { declaration: core.int_type })
 }
 
 // 0 <= a -> Id Int (int_pow2 a) pa -> Id Int (int_mul pa pa) sq -> Id Int (int_pow2 (int_odd a)) (int_double sq)
@@ -709,7 +710,7 @@ machine prove_int_pow2_odd_step(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [|ico|::ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     core: |ico|::IntegerCore,
     prior: @|ico|::IntegerPow2Laws
 ) -> u32 {
@@ -769,5 +770,5 @@ machine prove_int_pow2_odd_step(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_4);
     let evidence: u32 = |ico|::term_lambda(arena, terms, integer, abstraction_5);
-    |ico|::push_checked_definition(arena, decls, statement, evidence, |ico|::LAYER_INTEGER_POW2_LAWS, 6, |ico|::CONCLUSION_ID_INT)
+    |ico|::define(arena, terms, decls, statement, evidence, 6, |shape|::Conclusion::Identity { declaration: core.int_type })
 }

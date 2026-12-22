@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Integer declarations, term construction and executable arithmetic.
 // Mirrors:
 // `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/`
@@ -21,7 +22,6 @@ public const ARITH_STATUS_STEP_CEILING: u8 = 10u8;
 public const ARITH_STATUS_OVERFLOW: u8 = 11u8;
 public const U32_MAXIMUM: u32 = 4294967295u32;
 public const U64_MAXIMUM: u64 = 18446744073709551615u64;
-public const INTEGER_ASSUMPTION_ERR: u64 = U64_MAXIMUM;
 public const U64_MUL_SAFE_BOUND: u64 = 4294967295u64;
 
 // All levels used by the integer signature. Its two recursors quantify
@@ -37,44 +37,6 @@ public machine universe_levels(
         |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 1, .. },
         |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. }
     ]
-}
-
-// Declaration kind tags matching mathematical-kernel `DeclarationKind`.
-public const PROOF_DECL_DEFINITION: u8 = 0u8;
-public const PROOF_DECL_INDUCTIVE: u8 = 1u8;
-public const PROOF_DECL_CONSTRUCTOR: u8 = 2u8;
-public const PROOF_DECL_RECURSOR: u8 = 3u8;
-public const PROOF_DECL_ASSUMPTION: u8 = 4u8;
-
-// Theory layer tags matching `IntegerTheory` lazy emission layers.
-public const LAYER_INTEGER_CORE: u8 = 1u8;
-public const LAYER_INTEGER_ORDER: u8 = 2u8;
-public const LAYER_INTEGER_COMPARE_OPS: u8 = 3u8;
-public const LAYER_INTEGER_COMPARE_LAWS: u8 = 4u8;
-public const LAYER_INTEGER_CLAMP_LAWS: u8 = 5u8;
-public const LAYER_INTEGER_MUL_LAWS: u8 = 6u8;
-public const LAYER_INTEGER_POW2_LAWS: u8 = 7u8;
-
-// Canonical theorem conclusion shape tags for signature verification.
-public const CONCLUSION_VALUE_TYPE: u8 = 0u8;
-public const CONCLUSION_INT_LE: u8 = 1u8;
-public const CONCLUSION_INT_LT: u8 = 2u8;
-public const CONCLUSION_ID_INT: u8 = 3u8;
-public const CONCLUSION_ID_TWO: u8 = 4u8;
-public const CONCLUSION_ID_NAT: u8 = 5u8;
-public const CONCLUSION_EMPTY: u8 = 6u8;
-public const CONCLUSION_TAGGED_SUM: u8 = 7u8;
-public const CONCLUSION_GENERIC: u8 = 8u8;
-
-public data ProofDeclaration [copy] {
-    level_arity: u32;
-    type_term: u32;
-    has_body: bool8;
-    body_term: u32;
-    kind: u8;
-    layer_tag: u8;
-    expected_binder_count: u8;
-    conclusion_kind: u8;
 }
 
 public data IntegerProofState {
@@ -388,8 +350,8 @@ public machine arena_push_term(
 
 public machine arena_push_declaration(
     arena: @mutable IntegerProofState,
-    decls: @mutable [ProofDeclaration],
-    declaration: ProofDeclaration
+    decls: @mutable [|tw|::Declaration],
+    declaration: |tw|::Declaration
 ) -> u32 {
     let current_count: u64 = arena.declaration_count;
     transition {
@@ -421,28 +383,6 @@ public machine arena_get_term(
                 c1: 0u32,
                 c2: 0u32,
                 c3: 0u32
-            }
-    }
-}
-
-public machine arena_get_declaration(
-    arena: @IntegerProofState,
-    decls: @[ProofDeclaration],
-    declaration_index: u32
-) -> ProofDeclaration {
-    let slot_index: u64 = declaration_index as u64;
-    match slot_index < arena.declaration_count && slot_index < decls.length {
-        true -> decls[slot_index],
-        false ->
-            ProofDeclaration {
-                level_arity: 0u32,
-                type_term: 0u32,
-                has_body: false,
-                body_term: 0u32,
-                kind: PROOF_DECL_ASSUMPTION,
-                layer_tag: 0u8,
-                expected_binder_count: 0u8,
-                conclusion_kind: CONCLUSION_GENERIC
             }
     }
 }
@@ -1005,30 +945,53 @@ public machine proof_two_disc(
     term_id_elim(arena, terms, full_motive, base_proof, right_endpoint, equality_proof)
 }
 
-// --- Declaration Push & Schema Helpers ---
-
-public machine push_checked_definition(
+// Check the advertised shape while the builder still has the expectation.
+// Only the kernel declaration is part of the published signature.
+machine publish(
     arena: @mutable IntegerProofState,
-    decls: @mutable [ProofDeclaration],
-    type_term: u32,
-    body_term: u32,
-    layer_tag: u8,
-    expected_binder_count: u8,
-    conclusion_kind: u8
+    terms: @[|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    declaration: |tw|::Declaration,
+    arity: u64,
+    conclusion: |shape|::Conclusion
 ) -> u32 {
-    arena_push_declaration(
-        arena,
-        decls,
-        ProofDeclaration {
-            level_arity: 0u32,
-            type_term: type_term,
-            has_body: true,
-            body_term: body_term,
-            kind: PROOF_DECL_DEFINITION,
-            layer_tag: layer_tag,
-            expected_binder_count: expected_binder_count,
-            conclusion_kind: conclusion_kind
+    transition arena.status == ARITH_STATUS_OK {
+        false -> U32_MAXIMUM,
+        true -> {
+            let result_type: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, arena.term_count, declaration.ty);
+            transition result_type.valid && result_type.binder_count == arity && |shape|::matches_conclusion(terms, result_type.conclusion_term, conclusion) {
+                true -> arena_push_declaration(arena, decls, declaration),
+                false -> {
+                    arena.status = ARITH_STATUS_SHAPE_MISMATCH;
+                    U32_MAXIMUM
+                }
+            }
         }
+    }
+}
+
+public machine define(
+    arena: @mutable IntegerProofState,
+    terms: @[|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    ty: u32,
+    body: u32,
+    arity: u64,
+    conclusion: |shape|::Conclusion
+) -> u32 {
+    publish(
+        arena,
+        terms,
+        decls,
+        |tw|::Declaration {
+            level_arity: 0,
+            ty: ty,
+            has_body: true,
+            body: body,
+            kind: |tw|::DeclarationKind::Ordinary
+        },
+        arity,
+        conclusion
     )
 }
 
@@ -1075,7 +1038,7 @@ public machine ensure_integer_core(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
     transition {
@@ -1093,7 +1056,7 @@ machine available(
     terms: @mutable [|tw|::TermNode],
     memo: @mutable [|rm|::RemapSlot],
     work: @mutable [|tw|::RemapFrame],
-    decls: @mutable [ProofDeclaration],
+    decls: @mutable [|tw|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
     match theory.has_core {
@@ -1103,153 +1066,175 @@ machine available(
             let type_zero: u32 = term_sort_type(arena, terms, TYPE_ZERO);
 
             // 1. Inductive Nat := Zero | Succ Nat
-            let nat_decl: u32 = arena_push_declaration(
+            let nat_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: type_zero,
+                    ty: type_zero,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_INDUCTIVE,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 0u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Inductive {
+                        block: |tw|::Inductive {
+                            num_mutual: 1,
+                            mutual_index: 0,
+                            num_params: 0,
+                            num_constructors: 2
+                        }
+                    }
+                },
+                0,
+                |shape|::Conclusion::Value
             );
             let nat_term: u32 = term_constant_zero(arena, terms, nat_decl);
-            let nat_zero_decl: u32 = arena_push_declaration(
+            let nat_zero_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: nat_term,
+                    ty: nat_term,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_CONSTRUCTOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 0u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Constructor {
+                        slot: |tw|::Constructor { inductive: nat_decl, constructor_index: 0 }
+                    }
+                },
+                0,
+                |shape|::Conclusion::Value
             );
             let nat_to_nat: u32 = term_arrow(arena, terms, memo, work, nat_term, nat_term);
-            let nat_succ_decl: u32 = arena_push_declaration(
+            let nat_succ_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: nat_to_nat,
+                    ty: nat_to_nat,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_CONSTRUCTOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 1u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Constructor {
+                        slot: |tw|::Constructor { inductive: nat_decl, constructor_index: 1 }
+                    }
+                },
+                1,
+                |shape|::Conclusion::Value
             );
             let motive_sort: u32 = term_sort_type(arena, terms, MOTIVE_LEVEL);
             let nat_rec_type: u32 = build_nat_rec_type(arena, terms, memo, work, nat_term, nat_zero_decl, nat_succ_decl, motive_sort);
-            let nat_rec_decl: u32 = arena_push_declaration(
+            let nat_rec_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 1u32,
-                    type_term: nat_rec_type,
+                    ty: nat_rec_type,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_RECURSOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 4u8,
-                    conclusion_kind: CONCLUSION_GENERIC
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Recursor { inductive: nat_decl }
+                },
+                4,
+                |shape|::Conclusion::Motive
             );
 
             // 2. Inductive Int := NonNeg Nat | NegSucc Nat
-            let int_decl: u32 = arena_push_declaration(
+            let int_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: type_zero,
+                    ty: type_zero,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_INDUCTIVE,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 0u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Inductive {
+                        block: |tw|::Inductive {
+                            num_mutual: 1,
+                            mutual_index: 0,
+                            num_params: 0,
+                            num_constructors: 2
+                        }
+                    }
+                },
+                0,
+                |shape|::Conclusion::Value
             );
             let int_term: u32 = term_constant_zero(arena, terms, int_decl);
             let nat_to_int: u32 = term_arrow(arena, terms, memo, work, nat_term, int_term);
-            let int_nonneg_decl: u32 = arena_push_declaration(
+            let int_nonneg_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: nat_to_int,
+                    ty: nat_to_int,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_CONSTRUCTOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 1u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Constructor {
+                        slot: |tw|::Constructor { inductive: int_decl, constructor_index: 0 }
+                    }
+                },
+                1,
+                |shape|::Conclusion::Value
             );
-            let int_negsucc_decl: u32 = arena_push_declaration(
+            let int_negsucc_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 0u32,
-                    type_term: nat_to_int,
+                    ty: nat_to_int,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_CONSTRUCTOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 1u8,
-                    conclusion_kind: CONCLUSION_VALUE_TYPE
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Constructor {
+                        slot: |tw|::Constructor { inductive: int_decl, constructor_index: 1 }
+                    }
+                },
+                1,
+                |shape|::Conclusion::Value
             );
             let int_rec_type: u32 = build_int_rec_type(arena, terms, memo, work, nat_term, int_term, int_nonneg_decl, int_negsucc_decl, motive_sort);
-            let int_rec_decl: u32 = arena_push_declaration(
+            let int_rec_decl: u32 = publish(
                 arena,
+                terms,
                 decls,
-                ProofDeclaration {
+                |tw|::Declaration {
                     level_arity: 1u32,
-                    type_term: int_rec_type,
+                    ty: int_rec_type,
                     has_body: false,
-                    body_term: 0u32,
-                    kind: PROOF_DECL_RECURSOR,
-                    layer_tag: LAYER_INTEGER_CORE,
-                    expected_binder_count: 4u8,
-                    conclusion_kind: CONCLUSION_GENERIC
-                }
+                    body: 0,
+                    kind: |tw|::DeclarationKind::Recursor { inductive: int_decl }
+                },
+                4,
+                |shape|::Conclusion::Motive
             );
 
             // 3-4. nat_add, nat_double, nat_mul
             let nat_binop_type: u32 = term_arrow(arena, terms, memo, work, nat_term, nat_to_nat);
             let nat_add_body: u32 = build_nat_add_body(arena, terms, nat_term, nat_to_nat, nat_succ_decl, nat_rec_decl);
-            let nat_add_decl: u32 = push_checked_definition(arena, decls, nat_binop_type, nat_add_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let nat_add_decl: u32 = define(arena, terms, decls, nat_binop_type, nat_add_body, 2, |shape|::Conclusion::Value);
 
             let nat_double_body: u32 = build_nat_double_body(arena, terms, nat_term, nat_zero_decl, nat_succ_decl, nat_rec_decl);
-            let nat_double_decl: u32 = push_checked_definition(arena, decls, nat_to_nat, nat_double_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let nat_double_decl: u32 = define(arena, terms, decls, nat_to_nat, nat_double_body, 1, |shape|::Conclusion::Value);
 
             let nat_mul_body: u32 = build_nat_mul_body(arena, terms, nat_term, nat_to_nat, nat_zero_decl, nat_add_decl, nat_rec_decl);
-            let nat_mul_decl: u32 = push_checked_definition(arena, decls, nat_binop_type, nat_mul_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let nat_mul_decl: u32 = define(arena, terms, decls, nat_binop_type, nat_mul_body, 2, |shape|::Conclusion::Value);
 
             // 5. int_zero, int_one, int_neg_one, int_neg_two
             let zero_nat_term: u32 = term_constant_zero(arena, terms, nat_zero_decl);
             let one_nat_term: u32 = term_apply1(arena, terms, nat_succ_decl, zero_nat_term);
             let int_zero_body: u32 = term_apply1(arena, terms, int_nonneg_decl, zero_nat_term);
-            let int_zero_decl: u32 = push_checked_definition(arena, decls, int_term, int_zero_body, LAYER_INTEGER_CORE, 0u8, CONCLUSION_VALUE_TYPE);
+            let int_zero_decl: u32 = define(arena, terms, decls, int_term, int_zero_body, 0, |shape|::Conclusion::Value);
 
             let int_one_body: u32 = term_apply1(arena, terms, int_nonneg_decl, one_nat_term);
-            let int_one_decl: u32 = push_checked_definition(arena, decls, int_term, int_one_body, LAYER_INTEGER_CORE, 0u8, CONCLUSION_VALUE_TYPE);
+            let int_one_decl: u32 = define(arena, terms, decls, int_term, int_one_body, 0, |shape|::Conclusion::Value);
 
             let int_neg_one_body: u32 = term_apply1(arena, terms, int_negsucc_decl, zero_nat_term);
-            let int_neg_one_decl: u32 = push_checked_definition(arena, decls, int_term, int_neg_one_body, LAYER_INTEGER_CORE, 0u8, CONCLUSION_VALUE_TYPE);
+            let int_neg_one_decl: u32 = define(arena, terms, decls, int_term, int_neg_one_body, 0, |shape|::Conclusion::Value);
 
             let int_neg_two_body: u32 = term_apply1(arena, terms, int_negsucc_decl, one_nat_term);
-            let int_neg_two_decl: u32 = push_checked_definition(arena, decls, int_term, int_neg_two_body, LAYER_INTEGER_CORE, 0u8, CONCLUSION_VALUE_TYPE);
+            let int_neg_two_decl: u32 = define(arena, terms, decls, int_term, int_neg_two_body, 0, |shape|::Conclusion::Value);
 
             // 6-8. int_succ, int_pred, int_neg
             let int_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, int_term);
@@ -1265,7 +1250,7 @@ machine available(
                 int_rec_decl,
                 int_zero_decl
             );
-            let int_succ_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_succ_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let int_succ_decl: u32 = define(arena, terms, decls, int_to_int, int_succ_body, 1, |shape|::Conclusion::Value);
 
             let int_pred_body: u32 = build_int_pred_body(
                 arena,
@@ -1279,7 +1264,7 @@ machine available(
                 int_rec_decl,
                 int_neg_one_decl
             );
-            let int_pred_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_pred_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let int_pred_decl: u32 = define(arena, terms, decls, int_to_int, int_pred_body, 1, |shape|::Conclusion::Value);
 
             let int_neg_body: u32 = build_int_neg_body(
                 arena,
@@ -1293,29 +1278,29 @@ machine available(
                 int_rec_decl,
                 int_zero_decl
             );
-            let int_neg_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_neg_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let int_neg_decl: u32 = define(arena, terms, decls, int_to_int, int_neg_body, 1, |shape|::Conclusion::Value);
 
             // 9-12. int_add_nat, int_sub_nat, int_add, int_sub
             let int_nat_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, nat_to_int);
             let int_binop_type: u32 = term_arrow(arena, terms, memo, work, int_term, int_to_int);
             let int_add_nat_body: u32 = build_int_iter_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_succ_decl);
-            let int_add_nat_decl: u32 = push_checked_definition(arena, decls, int_nat_to_int, int_add_nat_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_add_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_add_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_sub_nat_body: u32 = build_int_iter_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_pred_decl);
-            let int_sub_nat_decl: u32 = push_checked_definition(arena, decls, int_nat_to_int, int_sub_nat_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_sub_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_sub_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_add_body: u32 = build_int_add_body(arena, terms, nat_term, int_term, int_rec_decl, int_add_nat_decl, int_sub_nat_decl, int_pred_decl);
-            let int_add_decl: u32 = push_checked_definition(arena, decls, int_binop_type, int_add_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_add_decl: u32 = define(arena, terms, decls, int_binop_type, int_add_body, 2, |shape|::Conclusion::Value);
 
             let int_sub_body: u32 = build_int_sub_body(arena, terms, int_term, int_add_decl, int_neg_decl);
-            let int_sub_decl: u32 = push_checked_definition(arena, decls, int_binop_type, int_sub_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_sub_decl: u32 = define(arena, terms, decls, int_binop_type, int_sub_body, 2, |shape|::Conclusion::Value);
 
             // 13-16. int_mul_nat, int_mul, int_double, int_odd
             let int_mul_nat_body: u32 = build_int_mul_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_zero_decl, int_add_decl);
-            let int_mul_nat_decl: u32 = push_checked_definition(arena, decls, int_nat_to_int, int_mul_nat_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_mul_nat_decl: u32 = define(arena, terms, decls, int_nat_to_int, int_mul_nat_body, 2, |shape|::Conclusion::Value);
 
             let int_mul_body: u32 = build_int_mul_body(arena, terms, nat_term, int_term, int_rec_decl, int_mul_nat_decl, int_add_decl, int_neg_decl);
-            let int_mul_decl: u32 = push_checked_definition(arena, decls, int_binop_type, int_mul_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_mul_decl: u32 = define(arena, terms, decls, int_binop_type, int_mul_body, 2, |shape|::Conclusion::Value);
 
             let int_double_body: u32 = build_int_double_or_odd_body(
                 arena,
@@ -1329,7 +1314,7 @@ machine available(
                 int_rec_decl,
                 false
             );
-            let int_double_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_double_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let int_double_decl: u32 = define(arena, terms, decls, int_to_int, int_double_body, 1, |shape|::Conclusion::Value);
 
             let int_odd_body: u32 = build_int_double_or_odd_body(
                 arena,
@@ -1343,15 +1328,15 @@ machine available(
                 int_rec_decl,
                 true
             );
-            let int_odd_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_odd_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
+            let int_odd_decl: u32 = define(arena, terms, decls, int_to_int, int_odd_body, 1, |shape|::Conclusion::Value);
 
             // 17-18. int_le, int_lt : Int -> Int -> Type 0
             let int_rel_type: u32 = term_arrow2(arena, terms, memo, work, int_term, int_term, type_zero);
             let int_le_body: u32 = build_int_le_body(arena, terms, nat_term, int_term, int_nonneg_decl, int_add_decl);
-            let int_le_decl: u32 = push_checked_definition(arena, decls, int_rel_type, int_le_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_le_decl: u32 = define(arena, terms, decls, int_rel_type, int_le_body, 2, |shape|::Conclusion::Value);
 
             let int_lt_body: u32 = build_int_lt_body(arena, terms, int_term, int_one_decl, int_add_decl, int_le_decl);
-            let int_lt_decl: u32 = push_checked_definition(arena, decls, int_rel_type, int_lt_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
+            let int_lt_decl: u32 = define(arena, terms, decls, int_rel_type, int_lt_body, 2, |shape|::Conclusion::Value);
 
             transition complete(arena, before) {
                 false -> false,
@@ -1763,417 +1748,26 @@ machine build_int_lt_body(
     term_lambda2(arena, terms, int_term, int_term, le_term)
 }
 
-// Structural checks on the declared types and the dependencies of their bodies.
-
-public machine classify_conclusion_term(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    core_table: IntegerCore,
-    conclusion_term: u32
-) -> u8 {
-    let conclusion_node: |tw|::TermNode = arena_get_term(arena, terms, conclusion_term);
-    match conclusion_node.tag {
-        |tw|::TERM_SORT -> CONCLUSION_VALUE_TYPE,
-        |tw|::TERM_TWO -> CONCLUSION_VALUE_TYPE,
-        |tw|::TERM_EMPTY -> CONCLUSION_EMPTY,
-        |tw|::TERM_SIGMA -> {
-            let domain_node: |tw|::TermNode = arena_get_term(arena, terms, conclusion_node.c0);
-            match domain_node.tag == |tw|::TERM_TWO {
-                true -> CONCLUSION_TAGGED_SUM,
-                false -> CONCLUSION_GENERIC
-            }
-        },
-        |tw|::TERM_ID -> {
-            let carrier_node: |tw|::TermNode = arena_get_term(arena, terms, conclusion_node.c0);
-            match carrier_node.tag == |tw|::TERM_TWO {
-                true -> CONCLUSION_ID_TWO,
-                false ->
-                    match carrier_node.tag == |tw|::TERM_CONSTANT {
-                        true ->
-                            match carrier_node.payload == core_table.int_type {
-                                true -> CONCLUSION_ID_INT,
-                                false ->
-                                    match carrier_node.payload == core_table.nat {
-                                        true -> CONCLUSION_ID_NAT,
-                                        false -> CONCLUSION_GENERIC
-                                    }
-                            },
-                        false -> CONCLUSION_GENERIC
-                    }
-            }
-        },
-        |tw|::TERM_CONSTANT ->
-            match conclusion_node.payload == core_table.int_type || conclusion_node.payload == core_table.nat {
-                true -> CONCLUSION_VALUE_TYPE,
-                false -> CONCLUSION_GENERIC
-            },
-        |tw|::TERM_APPLY -> {
-            let outer_fn: |tw|::TermNode = arena_get_term(arena, terms, conclusion_node.c0);
-            match outer_fn.tag == |tw|::TERM_APPLY {
-                true -> {
-                    let head_node: |tw|::TermNode = arena_get_term(arena, terms, outer_fn.c0);
-                    match head_node.tag == |tw|::TERM_CONSTANT {
-                        true ->
-                            match head_node.payload == core_table.int_le {
-                                true -> CONCLUSION_INT_LE,
-                                false ->
-                                    match head_node.payload == core_table.int_lt {
-                                        true -> CONCLUSION_INT_LT,
-                                        false -> CONCLUSION_GENERIC
-                                    }
-                            },
-                        false -> CONCLUSION_GENERIC
-                    }
-                },
-                false -> CONCLUSION_GENERIC
-            }
-        },
-        _ -> CONCLUSION_GENERIC
-    }
-}
-
-machine push_term_children_only(
-    current_node: |tw|::TermNode,
-    child_count: u64,
-    term_stack: @mutable [u32],
-    base_depth: u64
-) -> u64
-    requires child_count >= 1u64 && child_count <= 4u64
-    requires term_stack.length >= 4u64
-    requires base_depth <= term_stack.length - 4u64
-    ensures result <= term_stack.length {
-    match child_count {
-        1u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            base_depth + 1u64
-        },
-        2u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            base_depth + 2u64
-        },
-        3u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            term_stack[base_depth + 2u64] = current_node.c2;
-            base_depth + 3u64
-        },
-        _ -> {
-            term_stack[base_depth] = current_node.c0;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            term_stack[base_depth + 2u64] = current_node.c2;
-            term_stack[base_depth + 3u64] = current_node.c3;
-            base_depth + 4u64
-        }
-    }
-}
-
-machine zero_bool_prefix_step(
-    flags: @mutable [bool8],
-    count: u64,
-    idx: u64
-)
-    requires count <= flags.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
-        true -> {},
-        false -> {
-            flags[idx] = false;
-            zero_bool_prefix_step(flags, count, idx + 1u64)
-        }
-    }
-}
-
-machine collect_term_constants_step(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    term_stack: @mutable [u32],
-    term_depth: u64,
-    visited_decls: @mutable [bool8],
-    decl_stack: @mutable [u32],
-    decl_depth: u64,
-    remaining_steps: u64
-) -> u64
-    requires term_stack.length >= 4u64 && term_depth <= term_stack.length
-    requires decl_depth <= decl_stack.length
-    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR
-    terminates by remaining_steps {
-    transition term_depth == 0u64 {
-        true -> decl_depth,
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> INTEGER_ASSUMPTION_ERR,
-                false -> {
-                    let next_term_depth: u64 = term_depth - 1u64;
-                    let current_handle: u32 = term_stack[next_term_depth];
-                    let handle_index: u64 = current_handle as u64;
-                    transition handle_index < arena.term_count && handle_index < terms.length {
-                        false -> INTEGER_ASSUMPTION_ERR,
-                        true -> {
-                            let current_node: |tw|::TermNode = terms[handle_index];
-                            transition current_node.tag == |tw|::TERM_DUMMY || current_node.tag > |tw|::TERM_CONSTANT {
-                                true -> INTEGER_ASSUMPTION_ERR,
-                                false -> {
-                                    transition current_node.tag == |tw|::TERM_CONSTANT {
-                                        true -> {
-                                            let target_decl: u64 = current_node.payload as u64;
-                                            transition target_decl < arena.declaration_count && target_decl < visited_decls.length {
-                                                false -> INTEGER_ASSUMPTION_ERR,
-                                                true -> {
-                                                    transition !visited_decls[target_decl] {
-                                                        true ->
-                                                            match decl_depth < decl_stack.length {
-                                                                true -> {
-                                                                    visited_decls[target_decl] = true;
-                                                                    decl_stack[decl_depth] = current_node.payload;
-                                                                    collect_term_constants_step(
-                                                                        arena,
-                                                                        terms,
-                                                                        term_stack,
-                                                                        next_term_depth,
-                                                                        visited_decls,
-                                                                        decl_stack,
-                                                                        decl_depth + 1u64,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                                },
-                                                                false -> INTEGER_ASSUMPTION_ERR
-                                                            },
-                                                        false ->
-                                                            collect_term_constants_step(
-                                                                arena,
-                                                                terms,
-                                                                term_stack,
-                                                                next_term_depth,
-                                                                visited_decls,
-                                                                decl_stack,
-                                                                decl_depth,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            let child_count: u64 = |tw|::term_child_count(current_node.tag);
-                                            transition child_count == 0u64 {
-                                                true ->
-                                                    collect_term_constants_step(
-                                                        arena,
-                                                        terms,
-                                                        term_stack,
-                                                        next_term_depth,
-                                                        visited_decls,
-                                                        decl_stack,
-                                                        decl_depth,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> {
-                                                    transition next_term_depth <= term_stack.length - 4u64 {
-                                                        true -> {
-                                                            let pushed_depth: u64 = push_term_children_only(
-                                                                current_node,
-                                                                child_count,
-                                                                term_stack,
-                                                                next_term_depth
-                                                            );
-                                                            collect_term_constants_step(
-                                                                arena,
-                                                                terms,
-                                                                term_stack,
-                                                                pushed_depth,
-                                                                visited_decls,
-                                                                decl_stack,
-                                                                decl_depth,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
-                                                        false -> INTEGER_ASSUMPTION_ERR
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine collect_body_constants(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    body_term: u32,
-    term_stack: @mutable [u32],
-    visited_decls: @mutable [bool8],
-    decl_stack: @mutable [u32],
-    decl_depth: u64,
-    term_step_budget: u64
-) -> u64
-    requires term_stack.length >= 4u64
-    requires decl_depth <= decl_stack.length
-    ensures result <= decl_stack.length || result == INTEGER_ASSUMPTION_ERR {
-    term_stack[0u64] = body_term;
-    collect_term_constants_step(arena, terms, term_stack, 1u64, visited_decls, decl_stack, decl_depth, term_step_budget)
-}
-
-machine assumption_closure_step(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    term_stack: @mutable [u32],
-    visited_decls: @mutable [bool8],
-    decl_stack: @mutable [u32],
-    decl_depth: u64,
-    assumption_count: u64,
-    term_step_budget: u64,
-    remaining_steps: u64
-) -> u64
-    requires term_stack.length >= 4u64
-    requires decl_depth <= decl_stack.length
-    requires assumption_count <= decls.length
-    terminates by remaining_steps {
-    transition decl_depth == 0u64 {
-        true -> assumption_count,
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> INTEGER_ASSUMPTION_ERR,
-                false -> {
-                    let next_decl_depth: u64 = decl_depth - 1u64;
-                    let current_decl: u32 = decl_stack[next_decl_depth];
-                    let decl_index: u64 = current_decl as u64;
-                    transition decl_index < arena.declaration_count && decl_index < decls.length && decl_index < visited_decls.length {
-                        false -> INTEGER_ASSUMPTION_ERR,
-                        true -> {
-                            let decl_record: ProofDeclaration = decls[decl_index];
-                            transition decl_record.kind > PROOF_DECL_ASSUMPTION {
-                                true -> INTEGER_ASSUMPTION_ERR,
-                                false -> {
-                                    let next_assumptions: u64 = match decl_record.kind == PROOF_DECL_ASSUMPTION && assumption_count < decls.length {
-                                        true -> assumption_count + 1u64,
-                                        false -> assumption_count
-                                    };
-                                    term_stack[0u64] = decl_record.type_term;
-                                    let after_type_depth: u64 = collect_term_constants_step(
-                                        arena,
-                                        terms,
-                                        term_stack,
-                                        1u64,
-                                        visited_decls,
-                                        decl_stack,
-                                        next_decl_depth,
-                                        term_step_budget
-                                    );
-                                    transition after_type_depth <= decl_stack.length {
-                                        false -> INTEGER_ASSUMPTION_ERR,
-                                        true -> {
-                                            let after_body_depth: u64 = match decl_record.has_body {
-                                                true ->
-                                                    collect_body_constants(
-                                                        arena,
-                                                        terms,
-                                                        decl_record.body_term,
-                                                        term_stack,
-                                                        visited_decls,
-                                                        decl_stack,
-                                                        after_type_depth,
-                                                        term_step_budget
-                                                    ),
-                                                false -> after_type_depth
-                                            };
-                                            transition after_body_depth <= decl_stack.length && next_assumptions <= decls.length {
-                                                true ->
-                                                    assumption_closure_step(
-                                                        arena,
-                                                        terms,
-                                                        decls,
-                                                        term_stack,
-                                                        visited_decls,
-                                                        decl_stack,
-                                                        after_body_depth,
-                                                        next_assumptions,
-                                                        term_step_budget,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> INTEGER_ASSUMPTION_ERR
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `judgment_assumption_closure` / `assumption_closure_count_checked` over
-// caller-owned scratch slices (dirty-scratch safe): returns the number of reachable
-// assumption declarations from `root_declaration`, or `INTEGER_ASSUMPTION_ERR` on
-// malformed arenas, undersized scratch, handles, tags, or step budget exhaustion.
-public machine count_reachable_assumptions_slice(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    root_declaration: u32,
-    term_stack: @mutable [u32],
-    visited_decls: @mutable [bool8],
-    decl_stack: @mutable [u32],
-    term_step_budget: u64,
-    decl_step_budget: u64
-) -> u64 {
-    match arena.status != ARITH_STATUS_OK || term_stack.length < 4u64 || decl_stack.length == 0u64 || arena.declaration_count > visited_decls.length
-            || (root_declaration as u64) >= arena.declaration_count {
-        true -> INTEGER_ASSUMPTION_ERR,
-        false -> {
-            zero_bool_prefix_step(visited_decls, arena.declaration_count, 0u64);
-            // Mark at enqueue so shared subproofs cannot exhaust the declaration stack.
-            visited_decls[root_declaration as u64] = true;
-            decl_stack[0u64] = root_declaration;
-            assumption_closure_step(arena, terms, decls, term_stack, visited_decls, decl_stack, 1u64, 0u64, term_step_budget, decl_step_budget)
-        }
-    }
-}
-
 machine check_declaration(
     arena: @IntegerProofState,
     terms: @[|tw|::TermNode],
-    decl: ProofDeclaration,
+    decl: |tw|::Declaration,
     index: u32,
-    core: IntegerCore,
     work: @mutable [|prefix|::PendingTerm],
     steps: u64
 ) -> u8 {
     transition {
-        decl.kind == PROOF_DECL_ASSUMPTION -> ARITH_STATUS_ASSUMPTION_FOUND,
-        decl.kind > PROOF_DECL_ASSUMPTION || (decl.kind == PROOF_DECL_DEFINITION && !decl.has_body) -> ARITH_STATUS_SHAPE_MISMATCH,
+        |tw|::declaration_is_assumption(decl) -> ARITH_STATUS_ASSUMPTION_FOUND,
+        decl.has_body && !(decl.kind in |tw|::DeclarationKind::Ordinary) -> ARITH_STATUS_SHAPE_MISMATCH,
         _ -> {
-            let ty: u8 = |prefix|::verify_term_closed_before(terms, arena.term_count, decl.type_term, index, work, steps);
+            let ty: u8 = |prefix|::verify_term_closed_before(terms, arena.term_count, decl.ty, index, work, steps);
             let body: u8 = match ty == |tw|::KERNEL_OK && decl.has_body {
-                true -> |prefix|::verify_term_closed_before(terms, arena.term_count, decl.body_term, index, work, steps),
+                true -> |prefix|::verify_term_closed_before(terms, arena.term_count, decl.body, index, work, steps),
                 false -> ty
             };
-            transition body == |tw|::KERNEL_OK {
-                false -> arithmetic_status(body),
-                true -> {
-                    let stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, arena.term_count, decl.type_term);
-                    match stripped.valid && stripped.binder_count == (decl.expected_binder_count as u64) && classify_conclusion_term(
-                            arena,
-                            terms,
-                            core,
-                            stripped.conclusion_term
-                        ) == decl.conclusion_kind {
-                        true -> ARITH_STATUS_OK,
-                        false -> ARITH_STATUS_SHAPE_MISMATCH
-                    }
-                }
+            match body == |tw|::KERNEL_OK {
+                true -> ARITH_STATUS_OK,
+                false -> arithmetic_status(body)
             }
         }
     }
@@ -2182,8 +1776,7 @@ machine check_declaration(
 public machine verify_theorem_signature(
     arena: @IntegerProofState,
     terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    core: IntegerCore,
+    decls: @[|tw|::Declaration],
     work: @mutable [|prefix|::PendingTerm],
     steps: u64
 ) -> VerificationReport {
@@ -2192,14 +1785,13 @@ public machine verify_theorem_signature(
         arena.status != ARITH_STATUS_OK -> VerificationReport { status: arena.status, .. },
         count > decls.length || count >(U32_MAXIMUM as u64) -> VerificationReport { status: ARITH_STATUS_DECL_FULL, .. },
         arena.term_count > terms.length -> VerificationReport { status: ARITH_STATUS_INVALID_HANDLE, .. },
-        _ -> walk(arena, terms, @decls[..count], core, work, steps, 0)
+        _ -> walk(arena, terms, @decls[..count], work, steps, 0)
     }
 
     machine walk(
         arena: @IntegerProofState,
         terms: @[|tw|::TermNode],
-        decls: @[ProofDeclaration],
-        core: IntegerCore,
+        decls: @[|tw|::Declaration],
         work: @mutable [|prefix|::PendingTerm],
         steps: u64,
         cursor: u64
@@ -2210,9 +1802,9 @@ public machine verify_theorem_signature(
         transition cursor == decls.length {
             true -> VerificationReport { status: ARITH_STATUS_OK, checked_declarations: cursor, .. },
             false -> {
-                let status: u8 = check_declaration(arena, terms, decls[cursor], cursor as u32, core, work, steps);
+                let status: u8 = check_declaration(arena, terms, decls[cursor], cursor as u32, work, steps);
                 transition status == ARITH_STATUS_OK {
-                    true -> walk(arena, terms, decls, core, work, steps, cursor + 1),
+                    true -> walk(arena, terms, decls, work, steps, cursor + 1),
                     false ->
                         VerificationReport {
                             status: status,
