@@ -1990,7 +1990,7 @@ machine can_zero_declaration(
                     |tside|::closed_boolean_application(resolved, typed, index, arguments.count, lifetime_arguments.count) || (kind == |tside|::TY_KIND_GENERIC_INSTANCE
                         && |lpir|::can_zero_application(program, owner, ty)),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
-                    let extent_ok: bool8 = matches_extent(length, |tside|::array_length(@typed.pool, ty));
+                    let extent_ok: bool8 = |record_storage|::matches_extent(length, |tside|::array_length(@typed.pool, ty));
                     transition kind == |tside|::TY_KIND_ARRAY && extent_ok && reference.generation != 0 && element_type.generation == reference.generation {
                         true -> can_zero_declaration(tables, resolved, typed, program, element_type, owner, remaining - 1),
                         false -> false
@@ -1998,17 +1998,6 @@ machine can_zero_declaration(
                 },
                 _ -> false
             }
-        }
-    }
-
-    machine matches_extent(
-        declared: |references|::FixedArrayLength,
-        resolved: |tside|::FixedArrayLength
-    ) -> bool8 {
-        match (declared, resolved) {
-            (|references|::FixedArrayLength::Literal { value }, |tside|::FixedArrayLength::Literal { value as extent }) -> value == extent,
-            (_, |tside|::FixedArrayLength::Literal { .. }) -> true,
-            _ -> false
         }
     }
 }

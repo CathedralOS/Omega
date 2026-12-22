@@ -633,6 +633,32 @@ public machine test_default_dependencies_cross_source_pages()
     check(|checking|::is_admitted(@checked));
 }
 
+public machine test_evaluated_extents_support_nested_record_defaults()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "machine read() -> Root { Root { .. } } data Root [copy] { middle: Middle; } data Middle [copy] { leaf: Leaf; } data Leaf [copy] { items: [u64; WIDTH]; } const WIDTH: u64 = 8u64;";
+    let split: u64 = 76;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
+    check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+}
+
+public machine test_structural_default_walks_the_full_array_type()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let rows: @[u8] = "data Nested [copy] { values: [[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; } machine create() -> Nested { let x: Nested; x }";
+    check(|envelope|::parse_through_check_text(rows, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+}
+
 public machine test_default_dependencies_follow_the_active_payload()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
