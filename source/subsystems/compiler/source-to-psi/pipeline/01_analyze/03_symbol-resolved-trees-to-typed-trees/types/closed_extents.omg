@@ -305,7 +305,7 @@ machine combine(
             transition {
                 !left_landed || b >= (width as u64) || b >= 64 -> |tside|::IndexValue::Unknown,
                 operator in |exprs|::BinaryOperator::ShiftRight -> |tside|::IndexValue::Literal { value: a >> b },
-                a <= (18446744073709551615u64 >> b) -> |tside|::IndexValue::Literal { value: a << b },
+                a <= (18446744073709551615u64 >> b) -> |tside|::IndexValue::Literal { value: a <<| b },
                 _ -> |tside|::IndexValue::Unknown
             }
         },
