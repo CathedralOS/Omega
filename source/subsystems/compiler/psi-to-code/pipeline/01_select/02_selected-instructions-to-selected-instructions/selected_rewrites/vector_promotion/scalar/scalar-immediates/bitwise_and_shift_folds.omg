@@ -1,12 +1,6 @@
-// Self-host Omega port of bitwise/shift/rotate/zero-extend/extract-bits
-// immediate folding, unified `clean_bits` tracking (replacing separate
-// u8/u16/u32 clean sets), power-of-two multiply strength reduction,
-// `ByteViewAddress` linear-offset reassociation, and dead-constant
-// provenance merge planning.
-// Mirrors `selected_rewrites/vector_promotion/scalar_immediates.rs`.
-
-use {wire}/codec_bytes.omg as cb;
-use scalar_immediates.omg as base;
+// Scalar rewrite decisions consumed by rewrite_pipeline. The selected
+// instruction and its reaching definitions stay in that stage.
+use {backend_target}/target_profile.omg as tp;
 
 public const BIT_OP_NONE: u8 = 0u8;
 public const BIT_OP_COPY_I64: u8 = 1u8;
@@ -19,13 +13,7 @@ public const BIT_OP_AND_IMM: u8 = 7u8;
 public const BIT_OP_XOR_IMM: u8 = 8u8;
 public const BIT_OP_OR_IMM: u8 = 9u8;
 public const BIT_OP_SHL_IMM: u8 = 10u8;
-public const BIT_OP_SHR_U64_IMM: u8 = 11u8;
-public const BIT_OP_SHR_I64_IMM: u8 = 12u8;
 public const BIT_OP_ADDR_OFFSET: u8 = 13u8;
-
-public const SHIFT_KIND_LEFT: u8 = 0u8;
-public const SHIFT_KIND_RIGHT_UNSIGNED: u8 = 1u8;
-public const SHIFT_KIND_RIGHT_SIGNED: u8 = 2u8;
 
 public data RewriteDecision [copy] {
     rewritten: bool8;
@@ -37,7 +25,6 @@ public data RewriteDecision [copy] {
     constant_result: u64;
     has_clean_bits: bool8;
     result_clean_bits: u8;
-    records_mod64_mask: bool8;
 }
 
 public data LinearOffsetEntry [copy] {
@@ -64,6 +51,40 @@ public data ProvenanceFoldEligibility [copy] {
     has_edges_or_obligations: bool8;
 }
 
+public machine bit_width_u64(
+    v: u64
+) -> u8 {
+    step(v, 64u8, 0u8)
+
+    machine step(
+        v: u64,
+        rem: u8,
+        acc: u8
+    ) -> u8
+        requires acc <= 64u8 && rem <= 64u8 && acc + rem <= 64u8
+        ensures result <= 64u8
+        terminates by rem {
+        transition v > 0u64 && rem > 0u8 {
+            true -> step(v / 2u64, rem - 1u8, acc + 1u8),
+            _ -> acc
+        }
+    }
+}
+
+public machine admits_unsigned_imm12(
+    arch: u8,
+    val: u64
+) -> bool8 {
+    match arch == |tp|::ARCH_AARCH64 {
+        true -> val <= 4095u64,
+        _ ->
+            match arch == |tp|::ARCH_X86_64 {
+                true -> val <= 2147483647u64,
+                _ -> false
+            }
+    }
+}
+
 machine no_rewrite_decision(
 ) -> RewriteDecision {
     RewriteDecision {
@@ -75,8 +96,7 @@ machine no_rewrite_decision(
         has_constant_result: false,
         constant_result: 0u64,
         has_clean_bits: false,
-        result_clean_bits: 64u8,
-        records_mod64_mask: false
+        result_clean_bits: 64u8
     }
 }
 
@@ -119,16 +139,6 @@ public machine is_low_bit_mask_u64(
     }
 }
 
-// Unified clean-bits query replacing separate u8_clean / u16_clean / u32_clean sets.
-public machine register_clean_within(
-    clean_bits: @|base|::StampU64Table,
-    register_id: u32,
-    max_width_bits: u8
-) -> bool8 {
-    let entry: |cb|::OptU64 = |base|::stamp_get(clean_bits, register_id);
-    entry.some && entry.value <= (max_width_bits as u64)
-}
-
 public machine fold_bitwise_and_with_constant(
     base_register: u32,
     constant_mask: u64,
@@ -136,142 +146,34 @@ public machine fold_bitwise_and_with_constant(
     base_clean_bits: u8,
     can_encode_logical_imm: bool8
 ) -> RewriteDecision {
-    let mask_clean_bits: u8 = |base|::bit_width_u64(constant_mask);
-    match constant_mask == 0u64 {
-        true ->
-            RewriteDecision {
-                rewritten: true,
-                target_op: BIT_OP_MAT_I64,
-                source_register: base_register,
-                immediate_u64: 0u64,
-                shift_or_width: 0u8,
-                has_constant_result: true,
-                constant_result: 0u64,
-                has_clean_bits: true,
-                result_clean_bits: 0u8,
-                records_mod64_mask: false
-            },
-        false -> {
-            let low_mask: bool8 = is_low_bit_mask_u64(constant_mask);
-            let low_mask_width: u8 = match low_mask && constant_mask < 18446744073709551615u64 {
-                true -> trailing_zeros_u64(constant_mask + 1u64),
-                false -> 0u8
-            };
-            let redundant_copy: bool8 = constant_mask == 18446744073709551615u64 || (low_mask && base_clean_known && base_clean_bits <= low_mask_width);
-            match redundant_copy {
-                true ->
-                    RewriteDecision {
-                        rewritten: true,
-                        target_op: BIT_OP_COPY_I64,
-                        source_register: base_register,
-                        immediate_u64: 0u64,
-                        shift_or_width: 0u8,
-                        has_constant_result: false,
-                        constant_result: 0u64,
-                        has_clean_bits: true,
-                        result_clean_bits: mask_clean_bits,
-                        records_mod64_mask: false
-                    },
-                false -> {
-                    match constant_mask == 255u64 {
-                        true ->
-                            RewriteDecision {
-                                rewritten: true,
-                                target_op: BIT_OP_ZERO_EXTEND_U8,
-                                source_register: base_register,
-                                immediate_u64: 255u64,
-                                shift_or_width: 8u8,
-                                has_constant_result: false,
-                                constant_result: 0u64,
-                                has_clean_bits: true,
-                                result_clean_bits: 8u8,
-                                records_mod64_mask: false
-                            },
-                        false -> {
-                            match constant_mask == 65535u64 {
-                                true ->
-                                    RewriteDecision {
-                                        rewritten: true,
-                                        target_op: BIT_OP_ZERO_EXTEND_U16,
-                                        source_register: base_register,
-                                        immediate_u64: 65535u64,
-                                        shift_or_width: 16u8,
-                                        has_constant_result: false,
-                                        constant_result: 0u64,
-                                        has_clean_bits: true,
-                                        result_clean_bits: 16u8,
-                                        records_mod64_mask: false
-                                    },
-                                false -> {
-                                    match constant_mask == 4294967295u64 {
-                                        true ->
-                                            RewriteDecision {
-                                                rewritten: true,
-                                                target_op: BIT_OP_ZERO_EXTEND_U32,
-                                                source_register: base_register,
-                                                immediate_u64: 4294967295u64,
-                                                shift_or_width: 32u8,
-                                                has_constant_result: false,
-                                                constant_result: 0u64,
-                                                has_clean_bits: true,
-                                                result_clean_bits: 32u8,
-                                                records_mod64_mask: false
-                                            },
-                                        false -> {
-                                            match low_mask && constant_mask <= 2147483647u64 {
-                                                true ->
-                                                    RewriteDecision {
-                                                        rewritten: true,
-                                                        target_op: BIT_OP_AND_MASK,
-                                                        source_register: base_register,
-                                                        immediate_u64: constant_mask,
-                                                        shift_or_width: low_mask_width,
-                                                        has_constant_result: false,
-                                                        constant_result: 0u64,
-                                                        has_clean_bits: true,
-                                                        result_clean_bits: mask_clean_bits,
-                                                        records_mod64_mask: low_mask_width == 6u8
-                                                    },
-                                                false -> {
-                                                    match can_encode_logical_imm {
-                                                        true ->
-                                                            RewriteDecision {
-                                                                rewritten: true,
-                                                                target_op: BIT_OP_AND_IMM,
-                                                                source_register: base_register,
-                                                                immediate_u64: constant_mask,
-                                                                shift_or_width: 0u8,
-                                                                has_constant_result: false,
-                                                                constant_result: 0u64,
-                                                                has_clean_bits: true,
-                                                                result_clean_bits: mask_clean_bits,
-                                                                records_mod64_mask: false
-                                                            },
-                                                        false ->
-                                                            RewriteDecision {
-                                                                rewritten: false,
-                                                                target_op: BIT_OP_NONE,
-                                                                source_register: base_register,
-                                                                immediate_u64: constant_mask,
-                                                                shift_or_width: 0u8,
-                                                                has_constant_result: false,
-                                                                constant_result: 0u64,
-                                                                has_clean_bits: true,
-                                                                result_clean_bits: mask_clean_bits,
-                                                                records_mod64_mask: false
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let width: u8 = bit_width_u64(constant_mask);
+    let low_mask: bool8 = is_low_bit_mask_u64(constant_mask);
+    let op: u8 = match {
+        constant_mask == 0 -> BIT_OP_MAT_I64,
+        constant_mask == 18446744073709551615 || (low_mask && base_clean_known && base_clean_bits <= width) -> BIT_OP_COPY_I64,
+        constant_mask == 255 -> BIT_OP_ZERO_EXTEND_U8,
+        constant_mask == 65535 -> BIT_OP_ZERO_EXTEND_U16,
+        constant_mask == 4294967295 -> BIT_OP_ZERO_EXTEND_U32,
+        low_mask && constant_mask <= 2147483647 -> BIT_OP_AND_MASK,
+        can_encode_logical_imm -> BIT_OP_AND_IMM,
+        _ -> BIT_OP_NONE
+    };
+    RewriteDecision {
+        rewritten: op != BIT_OP_NONE,
+        target_op: op,
+        source_register: base_register,
+        immediate_u64: match op == BIT_OP_COPY_I64 {
+            true -> 0,
+            false -> constant_mask
+        },
+        shift_or_width: match low_mask && op != BIT_OP_COPY_I64 && op != BIT_OP_AND_IMM && op != BIT_OP_NONE {
+            true -> width,
+            false -> 0
+        },
+        has_constant_result: op == BIT_OP_MAT_I64,
+        has_clean_bits: true,
+        result_clean_bits: width,
+        ..
     }
 }
 
@@ -292,8 +194,7 @@ public machine fold_bitwise_xor_or_with_constant(
                 has_constant_result: false,
                 constant_result: 0u64,
                 has_clean_bits: false,
-                result_clean_bits: 64u8,
-                records_mod64_mask: false
+                result_clean_bits: 64u8
             },
         false -> {
             match is_or && constant_mask == 18446744073709551615u64 {
@@ -307,8 +208,7 @@ public machine fold_bitwise_xor_or_with_constant(
                         has_constant_result: true,
                         constant_result: 18446744073709551615u64,
                         has_clean_bits: true,
-                        result_clean_bits: 64u8,
-                        records_mod64_mask: false
+                        result_clean_bits: 64u8
                     },
                 false -> {
                     match can_encode_logical_imm {
@@ -325,8 +225,7 @@ public machine fold_bitwise_xor_or_with_constant(
                                 has_constant_result: false,
                                 constant_result: 0u64,
                                 has_clean_bits: false,
-                                result_clean_bits: 64u8,
-                                records_mod64_mask: false
+                                result_clean_bits: 64u8
                             },
                         false -> no_rewrite_decision()
                     }
@@ -368,8 +267,7 @@ public machine fold_zero_extend_width(
                         has_constant_result: true,
                         constant_result: folded,
                         has_clean_bits: true,
-                        result_clean_bits: |base|::bit_width_u64(folded),
-                        records_mod64_mask: false
+                        result_clean_bits: bit_width_u64(folded)
                     }
                 },
                 false -> {
@@ -388,8 +286,7 @@ public machine fold_zero_extend_width(
                                 has_constant_result: false,
                                 constant_result: 0u64,
                                 has_clean_bits: true,
-                                result_clean_bits: narrowed_bits,
-                                records_mod64_mask: false
+                                result_clean_bits: narrowed_bits
                             },
                         false ->
                             RewriteDecision {
@@ -401,8 +298,7 @@ public machine fold_zero_extend_width(
                                 has_constant_result: false,
                                 constant_result: 0u64,
                                 has_clean_bits: true,
-                                result_clean_bits: narrowed_bits,
-                                records_mod64_mask: false
+                                result_clean_bits: narrowed_bits
                             }
                     }
                 }
@@ -426,8 +322,7 @@ public machine fold_multiply_with_constant(
                 has_constant_result: false,
                 constant_result: 0u64,
                 has_clean_bits: false,
-                result_clean_bits: 64u8,
-                records_mod64_mask: false
+                result_clean_bits: 64u8
             },
         false -> {
             match constant_factor >= 2u64 && is_power_of_two_u64(constant_factor) {
@@ -441,72 +336,11 @@ public machine fold_multiply_with_constant(
                         has_constant_result: false,
                         constant_result: 0u64,
                         has_clean_bits: false,
-                        result_clean_bits: 64u8,
-                        records_mod64_mask: false
+                        result_clean_bits: 64u8
                     },
                 false -> no_rewrite_decision()
             }
         }
-    }
-}
-
-public machine fold_shift_with_constant(
-    shift_kind: u8,
-    base_register: u32,
-    shift_amount: u64
-) -> RewriteDecision {
-    let valid_kind: bool8 = shift_kind == SHIFT_KIND_LEFT || shift_kind == SHIFT_KIND_RIGHT_UNSIGNED || shift_kind == SHIFT_KIND_RIGHT_SIGNED;
-    match !valid_kind {
-        true -> no_rewrite_decision(),
-        false ->
-            match shift_amount == 0u64 {
-                true ->
-                    RewriteDecision {
-                        rewritten: true,
-                        target_op: BIT_OP_COPY_I64,
-                        source_register: base_register,
-                        immediate_u64: 0u64,
-                        shift_or_width: 0u8,
-                        has_constant_result: false,
-                        constant_result: 0u64,
-                        has_clean_bits: false,
-                        result_clean_bits: 64u8,
-                        records_mod64_mask: false
-                    },
-                false -> {
-                    match shift_amount >= 1u64 && shift_amount <= 63u64 {
-                        true -> {
-                            let shift_u8: u8 = shift_amount as u8;
-                            let target_op: u8 = match shift_kind == SHIFT_KIND_LEFT {
-                                true -> BIT_OP_SHL_IMM,
-                                false -> {
-                                    match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
-                                        true -> BIT_OP_SHR_U64_IMM,
-                                        false -> BIT_OP_SHR_I64_IMM
-                                    }
-                                }
-                            };
-                            let out_clean: u8 = 64u8 - shift_u8;
-                            RewriteDecision {
-                                rewritten: true,
-                                target_op: target_op,
-                                source_register: base_register,
-                                immediate_u64: 0u64,
-                                shift_or_width: shift_u8,
-                                has_constant_result: false,
-                                constant_result: 0u64,
-                                has_clean_bits: shift_kind == SHIFT_KIND_RIGHT_UNSIGNED,
-                                result_clean_bits: match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
-                                    true -> out_clean,
-                                    false -> 64u8
-                                },
-                                records_mod64_mask: false
-                            }
-                        },
-                        false -> no_rewrite_decision()
-                    }
-                }
-            }
     }
 }
 
@@ -627,11 +461,10 @@ machine try_reassociate_order(
                                 has_constant_result: false,
                                 constant_result: 0u64,
                                 has_clean_bits: false,
-                                result_clean_bits: 64u8,
-                                records_mod64_mask: false
+                                result_clean_bits: 64u8
                             },
                         false -> {
-                            match |base|::admits_unsigned_imm12(arch, off_entry.offset_bytes) {
+                            match admits_unsigned_imm12(arch, off_entry.offset_bytes) {
                                 true ->
                                     RewriteDecision {
                                         rewritten: true,
@@ -642,8 +475,7 @@ machine try_reassociate_order(
                                         has_constant_result: false,
                                         constant_result: 0u64,
                                         has_clean_bits: false,
-                                        result_clean_bits: 64u8,
-                                        records_mod64_mask: false
+                                        result_clean_bits: 64u8
                                     },
                                 false -> no_rewrite_decision()
                             }

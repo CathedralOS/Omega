@@ -5,7 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "scalar_immediates" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../targets/target" }));
-    _ = builder.tests.group::<|test|::ScalarImmediatesTests::run, |test|::run_scalar_immediates_test>();
+    _ = builder.tests.group::<|test|::ScalarImmediatesTests::run>();
 }

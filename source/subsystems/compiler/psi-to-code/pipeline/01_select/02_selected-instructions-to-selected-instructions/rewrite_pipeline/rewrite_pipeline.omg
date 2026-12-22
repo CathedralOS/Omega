@@ -2594,6 +2594,43 @@ machine rewrite_memory(
     }
 }
 
+// x86-64 and AArch64 take the low six bits of a 64-bit register shift
+// count. Use the reaching source of (x & 63) only while both definitions
+// are live. invalidate_definition retires the entry on either write.
+machine fold_shift_count(
+    inst: @mutable |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable,
+    arch: u8
+) -> bool8 {
+    let count: u64 = inst.source_right_vreg;
+    let op: u8 = inst.opcode;
+    match {
+        inst.writes_flags || count >= MAX_REWRITE_VREGS -> false,
+        op != |selected_ir|::SEL_OP_SHL_RR && op != |selected_ir|::SEL_OP_SHR_U_RR && op != |selected_ir|::SEL_OP_SHR_S_RR -> false,
+        constants.known[count] && constants.values[count] < 64 -> {
+            let amount: u64 = constants.values[count];
+            inst.opcode = match {
+                amount == 0 -> |selected_ir|::SEL_OP_COPY_I64,
+                op == |selected_ir|::SEL_OP_SHL_RR -> |selected_ir|::SEL_OP_SHL_RI,
+                op == |selected_ir|::SEL_OP_SHR_U_RR -> |selected_ir|::SEL_OP_SHR_U_RI,
+                _ -> |selected_ir|::SEL_OP_SHR_S_RI
+            };
+            inst.source_right_vreg = 0;
+            inst.shift_amount = amount as u8;
+            inst.immediate_value = amount;
+            true
+        },
+        arch != |selected_ir|::SEL_ARCH_AARCH64 && arch != |selected_ir|::SEL_ARCH_X86_64 -> false,
+        inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING -> false,
+        !constants.has_imm_def[count] || constants.imm_def_imm[count] != 63 || constants.imm_def_src[count] >= MAX_REWRITE_VREGS -> false,
+        constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_RI || constants.imm_def_opcode[count] == |selected_ir|::SEL_OP_AND_MASK -> {
+            inst.source_right_vreg = constants.imm_def_src[count];
+            true
+        },
+        _ -> false
+    }
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -2917,40 +2954,11 @@ machine rewrite_block_instructions_loop(
                             },
                         false -> {}
                     };
-                    // 2c. Fold variable shifts with known constant shift count `< 64`.
-                    match simplify_scalar && !inst.writes_flags && (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR
-                            || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR) && inst.source_right_vreg < MAX_REWRITE_VREGS {
-                        true ->
-                            match constants.known[inst.source_right_vreg] {
-                                true -> {
-                                    let shift_count: u64 = constants.values[inst.source_right_vreg];
-                                    match shift_count < 64u64 {
-                                        true -> {
-                                            match shift_count == 0u64 {
-                                                true -> {
-                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
-                                                    program.instructions[cursor].source_right_vreg = 0u64;
-                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                                },
-                                                false -> {
-                                                    let shift_imm_opc: u8 = match inst.opcode {
-                                                        |selected_ir|::SEL_OP_SHL_RR -> |selected_ir|::SEL_OP_SHL_RI,
-                                                        |selected_ir|::SEL_OP_SHR_U_RR -> |selected_ir|::SEL_OP_SHR_U_RI,
-                                                        _ -> |selected_ir|::SEL_OP_SHR_S_RI
-                                                    };
-                                                    program.instructions[cursor].opcode = shift_imm_opc;
-                                                    program.instructions[cursor].source_right_vreg = 0u64;
-                                                    program.instructions[cursor].shift_amount = shift_count as u8;
-                                                    program.instructions[cursor].immediate_value = shift_count;
-                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
-                                                }
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            },
+                    // 2c. Use a constant or an unmasked shift count.
+                    match simplify_scalar && fold_shift_count(@mutable program.instructions[cursor], constants, program.target_arch) {
+                        true -> {
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
                         false -> {}
                     };
                     // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`, `0 - x -> NEG`, `x * -1 -> NEG`, `a +/- NEG(b)`).
