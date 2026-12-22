@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/syntax.omg;
 // Structural positivity and inductive head checks for signature admission.
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
@@ -261,6 +262,7 @@ public data Head [copy] {
 // Parameters must reduce to the original binders. Indices cannot contain
 // any member of the block.
 public machine check_inductive_head(
+    intern_slots: @mutable [|syntax|::Slot],
     arena: @mutable [|tw|::TermNode],
     arena_len: @mutable u32,
     levels: @mutable [|lv|::LevelNode],
@@ -325,6 +327,7 @@ public machine check_inductive_head(
                                     wrong,
                                 _ -> {
                                     let checked: HeadCheckResult = check_params(
+                                        intern_slots,
                                         arena,
                                         arena_len,
                                         levels,
@@ -356,6 +359,7 @@ public machine check_inductive_head(
     }
 
     machine check_params(
+        intern_slots: @mutable [|syntax|::Slot],
         arena: @mutable [|tw|::TermNode],
         arena_len: @mutable u32,
         levels: @mutable [|lv|::LevelNode],
@@ -373,11 +377,14 @@ public machine check_inductive_head(
     ) -> HeadCheckResult
         requires i <= args.length && args.length <= 4294967295u64
         terminates by args.length - i {
+        mutable intern_count: u64 = 0;
         transition i < args.length {
             false -> HeadCheckResult { status: IND_OK, .. },
             true -> {
                 let expected: u64 = (head.depth_after_params as u64) + (args.length - 1 - i);
                 let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                    intern_slots,
+                    @mutable intern_count,
                     arena,
                     $arena_len,
                     levels,
@@ -398,7 +405,24 @@ public machine check_inductive_head(
                     result.status != |tw|::KERNEL_OK -> HeadCheckResult { status: IND_ERR_KERNEL, kernel_status: result.status, .. },
                     h >= arena.length || arena[h].tag != |tw|::TERM_VARIABLE || (arena[h].payload as u64) != expected ->
                         HeadCheckResult { status: IND_ERR_PARAM_MISMATCH, .. },
-                    _ -> check_params(arena, arena_len, levels, level_len, decls, head, args, i + 1, budget, level_visits, slots, work, reduction_args, steps)
+                    _ ->
+                        check_params(
+                            intern_slots,
+                            arena,
+                            arena_len,
+                            levels,
+                            level_len,
+                            decls,
+                            head,
+                            args,
+                            i + 1,
+                            budget,
+                            level_visits,
+                            slots,
+                            work,
+                            reduction_args,
+                            steps
+                        )
                 }
             }
         }

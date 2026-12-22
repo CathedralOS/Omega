@@ -1,3 +1,4 @@
+use syntax.omg;
 use inductive_rules.omg as rules;
 // Mathematical-kernel flat Term arena, de Bruijn shifting/substitution/relocation,
 // weak-head normalization, signature declarations,
@@ -422,6 +423,8 @@ public machine level_error(
 }
 
 machine remap_leaf(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     arguments: @[u32],
     nodes: @mutable [TermNode],
     len: u32,
@@ -456,7 +459,19 @@ machine remap_leaf(
                         image.handle == node.c0 -> unchanged,
                         _ -> {
                             $level_len = image.next_len;
-                            term_push(nodes, len, TermNode { tag: node.tag, payload: node.payload, c0: image.handle, c1: node.c1,.. })
+                            |syntax|::intern(
+                                intern_slots,
+                                intern_count,
+                                nodes,
+                                len,
+                                TermNode {
+                                    tag: node.tag,
+                                    payload: node.payload,
+                                    c0: image.handle,
+                                    c1: node.c1,
+                                    ..
+                                }
+                            )
                         }
                     }
                 }
@@ -466,7 +481,7 @@ machine remap_leaf(
             match {
                 node.tag != TERM_VARIABLE || node.payload < frame.depth -> unchanged,
                 amount > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, len),
-                _ -> term_push(nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload + amount,.. })
+                _ -> |syntax|::intern(intern_slots, intern_count, nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload + amount,.. })
             },
         Remapping::Substitute -> {
             transition node.tag != TERM_VARIABLE || node.payload < frame.depth {
@@ -482,7 +497,18 @@ machine remap_leaf(
                                 budget: budget_default()
                             },
                         arguments.length >(|lv|::U32_MAX as u64) || node.payload < (arguments.length as u32) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
-                        _ -> term_push(nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload - (arguments.length as u32),.. })
+                        _ ->
+                            |syntax|::intern(
+                                intern_slots,
+                                intern_count,
+                                nodes,
+                                len,
+                                TermNode {
+                                    tag: TERM_VARIABLE,
+                                    payload: node.payload - (arguments.length as u32),
+                                    ..
+                                }
+                            )
                     }
                 }
             }
@@ -491,7 +517,21 @@ machine remap_leaf(
             match {
                 node.tag != TERM_CONSTANT -> unchanged,
                 offset > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, len),
-                _ -> term_push(nodes, len, TermNode { tag: TERM_CONSTANT, payload: node.payload + offset, c0: node.c0, c1: node.c1, c2: node.c2, c3: node.c3 })
+                _ ->
+                    |syntax|::intern(
+                        intern_slots,
+                        intern_count,
+                        nodes,
+                        len,
+                        TermNode {
+                            tag: TERM_CONSTANT,
+                            payload: node.payload + offset,
+                            c0: node.c0,
+                            c1: node.c1,
+                            c2: node.c2,
+                            c3: node.c3
+                        }
+                    )
             }
     }
 }
@@ -529,6 +569,8 @@ machine descend(
 }
 
 machine finish_node(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     arguments: @[u32],
     nodes: @mutable [TermNode],
     len: u32,
@@ -542,7 +584,7 @@ machine finish_node(
 ) -> TermOpResult {
     let rebuilt: TermNode = frame.node;
     match {
-        frame.next == 0 -> remap_leaf(arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
+        frame.next == 0 -> remap_leaf(intern_slots, intern_count, arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
         rebuilt.c0 == node.c0 && rebuilt.c1 == node.c1 && rebuilt.c2 == node.c2 && rebuilt.c3 == node.c3 ->
             TermOpResult {
                 status: KERNEL_OK,
@@ -550,7 +592,7 @@ machine finish_node(
                 next_len: len,
                 budget: budget_default()
             },
-        _ -> term_push(nodes, len, rebuilt)
+        _ -> |syntax|::intern(intern_slots, intern_count, nodes, len, rebuilt)
     }
 }
 
@@ -596,7 +638,22 @@ public machine shift(
     work: @mutable [RemapFrame],
     max_steps: u64
 ) -> TermOpResult {
-    remap_term(@NO_ARGUMENTS[..], summaries, nodes, len, root, depth, Remapping::Shift { amount: amount }, slots, work, max_steps)
+    mutable empty: [|syntax|::Slot; 0];
+    mutable count: u64 = 0;
+    remap_term(
+        @mutable empty[..],
+        @mutable count,
+        @NO_ARGUMENTS[..],
+        summaries,
+        nodes,
+        len,
+        root,
+        depth,
+        Remapping::Shift { amount: amount },
+        slots,
+        work,
+        max_steps
+    )
 }
 
 public machine relocate(
@@ -609,10 +666,27 @@ public machine relocate(
     work: @mutable [RemapFrame],
     max_steps: u64
 ) -> TermOpResult {
-    remap_term(@NO_ARGUMENTS[..], summaries, nodes, len, root, 0, Remapping::Relocate { offset: offset }, slots, work, max_steps)
+    mutable empty: [|syntax|::Slot; 0];
+    mutable count: u64 = 0;
+    remap_term(
+        @mutable empty[..],
+        @mutable count,
+        @NO_ARGUMENTS[..],
+        summaries,
+        nodes,
+        len,
+        root,
+        0,
+        Remapping::Relocate { offset: offset },
+        slots,
+        work,
+        max_steps
+    )
 }
 
 machine remap_term(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
@@ -627,10 +701,28 @@ machine remap_term(
     mutable levels: [|lv|::LevelNode; 0];
     mutable visits: [|lv|::LevelVisit; 0];
     mutable count: u32 = 0;
-    remap_graph(arguments, summaries, nodes, len, root, depth, operation, slots, work, max_steps, @mutable levels[..], @mutable count, @mutable visits[..])
+    remap_graph(
+        intern_slots,
+        intern_count,
+        arguments,
+        summaries,
+        nodes,
+        len,
+        root,
+        depth,
+        operation,
+        slots,
+        work,
+        max_steps,
+        @mutable levels[..],
+        @mutable count,
+        @mutable visits[..]
+    )
 }
 
 public machine instantiate_levels(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
@@ -645,6 +737,8 @@ public machine instantiate_levels(
 ) -> TermOpResult {
     mutable next: u32 = $level_len;
     let value: TermOpResult = remap_graph(
+        intern_slots,
+        intern_count,
         @NO_ARGUMENTS[..],
         summaries,
         nodes,
@@ -671,6 +765,8 @@ public machine instantiate_levels(
 // Instantiate an outermost-first telescope simultaneously. Inserted
 // arguments remain in the caller's context, even under local binders.
 public machine instantiate(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
@@ -683,7 +779,7 @@ public machine instantiate(
     transition {
         arguments.length >(|lv|::U32_MAX as u64) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
         !valid(arguments, len, 0) -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len),
-        _ -> remap_term(arguments, summaries, nodes, len, root, 0, Remapping::Substitute, slots, work, max_steps)
+        _ -> remap_term(intern_slots, intern_count, arguments, summaries, nodes, len, root, 0, Remapping::Substitute, slots, work, max_steps)
     }
 
     machine valid(
@@ -702,6 +798,8 @@ public machine instantiate(
 }
 
 public machine substitute(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
     len: u32,
@@ -712,10 +810,12 @@ public machine substitute(
     max_steps: u64
 ) -> TermOpResult {
     let arguments: [u32; 1] = [argument];
-    instantiate(summaries, nodes, len, root, @arguments[..], slots, work, max_steps)
+    instantiate(intern_slots, intern_count, summaries, nodes, len, root, @arguments[..], slots, work, max_steps)
 }
 
 machine remap_graph(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
@@ -752,11 +852,30 @@ machine remap_graph(
         _ -> {
             work[0] = RemapFrame { term: root, depth: depth, operation: operation, next: 0, .. };
             mutable used: u64 = 0;
-            step(arguments, summaries, $level_len, levels, level_len, visits, @mutable used, slots, len, nodes, len, work, 1, max_steps)
+            step(
+                intern_slots,
+                intern_count,
+                arguments,
+                summaries,
+                $level_len,
+                levels,
+                level_len,
+                visits,
+                @mutable used,
+                slots,
+                len,
+                nodes,
+                len,
+                work,
+                1,
+                max_steps
+            )
         }
     }
 
     machine step(
+        intern_slots: @mutable [|syntax|::Slot],
+        intern_count: @mutable u64,
         arguments: @[u32],
         summaries: @[TermSummary],
         input_levels: u32,
@@ -802,6 +921,8 @@ machine remap_graph(
                                     false -> remap_failure(pushed.status, len),
                                     true ->
                                         step(
+                                            intern_slots,
+                                            intern_count,
                                             arguments,
                                             summaries,
                                             input_levels,
@@ -828,7 +949,24 @@ machine remap_graph(
                                     next: 0,
                                     ..
                                 };
-                                step(arguments, summaries, input_levels, levels, level_len, visits, used, slots, input_len, nodes, len, work, sp, remaining - 1)
+                                step(
+                                    intern_slots,
+                                    intern_count,
+                                    arguments,
+                                    summaries,
+                                    input_levels,
+                                    levels,
+                                    level_len,
+                                    visits,
+                                    used,
+                                    slots,
+                                    input_len,
+                                    nodes,
+                                    len,
+                                    work,
+                                    sp,
+                                    remaining - 1
+                                )
                             },
                             _ -> {
                                 let result: TermOpResult = match {
@@ -844,7 +982,21 @@ machine remap_graph(
                                             next_len: len,
                                             budget: budget_default()
                                         },
-                                    _ -> finish_node(arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining)
+                                    _ ->
+                                        finish_node(
+                                            intern_slots,
+                                            intern_count,
+                                            arguments,
+                                            nodes,
+                                            len,
+                                            frame,
+                                            node,
+                                            input_levels,
+                                            levels,
+                                            level_len,
+                                            visits,
+                                            remaining
+                                        )
                                 };
                                 transition {
                                     result.status != KERNEL_OK || top == 0 -> result,
@@ -868,6 +1020,8 @@ machine remap_graph(
                                                     false -> remap_failure(pushed.status, result.next_len),
                                                     true ->
                                                         step(
+                                                            intern_slots,
+                                                            intern_count,
                                                             arguments,
                                                             summaries,
                                                             input_levels,
@@ -1055,6 +1209,8 @@ machine iota_error(
 }
 
 machine reduce_recursor(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     nodes: @mutable [TermNode],
     len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -1098,6 +1254,8 @@ machine reduce_recursor(
                                 true -> {
                                     mutable next: u32 = $level_len;
                                     let leveled: TermOpResult = instantiate_levels(
+                                        intern_slots,
+                                        intern_count,
                                         @NO_SUMMARIES[..],
                                         nodes,
                                         len,
@@ -1114,6 +1272,8 @@ machine reduce_recursor(
                                         false -> iota_error(leveled.status, len, budget),
                                         true -> {
                                             let body: TermOpResult = instantiate(
+                                                intern_slots,
+                                                intern_count,
                                                 @NO_SUMMARIES[..],
                                                 nodes,
                                                 leveled.next_len,
@@ -1173,6 +1333,8 @@ machine weak_head_focus(
 // Each suspended parent saves its handle and focus slot. Beta reduction
 // borrows the rest of the same stack, including the popped application.
 public machine weak_head_normalize(
+    intern_slots: @mutable [|syntax|::Slot],
+    intern_count: @mutable u64,
     nodes: @mutable [TermNode],
     len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -1191,9 +1353,28 @@ public machine weak_head_normalize(
     // can also suspend its spine while normalizing the major premise.
     let per_step: u64 = (work.length *| 3) +| 2;
     let work_budget: u64 = steps_p1 *| per_step;
-    focus_loop(nodes, len, levels, level_len, level_visits, decls, root, budget, 0u64, slots, work, reduction_args, max_subst_steps, work_budget)
+    focus_loop(
+        intern_slots,
+        intern_count,
+        nodes,
+        len,
+        levels,
+        level_len,
+        level_visits,
+        decls,
+        root,
+        budget,
+        0u64,
+        slots,
+        work,
+        reduction_args,
+        max_subst_steps,
+        work_budget
+    )
 
     machine focus_loop(
+        intern_slots: @mutable [|syntax|::Slot],
+        intern_count: @mutable u64,
         nodes: @mutable [TermNode],
         len: u32,
         levels: @mutable [|lv|::LevelNode],
@@ -1265,6 +1446,8 @@ public machine weak_head_normalize(
                                                                 let next: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
                                                                 // Protect the suspended applications and projections as in beta reduction.
                                                                 let body: TermOpResult = instantiate_levels(
+                                                                    intern_slots,
+                                                                    intern_count,
                                                                     @NO_SUMMARIES[..],
                                                                     nodes,
                                                                     len,
@@ -1280,6 +1463,8 @@ public machine weak_head_normalize(
                                                                 transition body.status == KERNEL_OK {
                                                                     true ->
                                                                         focus_loop(
+                                                                            intern_slots,
+                                                                            intern_count,
                                                                             nodes,
                                                                             body.next_len,
                                                                             levels,
@@ -1306,6 +1491,8 @@ public machine weak_head_normalize(
                                                         transition {
                                                             !major.found ->
                                                                 unwind_loop(
+                                                                    intern_slots,
+                                                                    intern_count,
                                                                     nodes,
                                                                     len,
                                                                     levels,
@@ -1332,6 +1519,8 @@ public machine weak_head_normalize(
                                                                 work[fsp].term = cur;
                                                                 work[fsp].next = PENDING_MAJOR;
                                                                 focus_loop(
+                                                                    intern_slots,
+                                                                    intern_count,
                                                                     nodes,
                                                                     len,
                                                                     levels,
@@ -1352,6 +1541,8 @@ public machine weak_head_normalize(
                                                     },
                                                     _ ->
                                                         unwind_loop(
+                                                            intern_slots,
+                                                            intern_count,
                                                             nodes,
                                                             len,
                                                             levels,
@@ -1386,6 +1577,8 @@ public machine weak_head_normalize(
                                                 work[fsp].term = cur;
                                                 work[fsp].next = slot;
                                                 focus_loop(
+                                                    intern_slots,
+                                                    intern_count,
                                                     nodes,
                                                     len,
                                                     levels,
@@ -1411,6 +1604,8 @@ public machine weak_head_normalize(
                                         },
                                     HeadFocus::None ->
                                         unwind_loop(
+                                            intern_slots,
+                                            intern_count,
                                             nodes,
                                             len,
                                             levels,
@@ -1442,6 +1637,8 @@ public machine weak_head_normalize(
     }
 
     machine unwind_loop(
+        intern_slots: @mutable [|syntax|::Slot],
+        intern_count: @mutable u64,
         nodes: @mutable [TermNode],
         len: u32,
         levels: @mutable [|lv|::LevelNode],
@@ -1481,6 +1678,8 @@ public machine weak_head_normalize(
                                 transition {
                                     slot == PENDING_MAJOR -> {
                                         let step: Iota = reduce_recursor(
+                                            intern_slots,
+                                            intern_count,
                                             nodes,
                                             len,
                                             levels,
@@ -1501,6 +1700,8 @@ public machine weak_head_normalize(
                                             step.result.status != KERNEL_OK -> step.result,
                                             !step.applied ->
                                                 unwind_loop(
+                                                    intern_slots,
+                                                    intern_count,
                                                     nodes,
                                                     len,
                                                     levels,
@@ -1524,6 +1725,8 @@ public machine weak_head_normalize(
                                                 },
                                             _ ->
                                                 focus_loop(
+                                                    intern_slots,
+                                                    intern_count,
                                                     nodes,
                                                     step.result.next_len,
                                                     levels,
@@ -1552,6 +1755,8 @@ public machine weak_head_normalize(
                                             _ -> {
                                                 let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
                                                 let sub: TermOpResult = substitute(
+                                                    intern_slots,
+                                                    intern_count,
                                                     @NO_SUMMARIES[..],
                                                     nodes,
                                                     len,
@@ -1570,6 +1775,8 @@ public machine weak_head_normalize(
                                                         },
                                                     _ ->
                                                         focus_loop(
+                                                            intern_slots,
+                                                            intern_count,
                                                             nodes,
                                                             sub.next_len,
                                                             levels,
@@ -1614,6 +1821,8 @@ public machine weak_head_normalize(
                                                                 }
                                                         };
                                                         focus_loop(
+                                                            intern_slots,
+                                                            intern_count,
                                                             nodes,
                                                             len,
                                                             levels,
@@ -1644,7 +1853,9 @@ public machine weak_head_normalize(
                                                                 },
                                                             _ -> {
                                                                 let nb: Budget = Budget { remaining_steps: budget.remaining_steps - 1u32 };
-                                                                let app: TermOpResult = term_push(
+                                                                let app: TermOpResult = |syntax|::intern(
+                                                                    intern_slots,
+                                                                    intern_count,
                                                                     nodes,
                                                                     len,
                                                                     TermNode {
@@ -1666,6 +1877,8 @@ public machine weak_head_normalize(
                                                                         },
                                                                     _ ->
                                                                         focus_loop(
+                                                                            intern_slots,
+                                                                            intern_count,
                                                                             nodes,
                                                                             app.next_len,
                                                                             levels,
@@ -1689,6 +1902,8 @@ public machine weak_head_normalize(
                                                         match prev_child == cur {
                                                             true ->
                                                                 unwind_loop(
+                                                                    intern_slots,
+                                                                    intern_count,
                                                                     nodes,
                                                                     len,
                                                                     levels,
@@ -1705,7 +1920,13 @@ public machine weak_head_normalize(
                                                                     remaining_work - 1u64
                                                                 ),
                                                             _ -> {
-                                                                let rebuilt: TermOpResult = term_push(nodes, len, term_with_child(p, slot, cur));
+                                                                let rebuilt: TermOpResult = |syntax|::intern(
+                                                                    intern_slots,
+                                                                    intern_count,
+                                                                    nodes,
+                                                                    len,
+                                                                    term_with_child(p, slot, cur)
+                                                                );
                                                                 match rebuilt.status != KERNEL_OK {
                                                                     true ->
                                                                         TermOpResult {
@@ -1716,6 +1937,8 @@ public machine weak_head_normalize(
                                                                         },
                                                                     _ ->
                                                                         unwind_loop(
+                                                                            intern_slots,
+                                                                            intern_count,
                                                                             nodes,
                                                                             rebuilt.next_len,
                                                                             levels,

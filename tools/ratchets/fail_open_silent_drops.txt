@@ -679,7 +679,6 @@
 7 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_tables.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena/terms_and_whnf.omg
 6 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/batch_and_abstraction.omg
-1 source/subsystems/compiler/psi/semantics/proofs/mathematical/term_syntax_table.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inferred_types.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/plain_and_indexed_data.omg
 1 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing_and_conversion.omg

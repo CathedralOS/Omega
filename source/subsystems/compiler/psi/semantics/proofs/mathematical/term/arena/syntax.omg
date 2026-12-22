@@ -1,0 +1,104 @@
+// Index newly constructed terms while a judgment is running. Each slot
+// supplies one bucket head and space for one indexed term. Starting a
+// judgment needs only a zero cursor, even with dirty caller storage.
+use terms_and_whnf.omg as tw;
+use levels.omg as lv;
+
+machine syntax_hash(
+    node: |tw|::TermNode
+) -> u64 {
+    let k0: u64 = ((node.tag as u64) << 32u64) | (node.payload as u64);
+    let k1: u64 = ((node.c0 as u64) << 32u64) | (node.c1 as u64);
+    let k2: u64 = ((node.c2 as u64) << 32u64) | (node.c3 as u64);
+    let m0: u64 = k0 *% 11400714819323198485u64;
+    let m1: u64 = k1 *% 5871781006564002453u64;
+    let m2: u64 = k2 *% 13787848793156543929u64;
+    let mixed: u64 = m0 ^ m1 ^ m2;
+    mixed ^ (mixed >> 32u64)
+}
+
+public machine equal(
+    a: |tw|::TermNode,
+    b: |tw|::TermNode
+) -> bool8 {
+    a.tag == b.tag && a.payload == b.payload && a.c0 == b.c0 && a.c1 == b.c1 && a.c2 == b.c2 && a.c3 == b.c3
+}
+
+public data Slot [copy] {
+    head: u32;
+    previous: u32;
+    handle: u32;
+    home: u32;
+}
+
+public machine intern(
+    scratch: @mutable [Slot],
+    cursor: @mutable u64,
+    nodes: @mutable [|tw|::TermNode],
+    len: u32,
+    node: |tw|::TermNode
+) -> |tw|::TermOpResult {
+    let n: u64 = $cursor;
+    transition {
+        node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (len as u64) > nodes.length || n > scratch.length ->
+            |tw|::TermOpResult { status: |tw|::KERNEL_ERR_INVALID_HANDLE, next_len: len, .. },
+        scratch.length == 0 || scratch.length >(|lv|::U32_MAX as u64) -> |tw|::term_push(nodes, len, node),
+        _ -> {
+            let bucket: u64 = syntax_hash(node) % scratch.length;
+            let head: u32 = scratch[bucket].head;
+            let hit: u32 = find(@scratch[..], bucket, n, @nodes[..], len, node, head);
+            transition hit < len {
+                true -> |tw|::TermOpResult {
+                        status: |tw|::KERNEL_OK,
+                        handle: hit,
+                        next_len: len,
+                        budget: |tw|::budget_default()
+                    },
+                false -> {
+                    // A full index costs sharing opportunities. Only the term
+                    // arena controls how many new terms can be constructed.
+                    let added: |tw|::TermOpResult = |tw|::term_push(nodes, len, node);
+                    match added.status == |tw|::KERNEL_OK && n < scratch.length && n < (|lv|::U32_MAX as u64) && bucket < (|lv|::U32_MAX as u64) {
+                        true -> {
+                            scratch[n].previous = head;
+                            scratch[n].home = bucket as u32;
+                            scratch[n].handle = len;
+                            scratch[bucket].head = (n as u32) + 1;
+                            $cursor = n + 1;
+                        },
+                        false -> {}
+                    };
+                    added
+                }
+            }
+        }
+    }
+
+    // A link is a one-based position in this judgment's dense prefix.
+    // Stale heads either miss the prefix or point to another bucket.
+    // Following only older positions bounds every collision walk.
+    machine find(
+        scratch: @[Slot],
+        bucket: u64,
+        n: u64,
+        nodes: @[|tw|::TermNode],
+        len: u32,
+        node: |tw|::TermNode,
+        link: u32
+    ) -> u32
+        terminates by link {
+        transition {
+            link == 0 || (link as u64) > n || (link as u64) > scratch.length -> len,
+            _ -> {
+                let entry: Slot = scratch[(link - 1) as u64];
+                let i: u64 = entry.handle as u64;
+                transition {
+                    (entry.home as u64) != bucket -> len,
+                    entry.handle < len && i < nodes.length && equal(node, nodes[i]) -> entry.handle,
+                    entry.previous < link -> find(scratch, bucket, n, nodes, len, node, entry.previous),
+                    _ -> len
+                }
+            }
+        }
+    }
+}
