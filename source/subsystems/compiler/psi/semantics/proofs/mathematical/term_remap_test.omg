@@ -638,6 +638,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable whnf_len: u32 = 0;
         let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
         let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
+            @|tw|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable intern_count,
             @mutable nodes[..],
@@ -657,6 +658,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
 
         // A shorter stack cannot reach the leaf.
         let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
+            @|tw|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable intern_count,
             @mutable nodes[..],
@@ -1297,6 +1299,7 @@ public machine beta_preserves_waiting_projection()
     mutable whnf_len: u32 = 0;
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable nodes[..],
@@ -1314,6 +1317,7 @@ public machine beta_preserves_waiting_projection()
     );
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable nodes[..],
@@ -1579,4 +1583,22 @@ public machine instantiate_telescope_under_binders()
             }
         }
     }
+}
+
+public machine test_one_memo_slot_preserves_shared_applications()
+    satisfies TermRemapTests::run
+    crashes? Trap {
+    mutable slots: [|rm|::RemapSlot; 1];
+    mutable work: [|tw|::RemapFrame; 3];
+    mutable nodes: [|tw|::TermNode; 3];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 0, c1: 0, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 1, c1: 1, .. };
+
+    // An unchanged leaf needs no row. Seven visits cover both applications
+    // and a hit on the second edge to the shared child.
+    let shared: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 3, 2, 0, 1, @mutable slots[..], @mutable work[..], 7);
+    require_true(shared.status == |tw|::KERNEL_OK && shared.handle == 2 && shared.next_len == 3);
+    let short: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], @mutable nodes[..], 3, 2, 0, 1, @mutable slots[..], @mutable work[..], 6);
+    require_true(short.status == |tw|::KERNEL_ERR_STEP_CEILING);
 }

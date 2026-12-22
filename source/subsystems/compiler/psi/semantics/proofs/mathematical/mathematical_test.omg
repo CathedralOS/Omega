@@ -410,6 +410,7 @@ public machine test_term_substitution_and_whnf_reductions()
     mutable whnf_len: u32 = 0;
     let sig_empty_decls: [|tw|::SignatureEntry; 0] = [];
     let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -430,6 +431,7 @@ public machine test_term_substitution_and_whnf_reductions()
 
     // Budget ceiling of 2 steps refuses the 3-step reduction.
     let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -571,6 +573,7 @@ public machine test_assumption_closure_and_binding_position()
         |tw|::entry(decls[2])
     ];
     let whnf_c1: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -706,6 +709,7 @@ public machine test_inductive_head_and_index_positivity()
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
     let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -752,6 +756,7 @@ public machine test_inductive_head_and_index_positivity()
     len = bad_indexed.next_len;
     let idx_counts_1: [|rules|::Member; 1] = [|rules|::Member { indices: |rules|::Span { start: 0, end: 1 },.. }];
     let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -1568,6 +1573,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
         |tw|::entry(decls[3])
     ];
     let empty_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1592,6 +1598,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     require_true(empty_budget.status == |tc|::TYPE_ERR_STEP_CEILING);
     let exact_budget: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1618,6 +1625,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true((exact_budget.term as u64) < terms.length && terms[exact_budget.term as u64].tag == |tw|::TERM_TWO);
 
     let dummy_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1643,6 +1651,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(dummy_res.status == |tc|::TYPE_ERR_DUMMY);
 
     let unbound_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1668,6 +1677,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(unbound_res.status == |tc|::TYPE_ERR_UNBOUND_VAR);
 
     let pi_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1708,6 +1718,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sg_ee_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1748,6 +1759,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sg_te_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1789,6 +1801,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // Layer polarity & strict identity refusal.
     let sq_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1829,6 +1842,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let sq_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1854,6 +1868,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(sq_bad.status == |tc|::TYPE_ERR_STRICT_SQUASH_DOMAIN);
 
     let bx_ok: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1894,6 +1909,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let bx_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1919,6 +1935,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     require_true(bx_bad.status == |tc|::TYPE_ERR_NON_STRICT_BOX_DOMAIN);
 
     let id_bad: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1945,6 +1962,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 2. Lambda / Apply inference & non-function refusal.
     let lam_ty: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -1985,6 +2003,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     ));
 
     let bad_app_res: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2011,6 +2030,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 3. Beta conversion & non-conversion at `Two`.
     let beta_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2042,6 +2062,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     llen = beta_eq.next_level_len;
 
     let z_neq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2074,6 +2095,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
     // 4. Strict proof irrelevance: `squash_intro(Two, z0) == squash_intro(Two, z1)` at `Squash(Two)`.
     let strict_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2175,6 +2197,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     tlen = r_eta_lam.next_len;
     let eta_lam_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2246,6 +2269,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     );
     tlen = r_eta_pair.next_len;
     let eta_pair_eq: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2278,6 +2302,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable summary_storage: [|tw|::TermSummary; 128];
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
@@ -2455,6 +2480,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let sig_ok: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2503,6 +2529,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
         }
     ];
     let sig_bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2536,6 +2563,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     // Stray constructor outside an inductive block fails with PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE.
     let stray_decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Constructor { slot: |tw|::Constructor { inductive: 0, constructor_index: 0 } } }];
     let sig_stray: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2569,6 +2597,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     // 2. Full mathematical proof evidence verification with context `[Two]`: `Var(0) : Two` passes; `z0 : Pi(Two, Two)` fails at STAGE_TERM; non-sort context `[z0]` fails at STAGE_CONTEXT.
     let good_ctx: [u32; 1] = [r_two.handle];
     let cv_ok: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2607,6 +2636,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     llen = cv_ok.next_level_len;
 
     let cv_bad_term: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2645,6 +2675,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     llen = cv_bad_term.next_level_len;
 
     let cv_bad_expected: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -2684,6 +2715,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 
     let bad_ctx: [u32; 1] = [r_z0.handle];
     let cv_bad_ctx: |evidence|::ProofEvidenceVerificationResult = |evidence|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -3001,6 +3033,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable whnf_len: u32 = 0;
     let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let sc_bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -3018,6 +3051,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(sc_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
     let inf_bad: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -3041,6 +3075,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     mutable judgment_ctx: [u32; 24];
 
     let conv_dummy: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -3070,6 +3105,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
 
     let conv_oob: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -3095,6 +3131,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
 
     let conv_const_diff: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -3124,6 +3161,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
 
     let conv_const_same: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -3153,6 +3191,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
 
     let conv_bad_sort: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         tlen,
@@ -4531,6 +4570,7 @@ public machine test_levels_unbounded_slices()
     let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: 0, right: 1, shared_type: 2 };
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let refused: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         3,
@@ -4555,6 +4595,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(refused.status == |tc|::TYPE_ERR_STACK_OVERFLOW && !refused.converted);
     let accepted: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         3,
@@ -4732,6 +4773,7 @@ public machine test_sort_check_through_deep_projections()
     mutable whnf_len: u32 = 0;
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let sort: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -4749,6 +4791,7 @@ public machine test_sort_check_through_deep_projections()
     );
     require_true(sort.status == |tc|::TYPE_OK && sort.sort_kind == |lv|::SORT_TYPE);
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -5028,6 +5071,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     let conversion: |tc|::Judgment = |tc|::Judgment::Convert { left: rdelta.handle, right: ra.handle, shared_type: 3 };
     let deep: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
@@ -5052,6 +5096,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(deep.status == |tc|::TYPE_OK && deep.converted && deep.budget.remaining_steps == 0);
     let deep_short: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         term_len,
@@ -5076,6 +5121,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(deep_short.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let deep_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
@@ -5104,6 +5150,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
     // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
     let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
@@ -5128,6 +5175,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
@@ -5153,6 +5201,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
     let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable pi_terms[..],
         rpi.next_len,
@@ -5393,6 +5442,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable head_budget: |tw|::Budget = |tw|::budget_default();
     let sig_head_decls: [|tw|::SignatureEntry; 0] = [];
     let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -5444,6 +5494,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     len = r_bad_head.next_len;
 
     let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -5477,6 +5528,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     // Negative twin 2: undersized `scratch_args` fails closed (`IND_ERR_WRONG_HEAD`),
     // and undersized `scratch_seen` fails closed (`IND_ERR_NON_STRICTLY_POSITIVE`).
     let short_args_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -5508,6 +5560,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
 
     let short_seen_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable arena[..],
         @mutable len,
@@ -5620,6 +5673,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     mutable lv_n: u32 = 1;
     mutable level_work: [|lv|::LevelVisit; 8];
     let short: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -5637,6 +5691,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     );
     require_true(short.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
     let reduced: |tw|::TermOpResult = |tw|::weak_head_normalize(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable arena[..],
@@ -5669,6 +5724,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         true -> {
             arena[bad].c1 = full.next_len;
             let refused: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                @|tw|::NO_SUMMARIES[..],
                 @mutable intern_slots[..],
                 @mutable intern_count,
                 @mutable arena[..],
@@ -5838,6 +5894,7 @@ public machine test_shared_universe_arity_in_sort_inference()
     let ctx: [u32; 0] = [];
     let sig_decls: [|tw|::SignatureEntry; 0] = [];
     let short: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -5857,6 +5914,7 @@ public machine test_shared_universe_arity_in_sort_inference()
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && short.next_level_len == 81);
     let inferred: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -5876,6 +5934,7 @@ public machine test_shared_universe_arity_in_sort_inference()
     );
     require_true(inferred.status == |tc|::TYPE_OK && inferred.next_level_len == 82);
     let unbound: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -5906,6 +5965,7 @@ public machine test_shared_universe_arity_in_sort_inference()
     build(@mutable levels[..], 1);
     levels[80].right = 80;
     let cycle: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6021,6 +6081,7 @@ public machine test_weak_head_focus_and_rebuild()
         mutable whnf_len: u32 = 0;
         let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |tw|::weak_head_normalize(
+            @|tw|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             @mutable intern_count,
             nodes,
@@ -6075,6 +6136,7 @@ public machine test_infer_instantiated_constant()
     mutable work: [|tw|::RemapFrame; 8];
     let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r2: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6094,6 +6156,7 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r2.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
     let r3: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6113,6 +6176,7 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r3.status == |tc|::TYPE_ERR_UNBOUND_LEVEL);
     let r4: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6132,6 +6196,7 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r4.status == |tc|::TYPE_ERR_ARITY_MISMATCH);
     let r5: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6151,6 +6216,7 @@ public machine test_infer_instantiated_constant()
     );
     require_true(r5.status == |tc|::TYPE_ERR_INVALID_HANDLE);
     let r1: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6217,6 +6283,7 @@ public machine test_neutral_constant_universes()
     mutable params: [|lv|::NormalParameter; 32];
     let sig_decls: [|tw|::SignatureEntry; 2] = [|tw|::entry(decls[0]), |tw|::entry(decls[1])];
     let r3: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         5,
@@ -6241,6 +6308,7 @@ public machine test_neutral_constant_universes()
     );
     require_true(r3.status == |tc|::TYPE_OK && r3.converted);
     let r4: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable terms[..],
         5,
@@ -6296,6 +6364,7 @@ public machine test_unfold_instantiates_before_projection()
     mutable len: u32 = 3;
     let sig_decls: [|tw|::SignatureEntry; 1] = [|tw|::entry(decls[0])];
     let bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6313,6 +6382,7 @@ public machine test_unfold_instantiates_before_projection()
     );
     require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && len == 3);
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6330,6 +6400,7 @@ public machine test_unfold_instantiates_before_projection()
     );
     require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && len == 3);
     let result: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         @mutable intern_count,
         @mutable terms[..],
@@ -6352,9 +6423,7 @@ public machine test_unfold_instantiates_before_projection()
 public machine test_check_signature_through_universe_alias()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
-    mutable intern_slots: [|syntax|::Slot; 128];
-    mutable reduction_args: [u32; 0];
-
+    mutable summary_storage: [|tw|::TermSummary; 128];
     // A.{u} : Type u, T.{u} : Type (u+1) := Type u, a : T.{6} := A.{6}.
     mutable levels: [|lv|::LevelNode; 32];
     levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
@@ -6389,6 +6458,56 @@ public machine test_check_signature_through_universe_alias()
             ..
         }
     ];
+    let good: |evidence|::SignatureCheckResult = check_ordinary::<3>(@mutable summary_storage[..], @mutable terms[..], 4, @mutable levels[..], 4, @decls, 512);
+    require_true(good.status == |evidence|::PROOF_EVIDENCE_OK);
+    terms[3].c0 = 3;
+    let bad: |evidence|::SignatureCheckResult = check_ordinary::<3>(@mutable summary_storage[..], @mutable terms[..], 4, @mutable levels[..], 4, @decls, 512);
+    require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 2);
+}
+
+public machine test_substitution_uses_only_the_summarized_prefix()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    // f : Two -> Two -> Two. The codomain of f is already closed.
+    mutable terms: [|tw|::TermNode; 48];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 0, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_PI, c0: 0, c1: 1, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    terms[5] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 3, c1: 4, .. };
+    let decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration { ty: 2, kind: |tw|::DeclarationKind::Ordinary, .. },
+        |tw|::Declaration {
+            ty: 1,
+            has_body: true,
+            body: 5,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        }
+    ];
+    mutable levels: [|lv|::LevelNode; 16];
+    mutable info: [|tw|::TermSummary; 2];
+    let closed: |evidence|::SignatureCheckResult = check_ordinary::<2>(@mutable info[..], @mutable terms[..], 6, @mutable levels[..], 0, @decls, 1);
+    require_true(closed.status == |tc|::TYPE_OK);
+    let missing: |evidence|::SignatureCheckResult = check_ordinary::<2>(@mutable info[..1], @mutable terms[..], 6, @mutable levels[..], 0, @decls, 1);
+    require_true(missing.status == |tc|::TYPE_ERR_STEP_CEILING && missing.failed_decl == 1);
+    let walked: |evidence|::SignatureCheckResult = check_ordinary::<2>(@mutable info[..0], @mutable terms[..], 6, @mutable levels[..], 0, @decls, 4);
+    require_true(walked.status == |tc|::TYPE_OK);
+}
+
+machine check_ordinary<const N: u64>(
+    summary_storage: @mutable [|tw|::TermSummary],
+    terms: @mutable [|tw|::TermNode],
+    term_len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: u32,
+    decls: @[|tw|::Declaration; N],
+    steps: u64
+) -> |evidence|::SignatureCheckResult {
+    mutable intern_slots: [|syntax|::Slot; 128];
+    mutable reduction_args: [u32; 0];
+
     mutable ctx: [u32; 8];
     mutable frames_types: [|types|::Slot; 128];
     mutable frames: [|tc|::JudgmentFrame; 24];
@@ -6398,7 +6517,7 @@ public machine test_check_signature_through_universe_alias()
     mutable work: [|tw|::RemapFrame; 24];
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable params: [|lv|::NormalParameter; 64];
-    mutable checked_entries: [|tw|::SignatureEntry; 3];
+    mutable checked_entries: [|tw|::SignatureEntry; N];
     mutable block_members: [|rules|::Member; 0];
     mutable block_constructors: [|rules|::Constructor; 0];
     mutable block_storage: [u32; 0];
@@ -6406,12 +6525,13 @@ public machine test_check_signature_through_universe_alias()
     mutable block_args: [u32; 0];
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
-    let good: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+    |evidence|::check_signature(
+        summary_storage,
         @mutable intern_slots[..],
-        @mutable terms[..],
-        4,
-        @mutable levels[..],
-        4,
+        terms,
+        term_len,
+        levels,
+        level_len,
         @decls[..],
         @mutable checked_entries[..],
         0,
@@ -6431,42 +6551,10 @@ public machine test_check_signature_through_universe_alias()
         @mutable slots[..],
         @mutable work[..],
         @mutable reduction_args[..],
-        512,
+        steps,
         @mutable level_visits[..],
         @mutable params[..]
-    );
-    require_true(good.status == |evidence|::PROOF_EVIDENCE_OK);
-    terms[3].c0 = 3;
-    let bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
-        @mutable intern_slots[..],
-        @mutable terms[..],
-        4,
-        @mutable levels[..],
-        4,
-        @decls[..],
-        @mutable checked_entries[..],
-        0,
-        |tw|::budget_default(),
-        @mutable block_members[..],
-        @mutable block_constructors[..],
-        @mutable block_storage[..],
-        @mutable block_recursive[..],
-        @mutable block_args[..],
-        @mutable block_seen[..],
-        @mutable block_pending[..],
-        @mutable ctx[..],
-        @mutable frames_types[..],
-        @mutable frames[..],
-        @mutable applications[..],
-        @mutable visits[..],
-        @mutable slots[..],
-        @mutable work[..],
-        @mutable reduction_args[..],
-        512,
-        @mutable level_visits[..],
-        @mutable params[..]
-    );
-    require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 2);
+    )
 }
 
 public machine test_head_instantiation_and_uniform_parameters()
@@ -6524,6 +6612,7 @@ public machine test_head_instantiation_and_uniform_parameters()
         mutable work: [|tw|::RemapFrame; 12];
         let sig_decls: [|tw|::SignatureEntry; 0] = [];
         |ind|::check_inductive_head(
+            @|tw|::NO_SUMMARIES[..],
             @mutable intern_slots[..],
             arena,
             @mutable len,
@@ -6577,6 +6666,7 @@ machine check_with_budget(
     mutable levels_work: [|lv|::LevelVisit; 32];
     mutable params: [|lv|::NormalParameter; 32];
     let outcome: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         terms,
         length,

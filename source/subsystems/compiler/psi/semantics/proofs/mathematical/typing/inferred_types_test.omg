@@ -85,6 +85,7 @@ machine infer(
     mutable level_visits: [|lv|::LevelVisit; 8];
     mutable params: [|lv|::NormalParameter; 8];
     |tc|::drive_judgment(
+        @|tw|::NO_SUMMARIES[..],
         @mutable intern_slots[..],
         terms,
         3,

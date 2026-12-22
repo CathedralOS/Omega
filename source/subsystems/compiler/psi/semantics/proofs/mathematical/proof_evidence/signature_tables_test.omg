@@ -556,6 +556,7 @@ machine fill_fst_chain_300(
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
+    mutable summary_storage: [|tw|::TermSummary; 128];
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
 
@@ -615,6 +616,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
     mutable block_seen: [bool8; 0];
     mutable block_pending: [u32; 0];
     let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,
@@ -652,6 +654,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     // Negative twin: undersized 32-slot scratch_ctx fails closed at context binding 33.
     let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,
@@ -689,6 +692,7 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
     // Negative twin: out-of-scope variable (index 40 in 40-binding context) fails closed at STAGE_TERM.
     let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable summary_storage[..],
         @mutable intern_slots[..],
         @mutable terms_v[..],
         3u32,

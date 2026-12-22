@@ -262,6 +262,7 @@ public data Head [copy] {
 // Parameters must reduce to the original binders. Indices cannot contain
 // any member of the block.
 public machine check_inductive_head(
+    term_info: @[|tw|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     arena: @mutable [|tw|::TermNode],
     arena_len: @mutable u32,
@@ -327,6 +328,7 @@ public machine check_inductive_head(
                                     wrong,
                                 _ -> {
                                     let checked: HeadCheckResult = check_params(
+                                        term_info,
                                         intern_slots,
                                         arena,
                                         arena_len,
@@ -359,6 +361,7 @@ public machine check_inductive_head(
     }
 
     machine check_params(
+        term_info: @[|tw|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         arena: @mutable [|tw|::TermNode],
         arena_len: @mutable u32,
@@ -383,6 +386,7 @@ public machine check_inductive_head(
             true -> {
                 let expected: u64 = (head.depth_after_params as u64) + (args.length - 1 - i);
                 let result: |tw|::TermOpResult = |tw|::weak_head_normalize(
+                    term_info,
                     intern_slots,
                     @mutable intern_count,
                     arena,
@@ -407,6 +411,7 @@ public machine check_inductive_head(
                         HeadCheckResult { status: IND_ERR_PARAM_MISMATCH, .. },
                     _ ->
                         check_params(
+                            term_info,
                             intern_slots,
                             arena,
                             arena_len,

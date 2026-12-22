@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/term_summaries.omg as summaries;
 use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/inductive_rules.omg as rules;
@@ -85,6 +86,7 @@ public const STAGE_TERM: u8 = 3u8;
 
 // Check the suffix after the already verified declaration prefix.
 public machine check_signature(
+    summary_storage: @mutable [|tw|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
@@ -114,6 +116,9 @@ public machine check_signature(
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> SignatureCheckResult
     requires start_pos <= decls.length {
+    // Every derivation extends this immutable prefix. Only generated
+    // scratch above it can be rolled back between declarations.
+    let built: u64 = |summaries|::term_summaries_build(@terms[..], term_len, summary_storage);
     transition |tw|::introduce(decls, signature, start_pos) {
         false ->
             SignatureCheckResult {
@@ -125,6 +130,7 @@ public machine check_signature(
             },
         true ->
             walk(
+                @summary_storage[..built],
                 intern_slots,
                 terms,
                 term_len,
@@ -157,6 +163,7 @@ public machine check_signature(
     }
 
     machine walk(
+        term_info: @[|tw|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         terms: @mutable [|tw|::TermNode],
         term_len: u32,
@@ -210,6 +217,7 @@ public machine check_signature(
                             ..
                         };
                         let status: u8 = |blocks|::check(
+                            term_info,
                             intern_slots,
                             @mutable state,
                             terms,
@@ -249,6 +257,7 @@ public machine check_signature(
                         let empty_ctx: [u32; 0] = [];
                         mutable sort_len: u32 = level_len;
                         let sr: |tc|::SortCheckResult = |tc|::infer_sort(
+                            term_info,
                             intern_slots,
                             terms,
                             term_len,
@@ -282,6 +291,7 @@ public machine check_signature(
                                 },
                             false -> {
                                 let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                    term_info,
                                     intern_slots,
                                     terms,
                                     term_len,
@@ -331,6 +341,7 @@ public machine check_signature(
                         },
                     _ ->
                         walk(
+                            term_info,
                             intern_slots,
                             terms,
                             step.term_len,
@@ -376,6 +387,7 @@ public machine check_signature(
 // The cache belongs to one batch in the same append-only term and level arenas.
 // A short table limits reuse only. Every uncached suffix is verified.
 public machine verify_mathematical_proof_evidence(
+    summary_storage: @mutable [|tw|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
@@ -411,6 +423,7 @@ public machine verify_mathematical_proof_evidence(
 ) -> ProofEvidenceVerificationResult {
     let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, signature);
     let sig: SignatureCheckResult = check_signature(
+        summary_storage,
         intern_slots,
         terms,
         term_len,
@@ -439,6 +452,7 @@ public machine verify_mathematical_proof_evidence(
         level_visits,
         normal_params
     );
+    let built: u64 = |summaries|::summary_count(term_len, terms.length, summary_storage.length);
     let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK || decls.length > signature.length {
         true ->
             ProofEvidenceVerificationResult {
@@ -451,6 +465,7 @@ public machine verify_mathematical_proof_evidence(
             },
         false ->
             check_ctx(
+                @summary_storage[..built],
                 intern_slots,
                 terms,
                 sig.term_len,
@@ -488,6 +503,7 @@ public machine verify_mathematical_proof_evidence(
     result
 
     machine check_ctx(
+        term_info: @[|tw|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         terms: @mutable [|tw|::TermNode],
         term_len: u32,
@@ -518,6 +534,7 @@ public machine verify_mathematical_proof_evidence(
             true -> {
                 mutable sort_len: u32 = level_len;
                 let sr: |tc|::SortCheckResult = |tc|::infer_sort(
+                    term_info,
                     intern_slots,
                     terms,
                     term_len,
@@ -552,6 +569,7 @@ public machine verify_mathematical_proof_evidence(
                         },
                     _ ->
                         check_ctx(
+                            term_info,
                             intern_slots,
                             terms,
                             sr.next_term_len,
@@ -582,6 +600,7 @@ public machine verify_mathematical_proof_evidence(
                 // Verify `expected` forms a sort, then check `term : expected`.
                 mutable sort_len: u32 = level_len;
                 let esr: |tc|::SortCheckResult = |tc|::infer_sort(
+                    term_info,
                     intern_slots,
                     terms,
                     term_len,
@@ -616,6 +635,7 @@ public machine verify_mathematical_proof_evidence(
                         },
                     _ -> {
                         let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                            term_info,
                             intern_slots,
                             terms,
                             esr.next_term_len,

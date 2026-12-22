@@ -288,6 +288,7 @@ machine push_sort_node(
 // Weak-head normalizes `inferred` and extracts its universe sort (`Type` or `Strict`).
 // Mirrors `typing.rs::inferred_sort` / `inferred_sort_is_strict` 1:1.
 public machine check_inferred_sort(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -304,6 +305,7 @@ public machine check_inferred_sort(
     remap_steps: u64
 ) -> SortCheckResult {
     let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+        term_info,
         intern_slots,
         intern_count,
         terms,
@@ -382,6 +384,7 @@ public machine check_inferred_sort(
 // Leaf type inference (`Dummy`, `Variable`, `Sort`, `Two`, `TwoZero`, `TwoOne`,
 // `Empty`, `Constant`). Mirrors `typing.rs::infer_leaf_type` 1:1.
 public machine infer_leaf_type(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -414,7 +417,7 @@ public machine infer_leaf_type(
                         _ -> {
                             let stored_type: u32 = ctx[binding_pos.position];
                             let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::shift(
-                                @|terms_mod|::NO_SUMMARIES[..],
+                                term_info,
                                 terms,
                                 term_len,
                                 stored_type,
@@ -591,7 +594,7 @@ public machine infer_leaf_type(
                                             let instance: |terms_mod|::TermOpResult = |terms_mod|::instantiate_levels(
                                                 intern_slots,
                                                 intern_count,
-                                                @|terms_mod|::NO_SUMMARIES[..],
+                                                term_info,
                                                 terms,
                                                 term_len,
                                                 decl.ty,
@@ -699,6 +702,7 @@ machine compare_cases(
 // Non-recursive head-comparison step (structural + Lambda/Pair eta).
 // Mirrors `comparison.rs::enter_heads` 1:1.
 machine enter_heads_once(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -877,6 +881,7 @@ machine enter_heads_once(
                                     ),
                                 4u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -933,6 +938,7 @@ machine enter_heads_once(
                                 },
                                 7u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -1068,6 +1074,7 @@ machine enter_heads_once(
                                     ),
                                 15u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -1145,6 +1152,7 @@ machine enter_heads_once(
                                     ),
                                 23u8 -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -1200,6 +1208,7 @@ machine enter_heads_once(
                             match left_node.tag == |terms_mod|::TERM_LAMBDA || right_node.tag == |terms_mod|::TERM_LAMBDA {
                                 true -> {
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -1234,7 +1243,7 @@ machine enter_heads_once(
                                                         _ -> left
                                                     };
                                                     let lifted: |terms_mod|::TermOpResult = |terms_mod|::shift(
-                                                        @|terms_mod|::NO_SUMMARIES[..],
+                                                        term_info,
                                                         terms,
                                                         whnf_type.next_len,
                                                         other,
@@ -1340,6 +1349,7 @@ machine enter_heads_once(
                                     match left_node.tag == |terms_mod|::TERM_PAIR || right_node.tag == |terms_mod|::TERM_PAIR {
                                         true -> {
                                             let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                                term_info,
                                                 intern_slots,
                                                 intern_count,
                                                 terms,
@@ -1486,6 +1496,7 @@ machine enter_heads_once(
 }
 
 machine start_non_strict_once(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -1535,6 +1546,7 @@ machine start_non_strict_once(
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, delta_result.budget),
                 _ -> {
                     let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                        term_info,
                         intern_slots,
                         intern_count,
                         terms,
@@ -1554,6 +1566,7 @@ machine start_non_strict_once(
                         true -> step_error(map_kernel_error(whnf_left.status), whnf_left.next_len, level_len, ctx_len, frame_top, whnf_left.budget),
                         _ -> {
                             let whnf_right: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                term_info,
                                 intern_slots,
                                 intern_count,
                                 terms,
@@ -1573,6 +1586,7 @@ machine start_non_strict_once(
                                 true -> step_error(map_kernel_error(whnf_right.status), whnf_right.next_len, level_len, ctx_len, frame_top, whnf_right.budget),
                                 _ ->
                                     enter_heads_once(
+                                        term_info,
                                         intern_slots,
                                         intern_count,
                                         terms,
@@ -1638,6 +1652,7 @@ machine check_body(
 
 // Dispatch one judgment and schedule its next continuation.
 machine step_op_once(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -1905,6 +1920,7 @@ machine step_op_once(
                             ),
                         _ -> {
                             let leaf: JudgmentResult = infer_leaf_type(
+                                term_info,
                                 intern_slots,
                                 intern_count,
                                 terms,
@@ -1951,6 +1967,7 @@ machine step_op_once(
                         false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
                         true -> {
                             let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                                term_info,
                                 intern_slots,
                                 intern_count,
                                 terms,
@@ -2056,6 +2073,7 @@ machine step_op_once(
                             && terms[shared_type_index].payload <= 1u32 {
                         true ->
                             start_non_strict_once(
+                                term_info,
                                 intern_slots,
                                 intern_count,
                                 terms,
@@ -2163,6 +2181,7 @@ machine check_elimination(
 
 // Resume inference, annotation checks, and dependent eliminations.
 machine resume_inferred_once(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -2189,6 +2208,7 @@ machine resume_inferred_once(
     match frame.kind {
         1u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2234,6 +2254,7 @@ machine resume_inferred_once(
         },
         2u8 -> {
             let codomain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2288,6 +2309,7 @@ machine resume_inferred_once(
         },
         3u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2360,6 +2382,7 @@ machine resume_inferred_once(
         },
         4u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2439,7 +2462,7 @@ machine resume_inferred_once(
             ),
         7u8 -> {
             let shifted_second: |terms_mod|::TermOpResult = |terms_mod|::shift(
-                @|terms_mod|::NO_SUMMARIES[..],
+                term_info,
                 terms,
                 term_len,
                 value_state.term,
@@ -2481,6 +2504,7 @@ machine resume_inferred_once(
         },
         8u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2524,7 +2548,7 @@ machine resume_inferred_once(
             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                 intern_slots,
                 intern_count,
-                @|terms_mod|::NO_SUMMARIES[..],
+                term_info,
                 terms,
                 term_len,
                 frame.b,
@@ -2552,6 +2576,7 @@ machine resume_inferred_once(
         },
         10u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2604,7 +2629,7 @@ machine resume_inferred_once(
                                             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                                                 intern_slots,
                                                 intern_count,
-                                                @|terms_mod|::NO_SUMMARIES[..],
+                                                term_info,
                                                 terms,
                                                 fst_node.next_len,
                                                 codomain_type,
@@ -2649,6 +2674,7 @@ machine resume_inferred_once(
         },
         11u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2758,6 +2784,7 @@ machine resume_inferred_once(
         },
         15u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2828,6 +2855,7 @@ machine resume_inferred_once(
         },
         17u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2879,6 +2907,7 @@ machine resume_inferred_once(
         // endpoint has to inhabit the carrier and agree with the proof.
         31u8 -> {
             let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -2969,6 +2998,7 @@ machine resume_inferred_once(
                 true -> {
                     let node: |terms_mod|::TermNode = terms[index];
                     let built: |elim|::Derivation = |elim|::derive(
+                        term_info,
                         intern_slots,
                         intern_count,
                         terms,
@@ -3001,6 +3031,7 @@ machine resume_inferred_once(
         // erase an ill-typed argument. Keep the expected body type throughout.
         37u8 -> {
             let sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -3120,6 +3151,7 @@ machine resume_inferred_once(
 // Non-recursive continuation step for checking/conversion frames 20..30.
 // Mirrors `compared.rs::resume_compared` & `comparison.rs::Work::resume` 1:1.
 machine resume_conv_once(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|terms_mod|::TermNode],
@@ -3163,7 +3195,7 @@ machine resume_conv_once(
             let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                 intern_slots,
                 intern_count,
-                @|terms_mod|::NO_SUMMARIES[..],
+                term_info,
                 terms,
                 term_len,
                 frame.c,
@@ -3187,6 +3219,7 @@ machine resume_conv_once(
         },
         23u8 -> {
             let shared_sort: SortCheckResult = check_inferred_sort(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -3217,6 +3250,7 @@ machine resume_conv_once(
                             ),
                         _ ->
                             start_non_strict_once(
+                                term_info,
                                 intern_slots,
                                 intern_count,
                                 terms,
@@ -3292,7 +3326,7 @@ machine resume_conv_once(
                     let substituted_type: |terms_mod|::TermOpResult = |terms_mod|::substitute(
                         intern_slots,
                         intern_count,
-                        @|terms_mod|::NO_SUMMARIES[..],
+                        term_info,
                         terms,
                         term_len,
                         frame.c,
@@ -3322,6 +3356,7 @@ machine resume_conv_once(
         28u8 -> {
             let fn_type: u32 = value_state.term;
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -3376,6 +3411,7 @@ machine resume_conv_once(
         },
         29u8 -> {
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
+                term_info,
                 intern_slots,
                 intern_count,
                 terms,
@@ -3452,6 +3488,7 @@ machine resume_conv_once(
 // Infer a type in the supplied context and expose its sort with the
 // remaining reduction budget. Both phases share the same growing arenas.
 public machine infer_sort(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
@@ -3476,6 +3513,7 @@ public machine infer_sort(
 ) -> SortCheckResult {
     mutable intern_count: u64 = 0;
     let inferred: JudgmentResult = drive_judgment(
+        term_info,
         intern_slots,
         terms,
         term_len,
@@ -3502,6 +3540,7 @@ public machine infer_sort(
     transition inferred.status == TYPE_OK {
         true ->
             check_inferred_sort(
+                term_info,
                 intern_slots,
                 @mutable intern_count,
                 terms,
@@ -3527,6 +3566,7 @@ public machine infer_sort(
 }
 
 public machine drive_judgment(
+    term_info: @[|terms_mod|::TermSummary],
     intern_slots: @mutable [|syntax|::Slot],
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
@@ -3556,6 +3596,7 @@ public machine drive_judgment(
         _ -> {
             copy_context_entries(init_ctx, ctx, 0u64);
             run_judgment_loop(
+                term_info,
                 intern_slots,
                 @mutable intern_count,
                 terms,
@@ -3602,6 +3643,7 @@ public machine drive_judgment(
     }
 
     machine run_judgment_loop(
+        term_info: @[|terms_mod|::TermSummary],
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         terms: @mutable [|terms_mod|::TermNode],
@@ -3671,6 +3713,7 @@ public machine drive_judgment(
                                     false -> {}
                                 };
                                 step_op_once(
+                                    term_info,
                                     intern_slots,
                                     intern_count,
                                     terms,
@@ -3715,6 +3758,7 @@ public machine drive_judgment(
                                 match frame.kind <= FRAME_CHECK_ACTUAL || frame.kind >= FRAME_SCRUTINEE {
                                     true ->
                                         resume_inferred_once(
+                                            term_info,
                                             intern_slots,
                                             intern_count,
                                             terms,
@@ -3737,6 +3781,7 @@ public machine drive_judgment(
                                         ),
                                     false ->
                                         resume_conv_once(
+                                            term_info,
                                             intern_slots,
                                             intern_count,
                                             terms,
@@ -3791,6 +3836,7 @@ public machine drive_judgment(
                             false -> error_judgment(TYPE_ERR_STEP_CEILING, step.next_term_len, step.next_level_len, step.budget),
                             true ->
                                 run_judgment_loop(
+                                    term_info,
                                     intern_slots,
                                     intern_count,
                                     terms,
