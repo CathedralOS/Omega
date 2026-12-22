@@ -1,0 +1,1521 @@
+// Assemble integer order, comparison, clamp, multiplication and power laws.
+use integer_core_and_order.omg as ico;
+use group_laws.omg;
+
+machine push_order_relation_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    core_table: |ico|::IntegerCore,
+    int_term: u32,
+    order_table: @mutable |ico|::IntegerOrderLaws
+) {
+    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+    let var_two: u32 = |ico|::term_variable(arena, 2u32);
+    let var_three: u32 = |ico|::term_variable(arena, 3u32);
+    let zero_int: u32 = |ico|::term_constant_zero(arena, core_table.int_zero);
+    let one_int: u32 = |ico|::term_constant_zero(arena, core_table.int_one);
+    let neg_one_int: u32 = |ico|::term_constant_zero(arena, core_table.int_neg_one);
+    let neg_two_int: u32 = |ico|::term_constant_zero(arena, core_table.int_neg_two);
+    let empty_term: u32 = |ico|::term_empty(arena);
+
+    // 26. int_le_refl : Π(a : Int). int_le a a
+    let le_refl_goal: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, var_zero);
+    let le_refl_type: u32 = |ico|::term_pi(arena, int_term, le_refl_goal);
+    let nat_zero_const: u32 = |ico|::term_constant_zero(arena, core_table.nat_zero);
+    let refl_v0: u32 = |ico|::term_refl(arena, int_term, var_zero);
+    let le_refl_pair: u32 = |ico|::term_pair(arena, nat_zero_const, refl_v0);
+    let le_refl_ascribed: u32 = |ico|::term_ascribe(arena, le_refl_goal, le_refl_pair);
+    let le_refl_body: u32 = |ico|::term_lambda(arena, int_term, le_refl_ascribed);
+    order_table.int_le_refl = |ico|::push_checked_definition(arena, le_refl_type, le_refl_body, |ico|::LAYER_INTEGER_ORDER, 1u8, |ico|::CONCLUSION_INT_LE);
+
+    // 27-28. int_eq_to_le, int_lt_to_le
+    let eq_v1_v0: u32 = |ico|::term_id(arena, int_term, var_one, var_zero);
+    let le_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+    let lt_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_one, var_zero);
+    order_table.int_eq_to_le = |ico|::push_arrow1_theorem(arena, int_term, 2u8, eq_v1_v0, le_v1_v0, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+    order_table.int_lt_to_le = |ico|::push_arrow1_theorem(arena, int_term, 2u8, lt_v1_v0, le_v1_v0, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+
+    // 29-32. Transitivity laws
+    let le_ab: u32 = |ico|::term_apply2(arena, core_table.int_le, var_two, var_one);
+    let le_bc: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+    let le_ac: u32 = |ico|::term_apply2(arena, core_table.int_le, var_two, var_zero);
+    let lt_ab: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_two, var_one);
+    let lt_bc: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_one, var_zero);
+    let lt_ac: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_two, var_zero);
+
+    order_table.int_le_trans = |ico|::push_arrow2_theorem(arena, int_term, 3u8, le_ab, le_bc, le_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+    order_table.int_lt_trans = |ico|::push_arrow2_theorem(arena, int_term, 3u8, lt_ab, lt_bc, lt_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LT);
+    order_table.int_lt_le_trans = |ico|::push_arrow2_theorem(arena, int_term, 3u8, lt_ab, le_bc, lt_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LT);
+    order_table.int_le_lt_trans = |ico|::push_arrow2_theorem(arena, int_term, 3u8, le_ab, lt_bc, lt_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LT);
+
+    // 33-36. Order substitution laws
+    let eq_ab: u32 = |ico|::term_id(arena, int_term, var_two, var_one);
+    let eq_bc: u32 = |ico|::term_id(arena, int_term, var_one, var_zero);
+    order_table.int_le_subst_left = |ico|::push_arrow2_theorem(arena, int_term, 3u8, eq_ab, le_ac, le_bc, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+    order_table.int_le_subst_right = |ico|::push_arrow2_theorem(arena, int_term, 3u8, eq_bc, le_ab, le_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+    order_table.int_lt_subst_left = |ico|::push_arrow2_theorem(arena, int_term, 3u8, eq_ab, lt_ac, lt_bc, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LT);
+    order_table.int_lt_subst_right = |ico|::push_arrow2_theorem(arena, int_term, 3u8, eq_bc, lt_ab, lt_ac, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LT);
+
+    // 37-38. int_lt_irrefl and int_le_antisym
+    let lt_self: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_zero, var_zero);
+    order_table.int_lt_irrefl = |ico|::push_arrow1_theorem(arena, int_term, 1u8, lt_self, empty_term, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_EMPTY);
+    let le_v0_v1: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, var_one);
+    order_table.int_le_antisym = |ico|::push_arrow2_theorem(
+        arena,
+        int_term,
+        2u8,
+        le_v1_v0,
+        le_v0_v1,
+        eq_v1_v0,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_ID_INT
+    );
+
+    // 39-40. Discreteness: int_lt_to_add_one_le, int_add_one_le_to_lt
+    let v1_plus_one: u32 = |ico|::term_apply2(arena, core_table.int_add, var_one, one_int);
+    let add_one_le: u32 = |ico|::term_apply2(arena, core_table.int_le, v1_plus_one, var_zero);
+    order_table.int_lt_to_add_one_le = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        2u8,
+        lt_v1_v0,
+        add_one_le,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+    order_table.int_add_one_le_to_lt = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        2u8,
+        add_one_le,
+        lt_v1_v0,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LT
+    );
+
+    // 41-47. Monotonicity, antitonicity, and cancellation laws
+    let add_v2_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, var_two, var_zero);
+    let add_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, var_one, var_zero);
+    let add_mono_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, add_v2_v0, add_v1_v0);
+    order_table.int_add_monotone = |ico|::push_arrow1_theorem(arena, int_term, 3u8, le_ab, add_mono_concl, |ico|::LAYER_INTEGER_ORDER, |ico|::CONCLUSION_INT_LE);
+
+    let le_32: u32 = |ico|::term_apply2(arena, core_table.int_le, var_three, var_two);
+    let add_v3_v1: u32 = |ico|::term_apply2(arena, core_table.int_add, var_three, var_one);
+    let add_both_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, add_v3_v1, add_v2_v0);
+    order_table.int_add_monotone_both = |ico|::push_arrow2_theorem(
+        arena,
+        int_term,
+        4u8,
+        le_32,
+        le_v1_v0,
+        add_both_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+
+    let sub_v2_v0: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_two, var_zero);
+    let sub_v2_v1: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_two, var_one);
+    let sub_le_anti_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, sub_v2_v0, sub_v2_v1);
+    order_table.int_sub_le_antitone = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        3u8,
+        le_bc,
+        sub_le_anti_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+
+    let sub_lt_anti_concl: u32 = |ico|::term_apply2(arena, core_table.int_lt, sub_v2_v0, sub_v2_v1);
+    order_table.int_sub_antitone = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        3u8,
+        lt_bc,
+        sub_lt_anti_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LT
+    );
+
+    let sub_v3_v1: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_three, var_one);
+    let sub_ma_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, sub_v3_v1, sub_v2_v0);
+    order_table.int_sub_monotone_antitone = |ico|::push_arrow2_theorem(
+        arena,
+        int_term,
+        4u8,
+        le_32,
+        le_v0_v1,
+        sub_ma_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+
+    let sub_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_one, var_zero);
+    let cancel_left_hyp: u32 = |ico|::term_apply2(arena, core_table.int_le, add_v2_v0, var_one);
+    let cancel_left_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, var_two, sub_v1_v0);
+    order_table.int_sub_cancel_add_left = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        3u8,
+        cancel_left_hyp,
+        cancel_left_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+
+    let cancel_right_hyp: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, add_v2_v0);
+    let cancel_right_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, sub_v1_v0, var_two);
+    order_table.int_sub_cancel_add_right = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        3u8,
+        cancel_right_hyp,
+        cancel_right_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LE
+    );
+
+    // 48-55. Numeral order, double/odd, negation order, and divisor case split
+    let dbl_zero: u32 = |ico|::term_apply1(arena, core_table.int_double, zero_int);
+    let dbl_zero_id: u32 = |ico|::term_id(arena, int_term, dbl_zero, zero_int);
+    let refl_zero_int: u32 = |ico|::term_refl(arena, int_term, zero_int);
+    order_table.int_double_zero = |ico|::push_checked_definition(arena, dbl_zero_id, refl_zero_int, |ico|::LAYER_INTEGER_ORDER, 0u8, |ico|::CONCLUSION_ID_INT);
+
+    let neg_zero: u32 = |ico|::term_apply1(arena, core_table.int_neg, zero_int);
+    let neg_zero_id: u32 = |ico|::term_id(arena, int_term, neg_zero, zero_int);
+    order_table.int_negate_zero = |ico|::push_checked_definition(arena, neg_zero_id, refl_zero_int, |ico|::LAYER_INTEGER_ORDER, 0u8, |ico|::CONCLUSION_ID_INT);
+
+    let dbl_v0: u32 = |ico|::term_apply1(arena, core_table.int_double, var_zero);
+    let add_v0_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, var_zero, var_zero);
+    order_table.int_double_eq_add = |ico|::push_int_id_theorem(arena, int_term, dbl_v0, add_v0_v0, 1u8, |ico|::LAYER_INTEGER_ORDER);
+
+    let odd_v0: u32 = |ico|::term_apply1(arena, core_table.int_odd, var_zero);
+    let dbl_v0_plus_one: u32 = |ico|::term_apply2(arena, core_table.int_add, dbl_v0, one_int);
+    order_table.int_odd_eq_add = |ico|::push_int_id_theorem(arena, int_term, odd_v0, dbl_v0_plus_one, 1u8, |ico|::LAYER_INTEGER_ORDER);
+
+    let even_before_odd_goal: u32 = |ico|::term_apply2(arena, core_table.int_lt, dbl_v0, odd_v0);
+    let even_before_odd_type: u32 = |ico|::term_pi(arena, int_term, even_before_odd_goal);
+    let odd_eq_app: u32 = |ico|::term_apply1(arena, order_table.int_odd_eq_add, var_zero);
+    let even_before_odd_body: u32 = |ico|::term_lambda(arena, int_term, odd_eq_app);
+    order_table.int_even_before_odd = |ico|::push_checked_definition(
+        arena,
+        even_before_odd_type,
+        even_before_odd_body,
+        |ico|::LAYER_INTEGER_ORDER,
+        1u8,
+        |ico|::CONCLUSION_INT_LT
+    );
+
+    let odd_v1: u32 = |ico|::term_apply1(arena, core_table.int_odd, var_one);
+    let odd_next_concl: u32 = |ico|::term_apply2(arena, core_table.int_lt, odd_v1, dbl_v0);
+    order_table.int_odd_before_next_even = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        2u8,
+        lt_v1_v0,
+        odd_next_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LT
+    );
+
+    let neg_v0: u32 = |ico|::term_apply1(arena, core_table.int_neg, var_zero);
+    let neg_v1: u32 = |ico|::term_apply1(arena, core_table.int_neg, var_one);
+    let neg_ord_concl: u32 = |ico|::term_apply2(arena, core_table.int_lt, neg_v0, neg_v1);
+    order_table.int_negate_order = |ico|::push_arrow1_theorem(
+        arena,
+        int_term,
+        2u8,
+        lt_v1_v0,
+        neg_ord_concl,
+        |ico|::LAYER_INTEGER_ORDER,
+        |ico|::CONCLUSION_INT_LT
+    );
+
+    // int_divisor_case_split : Π(d : Int). (d <= -2) + ((d = -1) + ((d = 0) + (1 <= d)))
+    let branch_ge_one: u32 = |ico|::term_apply2(arena, core_table.int_le, one_int, var_zero);
+    let branch_eq_zero: u32 = |ico|::term_id(arena, int_term, var_zero, zero_int);
+    let branch_eq_neg_one: u32 = |ico|::term_id(arena, int_term, var_zero, neg_one_int);
+    let branch_le_neg_two: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, neg_two_int);
+    let split_inner: u32 = |ico|::term_tagged_sum(arena, branch_eq_zero, branch_ge_one);
+    let split_mid: u32 = |ico|::term_tagged_sum(arena, branch_eq_neg_one, split_inner);
+    let split_full: u32 = |ico|::term_tagged_sum(arena, branch_le_neg_two, split_mid);
+    let split_type: u32 = |ico|::term_pi(arena, int_term, split_full);
+    let int_rec_zero: u32 = |ico|::term_constant_level(arena, core_table.int_rec, |ico|::TYPE_ZERO);
+    let split_app: u32 = |ico|::term_apply(arena, int_rec_zero, var_zero);
+    let split_body: u32 = |ico|::term_lambda(arena, int_term, split_app);
+    order_table.int_divisor_case_split = |ico|::push_checked_definition(
+        arena,
+        split_type,
+        split_body,
+        |ico|::LAYER_INTEGER_ORDER,
+        1u8,
+        |ico|::CONCLUSION_TAGGED_SUM
+    );
+}
+
+public machine ensure_integer_order_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match |ico|::ensure_integer_core(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_order_laws {
+                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                false -> {
+                    let core_table: |ico|::IntegerCore = theory.core;
+                    let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                    mutable order_table: |ico|::IntegerOrderLaws;
+                    |group_laws|::emit(arena, core_table, @mutable order_table);
+                    push_order_relation_laws(arena, core_table, int_term, @mutable order_table);
+                    theory.order_laws = order_table;
+                    let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                    theory.has_order_laws = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// IntegerCompareOps
+
+public machine ensure_integer_compare_ops(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match |ico|::ensure_integer_core(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_compare_ops {
+                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                false -> {
+                    let core_table: |ico|::IntegerCore = theory.core;
+                    let nat_term: u32 = |ico|::term_constant_zero(arena, core_table.nat);
+                    let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                    let two_type: u32 = |ico|::term_two(arena);
+                    let two_zero: u32 = |ico|::term_two_zero(arena);
+                    let two_one: u32 = |ico|::term_two_one(arena);
+                    let nat_rec_term: u32 = |ico|::term_constant_level(arena, core_table.nat_rec, |ico|::TYPE_ZERO);
+                    let int_rec_term: u32 = |ico|::term_constant_level(arena, core_table.int_rec, |ico|::TYPE_ZERO);
+                    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+                    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+                    let var_two: u32 = |ico|::term_variable(arena, 2u32);
+                    let var_three: u32 = |ico|::term_variable(arena, 3u32);
+
+                    // 1. nat_eq_bool : Nat -> Nat -> Two
+                    let nat_to_two: u32 = |ico|::term_arrow(arena, nat_term, two_type);
+                    let nat_cmp_type: u32 = |ico|::term_arrow(arena, nat_term, nat_to_two);
+                    let nat_eq_bool_body: u32 = build_nat_eq_bool_body(arena, nat_term, two_type, nat_to_two, two_zero, two_one, nat_rec_term);
+                    let nat_eq_bool_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_cmp_type,
+                        nat_eq_bool_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        2u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 2. nat_eq_bool_refl : Π(m : Nat). Id Two (nat_eq_bool m m) TwoOne
+                    let nat_eq_self: u32 = |ico|::term_apply2(arena, nat_eq_bool_decl, var_zero, var_zero);
+                    let nat_refl_id: u32 = |ico|::term_id(arena, two_type, nat_eq_self, two_one);
+                    let nat_refl_type: u32 = |ico|::term_pi(arena, nat_term, nat_refl_id);
+                    let refl_two_one: u32 = |ico|::term_refl(arena, two_type, two_one);
+                    let nat_refl_body: u32 = |ico|::term_lambda(arena, nat_term, refl_two_one);
+                    let nat_eq_bool_refl_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_refl_type,
+                        nat_refl_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        1u8,
+                        |ico|::CONCLUSION_ID_TWO
+                    );
+
+                    // 3. nat_eq_bool_true_to_eq : Π(m k : Nat). Id Two (nat_eq_bool m k) TwoOne -> Id Nat m k
+                    let nat_eq_pair: u32 = |ico|::term_apply2(arena, nat_eq_bool_decl, var_one, var_zero);
+                    let nat_eq_hyp: u32 = |ico|::term_id(arena, two_type, nat_eq_pair, two_one);
+                    let nat_eq_concl: u32 = |ico|::term_id(arena, nat_term, var_one, var_zero);
+                    let nat_eq_arrow: u32 = |ico|::term_arrow(arena, nat_eq_hyp, nat_eq_concl);
+                    let nat_true_type: u32 = |ico|::term_pi2(arena, nat_term, nat_term, nat_eq_arrow);
+                    let nat_eq_concl_shifted: u32 = |ico|::term_shift(arena, nat_eq_concl, 0u32, 1u32);
+                    let nat_disc_term: u32 = |ico|::proof_two_disc(arena, false, nat_eq_concl_shifted, var_zero);
+                    let nat_true_body: u32 = |ico|::term_lambda3(arena, nat_term, nat_term, nat_eq_hyp, nat_disc_term);
+                    let nat_eq_bool_true_to_eq_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_true_type,
+                        nat_true_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        3u8,
+                        |ico|::CONCLUSION_ID_NAT
+                    );
+
+                    // 4. int_is_nonneg : Int -> Two
+                    let int_to_two: u32 = |ico|::term_arrow(arena, int_term, two_type);
+                    let int_two_motive: u32 = |ico|::term_lambda(arena, int_term, two_type);
+                    let nonneg_one: u32 = |ico|::term_lambda(arena, nat_term, two_one);
+                    let negsucc_zero: u32 = |ico|::term_lambda(arena, nat_term, two_zero);
+                    let is_nonneg_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, int_two_motive, nonneg_one, negsucc_zero, var_zero);
+                    let is_nonneg_body: u32 = |ico|::term_lambda(arena, int_term, is_nonneg_rec);
+                    let int_is_nonneg_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_to_two,
+                        is_nonneg_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        1u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 5. int_is_pos : Int -> Two
+                    let nat_two_motive: u32 = |ico|::term_lambda(arena, nat_term, two_type);
+                    let pos_step: u32 = |ico|::term_lambda2(arena, nat_term, two_type, two_one);
+                    let pos_nat_rec: u32 = |ico|::term_apply_four(arena, nat_rec_term, nat_two_motive, two_zero, pos_step, var_zero);
+                    let pos_nonneg: u32 = |ico|::term_lambda(arena, nat_term, pos_nat_rec);
+                    let is_pos_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, int_two_motive, pos_nonneg, negsucc_zero, var_zero);
+                    let is_pos_body: u32 = |ico|::term_lambda(arena, int_term, is_pos_rec);
+                    let int_is_pos_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_to_two,
+                        is_pos_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        1u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 6-7. int_le_bool, int_lt_bool : Int -> Int -> Two
+                    let int_cmp_type: u32 = |ico|::term_arrow(arena, int_term, int_to_two);
+                    let diff_yx: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_zero, var_one);
+                    let le_bool_app: u32 = |ico|::term_apply1(arena, int_is_nonneg_decl, diff_yx);
+                    let int_le_bool_body: u32 = |ico|::term_lambda2(arena, int_term, int_term, le_bool_app);
+                    let int_le_bool_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_cmp_type,
+                        int_le_bool_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        2u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    let lt_bool_app: u32 = |ico|::term_apply1(arena, int_is_pos_decl, diff_yx);
+                    let int_lt_bool_body: u32 = |ico|::term_lambda2(arena, int_term, int_term, lt_bool_app);
+                    let int_lt_bool_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_cmp_type,
+                        int_lt_bool_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        2u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 8. int_eq_bool : Int -> Int -> Two
+                    let int_eq_bool_body: u32 = build_int_eq_bool_body(
+                        arena,
+                        nat_term,
+                        int_term,
+                        two_type,
+                        int_to_two,
+                        two_zero,
+                        int_rec_term,
+                        nat_eq_bool_decl
+                    );
+                    let int_eq_bool_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_cmp_type,
+                        int_eq_bool_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        2u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 9. int_eq_bool_refl : Π(a : Int). Id Two (int_eq_bool a a) TwoOne
+                    let int_eq_self: u32 = |ico|::term_apply2(arena, int_eq_bool_decl, var_zero, var_zero);
+                    let int_eq_refl_id: u32 = |ico|::term_id(arena, two_type, int_eq_self, two_one);
+                    let int_eq_refl_type: u32 = |ico|::term_pi(arena, int_term, int_eq_refl_id);
+                    let nat_refl_call: u32 = |ico|::term_apply1(arena, nat_eq_bool_refl_decl, var_zero);
+                    let int_eq_refl_branch: u32 = |ico|::term_lambda(arena, nat_term, nat_refl_call);
+                    let int_eq_refl_motive: u32 = |ico|::term_lambda(arena, int_term, int_eq_refl_id);
+                    let int_eq_refl_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, int_eq_refl_motive, int_eq_refl_branch, int_eq_refl_branch, var_zero);
+                    let int_eq_refl_body: u32 = |ico|::term_lambda(arena, int_term, int_eq_refl_rec);
+                    let int_eq_bool_refl_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_eq_refl_type,
+                        int_eq_refl_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        1u8,
+                        |ico|::CONCLUSION_ID_TWO
+                    );
+
+                    // 10. int_eq_bool_true_to_eq : Π(a y : Int). Id Two (int_eq_bool a y) TwoOne -> Id Int a y
+                    let int_eq_pair: u32 = |ico|::term_apply2(arena, int_eq_bool_decl, var_one, var_zero);
+                    let int_eq_hyp: u32 = |ico|::term_id(arena, two_type, int_eq_pair, two_one);
+                    let int_eq_concl: u32 = |ico|::term_id(arena, int_term, var_one, var_zero);
+                    let int_eq_arrow: u32 = |ico|::term_arrow(arena, int_eq_hyp, int_eq_concl);
+                    let int_eq_true_type: u32 = |ico|::wrap_int_pis(arena, int_term, int_eq_arrow, 2u8);
+                    let int_eq_concl_shifted: u32 = |ico|::term_shift(arena, int_eq_concl, 0u32, 1u32);
+                    let int_disc_term: u32 = |ico|::proof_two_disc(arena, false, int_eq_concl_shifted, var_zero);
+                    let int_eq_true_body: u32 = |ico|::term_lambda3(arena, int_term, int_term, int_eq_hyp, int_disc_term);
+                    let int_eq_bool_true_to_eq_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_eq_true_type,
+                        int_eq_true_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        3u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 11. int_eq_to_eq_bool_true : Π(a y : Int). Id Int a y -> Id Two (int_eq_bool a y) TwoOne
+                    let int_to_bool_arrow: u32 = |ico|::term_arrow(arena, int_eq_concl, int_eq_hyp);
+                    let int_to_bool_type: u32 = |ico|::wrap_int_pis(arena, int_term, int_to_bool_arrow, 2u8);
+                    let transport_eq_app: u32 = |ico|::term_apply2(arena, int_eq_bool_decl, var_three, var_zero);
+                    let transport_eq_id: u32 = |ico|::term_id(arena, two_type, transport_eq_app, two_one);
+                    let transport_pred: u32 = |ico|::term_lambda(arena, int_term, transport_eq_id);
+                    let transport_base: u32 = |ico|::term_apply1(arena, int_eq_bool_refl_decl, var_two);
+                    let transport_term: u32 = |ico|::proof_transport(arena, int_term, transport_pred, var_two, var_one, var_zero, transport_base);
+                    let int_to_bool_body: u32 = |ico|::term_lambda3(arena, int_term, int_term, int_eq_concl, transport_term);
+                    let int_eq_to_eq_bool_true_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_to_bool_type,
+                        int_to_bool_body,
+                        |ico|::LAYER_INTEGER_COMPARE_OPS,
+                        3u8,
+                        |ico|::CONCLUSION_ID_TWO
+                    );
+
+                    theory.compare_ops = |ico|::IntegerCompareOps {
+                        nat_eq_bool: nat_eq_bool_decl,
+                        nat_eq_bool_refl: nat_eq_bool_refl_decl,
+                        nat_eq_bool_true_to_eq: nat_eq_bool_true_to_eq_decl,
+                        int_is_nonneg: int_is_nonneg_decl,
+                        int_is_pos: int_is_pos_decl,
+                        int_le_bool: int_le_bool_decl,
+                        int_lt_bool: int_lt_bool_decl,
+                        int_eq_bool: int_eq_bool_decl,
+                        int_eq_bool_refl: int_eq_bool_refl_decl,
+                        int_eq_bool_true_to_eq: int_eq_bool_true_to_eq_decl,
+                        int_eq_to_eq_bool_true: int_eq_to_eq_bool_true_decl
+                    };
+                    let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                    theory.has_compare_ops = ok;
+                    ok
+                }
+            }
+    }
+}
+
+machine build_nat_eq_bool_body(
+    arena: @mutable |ico|::IntegerProofArena,
+    nat_term: u32,
+    two_type: u32,
+    nat_to_two: u32,
+    two_zero: u32,
+    two_one: u32,
+    nat_rec_term: u32
+) -> u32 {
+    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+    let var_three: u32 = |ico|::term_variable(arena, 3u32);
+    let outer_motive: u32 = |ico|::term_lambda(arena, nat_term, nat_to_two);
+    let inner_motive: u32 = |ico|::term_lambda(arena, nat_term, two_type);
+    let zero_succ_branch: u32 = |ico|::term_lambda2(arena, nat_term, two_type, two_zero);
+    let zero_rec: u32 = |ico|::term_apply_four(arena, nat_rec_term, inner_motive, two_one, zero_succ_branch, var_zero);
+    let zero_branch: u32 = |ico|::term_lambda(arena, nat_term, zero_rec);
+    let succ_inner_call: u32 = |ico|::term_apply(arena, var_three, var_one);
+    let succ_inner_step: u32 = |ico|::term_lambda2(arena, nat_term, two_type, succ_inner_call);
+    let succ_rec: u32 = |ico|::term_apply_four(arena, nat_rec_term, inner_motive, two_zero, succ_inner_step, var_zero);
+    let succ_branch: u32 = |ico|::term_lambda3(arena, nat_term, nat_to_two, nat_term, succ_rec);
+    let outer_rec: u32 = |ico|::term_apply_four(arena, nat_rec_term, outer_motive, zero_branch, succ_branch, var_zero);
+    |ico|::term_lambda(arena, nat_term, outer_rec)
+}
+
+machine build_int_eq_bool_body(
+    arena: @mutable |ico|::IntegerProofArena,
+    nat_term: u32,
+    int_term: u32,
+    two_type: u32,
+    int_to_two: u32,
+    two_zero: u32,
+    int_rec_term: u32,
+    nat_eq_bool_decl: u32
+) -> u32 {
+    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+    let var_two: u32 = |ico|::term_variable(arena, 2u32);
+    let outer_motive: u32 = |ico|::term_lambda(arena, int_term, int_to_two);
+    let inner_motive: u32 = |ico|::term_lambda(arena, int_term, two_type);
+    let same_cmp: u32 = |ico|::term_apply2(arena, nat_eq_bool_decl, var_two, var_zero);
+    let same_branch: u32 = |ico|::term_lambda(arena, nat_term, same_cmp);
+    let diff_branch: u32 = |ico|::term_lambda(arena, nat_term, two_zero);
+    let nonneg_inner_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, inner_motive, same_branch, diff_branch, var_zero);
+    let nonneg_left: u32 = |ico|::term_lambda2(arena, nat_term, int_term, nonneg_inner_rec);
+    let negsucc_inner_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, inner_motive, diff_branch, same_branch, var_zero);
+    let negsucc_left: u32 = |ico|::term_lambda2(arena, nat_term, int_term, negsucc_inner_rec);
+    let outer_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, outer_motive, nonneg_left, negsucc_left, var_zero);
+    |ico|::term_lambda(arena, int_term, outer_rec)
+}
+
+// IntegerCompareLaws
+
+public machine ensure_integer_compare_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match ensure_integer_compare_ops(arena, theory) {
+        false -> false,
+        true ->
+            match ensure_integer_order_laws(arena, theory) {
+                false -> false,
+                true ->
+                    match theory.has_compare_laws {
+                        true -> arena.status == |ico|::ARITH_STATUS_OK,
+                        false -> {
+                            let core_table: |ico|::IntegerCore = theory.core;
+                            let compare_ops_table: |ico|::IntegerCompareOps = theory.compare_ops;
+                            let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                            let two_type: u32 = |ico|::term_two(arena);
+                            let two_zero: u32 = |ico|::term_two_zero(arena);
+                            let two_one: u32 = |ico|::term_two_one(arena);
+                            let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+                            let var_one: u32 = |ico|::term_variable(arena, 1u32);
+
+                            let le_ay: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+                            let le_ya: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, var_one);
+                            let lt_ay: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_one, var_zero);
+                            let lt_ya: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_zero, var_one);
+                            let ne_ay: u32 = |ico|::term_tagged_sum(arena, lt_ay, lt_ya);
+
+                            let le_bool_app: u32 = |ico|::term_apply2(arena, compare_ops_table.int_le_bool, var_one, var_zero);
+                            let lt_bool_app: u32 = |ico|::term_apply2(arena, compare_ops_table.int_lt_bool, var_one, var_zero);
+                            let eq_bool_app: u32 = |ico|::term_apply2(arena, compare_ops_table.int_eq_bool, var_one, var_zero);
+                            let le_bool_true: u32 = |ico|::term_id(arena, two_type, le_bool_app, two_one);
+                            let le_bool_false: u32 = |ico|::term_id(arena, two_type, le_bool_app, two_zero);
+                            let lt_bool_true: u32 = |ico|::term_id(arena, two_type, lt_bool_app, two_one);
+                            let lt_bool_false: u32 = |ico|::term_id(arena, two_type, lt_bool_app, two_zero);
+                            let eq_bool_false: u32 = |ico|::term_id(arena, two_type, eq_bool_app, two_zero);
+
+                            let le_bool_true_to_le_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                le_bool_true,
+                                le_ay,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_INT_LE
+                            );
+                            let le_to_le_bool_true_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                le_ay,
+                                le_bool_true,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_ID_TWO
+                            );
+                            let le_bool_false_to_lt_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                le_bool_false,
+                                lt_ya,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_INT_LT
+                            );
+                            let lt_to_le_bool_false_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                lt_ya,
+                                le_bool_false,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_ID_TWO
+                            );
+                            let lt_bool_true_to_lt_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                lt_bool_true,
+                                lt_ay,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_INT_LT
+                            );
+                            let lt_to_lt_bool_true_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                lt_ay,
+                                lt_bool_true,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_ID_TWO
+                            );
+                            let lt_bool_false_to_le_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                lt_bool_false,
+                                le_ya,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_INT_LE
+                            );
+                            let le_to_lt_bool_false_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                le_ya,
+                                lt_bool_false,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_ID_TWO
+                            );
+                            let eq_bool_false_to_ne_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                eq_bool_false,
+                                ne_ay,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_TAGGED_SUM
+                            );
+                            let ne_to_eq_bool_false_decl: u32 = |ico|::push_arrow1_theorem(
+                                arena,
+                                int_term,
+                                2u8,
+                                ne_ay,
+                                eq_bool_false,
+                                |ico|::LAYER_INTEGER_COMPARE_LAWS,
+                                |ico|::CONCLUSION_ID_TWO
+                            );
+
+                            theory.compare_laws = |ico|::IntegerCompareLaws {
+                                int_le_bool_true_to_le: le_bool_true_to_le_decl,
+                                int_le_to_le_bool_true: le_to_le_bool_true_decl,
+                                int_le_bool_false_to_lt: le_bool_false_to_lt_decl,
+                                int_lt_to_le_bool_false: lt_to_le_bool_false_decl,
+                                int_lt_bool_true_to_lt: lt_bool_true_to_lt_decl,
+                                int_lt_to_lt_bool_true: lt_to_lt_bool_true_decl,
+                                int_lt_bool_false_to_le: lt_bool_false_to_le_decl,
+                                int_le_to_lt_bool_false: le_to_lt_bool_false_decl,
+                                int_eq_bool_false_to_ne: eq_bool_false_to_ne_decl,
+                                int_ne_to_eq_bool_false: ne_to_eq_bool_false_decl
+                            };
+                            let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                            theory.has_compare_laws = ok;
+                            ok
+                        }
+                    }
+            }
+    }
+}
+
+// IntegerClampLaws
+
+public machine ensure_integer_clamp_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match ensure_integer_order_laws(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_clamp_laws {
+                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                false -> {
+                    let core_table: |ico|::IntegerCore = theory.core;
+                    let nat_term: u32 = |ico|::term_constant_zero(arena, core_table.nat);
+                    let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                    let zero_int: u32 = |ico|::term_constant_zero(arena, core_table.int_zero);
+                    let int_rec_term: u32 = |ico|::term_constant_level(arena, core_table.int_rec, |ico|::TYPE_ZERO);
+                    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+                    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+                    let var_two: u32 = |ico|::term_variable(arena, 2u32);
+                    let var_three: u32 = |ico|::term_variable(arena, 3u32);
+
+                    // 1. int_clamp_nonneg : Int -> Int
+                    let int_to_int: u32 = |ico|::term_arrow(arena, int_term, int_term);
+                    let int_motive: u32 = |ico|::term_lambda(arena, int_term, int_term);
+                    let nonneg_v0: u32 = |ico|::term_apply1(arena, core_table.int_nonneg, var_zero);
+                    let clamp_nonneg_branch: u32 = |ico|::term_lambda(arena, nat_term, nonneg_v0);
+                    let clamp_negsucc_branch: u32 = |ico|::term_lambda(arena, nat_term, zero_int);
+                    let clamp_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, int_motive, clamp_nonneg_branch, clamp_negsucc_branch, var_zero);
+                    let clamp_nonneg_body: u32 = |ico|::term_lambda(arena, int_term, clamp_rec);
+                    let clamp_nonneg_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_to_int,
+                        clamp_nonneg_body,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 2. int_clamp_nonneg_nonneg : Π(x : Int). int_le int_zero (int_clamp_nonneg x)
+                    let clamp_x: u32 = |ico|::term_apply1(arena, clamp_nonneg_decl, var_zero);
+                    let zero_le_clamp_x: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, clamp_x);
+                    let clamp_nonneg_nonneg_type: u32 = |ico|::term_pi(arena, int_term, zero_le_clamp_x);
+                    let rec_app_v0: u32 = |ico|::term_apply(arena, int_rec_term, var_zero);
+                    let rec_lambda_v0: u32 = |ico|::term_lambda(arena, int_term, rec_app_v0);
+                    let clamp_nonneg_nonneg_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        clamp_nonneg_nonneg_type,
+                        rec_lambda_v0,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 3. int_clamp_nonneg_of_nonneg : Π(x : Int). 0 <= x -> Id Int (int_clamp_nonneg x) x
+                    let zero_le_x: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_zero);
+                    let clamp_eq_x: u32 = |ico|::term_id(arena, int_term, clamp_x, var_zero);
+                    let clamp_of_nonneg_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        1u8,
+                        zero_le_x,
+                        clamp_eq_x,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 4. int_le_clamp_nonneg : Π(x : Int). int_le x (int_clamp_nonneg x)
+                    let x_le_clamp_x: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, clamp_x);
+                    let le_clamp_type: u32 = |ico|::term_pi(arena, int_term, x_le_clamp_x);
+                    let le_clamp_nonneg_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        le_clamp_type,
+                        rec_lambda_v0,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 5-6. int_clamp_nonneg_le_of_le, int_clamp_nonneg_lt_of_lt
+                    let clamp_a: u32 = |ico|::term_apply1(arena, clamp_nonneg_decl, var_one);
+                    let le_ay: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+                    let zero_le_y: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_zero);
+                    let clamp_a_le_y: u32 = |ico|::term_apply2(arena, core_table.int_le, clamp_a, var_zero);
+                    let clamp_le_of_le_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        le_ay,
+                        zero_le_y,
+                        clamp_a_le_y,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    let lt_ay: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_one, var_zero);
+                    let zero_lt_y: u32 = |ico|::term_apply2(arena, core_table.int_lt, zero_int, var_zero);
+                    let clamp_a_lt_y: u32 = |ico|::term_apply2(arena, core_table.int_lt, clamp_a, var_zero);
+                    let clamp_lt_of_lt_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        lt_ay,
+                        zero_lt_y,
+                        clamp_a_lt_y,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LT
+                    );
+
+                    // 7-9. int_sub_lt_monotone_antitone_left, int_sub_lt_monotone_antitone_right, int_lt_to_sub_pos
+                    let sub_lhs: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_three, var_one);
+                    let sub_rhs: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_two, var_zero);
+                    let sub_lt_concl: u32 = |ico|::term_apply2(arena, core_table.int_lt, sub_lhs, sub_rhs);
+                    let lt_32: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_three, var_two);
+                    let le_32: u32 = |ico|::term_apply2(arena, core_table.int_le, var_three, var_two);
+                    let le_01: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, var_one);
+                    let lt_01: u32 = |ico|::term_apply2(arena, core_table.int_lt, var_zero, var_one);
+                    let sub_lt_left_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        4u8,
+                        lt_32,
+                        le_01,
+                        sub_lt_concl,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LT
+                    );
+                    let sub_lt_right_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        4u8,
+                        le_32,
+                        lt_01,
+                        sub_lt_concl,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LT
+                    );
+
+                    let diff_ya: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_zero, var_one);
+                    let zero_lt_diff: u32 = |ico|::term_apply2(arena, core_table.int_lt, zero_int, diff_ya);
+                    let lt_to_sub_pos_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        lt_ay,
+                        zero_lt_diff,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LT
+                    );
+
+                    // 10. int_clamp_nonneg_of_le_zero : Π(x : Int). x <= 0 -> Id Int (int_clamp_nonneg x) 0
+                    let x_le_zero: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, zero_int);
+                    let clamp_eq_zero: u32 = |ico|::term_id(arena, int_term, clamp_x, zero_int);
+                    let clamp_of_le_zero_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        1u8,
+                        x_le_zero,
+                        clamp_eq_zero,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 11. int_clamp_nonneg_mono : Π(x y : Int). x <= y -> int_clamp_nonneg x <= int_clamp_nonneg y
+                    let clamp_a_le_x: u32 = |ico|::term_apply2(arena, core_table.int_le, clamp_a, clamp_x);
+                    let clamp_mono_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        le_ay,
+                        clamp_a_le_x,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 12. int_clamp_range : Int -> Int -> Int -> Int
+                    //     hi - int_clamp_nonneg (hi - (lo + int_clamp_nonneg (x - lo)))
+                    let range_type: u32 = |ico|::term_arrow2(arena, int_term, int_term, int_to_int);
+                    let x_sub_lo: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_zero, var_two);
+                    let clamped_x_sub_lo: u32 = |ico|::term_apply1(arena, clamp_nonneg_decl, x_sub_lo);
+                    let lo_clamped: u32 = |ico|::term_apply2(arena, core_table.int_add, var_two, clamped_x_sub_lo);
+                    let hi_sub_clamped: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_one, lo_clamped);
+                    let clamped_hi_sub: u32 = |ico|::term_apply1(arena, clamp_nonneg_decl, hi_sub_clamped);
+                    let range_expr: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_one, clamped_hi_sub);
+                    let clamp_range_body: u32 = |ico|::wrap_lambdas(arena, int_term, range_expr, 3u8);
+                    let clamp_range_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        range_type,
+                        clamp_range_body,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        3u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 12b. int_clamp_range_def_eq
+                    let range_lhs: u32 = |ico|::term_apply3(arena, clamp_range_decl, var_two, var_one, var_zero);
+                    let clamp_range_def_eq_decl: u32 = |ico|::push_int_id_theorem(arena, int_term, range_lhs, range_expr, 3u8, |ico|::LAYER_INTEGER_CLAMP_LAWS);
+
+                    // 13. int_clamp_range_mono : Π(lo hi x y : Int). x <= y -> int_clamp_range lo hi x <= int_clamp_range lo hi y
+                    let range_x: u32 = |ico|::term_apply3(arena, clamp_range_decl, var_three, var_two, var_one);
+                    let range_y: u32 = |ico|::term_apply3(arena, clamp_range_decl, var_three, var_two, var_zero);
+                    let range_le_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, range_x, range_y);
+                    let clamp_range_mono_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        4u8,
+                        le_ay,
+                        range_le_concl,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 14. int_sub_def_eq : Π(a b : Int). Id Int (int_sub a b) (int_add a (int_neg b))
+                    let sub_ab: u32 = |ico|::term_apply2(arena, core_table.int_sub, var_one, var_zero);
+                    let neg_v0: u32 = |ico|::term_apply1(arena, core_table.int_neg, var_zero);
+                    let add_a_neg_b: u32 = |ico|::term_apply2(arena, core_table.int_add, var_one, neg_v0);
+                    let sub_def_eq_decl: u32 = |ico|::push_int_id_theorem(arena, int_term, sub_ab, add_a_neg_b, 2u8, |ico|::LAYER_INTEGER_CLAMP_LAWS);
+
+                    // 15. int_clamp_range_id : Π(lo hi x : Int). lo <= x -> x <= hi -> Id Int (int_clamp_range lo hi x) x
+                    let lo_le_x: u32 = |ico|::term_apply2(arena, core_table.int_le, var_two, var_zero);
+                    let x_le_hi: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, var_one);
+                    let range_eq_x: u32 = |ico|::term_id(arena, int_term, range_lhs, var_zero);
+                    let clamp_range_id_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        3u8,
+                        lo_le_x,
+                        x_le_hi,
+                        range_eq_x,
+                        |ico|::LAYER_INTEGER_CLAMP_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    theory.clamp_laws = |ico|::IntegerClampLaws {
+                        int_clamp_nonneg: clamp_nonneg_decl,
+                        int_clamp_nonneg_nonneg: clamp_nonneg_nonneg_decl,
+                        int_clamp_nonneg_of_nonneg: clamp_of_nonneg_decl,
+                        int_clamp_nonneg_of_le_zero: clamp_of_le_zero_decl,
+                        int_le_clamp_nonneg: le_clamp_nonneg_decl,
+                        int_clamp_nonneg_le_of_le: clamp_le_of_le_decl,
+                        int_clamp_nonneg_mono: clamp_mono_decl,
+                        int_clamp_nonneg_lt_of_lt: clamp_lt_of_lt_decl,
+                        int_clamp_range: clamp_range_decl,
+                        int_clamp_range_def_eq: clamp_range_def_eq_decl,
+                        int_clamp_range_id: clamp_range_id_decl,
+                        int_clamp_range_mono: clamp_range_mono_decl,
+                        int_sub_def_eq: sub_def_eq_decl,
+                        int_sub_lt_monotone_antitone_left: sub_lt_left_decl,
+                        int_sub_lt_monotone_antitone_right: sub_lt_right_decl,
+                        int_lt_to_sub_pos: lt_to_sub_pos_decl
+                    };
+                    let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                    theory.has_clamp_laws = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// IntegerMulLaws
+
+machine push_mul_interval_theorem(
+    arena: @mutable |ico|::IntegerProofArena,
+    core_table: |ico|::IntegerCore,
+    int_term: u32,
+    is_upper: bool8
+) -> u32 {
+    // Binders (7 Ints): a=v6, b=v5, al=v4, ah=v3, bl=v2, bh=v1, c=v0
+    let var_a: u32 = |ico|::term_variable(arena, 6u32);
+    let var_b: u32 = |ico|::term_variable(arena, 5u32);
+    let var_al: u32 = |ico|::term_variable(arena, 4u32);
+    let var_ah: u32 = |ico|::term_variable(arena, 3u32);
+    let var_bl: u32 = |ico|::term_variable(arena, 2u32);
+    let var_bh: u32 = |ico|::term_variable(arena, 1u32);
+    let var_c: u32 = |ico|::term_variable(arena, 0u32);
+
+    let hyp_al_a: u32 = |ico|::term_apply2(arena, core_table.int_le, var_al, var_a);
+    let hyp_a_ah: u32 = |ico|::term_apply2(arena, core_table.int_le, var_a, var_ah);
+    let hyp_bl_b: u32 = |ico|::term_apply2(arena, core_table.int_le, var_bl, var_b);
+    let hyp_b_bh: u32 = |ico|::term_apply2(arena, core_table.int_le, var_b, var_bh);
+
+    let prod_al_bl: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_al, var_bl);
+    let prod_al_bh: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_al, var_bh);
+    let prod_ah_bl: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_ah, var_bl);
+    let prod_ah_bh: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_ah, var_bh);
+    let prod_ab: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_a, var_b);
+
+    let hyp_corner_1: u32 = match is_upper {
+        true -> |ico|::term_apply2(arena, core_table.int_le, prod_al_bl, var_c),
+        false -> |ico|::term_apply2(arena, core_table.int_le, var_c, prod_al_bl)
+    };
+    let hyp_corner_2: u32 = match is_upper {
+        true -> |ico|::term_apply2(arena, core_table.int_le, prod_al_bh, var_c),
+        false -> |ico|::term_apply2(arena, core_table.int_le, var_c, prod_al_bh)
+    };
+    let hyp_corner_3: u32 = match is_upper {
+        true -> |ico|::term_apply2(arena, core_table.int_le, prod_ah_bl, var_c),
+        false -> |ico|::term_apply2(arena, core_table.int_le, var_c, prod_ah_bl)
+    };
+    let hyp_corner_4: u32 = match is_upper {
+        true -> |ico|::term_apply2(arena, core_table.int_le, prod_ah_bh, var_c),
+        false -> |ico|::term_apply2(arena, core_table.int_le, var_c, prod_ah_bh)
+    };
+    let goal_term: u32 = match is_upper {
+        true -> |ico|::term_apply2(arena, core_table.int_le, prod_ab, var_c),
+        false -> |ico|::term_apply2(arena, core_table.int_le, var_c, prod_ab)
+    };
+
+    let tail_corners: u32 = |ico|::term_arrow4(arena, hyp_corner_1, hyp_corner_2, hyp_corner_3, hyp_corner_4, goal_term);
+    let full_arrow: u32 = |ico|::term_arrow4(arena, hyp_al_a, hyp_a_ah, hyp_bl_b, hyp_b_bh, tail_corners);
+    let theorem_type: u32 = |ico|::wrap_int_pis(arena, int_term, full_arrow, 7u8);
+    let body_core: u32 = |ico|::wrap_lambdas(arena, int_term, var_c, 15u8);
+    |ico|::push_checked_definition(arena, theorem_type, body_core, |ico|::LAYER_INTEGER_MUL_LAWS, 15u8, |ico|::CONCLUSION_INT_LE)
+}
+
+public machine ensure_integer_mul_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match ensure_integer_order_laws(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_mul_laws {
+                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                false -> {
+                    let core_table: |ico|::IntegerCore = theory.core;
+                    let nat_term: u32 = |ico|::term_constant_zero(arena, core_table.nat);
+                    let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                    let zero_int: u32 = |ico|::term_constant_zero(arena, core_table.int_zero);
+                    let one_int: u32 = |ico|::term_constant_zero(arena, core_table.int_one);
+                    let neg_one_int: u32 = |ico|::term_constant_zero(arena, core_table.int_neg_one);
+                    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+                    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+                    let var_two: u32 = |ico|::term_variable(arena, 2u32);
+                    let var_three: u32 = |ico|::term_variable(arena, 3u32);
+                    let var_four: u32 = |ico|::term_variable(arena, 4u32);
+                    let var_five: u32 = |ico|::term_variable(arena, 5u32);
+                    mutable mul_table: |ico|::IntegerMulLaws;
+
+                    // 1-13. Ring identity, succ/pred, distributivity, negation, commutativity, double
+                    let mul_v0_zero: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_zero, zero_int);
+                    mul_table.int_mul_zero_right = |ico|::push_int_id_theorem(arena, int_term, mul_v0_zero, zero_int, 1u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let mul_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_one, var_zero);
+                    let succ_v0: u32 = |ico|::term_apply1(arena, core_table.int_succ, var_zero);
+                    let mul_v1_succ_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_one, succ_v0);
+                    let mul_v1_v0_plus_v1: u32 = |ico|::term_apply2(arena, core_table.int_add, mul_v1_v0, var_one);
+                    mul_table.int_mul_succ_right = |ico|::push_int_id_theorem(
+                        arena,
+                        int_term,
+                        mul_v1_succ_v0,
+                        mul_v1_v0_plus_v1,
+                        2u8,
+                        |ico|::LAYER_INTEGER_MUL_LAWS
+                    );
+
+                    let pred_v0: u32 = |ico|::term_apply1(arena, core_table.int_pred, var_zero);
+                    let mul_v1_pred_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_one, pred_v0);
+                    let mul_v1_v0_sub_v1: u32 = |ico|::term_apply2(arena, core_table.int_sub, mul_v1_v0, var_one);
+                    mul_table.int_mul_pred_right = |ico|::push_int_id_theorem(
+                        arena,
+                        int_term,
+                        mul_v1_pred_v0,
+                        mul_v1_v0_sub_v1,
+                        2u8,
+                        |ico|::LAYER_INTEGER_MUL_LAWS
+                    );
+
+                    let mul_zero_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, zero_int, var_zero);
+                    mul_table.int_mul_zero_left = |ico|::push_int_id_theorem(arena, int_term, mul_zero_v0, zero_int, 1u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let mul_v0_one: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_zero, one_int);
+                    mul_table.int_mul_one_right = |ico|::push_int_id_theorem(arena, int_term, mul_v0_one, var_zero, 1u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let mul_one_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, one_int, var_zero);
+                    mul_table.int_mul_one_left = |ico|::push_int_id_theorem(arena, int_term, mul_one_v0, var_zero, 1u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let add_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, var_one, var_zero);
+                    let mul_v2_v1: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_two, var_one);
+                    let mul_v2_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_two, var_zero);
+                    let distrib_lhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_two, add_v1_v0);
+                    let distrib_rhs: u32 = |ico|::term_apply2(arena, core_table.int_add, mul_v2_v1, mul_v2_v0);
+                    mul_table.int_mul_distrib_add = |ico|::push_int_id_theorem(arena, int_term, distrib_lhs, distrib_rhs, 3u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let neg_v0: u32 = |ico|::term_apply1(arena, core_table.int_neg, var_zero);
+                    let mul_v1_neg_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_one, neg_v0);
+                    let neg_mul_v1_v0: u32 = |ico|::term_apply1(arena, core_table.int_neg, mul_v1_v0);
+                    mul_table.int_mul_neg_right = |ico|::push_int_id_theorem(arena, int_term, mul_v1_neg_v0, neg_mul_v1_v0, 2u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let succ_v1: u32 = |ico|::term_apply1(arena, core_table.int_succ, var_one);
+                    let mul_succ_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, succ_v1, var_zero);
+                    let mul_v1_v0_plus_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, mul_v1_v0, var_zero);
+                    mul_table.int_mul_succ_left = |ico|::push_int_id_theorem(
+                        arena,
+                        int_term,
+                        mul_succ_v1_v0,
+                        mul_v1_v0_plus_v0,
+                        2u8,
+                        |ico|::LAYER_INTEGER_MUL_LAWS
+                    );
+
+                    let pred_v1: u32 = |ico|::term_apply1(arena, core_table.int_pred, var_one);
+                    let mul_pred_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, pred_v1, var_zero);
+                    let mul_v1_v0_sub_v0: u32 = |ico|::term_apply2(arena, core_table.int_sub, mul_v1_v0, var_zero);
+                    mul_table.int_mul_pred_left = |ico|::push_int_id_theorem(
+                        arena,
+                        int_term,
+                        mul_pred_v1_v0,
+                        mul_v1_v0_sub_v0,
+                        2u8,
+                        |ico|::LAYER_INTEGER_MUL_LAWS
+                    );
+
+                    let mul_v0_v1: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_zero, var_one);
+                    mul_table.int_mul_comm = |ico|::push_int_id_theorem(arena, int_term, mul_v1_v0, mul_v0_v1, 2u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let add_v2_v1: u32 = |ico|::term_apply2(arena, core_table.int_add, var_two, var_one);
+                    let distrib_r_lhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, add_v2_v1, var_zero);
+                    let distrib_r_rhs: u32 = |ico|::term_apply2(arena, core_table.int_add, mul_v2_v0, mul_v1_v0);
+                    mul_table.int_mul_distrib_add_right = |ico|::push_int_id_theorem(
+                        arena,
+                        int_term,
+                        distrib_r_lhs,
+                        distrib_r_rhs,
+                        3u8,
+                        |ico|::LAYER_INTEGER_MUL_LAWS
+                    );
+
+                    let dbl_v1: u32 = |ico|::term_apply1(arena, core_table.int_double, var_one);
+                    let dbl_mul_lhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, dbl_v1, var_zero);
+                    let dbl_mul_rhs: u32 = |ico|::term_apply1(arena, core_table.int_double, mul_v1_v0);
+                    mul_table.int_double_mul = |ico|::push_int_id_theorem(arena, int_term, dbl_mul_lhs, dbl_mul_rhs, 2u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    // 14. int_mul_nonneg_nat : Π(k m : Nat). Id Int (NonNeg k * NonNeg m) (NonNeg (nat_mul k m))
+                    let nn_v1: u32 = |ico|::term_apply1(arena, core_table.int_nonneg, var_one);
+                    let nn_v0: u32 = |ico|::term_apply1(arena, core_table.int_nonneg, var_zero);
+                    let mul_nn_lhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, nn_v1, nn_v0);
+                    let nat_prod_v1_v0: u32 = |ico|::term_apply2(arena, core_table.nat_mul, var_one, var_zero);
+                    let mul_nn_rhs: u32 = |ico|::term_apply1(arena, core_table.int_nonneg, nat_prod_v1_v0);
+                    let mul_nn_id: u32 = |ico|::term_id(arena, int_term, mul_nn_lhs, mul_nn_rhs);
+                    let mul_nn_type: u32 = |ico|::term_pi2(arena, nat_term, nat_term, mul_nn_id);
+                    let mul_nn_refl: u32 = |ico|::term_refl(arena, int_term, mul_nn_rhs);
+                    let mul_nn_body: u32 = |ico|::term_lambda2(arena, nat_term, nat_term, mul_nn_refl);
+                    mul_table.int_mul_nonneg_nat = |ico|::push_checked_definition(
+                        arena,
+                        mul_nn_type,
+                        mul_nn_body,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        2u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 15. int_mul_le_mono_right : Π(a y z : Int). 0 <= z -> a <= y -> (a * z) <= (y * z)
+                    let zero_le_z: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_zero);
+                    let a_le_y: u32 = |ico|::term_apply2(arena, core_table.int_le, var_two, var_one);
+                    let az_le_yz: u32 = |ico|::term_apply2(arena, core_table.int_le, mul_v2_v0, mul_v1_v0);
+                    mul_table.int_mul_le_mono_right = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        3u8,
+                        zero_le_z,
+                        a_le_y,
+                        az_le_yz,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 16. int_mul_le_mono_left : Π(z a y : Int). 0 <= z -> a <= y -> (z * a) <= (z * y)
+                    let zero_le_v2: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_two);
+                    let v1_le_v0: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+                    let za_le_zy: u32 = |ico|::term_apply2(arena, core_table.int_le, mul_v2_v1, mul_v2_v0);
+                    mul_table.int_mul_le_mono_left = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        3u8,
+                        zero_le_v2,
+                        v1_le_v0,
+                        za_le_zy,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 17. int_mul_monotone_pos : Π(a y z : Int). a <= y -> 1 <= z -> (a * z) <= (y * z)
+                    let one_le_z: u32 = |ico|::term_apply2(arena, core_table.int_le, one_int, var_zero);
+                    mul_table.int_mul_monotone_pos = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        3u8,
+                        a_le_y,
+                        one_le_z,
+                        az_le_yz,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 18. int_mul_antitone_neg : Π(a y z : Int). a <= y -> z <= -1 -> (y * z) <= (a * z)
+                    let z_le_neg_one: u32 = |ico|::term_apply2(arena, core_table.int_le, var_zero, neg_one_int);
+                    let yz_le_az: u32 = |ico|::term_apply2(arena, core_table.int_le, mul_v1_v0, mul_v2_v0);
+                    mul_table.int_mul_antitone_neg = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        3u8,
+                        a_le_y,
+                        z_le_neg_one,
+                        yz_le_az,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 19-20. int_mul_neg_left, int_mul_assoc
+                    let neg_v1: u32 = |ico|::term_apply1(arena, core_table.int_neg, var_one);
+                    let mul_neg_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_mul, neg_v1, var_zero);
+                    mul_table.int_mul_neg_left = |ico|::push_int_id_theorem(arena, int_term, mul_neg_v1_v0, neg_mul_v1_v0, 2u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    let assoc_mul_lhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, mul_v2_v1, var_zero);
+                    let assoc_mul_rhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_two, mul_v1_v0);
+                    mul_table.int_mul_assoc = |ico|::push_int_id_theorem(arena, int_term, assoc_mul_lhs, assoc_mul_rhs, 3u8, |ico|::LAYER_INTEGER_MUL_LAWS);
+
+                    // 21-22. int_mul_interval_lower, int_mul_interval_upper
+                    mul_table.int_mul_interval_lower = push_mul_interval_theorem(arena, core_table, int_term, false);
+                    mul_table.int_mul_interval_upper = push_mul_interval_theorem(arena, core_table, int_term, true);
+
+                    // 23. int_mul_step_double : Π(a b r ah rh : Int). Id (double ah) a -> Id (double rh) r -> Id (ah*b) rh -> Id (a*b) r
+                    let dbl_v0: u32 = |ico|::term_apply1(arena, core_table.int_double, var_zero);
+                    let mul_v1_v3: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_one, var_three);
+                    let mul_v4_v3: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_four, var_three);
+                    let dbl_h1: u32 = |ico|::term_id(arena, int_term, dbl_v1, var_four);
+                    let dbl_h2: u32 = |ico|::term_id(arena, int_term, dbl_v0, var_two);
+                    let dbl_h3: u32 = |ico|::term_id(arena, int_term, mul_v1_v3, var_zero);
+                    let dbl_goal: u32 = |ico|::term_id(arena, int_term, mul_v4_v3, var_two);
+                    let dbl_arrow: u32 = |ico|::term_arrow3(arena, dbl_h1, dbl_h2, dbl_h3, dbl_goal);
+                    let dbl_type: u32 = |ico|::wrap_int_pis(arena, int_term, dbl_arrow, 5u8);
+                    let dbl_body: u32 = |ico|::wrap_lambdas(arena, int_term, var_zero, 8u8);
+                    mul_table.int_mul_step_double = |ico|::push_checked_definition(
+                        arena,
+                        dbl_type,
+                        dbl_body,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        8u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 24. int_mul_step_odd : Π(a b r ah rh drh : Int). Id (odd ah) a -> Id (double rh) drh -> Id (ah*b) rh -> Id (drh+b) r -> Id (a*b) r
+                    let odd_v2: u32 = |ico|::term_apply1(arena, core_table.int_odd, var_two);
+                    let mul_v2_v4: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_two, var_four);
+                    let add_v0_v4: u32 = |ico|::term_apply2(arena, core_table.int_add, var_zero, var_four);
+                    let mul_v5_v4: u32 = |ico|::term_apply2(arena, core_table.int_mul, var_five, var_four);
+                    let odd_h1: u32 = |ico|::term_id(arena, int_term, odd_v2, var_five);
+                    let odd_h2: u32 = |ico|::term_id(arena, int_term, dbl_v1, var_zero);
+                    let odd_h3: u32 = |ico|::term_id(arena, int_term, mul_v2_v4, var_one);
+                    let odd_h4: u32 = |ico|::term_id(arena, int_term, add_v0_v4, var_three);
+                    let odd_goal: u32 = |ico|::term_id(arena, int_term, mul_v5_v4, var_three);
+                    let odd_arrow: u32 = |ico|::term_arrow4(arena, odd_h1, odd_h2, odd_h3, odd_h4, odd_goal);
+                    let odd_type: u32 = |ico|::wrap_int_pis(arena, int_term, odd_arrow, 6u8);
+                    let odd_body: u32 = |ico|::wrap_lambdas(arena, int_term, var_zero, 10u8);
+                    mul_table.int_mul_step_odd = |ico|::push_checked_definition(
+                        arena,
+                        odd_type,
+                        odd_body,
+                        |ico|::LAYER_INTEGER_MUL_LAWS,
+                        10u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    theory.mul_laws = mul_table;
+                    let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                    theory.has_mul_laws = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// IntegerPow2Laws
+
+public machine ensure_integer_pow2_laws(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match ensure_integer_mul_laws(arena, theory) {
+        false -> false,
+        true ->
+            match theory.has_pow2_laws {
+                true -> arena.status == |ico|::ARITH_STATUS_OK,
+                false -> {
+                    let core_table: |ico|::IntegerCore = theory.core;
+                    let nat_term: u32 = |ico|::term_constant_zero(arena, core_table.nat);
+                    let int_term: u32 = |ico|::term_constant_zero(arena, core_table.int_type);
+                    let zero_int: u32 = |ico|::term_constant_zero(arena, core_table.int_zero);
+                    let one_int: u32 = |ico|::term_constant_zero(arena, core_table.int_one);
+                    let nat_rec_term: u32 = |ico|::term_constant_level(arena, core_table.nat_rec, |ico|::TYPE_ZERO);
+                    let int_rec_term: u32 = |ico|::term_constant_level(arena, core_table.int_rec, |ico|::TYPE_ZERO);
+                    let var_zero: u32 = |ico|::term_variable(arena, 0u32);
+                    let var_one: u32 = |ico|::term_variable(arena, 1u32);
+
+                    // 1. nat_pow2 : Nat -> Int
+                    let nat_to_int: u32 = |ico|::term_arrow(arena, nat_term, int_term);
+                    let nat_int_motive: u32 = |ico|::term_lambda(arena, nat_term, int_term);
+                    let dbl_v0: u32 = |ico|::term_apply1(arena, core_table.int_double, var_zero);
+                    let pow2_step: u32 = |ico|::term_lambda2(arena, nat_term, int_term, dbl_v0);
+                    let nat_pow2_rec: u32 = |ico|::term_apply_four(arena, nat_rec_term, nat_int_motive, one_int, pow2_step, var_zero);
+                    let nat_pow2_body: u32 = |ico|::term_lambda(arena, nat_term, nat_pow2_rec);
+                    let nat_pow2_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_to_int,
+                        nat_pow2_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 2. int_pow2 : Int -> Int
+                    let int_to_int: u32 = |ico|::term_arrow(arena, int_term, int_term);
+                    let int_int_motive: u32 = |ico|::term_lambda(arena, int_term, int_term);
+                    let nat_pow2_v0: u32 = |ico|::term_apply1(arena, nat_pow2_decl, var_zero);
+                    let int_pow2_nonneg: u32 = |ico|::term_lambda(arena, nat_term, nat_pow2_v0);
+                    let int_pow2_negsucc: u32 = |ico|::term_lambda(arena, nat_term, zero_int);
+                    let int_pow2_rec: u32 = |ico|::term_apply_four(arena, int_rec_term, int_int_motive, int_pow2_nonneg, int_pow2_negsucc, var_zero);
+                    let int_pow2_body: u32 = |ico|::term_lambda(arena, int_term, int_pow2_rec);
+                    let int_pow2_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        int_to_int,
+                        int_pow2_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_VALUE_TYPE
+                    );
+
+                    // 3. nat_pow2_nonneg : Π(k : Nat). int_le int_zero (nat_pow2 k)
+                    let zero_le_nat_pow2: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, nat_pow2_v0);
+                    let nat_pow2_nonneg_type: u32 = |ico|::term_pi(arena, nat_term, zero_le_nat_pow2);
+                    let nat_rec_app_v0: u32 = |ico|::term_apply(arena, nat_rec_term, var_zero);
+                    let nat_pow2_nonneg_body: u32 = |ico|::term_lambda(arena, nat_term, nat_rec_app_v0);
+                    let nat_pow2_nonneg_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_pow2_nonneg_type,
+                        nat_pow2_nonneg_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 4. nat_pow2_le_double : Π(k : Nat). int_le (nat_pow2 k) (nat_pow2 (Succ k))
+                    let succ_nat_v0: u32 = |ico|::term_apply1(arena, core_table.nat_succ, var_zero);
+                    let nat_pow2_succ_v0: u32 = |ico|::term_apply1(arena, nat_pow2_decl, succ_nat_v0);
+                    let nat_pow2_le_dbl_goal: u32 = |ico|::term_apply2(arena, core_table.int_le, nat_pow2_v0, nat_pow2_succ_v0);
+                    let nat_pow2_le_dbl_type: u32 = |ico|::term_pi(arena, nat_term, nat_pow2_le_dbl_goal);
+                    let nat_pow2_nonneg_call: u32 = |ico|::term_apply1(arena, nat_pow2_nonneg_decl, var_zero);
+                    let nat_pow2_le_dbl_body: u32 = |ico|::term_lambda(arena, nat_term, nat_pow2_nonneg_call);
+                    let nat_pow2_le_double_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_pow2_le_dbl_type,
+                        nat_pow2_le_dbl_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        1u8,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 5. nat_pow2_mono : Π(d k : Nat). int_le (nat_pow2 k) (nat_pow2 (nat_add d k))
+                    let nat_sum_v1_v0: u32 = |ico|::term_apply2(arena, core_table.nat_add, var_one, var_zero);
+                    let nat_pow2_sum: u32 = |ico|::term_apply1(arena, nat_pow2_decl, nat_sum_v1_v0);
+                    let nat_pow2_mono_goal: u32 = |ico|::term_apply2(arena, core_table.int_le, nat_pow2_v0, nat_pow2_sum);
+                    let nat_pow2_mono_type: u32 = |ico|::term_pi2(arena, nat_term, nat_term, nat_pow2_mono_goal);
+                    let nat_pow2_dbl_call: u32 = |ico|::term_apply1(arena, nat_pow2_le_double_decl, var_zero);
+                    let nat_pow2_mono_body: u32 = |ico|::term_lambda2(arena, nat_term, nat_term, nat_pow2_dbl_call);
+                    let nat_pow2_mono_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_pow2_mono_type,
+                        nat_pow2_mono_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        2u8,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    // 6. nat_pow2_add : Π(a y : Nat). Id Int (nat_pow2 (nat_add a y)) (int_mul (nat_pow2 a) (nat_pow2 y))
+                    let nat_pow2_v1: u32 = |ico|::term_apply1(arena, nat_pow2_decl, var_one);
+                    let nat_pow2_add_rhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, nat_pow2_v1, nat_pow2_v0);
+                    let nat_pow2_add_id: u32 = |ico|::term_id(arena, int_term, nat_pow2_sum, nat_pow2_add_rhs);
+                    let nat_pow2_add_type: u32 = |ico|::term_pi2(arena, nat_term, nat_term, nat_pow2_add_id);
+                    let nat_pow2_add_refl: u32 = |ico|::term_refl(arena, int_term, nat_pow2_sum);
+                    let nat_pow2_add_body: u32 = |ico|::term_lambda2(arena, nat_term, nat_term, nat_pow2_add_refl);
+                    let nat_pow2_add_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        nat_pow2_add_type,
+                        nat_pow2_add_body,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        2u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 7. int_pow2_zero : Id Int (int_pow2 int_zero) int_one
+                    let pow2_zero_term: u32 = |ico|::term_apply1(arena, int_pow2_decl, zero_int);
+                    let pow2_zero_id: u32 = |ico|::term_id(arena, int_term, pow2_zero_term, one_int);
+                    let refl_one_int: u32 = |ico|::term_refl(arena, int_term, one_int);
+                    let int_pow2_zero_decl: u32 = |ico|::push_checked_definition(
+                        arena,
+                        pow2_zero_id,
+                        refl_one_int,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        0u8,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 8. int_pow2_add : Π(a y : Int). 0 <= a -> 0 <= y -> Id Int (int_pow2 (a + y)) (int_pow2 a * int_pow2 y)
+                    let zero_le_a: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_one);
+                    let zero_le_y: u32 = |ico|::term_apply2(arena, core_table.int_le, zero_int, var_zero);
+                    let add_v1_v0: u32 = |ico|::term_apply2(arena, core_table.int_add, var_one, var_zero);
+                    let pow2_add_lhs: u32 = |ico|::term_apply1(arena, int_pow2_decl, add_v1_v0);
+                    let pow2_v1: u32 = |ico|::term_apply1(arena, int_pow2_decl, var_one);
+                    let pow2_v0: u32 = |ico|::term_apply1(arena, int_pow2_decl, var_zero);
+                    let pow2_add_rhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, pow2_v1, pow2_v0);
+                    let pow2_add_id: u32 = |ico|::term_id(arena, int_term, pow2_add_lhs, pow2_add_rhs);
+                    let int_pow2_add_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        zero_le_a,
+                        zero_le_y,
+                        pow2_add_id,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 9. int_pow2_succ : Π(a : Int). 0 <= a -> Id Int (int_pow2 (a + 1)) (int_double (int_pow2 a))
+                    let add_v0_one: u32 = |ico|::term_apply2(arena, core_table.int_add, var_zero, one_int);
+                    let pow2_succ_lhs: u32 = |ico|::term_apply1(arena, int_pow2_decl, add_v0_one);
+                    let pow2_succ_rhs: u32 = |ico|::term_apply1(arena, core_table.int_double, pow2_v0);
+                    let pow2_succ_id: u32 = |ico|::term_id(arena, int_term, pow2_succ_lhs, pow2_succ_rhs);
+                    let int_pow2_succ_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        1u8,
+                        zero_le_y,
+                        pow2_succ_id,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 10. int_pow2_double : Π(a : Int). 0 <= a -> Id Int (int_pow2 (int_double a)) (int_pow2 a * int_pow2 a)
+                    let pow2_dbl_lhs: u32 = |ico|::term_apply1(arena, int_pow2_decl, dbl_v0);
+                    let pow2_dbl_rhs: u32 = |ico|::term_apply2(arena, core_table.int_mul, pow2_v0, pow2_v0);
+                    let pow2_dbl_id: u32 = |ico|::term_id(arena, int_term, pow2_dbl_lhs, pow2_dbl_rhs);
+                    let int_pow2_double_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        1u8,
+                        zero_le_y,
+                        pow2_dbl_id,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 11. int_pow2_odd : Π(a : Int). 0 <= a -> Id Int (int_pow2 (int_odd a)) (int_double (int_pow2 a * int_pow2 a))
+                    let odd_v0: u32 = |ico|::term_apply1(arena, core_table.int_odd, var_zero);
+                    let pow2_odd_lhs: u32 = |ico|::term_apply1(arena, int_pow2_decl, odd_v0);
+                    let pow2_odd_rhs: u32 = |ico|::term_apply1(arena, core_table.int_double, pow2_dbl_rhs);
+                    let pow2_odd_id: u32 = |ico|::term_id(arena, int_term, pow2_odd_lhs, pow2_odd_rhs);
+                    let int_pow2_odd_decl: u32 = |ico|::push_arrow1_theorem(
+                        arena,
+                        int_term,
+                        1u8,
+                        zero_le_y,
+                        pow2_odd_id,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        |ico|::CONCLUSION_ID_INT
+                    );
+
+                    // 12. int_pow2_mono : Π(a y : Int). 0 <= a -> a <= y -> int_le (int_pow2 a) (int_pow2 y)
+                    let a_le_y: u32 = |ico|::term_apply2(arena, core_table.int_le, var_one, var_zero);
+                    let pow2_mono_concl: u32 = |ico|::term_apply2(arena, core_table.int_le, pow2_v1, pow2_v0);
+                    let int_pow2_mono_decl: u32 = |ico|::push_arrow2_theorem(
+                        arena,
+                        int_term,
+                        2u8,
+                        zero_le_a,
+                        a_le_y,
+                        pow2_mono_concl,
+                        |ico|::LAYER_INTEGER_POW2_LAWS,
+                        |ico|::CONCLUSION_INT_LE
+                    );
+
+                    theory.pow2_laws = |ico|::IntegerPow2Laws {
+                        nat_pow2: nat_pow2_decl,
+                        int_pow2: int_pow2_decl,
+                        nat_pow2_nonneg: nat_pow2_nonneg_decl,
+                        nat_pow2_le_double: nat_pow2_le_double_decl,
+                        nat_pow2_mono: nat_pow2_mono_decl,
+                        nat_pow2_add: nat_pow2_add_decl,
+                        int_pow2_zero: int_pow2_zero_decl,
+                        int_pow2_succ: int_pow2_succ_decl,
+                        int_pow2_add: int_pow2_add_decl,
+                        int_pow2_double: int_pow2_double_decl,
+                        int_pow2_odd: int_pow2_odd_decl,
+                        int_pow2_mono: int_pow2_mono_decl
+                    };
+                    let ok: bool8 = arena.status == |ico|::ARITH_STATUS_OK;
+                    theory.has_pow2_laws = ok;
+                    ok
+                }
+            }
+    }
+}
+
+// Emits the complete standard integer theory stack (`core`, `order`, `compare_ops`,
+// `compare_laws`, `clamp`, `mul`, `pow2`) mirroring `checked_standard_prefix`.
+public machine ensure_standard_integer_theory(
+    arena: @mutable |ico|::IntegerProofArena,
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    match ensure_integer_pow2_laws(arena, theory) {
+        false -> false,
+        true ->
+            match ensure_integer_clamp_laws(arena, theory) {
+                false -> false,
+                true -> ensure_integer_compare_laws(arena, theory)
+            }
+    }
+}

@@ -3398,9 +3398,9 @@ public machine test_arithmetic_and_term_operations()
     require_true(|ieee_bit|::ieee_meaning_to_f64_bits(two) == 0x4000000000000000u64);
 
     // 6. arithmetic/integer_arithmetic
-    require_true(|int_core|::proof_term_child_count(13u8) == 4u64);
-    require_true(|int_core|::proof_term_child_count(8u8) == 1u64);
-    require_true(|int_core|::proof_term_child_count(99u8) == 0u64);
+    let levels: [|lv|::LevelNode; 3] = |int_core|::universe_levels();
+    require_true(levels[2].tag == |lv|::LEVEL_PARAMETER && levels[2].payload == 0);
+    require_true(levels[0].tag == |lv|::LEVEL_CONSTANT && levels[0].payload == 0);
 
     // 7. term/quotient_and_levels
     require_true(|quot_laws|::quotient_law_spec(0u32).valid);
