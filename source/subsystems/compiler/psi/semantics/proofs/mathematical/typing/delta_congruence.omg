@@ -2,7 +2,7 @@
 // heads stay with the ordinary conversion driver for weak-head reduction.
 use {psi_mathematical_term_arena}/levels.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as terms;
-use term/structural_equality.omg as equality;
+use {psi_mathematical_term_arena}/structural_equality.omg as equality;
 
 public data Outcome [copy] {
     case Proven;

@@ -7,7 +7,7 @@
 
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
-use term/structural_equality.omg as seq_eq;
+use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
 use {psi_mathematical_term_arena}/levels.omg as levels_mod;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as terms_mod;
 

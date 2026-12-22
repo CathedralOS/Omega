@@ -1,6 +1,6 @@
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use typing/delta_congruence.omg as delta;
-use term/structural_equality.omg as seq_eq;
+use {psi_mathematical_term_arena}/structural_equality.omg as seq_eq;
 use proof_evidence/signature_prefixes.omg as prefixes;
 // Unit & parity tests for `signature_tables.omg` and `signature_and_proof_evidence.omg`.
 
