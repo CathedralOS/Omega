@@ -275,6 +275,14 @@ pub(crate) fn validate_terminal_image(
             | EntrySurface::LinuxArm64Unit => {
                 validate_unit_shim(shim, artifact, object, text_bytes, relocations, output)?
             }
+            EntrySurface::HostedCohort => crate::hosted_cohort::validate(
+                artifact,
+                object,
+                text_bytes,
+                relocations,
+                shim,
+                output,
+            )?,
         }
     }
     validate_final_text_relocation_envelope(text_bytes, &output.final_text_bytes, relocations)?;

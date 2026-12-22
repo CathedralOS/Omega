@@ -390,90 +390,43 @@ impl NativeImageArchive {
     pub fn publish_cohort(
         self,
         input: CohortImageInput,
-        entries: Vec<(
-            semantic_vocabulary::MachineId,
-            Option<image_emission::EncodedHostedProgramEntry>,
-        )>,
-        mut on_entry: impl FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
-    ) -> Result<
-        (
-            std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-            Option<crate::TerminalRuntimeProvisions>,
-        ),
-        Vec<Diagnostic>,
-    > {
-        use worker_budget::prelude::*;
-
+        dispatch: image_emission::HostedCohortDispatch,
+    ) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
         let crate::CohortFragmentObject {
             base_object,
             runtime,
         } = input.published;
-        let (parts, runtime) = self.bind_archive(crate::PublishedFragmentObject {
+        let (mut parts, runtime) = self.bind_archive(crate::PublishedFragmentObject {
             object: base_object,
             runtime,
         })?;
-        let terminal = std::sync::Arc::clone(&parts.psi_artifact);
-        let interpreter = input.elf_interpreter.as_ref();
-        // Keep at most one pending image per worker. repeat_n transfers the
-        // original object to the last entry, even for a one-entry cohort.
-        let workers = worker_budget::current_workers().max(1);
-        let mut pending = std::iter::repeat_n(parts, entries.len())
-            .zip(entries)
-            .enumerate();
-        while pending.len() > 0 {
-            let chunk: Vec<_> = pending.by_ref().take(workers).collect();
-            let images = chunk
-                .into_par_iter()
-                .map(|(index, (parts, (entry, hosted)))| {
-                    let mut parts = parts;
-                    let emitted = emit_cohort_entry(
-                        &mut parts.object,
-                        input.image.clone(),
-                        entry,
-                        hosted,
-                        interpreter,
-                    )?;
-                    let artifact = RequestedNativeArtifact::publish(parts, emitted)?;
-                    if let RequestedNativeArtifact::Direct(direct) = &artifact {
-                        image_emission::validate_direct_executable_image(
-                            direct.object(),
-                            direct.image(),
-                        )
-                        .map_err(|error| vec![error])?;
-                    }
-                    let image = FinishedNativeImage {
-                        artifact,
-                        runtime: None,
-                    };
-                    Ok((index, image))
-                })
-                .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
-            for (index, image) in images {
-                on_entry(index, image)?;
+        image_emission::bind_hosted_cohort_dispatch(&mut parts.object, dispatch)
+            .map_err(|error| vec![error])?;
+        let request = parts
+            .object
+            .settle_elf_loader(input.image, input.elf_interpreter.as_ref())
+            .map_err(|error| vec![error.diagnostic().clone()])?;
+        let emitted = image_emission::emit_executable_image(&parts.object, request)
+            .map_err(|error| vec![error.diagnostic().clone()])?;
+        let artifact = RequestedNativeArtifact::publish(parts, emitted)?;
+        match &artifact {
+            RequestedNativeArtifact::Direct(direct) => {
+                image_emission::validate_direct_executable_image(direct.object(), direct.image())
+                    .map_err(|error| vec![error])?;
             }
+            RequestedNativeArtifact::DynamicElf(dynamic) => {
+                image_emission::validate_requested_dynamic_elf_image(
+                    dynamic.object(),
+                    dynamic.image(),
+                )
+                .map_err(|error| vec![error])?;
+            }
+            RequestedNativeArtifact::Wasm(_)
+            | RequestedNativeArtifact::Alpha(_)
+            | RequestedNativeArtifact::Riscv64(_) => {}
         }
-        Ok((terminal, runtime))
+        Ok(FinishedNativeImage { artifact, runtime })
     }
-}
-
-fn emit_cohort_entry(
-    object: &mut image_emission::ObjectArtifact,
-    request: ExecutableImageEmissionRequest,
-    entry: semantic_vocabulary::MachineId,
-    hosted: Option<image_emission::EncodedHostedProgramEntry>,
-    interpreter: Option<&target::NormalizedElfInterpreterPlan>,
-) -> Result<RequestedExecutableImage, Vec<Diagnostic>> {
-    object
-        .select_hosted_cohort_entry(entry)
-        .map_err(|error| vec![error])?;
-    if let Some(hosted) = hosted {
-        image_emission::bind_hosted_program_entry(object, hosted).map_err(|error| vec![error])?;
-    }
-    let request = object
-        .settle_elf_loader(request, interpreter)
-        .map_err(|error| vec![error.diagnostic().clone()])?;
-    image_emission::emit_executable_image(object, request)
-        .map_err(|error| vec![error.diagnostic().clone()])
 }
 
 /// Retained receiver authority for publication. The emitted object supplies

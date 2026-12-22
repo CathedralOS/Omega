@@ -208,6 +208,7 @@ pub fn prepare_object_for_image(
         windows_internet,
         projected: ProjectedObject(()),
         hosted_entry: None,
+        cohort_dispatch: None,
         physical_entry: None,
         retained_entry_storage,
         fragment_replay: None,

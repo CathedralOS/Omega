@@ -1,9 +1,7 @@
 // Formats the settled provider slots and foreign/host bindings received by a registered test product for plan reporting.
-use product_publication::{CompletedProduct, RetainedPsiProgram};
+use product_publication::CompletedProduct;
 use target_vocabulary::{BoundarySettlementRealization, NormalizedForeignCallMechanism};
 
-// Shared between `describe_retained` (`RetainedPsiProgram`) and `describe` (`CompletedProduct`),
-// which expose the same artifact/runtime methods under different borrow shapes.
 macro_rules! describe_with {
     ($artifact:expr, $runtime:expr) => {{
         let Some(runtime) = $runtime else {
@@ -92,10 +90,6 @@ macro_rules! describe_with {
             format!("bindings: {}", bindings.join(", "))
         })
     }};
-}
-
-pub(super) fn describe_retained(psi: &RetainedPsiProgram) -> Result<String, &'static str> {
-    describe_with!(Some(psi.psi_artifact()), psi.execution_provisions())
 }
 
 pub(super) fn describe(report: &CompletedProduct) -> Result<String, &'static str> {

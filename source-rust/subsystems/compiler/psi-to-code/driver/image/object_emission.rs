@@ -22,10 +22,7 @@ pub(crate) struct EmittedRealizationObject {
 
 pub(crate) struct EmittedCohortRealizationObject {
     pub object: CohortFragmentObject,
-    pub hosted_entries: Vec<(
-        semantic_vocabulary::MachineId,
-        Option<image_emission::EncodedHostedProgramEntry>,
-    )>,
+    pub cohort_dispatch: image_emission::HostedCohortDispatch,
 }
 
 /// The root and the closed private roster advance together. The next stage
@@ -349,19 +346,62 @@ pub(crate) fn emit_cohort_realization_object(
     let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
         .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
-    let mut planned_hosted_entries = Vec::with_capacity(cohort_entries.len());
+    let native_target = physical.stage.program().frame.instructions.target;
+    let mut max_known_stack_bytes = 0u64;
+    let mut any_requires_host_stack = false;
     for &entry_id in cohort_entries {
         let demand = super::body_resources::plan(&physical, &private_bodies, Some(entry_id))?;
-        let planned = entry_planning::plan(entry_planning::HostedProgramEntryRequest {
-            frame: &physical.stage.program().frame,
-            program: &physical.stage.facts().semantic.program,
-            cohort_member: Some(entry_id),
-            receiver: None,
-            demand,
-        })
-        .map_err(|error| vec![error])?;
-        planned_hosted_entries.push((entry_id, planned));
+        max_known_stack_bytes = max_known_stack_bytes.max(demand.known_stack_bytes());
+        any_requires_host_stack |= demand.requires_host_stack();
     }
+    let shim_stack_overhead = if native_target == target::NativeTarget::windows_x64() {
+        80
+    } else if native_target == target::NativeTarget::windows_arm64() {
+        48
+    } else if native_target.object_format == target::ObjectFormat::MachO {
+        16
+    } else if native_target == target::NativeTarget::linux_x64() {
+        8
+    } else {
+        0
+    };
+    let linux_stack = if native_target.object_format == target::ObjectFormat::Elf {
+        Some(
+            machine_code::hosted_entry::LinuxStack::plan(
+                native_target,
+                max_known_stack_bytes,
+                shim_stack_overhead,
+                any_requires_host_stack,
+            )
+            .ok_or_else(|| {
+                realization_error(
+                    "hosted cohort stack",
+                    "Linux cohort stack requirement exceeds the supported mapping limit",
+                )
+            })?,
+        )
+    } else {
+        None
+    };
+    let windows_imports = if native_target.object_format == target::ObjectFormat::Coff {
+        Some(
+            machine_code::hosted_entry::windows_cohort_import_program(native_target)
+                .map_err(|reason| realization_error("hosted cohort imports", reason))?,
+        )
+    } else {
+        None
+    };
+    let max_known_stack_bytes = max_known_stack_bytes
+        .checked_add(shim_stack_overhead)
+        .ok_or_else(|| {
+            realization_error("hosted cohort stack", "cohort stack reserve overflows")
+        })?;
+    let cohort_dispatch = image_emission::HostedCohortDispatch {
+        entries: cohort_entries.to_vec(),
+        max_known_stack_bytes,
+        linux_stack,
+        windows_imports,
+    };
     let handlers =
         super::callback_thunks::retained_handler_measurements(&physical, &private_bodies)?;
     let physical = physical.bind(&handlers, None)?;
@@ -369,13 +409,6 @@ pub(crate) fn emit_cohort_realization_object(
         .into_iter()
         .map(|body| body.bind(&handlers))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut encoded_hosted_entries = Vec::with_capacity(planned_hosted_entries.len());
-    for (entry_id, planned) in planned_hosted_entries {
-        let bound = entry_planning::plan(entry_planning::HostedEntryBinding(planned));
-        let encoded = placement::encoding::encode(bound).map_err(|error| vec![error])?;
-        let published = placement::publish(encoded).map_err(|error| vec![error])?;
-        encoded_hosted_entries.push((entry_id, Some(published)));
-    }
     let runtime_provisions = runtime_provisions.map(|runtime| {
         runtime.map_adapters(|request| {
             crate::driver::runtime::foreign_adapters::plan(request)
@@ -414,7 +447,7 @@ pub(crate) fn emit_cohort_realization_object(
     )?;
     Ok(EmittedCohortRealizationObject {
         object,
-        hosted_entries: encoded_hosted_entries,
+        cohort_dispatch,
     })
 }
 

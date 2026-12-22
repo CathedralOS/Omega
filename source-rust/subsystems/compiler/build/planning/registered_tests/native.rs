@@ -11,6 +11,7 @@ use bounded_process::{
 use product_publication::CompletedProduct;
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
 use std::process::Command;
+use std::sync::Arc;
 use target::TargetProfile;
 
 #[derive(Debug)]
@@ -19,12 +20,23 @@ pub(super) struct NativeCapture {
     pub(super) files: Vec<Option<Vec<u8>>>, // Parallel to `expected.files`; `None` means the file was absent after exit.
 }
 
+pub(super) struct SharedCohortExecutable {
+    _directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the shared cohort runner executable until every test in the cohort finishes.
+    executable: std::path::PathBuf,
+    limits: NativeEntryLimits,
+}
+
 pub(super) enum StagedNativeTest {
     Native {
         directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the published binary and `fixture/` subdir until execution finishes.
         executable: std::path::PathBuf,
         limits: NativeEntryLimits,
         can_exit: bool, // True if the checked Psi module can invoke explicit process exit (makes exit 0 ambiguous).
+    },
+    NativeCohort {
+        shared: Arc<SharedCohortExecutable>,
+        entry_index: usize,
+        can_exit: bool, // True if this cohort entry can invoke explicit process exit (makes exit 0 ambiguous).
     },
     Wasm {
         report: CompletedProduct,
@@ -85,6 +97,75 @@ pub(super) fn stage(
     })
 }
 
+pub(super) fn stage_cohort(
+    report: CompletedProduct,
+    entries: &[semantic_vocabulary::MachineId],
+) -> Vec<Option<PreparedNativeTest>> {
+    let staged = (|| -> Result<(Arc<SharedCohortExecutable>, Vec<bool>), EngineError> {
+        let program = report.retained_native_program().ok_or_else(|| {
+            EngineError::Failed("the scheduled native test lost its retained Psi program".into())
+        })?;
+        let module = program.psi_artifact().semantic_module();
+        let entry_can_exit: Vec<bool> = entries
+            .iter()
+            .map(|&entry| module.can_end_the_process_from(entry))
+            .collect();
+        let mapping_bytes = report
+            .retained_native_artifact()
+            .map(|artifact| artifact.object())
+            .or_else(|| {
+                report
+                    .retained_dynamic_elf_artifact()
+                    .map(|artifact| artifact.object())
+            })
+            .map_or(0, |object| object.entry_stack_mapping_bytes());
+        let limits = NativeEntryLimits::for_native_entry(mapping_bytes).ok_or_else(|| {
+            EngineError::Failed("native test stack exceeds the address-space limit".into())
+        })?;
+        let directory =
+            platform_custody::temporary_directory::TemporaryDirectory::create("test-cohort", false)
+                .map_err(|error| {
+                    EngineError::Unavailable(format!("cannot create a test directory: {error}"))
+                })?;
+        let published = report
+            .publish(directory.path(), directory.path())
+            .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
+        let executable = published
+            .checked_native_executable_path()
+            .map(std::path::Path::to_path_buf)
+            .ok_or_else(|| {
+                EngineError::Failed("test publication has no checked native executable".into())
+            })?;
+        published
+            .validate_component_process_inputs(&executable)
+            .map_err(EngineError::Failed)?;
+        Ok((
+            Arc::new(SharedCohortExecutable {
+                _directory: directory,
+                executable,
+                limits,
+            }),
+            entry_can_exit,
+        ))
+    })();
+    match staged {
+        Ok((shared, entry_can_exit)) => entry_can_exit
+            .into_iter()
+            .enumerate()
+            .map(|(entry_index, can_exit)| {
+                Some(Ok(StagedNativeTest::NativeCohort {
+                    shared: Arc::clone(&shared),
+                    entry_index,
+                    can_exit,
+                }))
+            })
+            .collect(),
+        Err(error) => (0..entries.len())
+            .map(|_| Some(Err(error.clone())))
+            .collect(),
+    }
+}
+
 pub(super) fn execute(
     staged: Option<PreparedNativeTest>,
     inputs: &TestInvocationInputs,
@@ -96,26 +177,69 @@ pub(super) fn execute(
             "the scheduled native test lost its retained Psi program".into(),
         ))
     })?;
-    let (directory, executable, limits, can_exit) = match staged {
-        StagedNativeTest::Wasm { report, entry } => {
-            return super::wasm::execute(report, entry, inputs, expected, target);
-        }
-        StagedNativeTest::Native {
-            directory,
-            executable,
-            limits,
-            can_exit,
-        } => (directory, executable, limits, can_exit),
-    };
-    let working = directory.path().join("fixture");
-    std::fs::create_dir(&working).map_err(|error| {
-        EngineError::Unavailable(format!(
-            "cannot create the test's private working directory: {error}"
-        ))
-    })?;
+    let (_owner_directory, _shared_owner, working, executable, limits, can_exit, cohort_entry) =
+        match staged {
+            StagedNativeTest::Wasm { report, entry } => {
+                return super::wasm::execute(report, entry, inputs, expected, target);
+            }
+            StagedNativeTest::Native {
+                directory,
+                executable,
+                limits,
+                can_exit,
+            } => {
+                let working = directory.path().join("fixture");
+                std::fs::create_dir(&working).map_err(|error| {
+                    EngineError::Unavailable(format!(
+                        "cannot create the test's private working directory: {error}"
+                    ))
+                })?;
+                (
+                    Some(directory),
+                    None,
+                    working,
+                    executable,
+                    limits,
+                    can_exit,
+                    None,
+                )
+            }
+            StagedNativeTest::NativeCohort {
+                shared,
+                entry_index,
+                can_exit,
+            } => {
+                let fixture_directory =
+                    platform_custody::temporary_directory::TemporaryDirectory::create(
+                        "test-fixture",
+                        false,
+                    )
+                    .map_err(|error| {
+                        EngineError::Unavailable(format!(
+                            "cannot create the test's private working directory: {error}"
+                        ))
+                    })?;
+                let working = fixture_directory.path().to_path_buf();
+                let executable = shared.executable.clone();
+                let limits = shared.limits;
+                (
+                    Some(fixture_directory),
+                    Some(shared),
+                    working,
+                    executable,
+                    limits,
+                    can_exit,
+                    Some(entry_index),
+                )
+            }
+        };
     let mut command = Command::new(&executable);
-    // Clear host env and run in a fresh `fixture` subdir so the guest cannot observe ambient state or its own binary directory.
+    // Clear host env and run in a fresh per-test directory so the guest cannot observe ambient state or its own binary directory.
+    // For shared cohort binaries, pass only the internal entry index, which the entry shim erases before entering guest code.
     command.env_clear().current_dir(&working);
+    if let Some(entry_index) = cohort_entry {
+        command.env(compiler::COHORT_ENTRY_ENV_KEY, entry_index.to_string());
+    }
     let NativeCapture { output, files } = capture(
         command,
         limits,

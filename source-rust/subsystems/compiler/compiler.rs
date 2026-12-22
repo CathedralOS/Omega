@@ -72,9 +72,9 @@ use psi_authorization::{
 
 pub use native_compiler::SelectedProviderResult;
 pub use native_compiler::{
-    ComponentSourcePublication, NativeApplicationSettings, NativeEmission, NativeProgram,
-    SavedProgramTarget as NativeTarget, SourceNativeTarget, TargetProviderInstallation,
-    stage_validators,
+    COHORT_ENTRY_ENV_KEY, ComponentSourcePublication, NativeApplicationSettings, NativeEmission,
+    NativeProgram, SavedProgramTarget as NativeTarget, SourceNativeTarget,
+    TargetProviderInstallation, stage_validators,
 };
 use source_compiler as source_to_psi;
 pub use source_compiler::compile_product::{
@@ -674,11 +674,7 @@ pub fn compile_native_cohort(
     program: Program<'_>,
     cohort_entries: &[semantic_vocabulary::MachineId],
     timings: &mut source_compiler::CompileTimings,
-    mut on_image: impl FnMut(
-        usize,
-        product_publication::CompletedProduct,
-    ) -> Result<(), Vec<Diagnostic>>,
-) -> Result<product_publication::RetainedPsiProgram, Vec<Diagnostic>> {
+) -> Result<product_publication::CompletedProduct, Vec<Diagnostic>> {
     if matches!(program, Program::ContainedPsi { .. }) {
         return Err(vec![Diagnostic::error(
             "native compilation requires producer trust; a contained program only runs on the interpreter",
@@ -691,15 +687,12 @@ pub fn compile_native_cohort(
             program.prepare_cohort(ExecutionEngine::Native, cohort_entries, None, None, timings)
         })
         .map_err(Vec::from)?;
-    let (terminal, runtime) = timings.record_scope(stages::EMIT_TARGET, |timings| {
-        prepared.emit_cohort_with_timings(cohort_entries, &[], timings, |index, image| {
-            let product =
-                product_publication::CompletedProduct::from_native(image, application.clone());
-            on_image(index, product)
-        })
+    let image = timings.record_scope(stages::EMIT_TARGET, |timings| {
+        prepared.emit_cohort_with_timings(cohort_entries, &[], timings)
     })?;
-    Ok(product_publication::RetainedPsiProgram::from_cohort_parts(
-        terminal, runtime,
+    Ok(product_publication::CompletedProduct::from_native(
+        image,
+        application,
     ))
 }
 

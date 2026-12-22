@@ -76,14 +76,7 @@ pub(crate) fn compile_cohort(
     request: NativeCompileRequest<'_>,
     cohort_entries: &[semantic_vocabulary::MachineId],
     clock: &observations::NativeTimings,
-    on_image: &mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
-) -> Result<
-    (
-        std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-        Option<native_artifact::TerminalRuntimeProvisions>,
-    ),
-    Vec<Diagnostic>,
-> {
+) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
     let psi_ops = clock.is_enabled().then(|| {
         retained
             .shared_artifact()
@@ -104,10 +97,10 @@ pub(crate) fn compile_cohort(
     match produce_inner(
         prepared,
         ExecutionEngine::Native,
-        Some((cohort_entries, on_image)),
+        Some(cohort_entries),
         clock,
     )? {
-        Produced::Cohort(artifact, runtime) => Ok((artifact, runtime)),
+        Produced::Cohort(image) => Ok(image),
         Produced::Image(..) | Produced::Runtime(..) => Err(vec![Diagnostic::error(
             "cohort compilation returned single image or runtime",
         )]),
@@ -340,25 +333,19 @@ pub(crate) fn admit_runtime(
 
 enum Produced {
     Image(FinishedNativeImage, RetainedStageInputs),
-    Cohort(
-        std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-        Option<native_artifact::TerminalRuntimeProvisions>,
-    ),
+    Cohort(FinishedNativeImage),
     Runtime(
         runtime::NativeRuntimePlan<published_object::ForeignAdapterObject>,
         Vec<std::sync::Arc<native_artifact::NativeComponentProduct>>,
     ),
 }
 
-type Cohort<'a, 'b> = (
-    &'a [semantic_vocabulary::MachineId],
-    &'b mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
-);
+type Cohort<'a> = &'a [semantic_vocabulary::MachineId];
 
 fn produce_inner(
     prepared: PreparedNativeCompilation<'_>,
     engine: ExecutionEngine,
-    cohort: Option<Cohort<'_, '_>>,
+    cohort: Option<Cohort<'_>>,
     clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
