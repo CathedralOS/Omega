@@ -332,7 +332,7 @@
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/dead_local_stores.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/analysis/provenance.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/cleanup-passes/compare_branch_and_tbl_split.omg
-68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/external-coalescing/external_coalescing.omg
+56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/external-coalescing/external_coalescing.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm-and-slot-analysis/slot_analysis.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/licm.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/licm/write_and_pointer_analysis.omg
