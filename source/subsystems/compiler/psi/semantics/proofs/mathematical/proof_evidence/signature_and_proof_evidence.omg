@@ -151,15 +151,16 @@ public machine check_signature(
                         },
                     _ -> {
                         let empty_ctx: [u32; 0] = [];
-                        let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                        mutable sort_len: u32 = level_len;
+                        let sr: |tc|::SortCheckResult = |tc|::infer_sort(
                             terms,
                             term_len,
                             levels,
-                            level_len,
+                            @mutable sort_len,
                             @decls[0..pos],
                             @empty_ctx[..],
                             d.level_arity,
-                            |tc|::Judgment::Infer { term: d.ty },
+                            d.ty,
                             budget,
                             scratch_ctx,
                             scratch_frames,
@@ -171,50 +172,75 @@ public machine check_signature(
                             level_visits,
                             normal_params
                         );
-                        match inf.status != |tc|::TYPE_OK {
+                        match sr.status != |tc|::TYPE_OK {
                             true ->
                                 SignatureCheckResult {
-                                    status: inf.status,
+                                    status: sr.status,
                                     failed_decl: pos,
-                                    next_term_len: inf.next_term_len,
-                                    next_level_len: inf.next_level_len,
-                                    budget: inf.budget
+                                    next_term_len: sr.next_term_len,
+                                    next_level_len: sort_len,
+                                    budget: sr.budget
                                 },
-                            _ -> {
-                                mutable sort_len: u32 = inf.next_level_len;
-                                let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
-                                    terms,
-                                    inf.next_term_len,
-                                    levels,
-                                    @mutable sort_len,
-                                    level_visits,
-                                    @decls[0..pos],
-                                    inf.term,
-                                    inf.budget,
-                                    remap_slots,
-                                    remap_frames,
-                                    remap_steps
-                                );
-                                match sr.status != |tc|::TYPE_OK {
-                                    true ->
-                                        SignatureCheckResult {
-                                            status: sr.status,
-                                            failed_decl: pos,
-                                            next_term_len: sr.next_term_len,
-                                            next_level_len: sort_len,
-                                            budget: sr.budget
-                                        },
-                                    _ ->
-                                        match d.has_body {
-                                            false ->
+                            _ ->
+                                match d.has_body {
+                                    false ->
+                                        walk(
+                                            terms,
+                                            sr.next_term_len,
+                                            levels,
+                                            sort_len,
+                                            decls,
+                                            pos + 1u64,
+                                            sr.budget,
+                                            scratch_ctx,
+                                            scratch_frames,
+                                            applications,
+                                            visits,
+                                            remap_slots,
+                                            remap_frames,
+                                            remap_steps,
+                                            level_visits,
+                                            normal_params
+                                        ),
+                                    _ -> {
+                                        let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
+                                            terms,
+                                            sr.next_term_len,
+                                            levels,
+                                            sort_len,
+                                            @decls[0..pos],
+                                            @empty_ctx[..],
+                                            d.level_arity,
+                                            |tc|::Judgment::Check { term: d.body, expected: d.ty },
+                                            sr.budget,
+                                            scratch_ctx,
+                                            scratch_frames,
+                                            applications,
+                                            visits,
+                                            remap_slots,
+                                            remap_frames,
+                                            remap_steps,
+                                            level_visits,
+                                            normal_params
+                                        );
+                                        match chk.status != |tc|::TYPE_OK {
+                                            true ->
+                                                SignatureCheckResult {
+                                                    status: chk.status,
+                                                    failed_decl: pos,
+                                                    next_term_len: chk.next_term_len,
+                                                    next_level_len: chk.next_level_len,
+                                                    budget: chk.budget
+                                                },
+                                            _ ->
                                                 walk(
                                                     terms,
-                                                    sr.next_term_len,
+                                                    chk.next_term_len,
                                                     levels,
-                                                    sort_len,
+                                                    chk.next_level_len,
                                                     decls,
                                                     pos + 1u64,
-                                                    sr.budget,
+                                                    chk.budget,
                                                     scratch_ctx,
                                                     scratch_frames,
                                                     applications,
@@ -224,61 +250,10 @@ public machine check_signature(
                                                     remap_steps,
                                                     level_visits,
                                                     normal_params
-                                                ),
-                                            _ -> {
-                                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
-                                                    terms,
-                                                    sr.next_term_len,
-                                                    levels,
-                                                    sort_len,
-                                                    @decls[0..pos],
-                                                    @empty_ctx[..],
-                                                    d.level_arity,
-                                                    |tc|::Judgment::Check { term: d.body, expected: d.ty },
-                                                    sr.budget,
-                                                    scratch_ctx,
-                                                    scratch_frames,
-                                                    applications,
-                                                    visits,
-                                                    remap_slots,
-                                                    remap_frames,
-                                                    remap_steps,
-                                                    level_visits,
-                                                    normal_params
-                                                );
-                                                match chk.status != |tc|::TYPE_OK {
-                                                    true ->
-                                                        SignatureCheckResult {
-                                                            status: chk.status,
-                                                            failed_decl: pos,
-                                                            next_term_len: chk.next_term_len,
-                                                            next_level_len: chk.next_level_len,
-                                                            budget: chk.budget
-                                                        },
-                                                    _ ->
-                                                        walk(
-                                                            terms,
-                                                            chk.next_term_len,
-                                                            levels,
-                                                            chk.next_level_len,
-                                                            decls,
-                                                            pos + 1u64,
-                                                            chk.budget,
-                                                            scratch_ctx,
-                                                            scratch_frames,
-                                                            applications,
-                                                            visits,
-                                                            remap_slots,
-                                                            remap_frames,
-                                                            remap_steps,
-                                                            level_visits,
-                                                            normal_params
-                                                        )
-                                                }
-                                            }
+                                                )
                                         }
+                                    }
                                 }
-                            }
                         }
                     }
                 }
@@ -409,15 +384,16 @@ public machine verify_mathematical_proof_evidence(
         terminates by ctx.length - ctx_index {
         transition ctx_index < ctx.length {
             true -> {
-                let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                mutable sort_len: u32 = level_len;
+                let sr: |tc|::SortCheckResult = |tc|::infer_sort(
                     terms,
                     term_len,
                     levels,
-                    level_len,
+                    @mutable sort_len,
                     decls,
                     @ctx[0..ctx_index],
                     level_arity,
-                    |tc|::Judgment::Infer { term: ctx[ctx_index] },
+                    ctx[ctx_index],
                     budget,
                     scratch_ctx,
                     scratch_frames,
@@ -429,79 +405,53 @@ public machine verify_mathematical_proof_evidence(
                     level_visits,
                     normal_params
                 );
-                match inf.status != |tc|::TYPE_OK {
+                match sr.status != |tc|::TYPE_OK {
                     true ->
                         ProofEvidenceVerificationResult {
-                            status: inf.status,
+                            status: sr.status,
                             failed_stage: STAGE_CONTEXT,
                             failed_index: ctx_index,
-                            next_term_len: inf.next_term_len,
-                            next_level_len: inf.next_level_len,
-                            budget: inf.budget
+                            next_term_len: sr.next_term_len,
+                            next_level_len: sort_len,
+                            budget: sr.budget
                         },
-                    _ -> {
-                        mutable sort_len: u32 = inf.next_level_len;
-                        let sr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+                    _ ->
+                        check_ctx(
                             terms,
-                            inf.next_term_len,
+                            sr.next_term_len,
                             levels,
-                            @mutable sort_len,
-                            level_visits,
+                            sort_len,
                             decls,
-                            inf.term,
-                            inf.budget,
+                            level_arity,
+                            ctx,
+                            ctx_index + 1u64,
+                            term,
+                            expected,
+                            sr.budget,
+                            scratch_ctx,
+                            scratch_frames,
+                            applications,
+                            visits,
                             remap_slots,
                             remap_frames,
-                            remap_steps
-                        );
-                        match sr.status != |tc|::TYPE_OK {
-                            true ->
-                                ProofEvidenceVerificationResult {
-                                    status: sr.status,
-                                    failed_stage: STAGE_CONTEXT,
-                                    failed_index: ctx_index,
-                                    next_term_len: sr.next_term_len,
-                                    next_level_len: sort_len,
-                                    budget: sr.budget
-                                },
-                            _ ->
-                                check_ctx(
-                                    terms,
-                                    sr.next_term_len,
-                                    levels,
-                                    sort_len,
-                                    decls,
-                                    level_arity,
-                                    ctx,
-                                    ctx_index + 1u64,
-                                    term,
-                                    expected,
-                                    sr.budget,
-                                    scratch_ctx,
-                                    scratch_frames,
-                                    applications,
-                                    visits,
-                                    remap_slots,
-                                    remap_frames,
-                                    remap_steps,
-                                    level_visits,
-                                    normal_params
-                                )
-                        }
-                    }
+                            remap_steps,
+                            level_visits,
+                            normal_params
+                        )
                 }
             },
             _ -> {
                 // Verify `expected` forms a sort, then check `term : expected`.
-                let einf: |tc|::JudgmentResult = |tc|::drive_judgment(
+                mutable sort_len: u32 = level_len;
+                let esr: |tc|::SortCheckResult = |tc|::infer_sort(
                     terms,
                     term_len,
                     levels,
-                    level_len,
+                    @mutable sort_len,
                     decls,
                     ctx,
                     level_arity,
-                    |tc|::Judgment::Infer { term: expected },
+                    expected,
                     budget,
                     scratch_ctx,
                     scratch_frames,
@@ -513,74 +463,47 @@ public machine verify_mathematical_proof_evidence(
                     level_visits,
                     normal_params
                 );
-                match einf.status != |tc|::TYPE_OK {
+                match esr.status != |tc|::TYPE_OK {
                     true ->
                         ProofEvidenceVerificationResult {
-                            status: einf.status,
+                            status: esr.status,
                             failed_stage: STAGE_TERM,
                             failed_index: 0u64,
-                            next_term_len: einf.next_term_len,
-                            next_level_len: einf.next_level_len,
-                            budget: einf.budget
+                            next_term_len: esr.next_term_len,
+                            next_level_len: sort_len,
+                            budget: esr.budget
                         },
                     _ -> {
-                        mutable sort_len: u32 = einf.next_level_len;
-                        let esr: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+                        let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
                             terms,
-                            einf.next_term_len,
+                            esr.next_term_len,
                             levels,
-                            @mutable sort_len,
-                            level_visits,
+                            sort_len,
                             decls,
-                            einf.term,
-                            einf.budget,
+                            ctx,
+                            level_arity,
+                            |tc|::Judgment::Check { term: term, expected: expected },
+                            esr.budget,
+                            scratch_ctx,
+                            scratch_frames,
+                            applications,
+                            visits,
                             remap_slots,
                             remap_frames,
-                            remap_steps
+                            remap_steps,
+                            level_visits,
+                            normal_params
                         );
-                        match esr.status != |tc|::TYPE_OK {
-                            true ->
-                                ProofEvidenceVerificationResult {
-                                    status: esr.status,
-                                    failed_stage: STAGE_TERM,
-                                    failed_index: 0u64,
-                                    next_term_len: esr.next_term_len,
-                                    next_level_len: sort_len,
-                                    budget: esr.budget
-                                },
-                            _ -> {
-                                let chk: |tc|::JudgmentResult = |tc|::drive_judgment(
-                                    terms,
-                                    esr.next_term_len,
-                                    levels,
-                                    sort_len,
-                                    decls,
-                                    ctx,
-                                    level_arity,
-                                    |tc|::Judgment::Check { term: term, expected: expected },
-                                    esr.budget,
-                                    scratch_ctx,
-                                    scratch_frames,
-                                    applications,
-                                    visits,
-                                    remap_slots,
-                                    remap_frames,
-                                    remap_steps,
-                                    level_visits,
-                                    normal_params
-                                );
-                                ProofEvidenceVerificationResult {
-                                    status: chk.status,
-                                    failed_stage: match chk.status == |tc|::TYPE_OK {
-                                        true -> STAGE_NONE,
-                                        _ -> STAGE_TERM
-                                    },
-                                    failed_index: 0u64,
-                                    next_term_len: chk.next_term_len,
-                                    next_level_len: chk.next_level_len,
-                                    budget: chk.budget
-                                }
-                            }
+                        ProofEvidenceVerificationResult {
+                            status: chk.status,
+                            failed_stage: match chk.status == |tc|::TYPE_OK {
+                                true -> STAGE_NONE,
+                                _ -> STAGE_TERM
+                            },
+                            failed_index: 0u64,
+                            next_term_len: chk.next_term_len,
+                            next_level_len: chk.next_level_len,
+                            budget: chk.budget
                         }
                     }
                 }

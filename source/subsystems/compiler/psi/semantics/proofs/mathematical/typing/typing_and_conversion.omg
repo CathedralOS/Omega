@@ -3194,6 +3194,73 @@ machine resume_conv_once(
 
 // Infer, check and convert with one iterative driver. Only the initial
 // context is copied. Frames and extended bindings are written before use.
+// Infer a type in the supplied context and expose its sort with the
+// remaining reduction budget. Both phases share the same growing arenas.
+public machine infer_sort(
+    terms: @mutable [|terms_mod|::TermNode],
+    term_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    level_len: @mutable u32,
+    decls: @[|terms_mod|::Declaration],
+    init_ctx: @[u32],
+    level_arity: u32,
+    term: u32,
+    budget: |terms_mod|::Budget,
+    ctx: @mutable [u32],
+    frames: @mutable [JudgmentFrame],
+    applications: @mutable [|delta|::Application],
+    visits: @mutable [|seq_eq|::PairVisit],
+    remap_slots: @mutable [|rm|::RemapSlot],
+    remap_frames: @mutable [|terms_mod|::RemapFrame],
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit],
+    normal_params: @mutable [|levels_mod|::NormalParameter]
+) -> SortCheckResult {
+    let inferred: JudgmentResult = drive_judgment(
+        terms,
+        term_len,
+        levels,
+        $level_len,
+        decls,
+        init_ctx,
+        level_arity,
+        Judgment::Infer { term: term },
+        budget,
+        ctx,
+        frames,
+        applications,
+        visits,
+        remap_slots,
+        remap_frames,
+        remap_steps,
+        level_visits,
+        normal_params
+    );
+    $level_len = inferred.next_level_len;
+    transition inferred.status == TYPE_OK {
+        true ->
+            check_inferred_sort(
+                terms,
+                inferred.next_term_len,
+                levels,
+                level_len,
+                level_visits,
+                decls,
+                inferred.term,
+                inferred.budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            ),
+        false -> SortCheckResult {
+                status: inferred.status,
+                next_term_len: inferred.next_term_len,
+                budget: inferred.budget,
+                ..
+            }
+    }
+}
+
 public machine drive_judgment(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
