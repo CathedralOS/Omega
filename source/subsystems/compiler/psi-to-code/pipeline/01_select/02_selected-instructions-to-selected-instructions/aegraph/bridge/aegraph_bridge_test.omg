@@ -28,8 +28,6 @@ use bridge.omg as abe;
 
 public data TestBufs {
     placement_ws: |pl|::PlacementWorkspace;
-    flow_ws: |fd|::FlowWorkspace;
-    shift_ws: |sc|::ShiftWorkspace;
     replay_ws: |ra|::ReplayAuditWorkspace;
     group_ws: |slg|::GroupWorkspace;
     xfer_ws: |ctr|::TransferWorkspace;
@@ -1172,6 +1170,10 @@ public machine test_flow_dominates_and_branch_bounds(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
+    mutable seen: [bool8; 6];
+    mutable dfs_stack: [u64; 12];
+    mutable preds: [|fd|::Predecessor; 6];
+
     // 1. Comparison classification (x86_64 zero cmp, arm64 u16 cmp, invalid flags/arity).
     let cmp_x86: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 1u8,
@@ -1249,9 +1251,9 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(2u8, 2u64, 5u64, false, 0u64, 0u16, 0u32, false, false),
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
-    require_true(|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
-    require_true(!|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 1u64, @mutable bufs.flow_ws));
-    require_true(!|fd|::flow_dominates(5u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+    require_true(|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|fd|::flow_dominates(0u64, 6u64, @dom_cfg[..], 1u64, 1u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|fd|::flow_dominates(5u64, 6u64, @dom_cfg[..], 1u64, 4u64, @mutable seen[..], @mutable dfs_stack[..]));
 
     // Bypass 0 -> {1, 2} breaks dominance of 1 over 4.
     let bypass_cfg: [|fd|::FlowBlockSpec; 6] = [
@@ -1262,7 +1264,7 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(2u8, 2u64, 5u64, false, 0u64, 0u16, 0u32, false, false),
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
-    require_true(!|fd|::flow_dominates(0u64, 6u64, @bypass_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+    require_true(!|fd|::flow_dominates(0u64, 6u64, @bypass_cfg[..], 1u64, 4u64, @mutable seen[..], @mutable dfs_stack[..]));
 
     // Alternate entry 5 -> 1 preserves dominance of 1 over 4 from entry 5.
     let alt_entry_cfg: [|fd|::FlowBlockSpec; 6] = [
@@ -1273,7 +1275,7 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(1u8, 2u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
         mk_flow_block(1u8, 1u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
-    require_true(|fd|::flow_dominates(5u64, 6u64, @alt_entry_cfg[..], 1u64, 4u64, @mutable bufs.flow_ws));
+    require_true(|fd|::flow_dominates(5u64, 6u64, @alt_entry_cfg[..], 1u64, 4u64, @mutable seen[..], @mutable dfs_stack[..]));
 
     // 3. Signed comparison-interval derivation + entry def_pos guard + join invalidation.
     //    block 0: x < 0 ? 1 : 2
@@ -1291,7 +1293,7 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
     let signed_starts: [u64; 7] = [0u64, 4u64, 5u64, 8u64, 9u64, 10u64, 11u64];
-    require_true(|fd|::flow_build_predecessors(0u64, 6u64, @signed_cfg[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0u64, 6u64, @signed_cfg[..], @mutable preds[..]));
 
     // Block 3 gets x >= 0 (from block 0 fallthrough) and x < 10 (from block 2 taken) -> [0, 9].
     let b3: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
@@ -1304,7 +1306,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_X86,
         true,
         1u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(b3.valid && b3.low == 0i64 && b3.high == 9i64);
 
@@ -1319,7 +1321,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_X86,
         true,
         1u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(b1.valid && b1.low == |fd|::FLOW_I64_MIN && b1.high == -1i64);
 
@@ -1334,7 +1336,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_X86,
         true,
         2u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(!b3_late_def.valid);
 
@@ -1349,7 +1351,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_X86,
         true,
         1u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(!b5_join.valid);
 
@@ -1360,7 +1362,7 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
     let unsigned_starts: [u64; 4] = [0u64, 4u64, 5u64, 6u64];
-    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @unsigned_cfg[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @unsigned_cfg[..], @mutable preds[..]));
 
     let u_taken: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
         0u64,
@@ -1372,7 +1374,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_ARM64,
         true,
         0u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(u_taken.valid && u_taken.low == 0i64 && u_taken.high == 9i64);
 
@@ -1386,7 +1388,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_ARM64,
         true,
         0u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(!u_fall.valid);
 
@@ -1396,7 +1398,7 @@ public machine test_flow_dominates_and_branch_bounds(
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false),
         mk_flow_block(0u8, 0u64, 0u64, false, 0u64, 0u16, 0u32, false, false)
     ];
-    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @contra_cfg[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @contra_cfg[..], @mutable preds[..]));
     let u_contra: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
         0u64,
         3u64,
@@ -1407,7 +1409,7 @@ public machine test_flow_dominates_and_branch_bounds(
         |fd|::FLOW_FLAGS_ARM64,
         true,
         0u64,
-        @bufs.flow_ws
+        @preds[..]
     );
     require_true(!u_contra.valid);
 }
@@ -1416,6 +1418,11 @@ public machine test_shift_catalog_and_dominating_call_literal(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
+    mutable seen: [bool8; 6];
+    mutable dfs_stack: [u64; 12];
+    mutable reachable: [bool8; 3];
+    mutable shift_stack: [u64; 8];
+
     // 1. Unmasked shift catalog (`shifts.rs::tests`):
     //    class 0: input~0 (reg 0), class 1: input~0 (reg 1),
     //    class 2: ShlImm(_, 8)~1@7(child=1) + MulImm(_, 256)~3@7(child=1)
@@ -1468,17 +1475,47 @@ public machine test_shift_catalog_and_dominating_call_literal(
     ];
     let u_roots: [u64; 1] = [2u64];
     let u_leaves: [u64; 2] = [0u64, 1u64];
-    require_true(|sc|::shift_check_pair(3u64, @u_classes[..], @u_actions[..], @u_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
+    require_true(|sc|::shift_check_pair(
+        3u64,
+        @u_classes[..],
+        @u_actions[..],
+        @u_roots[..],
+        @u_leaves[..],
+        1u64,
+        8u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_VALID);
     // Unreachable shift class (roots = [0]) -> INVALID.
     let u_unreach_roots: [u64; 1] = [0u64];
-    require_true(|sc|::shift_check_pair(3u64, @u_classes[..], @u_actions[..], @u_unreach_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    require_true(|sc|::shift_check_pair(
+        3u64,
+        @u_classes[..],
+        @u_actions[..],
+        @u_unreach_roots[..],
+        @u_leaves[..],
+        1u64,
+        8u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_INVALID);
     // Missing MulImm partner (only ShlImm in class 2) -> INVALID.
     let u_missing_mul: [|sc|::ShiftGraphClassSpan; 3] = [
         |sc|::ShiftGraphClassSpan { actions_start: 0u32, actions_len: 1u32 },
         |sc|::ShiftGraphClassSpan { actions_start: 1u32, actions_len: 1u32 },
         |sc|::ShiftGraphClassSpan { actions_start: 3u32, actions_len: 1u32 }
     ];
-    require_true(|sc|::shift_check_pair(3u64, @u_missing_mul[..], @u_actions[..], @u_roots[..], @u_leaves[..], 1u64, 8u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    require_true(|sc|::shift_check_pair(
+        3u64,
+        @u_missing_mul[..],
+        @u_actions[..],
+        @u_roots[..],
+        @u_leaves[..],
+        1u64,
+        8u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_INVALID);
 
     // Boundary check: shift=1 (shift_bytes=6, factor=2, product_bytes=4).
     let b_actions: [|sc|::ShiftGraphAction; 3] = [
@@ -1519,8 +1556,28 @@ public machine test_shift_catalog_and_dominating_call_literal(
     ];
     let b_roots: [u64; 1] = [1u64];
     let b_leaves: [u64; 1] = [81u64];
-    require_true(|sc|::shift_check_pair(2u64, @b_classes[..], @b_actions[..], @b_roots[..], @b_leaves[..], 81u64, 1u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
-    require_true(|sc|::shift_check_pair(2u64, @b_classes[..], @b_actions[..], @b_roots[..], @b_leaves[..], 82u64, 1u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_SKIP);
+    require_true(|sc|::shift_check_pair(
+        2u64,
+        @b_classes[..],
+        @b_actions[..],
+        @b_roots[..],
+        @b_leaves[..],
+        81u64,
+        1u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_VALID);
+    require_true(|sc|::shift_check_pair(
+        2u64,
+        @b_classes[..],
+        @b_actions[..],
+        @b_roots[..],
+        @b_leaves[..],
+        82u64,
+        1u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_SKIP);
 
     // 2. Masked left shift (`#15760`):
     //    rows: [BitwiseAndI64Mask{width:5} r0->r1, ShiftLeftI64Immediate{shift:16} r1->r2]
@@ -1629,12 +1686,45 @@ public machine test_shift_catalog_and_dominating_call_literal(
     ];
     let m_roots: [u64; 1] = [0u64];
     let m_leaves: [u64; 1] = [0u64];
-    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_roots[..], @m_leaves[..], 0u64, 5u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_VALID);
+    require_true(|sc|::shift_check_masked_pair(
+        3u64,
+        @m_classes[..],
+        @m_actions[..],
+        @m_roots[..],
+        @m_leaves[..],
+        0u64,
+        5u32,
+        16u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_VALID);
     // Forged mask width (6 != 5) -> INVALID.
-    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_roots[..], @m_leaves[..], 0u64, 6u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    require_true(|sc|::shift_check_masked_pair(
+        3u64,
+        @m_classes[..],
+        @m_actions[..],
+        @m_roots[..],
+        @m_leaves[..],
+        0u64,
+        6u32,
+        16u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_INVALID);
     // Root == mask class -> INVALID.
     let m_bad_root: [u64; 1] = [1u64];
-    require_true(|sc|::shift_check_masked_pair(3u64, @m_classes[..], @m_actions[..], @m_bad_root[..], @m_leaves[..], 0u64, 5u32, 16u32, @mutable bufs.shift_ws) == |sc|::SHIFT_VERDICT_INVALID);
+    require_true(|sc|::shift_check_masked_pair(
+        3u64,
+        @m_classes[..],
+        @m_actions[..],
+        @m_bad_root[..],
+        @m_leaves[..],
+        0u64,
+        5u32,
+        16u32,
+        @mutable reachable[..],
+        @mutable shift_stack[..]
+    ) == |sc|::SHIFT_VERDICT_INVALID);
 
     // 3. Cross-block dominating call literal resolution (`bindings.rs::call_literal`, `#15766`):
     //    CFG: block 0 (rows 0..2: lit 42 -> r0, term) -> block 1 (rows 2..4: copy r0->r1, call at row 3)
@@ -1732,7 +1822,8 @@ public machine test_shift_catalog_and_dominating_call_literal(
         @c_rows[..],
         4u64,
         1u64,
-        @mutable bufs.flow_ws
+        @mutable seen[..],
+        @mutable dfs_stack[..]
     );
     require_true(cl_dom.found && cl_dom.literal_value == 42u64 && cl_dom.crossed_block);
 
@@ -1746,7 +1837,8 @@ public machine test_shift_catalog_and_dominating_call_literal(
         @c_rows[..],
         1u64,
         0u64,
-        @mutable bufs.flow_ws
+        @mutable seen[..],
+        @mutable dfs_stack[..]
     );
     require_true(cl_same.found && cl_same.literal_value == 42u64 && !cl_same.crossed_block);
 
@@ -1765,7 +1857,8 @@ public machine test_shift_catalog_and_dominating_call_literal(
         @c_rows[..],
         4u64,
         1u64,
-        @mutable bufs.flow_ws
+        @mutable seen[..],
+        @mutable dfs_stack[..]
     );
     require_true(!cl_bypass.found);
 }
@@ -7923,6 +8016,12 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
+    mutable seen: [bool8; 4];
+    mutable dfs_stack: [u64; 8];
+    mutable preds: [|fd|::Predecessor; 4];
+    mutable eval_tasks: [|fd|::SumEvalTask; 16];
+    mutable eval_vals: [u64; 16];
+
     // 1. Two-register unsigned CompareI64 literal classification (`flow.rs::comparison` #17834).
     let cmp_in: |fd|::FlowTwoRegCompareInput = |fd|::FlowTwoRegCompareInput {
         compare_read_count: 2u8,
@@ -7979,7 +8078,7 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     let inc_blocks: [|fd|::FlowBlockSpec; 1] = [blank_block];
     let inc_guards: [|fd|::FlowUnsignedGuard; 1] = [blank_guard];
     let inc_starts: [u64; 2] = [0u64, 4u64];
-    require_true(|fd|::flow_build_predecessors(0u64, 1u64, @inc_blocks[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0u64, 1u64, @inc_blocks[..], @mutable preds[..]));
 
     let inc_regs: [|fd|::SumRegInfo; 4] = [
         |fd|::SumRegInfo {
@@ -8071,7 +8170,8 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         0u64,
         1u64,
         1u64,
-        @mutable bufs.flow_ws
+        @mutable seen[..],
+        @mutable dfs_stack[..]
     );
     require_true(dec_amount == 2u64);
     let kept: [|fd|::KeptDecrementEntry; 1] = [|fd|::KeptDecrementEntry { row_pos: 1u64, amount: dec_amount }];
@@ -8088,7 +8188,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[..],
         inc_rows[2u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(inc2.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_INCREMENT && inc2.left_or_headroom == 2u64 && inc2.discharged);
 
@@ -8105,7 +8209,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[..],
         site_inc3,
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(inc3.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_INCREMENT && !inc3.discharged);
 
@@ -8120,7 +8228,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         inc_rows[2u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(inc_unkept.carrier_kind == |fd|::SUM_CARRIER_NONE && !inc_unkept.discharged);
 
@@ -8145,7 +8257,7 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     ];
     mutable dbl_guards: [|fd|::FlowUnsignedGuard; 3] = [guard_ok, blank_guard, blank_guard];
     let dbl_starts: [u64; 4] = [0u64, 4u64, 8u64, 9u64];
-    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @dbl_blocks[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @dbl_blocks[..], @mutable preds[..]));
 
     mutable dbl_regs: [|fd|::SumRegInfo; 7] = [
         |fd|::SumRegInfo {
@@ -8315,7 +8427,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         dbl_rows[6u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(ok_dbl.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && ok_dbl.left_or_headroom == 4294836225u64 && ok_dbl.right == 4294836225u64
         && ok_dbl.discharged);
@@ -8332,7 +8448,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         dbl_rows[6u64],
         |fd|::FLOW_FLAGS_X86,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(!bad_flags.discharged);
 
@@ -8349,7 +8469,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         dbl_rows[6u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(!bad_sign.discharged);
     dbl_regs[3u64].unsigned_word = true;
@@ -8367,7 +8491,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         dbl_rows[6u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(overflow_dbl.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && !overflow_dbl.discharged);
 
@@ -8385,7 +8513,11 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
         @kept[0u64..0u64],
         dbl_rows[6u64],
         |fd|::FLOW_FLAGS_ARM64,
-        @mutable bufs.flow_ws
+        @preds[..],
+        @mutable seen[..],
+        @mutable dfs_stack[..],
+        @mutable eval_tasks[..],
+        @mutable eval_vals[..]
     );
     require_true(!bad_sense.discharged);
 }
@@ -8733,7 +8865,7 @@ public machine test_wired_all_aegraph_bridge_entrypoints(
         compare_kind: 0u8,
         compare_imm: 0u16
     };
-    require_true(!|abe|::ab_flow_classify_comparison(empty_flow_cmp).valid);
+    require_true(!|fd|::flow_classify_comparison(empty_flow_cmp).valid);
 
     // 5. analysis/known_bits_and_entry_ranges
     let kb_c: |kb|::KnownBits = |abe|::ab_known_bits_constant(0xFFu64);
@@ -8945,7 +9077,7 @@ machine init_flow_162_rows_loop(
     }
 }
 
-public machine test_flow_dominance_unbounded_slices(
+public machine test_flow_dominance_across_eighty_blocks(
     bufs: @mutable TestBufs
 )
     crashes? Trap {
@@ -9010,48 +9142,34 @@ public machine test_flow_dominance_unbounded_slices(
         test_unsigned: false
     };
 
-    mutable reached: [bool8; 80];
-    mutable pred_valid: [bool8; 80];
-    mutable pred_block: [u64; 80];
-    mutable pred_ordinal: [u8; 80];
+    mutable preds: [|fd|::Predecessor; 80];
     mutable seen: [bool8; 80];
     mutable dfs_stack: [u64; 160];
     mutable eval_tasks: [|fd|::SumEvalTask; 16];
     mutable eval_vals: [u64; 16];
 
-    // Positive: 80-block (> FLOW_MAX_BLOCKS = 64) predecessor build succeeds.
-    require_true(|abe|::ab_flow_build_predecessors_into(
-        0u64,
-        80u64,
-        @blocks[..],
-        @mutable reached[..],
-        @mutable pred_valid[..],
-        @mutable pred_block[..],
-        @mutable pred_ordinal[..]
-    ));
-    require_true(pred_valid[78u64] && pred_block[78u64] == 77u64 && pred_ordinal[78u64] == 1u8);
-    require_true(!pred_valid[79u64]);
-
-    // Negative twin: undersized slice and legacy 64-block workspace both fail closed.
-    require_true(!|abe|::ab_flow_build_predecessors_into(
-        0u64,
-        80u64,
-        @blocks[..],
-        @mutable reached[0u64..64u64],
-        @mutable pred_valid[..],
-        @mutable pred_block[..],
-        @mutable pred_ordinal[..]
-    ));
-    require_true(!|fd|::flow_build_predecessors(0u64, 80u64, @blocks[..], @mutable bufs.flow_ws));
+    require_true(|fd|::flow_build_predecessors(0, 80, @blocks[..], @mutable preds[..]));
+    let entry: |fd|::Predecessor = preds[0];
+    require_true(entry in |fd|::Predecessor::Absent);
+    let edge: |fd|::Predecessor = preds[78];
+    require_true(
+        match edge {
+            |fd|::Predecessor::Unique { parent, ordinal } -> parent == 77 && ordinal == 1,
+            _ -> false
+        }
+    );
+    let join: |fd|::Predecessor = preds[79];
+    require_true(join in |fd|::Predecessor::Multiple);
+    require_true(!|fd|::flow_build_predecessors(0, 80, @blocks[..], @mutable preds[..79]));
 
     // Positive & negative twin: dominance across 80 blocks and undersized DFS stack.
-    require_true(|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
-    require_true(|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 77u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
-    require_true(!|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 77u64, 79u64, @mutable seen[..], @mutable dfs_stack[..]));
-    require_true(!|abe|::ab_flow_dominates_into(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[0u64..159u64]));
+    require_true(|fd|::flow_dominates(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(|fd|::flow_dominates(0u64, 80u64, @blocks[..], 77u64, 78u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|fd|::flow_dominates(0u64, 80u64, @blocks[..], 77u64, 79u64, @mutable seen[..], @mutable dfs_stack[..]));
+    require_true(!|fd|::flow_dominates(0u64, 80u64, @blocks[..], 1u64, 78u64, @mutable seen[..], @mutable dfs_stack[0u64..159u64]));
 
     // Positive: bounds walk across all 78 blocks combines block 0 (`< 100`) and block 77 (`>= 10`).
-    let bounds78: |fd|::FlowBoundsResult = |abe|::ab_flow_derive_bounds_into(
+    let bounds78: |fd|::FlowBoundsResult = |fd|::flow_derive_bounds(
         0u64,
         80u64,
         @blocks[..],
@@ -9061,9 +9179,7 @@ public machine test_flow_dominance_unbounded_slices(
         |fd|::FLOW_FLAGS_X86,
         true,
         0u64,
-        @pred_valid[..],
-        @pred_block[..],
-        @pred_ordinal[..]
+        @preds[..]
     );
     require_true(bounds78.valid && bounds78.low == 10i64 && bounds78.high == 99i64);
 
@@ -9120,7 +9236,7 @@ public machine test_flow_dominance_unbounded_slices(
         write0: 2u64,
         imm_u64: 7u64
     };
-    let dec80: u64 = |abe|::ab_flow_check_kept_decrement_into(
+    let dec80: u64 = |fd|::flow_check_kept_decrement(
         0u64,
         80u64,
         @blocks[..],
@@ -9145,7 +9261,7 @@ public machine test_flow_dominance_unbounded_slices(
         imm_u64: 0u64
     };
     let empty_kept: [|fd|::KeptDecrementEntry; 0] = [];
-    let sum80: |fd|::SumBoundResult = |abe|::ab_flow_prove_erased_unsigned_add_into(
+    let sum80: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
         0u64,
         80u64,
         @blocks[..],
@@ -9156,9 +9272,7 @@ public machine test_flow_dominance_unbounded_slices(
         @empty_kept[..],
         add_site,
         |fd|::FLOW_FLAGS_X86,
-        @pred_valid[..],
-        @pred_block[..],
-        @pred_ordinal[..],
+        @preds[..],
         @mutable seen[..],
         @mutable dfs_stack[..],
         @mutable eval_tasks[..],
@@ -9167,7 +9281,7 @@ public machine test_flow_dominance_unbounded_slices(
     require_true(sum80.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && sum80.left_or_headroom == 500u64 && sum80.right == 300u64 && sum80.discharged);
 
     // Negative twin: empty eval_tasks fails closed.
-    let sum_empty: |fd|::SumBoundResult = |abe|::ab_flow_prove_erased_unsigned_add_into(
+    let sum_empty: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
         0u64,
         80u64,
         @blocks[..],
@@ -9178,9 +9292,7 @@ public machine test_flow_dominance_unbounded_slices(
         @empty_kept[..],
         add_site,
         |fd|::FLOW_FLAGS_X86,
-        @pred_valid[..],
-        @pred_block[..],
-        @pred_ordinal[..],
+        @preds[..],
         @mutable seen[..],
         @mutable dfs_stack[..],
         @mutable eval_tasks[0u64..0u64],
@@ -9225,7 +9337,7 @@ public machine test_aegraph_bridge_cases(
     with_bufs::<test_foreign_pointer_exports_and_masked_array_direct_stores>();
     with_bufs::<test_known_bits_contradictory_masks_fail_closed>();
     with_bufs::<test_known_bits_projection_width_contract_parity>();
-    with_bufs::<test_flow_dominance_unbounded_slices>();
+    with_bufs::<test_flow_dominance_across_eighty_blocks>();
     with_bufs::<test_wired_all_aegraph_bridge_entrypoints>();
 }
 
@@ -10353,7 +10465,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap {
-    // Part 1: 72-class e-graph (> SHIFT_MAX_CLASSES=64):
+    // Part 1: 72-class e-graph:
     //   class 0: Input leaf (reg 9)
     //   class 1: AND_MASK(width=5, cost_tag=1, 5B, child=0)
     //   class 2: SHL_IMM(2, 7B) + MUL_IMM(4, 4B) on child=1
@@ -10413,7 +10525,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
 
     // Masked pair rooted directly at class 2 inside a 72-class graph (> 64).
     let roots_masked: [u64; 1] = [2u64];
-    require_true(|abe|::ab_shift_check_masked_pair_slice(
+    require_true(|sc|::shift_check_masked_pair(
         72u64,
         @classes[..],
         @actions[..],
@@ -10430,7 +10542,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     mutable pair_actions: [|sc|::ShiftGraphAction; 73] = actions;
     pair_actions[2u64].child0 = 0u64;
     pair_actions[3u64].child0 = 0u64;
-    require_true(|abe|::ab_shift_check_pair_slice(
+    require_true(|sc|::shift_check_pair(
         72u64,
         @classes[..],
         @pair_actions[..],
@@ -10443,7 +10555,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     ) == |sc|::SHIFT_VERDICT_VALID);
 
     // Fail-closed twin 1: undersized reachable slice (< 72) returns SKIP.
-    require_true(|sc|::shift_check_pair_slice(
+    require_true(|sc|::shift_check_pair(
         72u64,
         @classes[..],
         @pair_actions[..],
@@ -10456,7 +10568,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     ) == |sc|::SHIFT_VERDICT_SKIP);
 
     // Fail-closed twin 2: undersized stack slice (0 slots < 1 root, and 1 slot overflowing on 2-action class 2) returns SKIP.
-    require_true(|sc|::shift_check_pair_slice(
+    require_true(|sc|::shift_check_pair(
         72u64,
         @classes[..],
         @pair_actions[..],
@@ -10479,7 +10591,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
 
     mutable seen: [bool8; 70];
     mutable dom_stack: [u64; 140];
-    let lit_ok: |sc|::CallLiteralResult = |abe|::ab_call_resolve_dominating_literal_slice(
+    let lit_ok: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
         0u64,
         70u64,
         @blocks[..],
@@ -10494,7 +10606,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     require_true(lit_ok.found && lit_ok.literal_value == 0xBEEFu64 && lit_ok.crossed_block);
 
     // Fail-closed twin 3: undersized seen (< 70) returns not-found.
-    let small_seen: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal_slice(
+    let small_seen: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
         0u64,
         70u64,
         @blocks[..],
@@ -10509,7 +10621,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     require_true(!small_seen.found);
 
     // Fail-closed twin 4: undersized dfs_stack (< 2 * 70 = 140) returns not-found.
-    let small_dom: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal_slice(
+    let small_dom: |sc|::CallLiteralResult = |sc|::call_resolve_dominating_literal(
         0u64,
         70u64,
         @blocks[..],

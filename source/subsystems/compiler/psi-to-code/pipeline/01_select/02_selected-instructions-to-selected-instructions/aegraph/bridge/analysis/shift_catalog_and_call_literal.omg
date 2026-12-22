@@ -5,8 +5,6 @@
 
 use analysis/flow_dominance.omg as fd;
 
-public const SHIFT_MAX_CLASSES: u64 = 64u64;
-
 public const SHIFT_ACTION_OTHER: u8 = 0u8;
 public const SHIFT_ACTION_INPUT: u8 = 1u8;
 public const SHIFT_ACTION_VECTOR: u8 = 2u8;
@@ -59,11 +57,6 @@ public data ShiftGraphAction [copy] {
 public data ShiftGraphClassSpan [copy] {
     actions_start: u32;
     actions_len: u32;
-}
-
-public data ShiftWorkspace {
-    reachable: [bool8; 64];
-    stack: [u64; 128];
 }
 
 public data ExternalSourceResult [copy] {
@@ -748,7 +741,7 @@ machine verify_shift_pair_core(
 // Unbounded slice-backed port of `shifts.rs::check` (`input_class` + `pair`).
 // Fails closed with `SHIFT_VERDICT_SKIP` if caller `reachable` (< `class_count`)
 // or DFS `stack` overflows.
-public machine shift_check_pair_slice(
+public machine shift_check_pair(
     class_count: u64,
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
@@ -777,20 +770,6 @@ public machine shift_check_pair_slice(
             }
         }
     }
-}
-
-// Mirrors `shifts.rs::check` (`input_class` + `pair`) 1:1.
-public machine shift_check_pair(
-    class_count: u64,
-    classes: @[ShiftGraphClassSpan],
-    actions: @[ShiftGraphAction],
-    roots: @[u64],
-    leaves: @[u64],
-    source_reg: u64,
-    shift_amount: u32,
-    ws: @mutable ShiftWorkspace
-) -> u8 {
-    shift_check_pair_slice(class_count, classes, actions, roots, leaves, source_reg, shift_amount, @mutable ws.reachable[..], @mutable ws.stack[..])
 }
 
 data MaskActionFind [copy] {
@@ -855,7 +834,7 @@ machine find_mask_action_loop(
 }
 
 // Unbounded slice-backed port of `shifts.rs::masked_pair` (`#15760`).
-public machine shift_check_masked_pair_slice(
+public machine shift_check_masked_pair(
     class_count: u64,
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
@@ -936,32 +915,6 @@ public machine shift_check_masked_pair_slice(
     }
 }
 
-// Mirrors `shifts.rs::masked_pair` (`#15760`) 1:1.
-public machine shift_check_masked_pair(
-    class_count: u64,
-    classes: @[ShiftGraphClassSpan],
-    actions: @[ShiftGraphAction],
-    roots: @[u64],
-    leaves: @[u64],
-    source_reg: u64,
-    mask_width: u32,
-    shift_amount: u32,
-    ws: @mutable ShiftWorkspace
-) -> u8 {
-    shift_check_masked_pair_slice(
-        class_count,
-        classes,
-        actions,
-        roots,
-        leaves,
-        source_reg,
-        mask_width,
-        shift_amount,
-        @mutable ws.reachable[..],
-        @mutable ws.stack[..]
-    )
-}
-
 // ---------- Cross-block dominating call literal resolution (`bindings.rs::call_literal`, `#15766`) ----------
 
 machine find_block_containing_row_loop(
@@ -1027,7 +980,7 @@ machine call_literal_walk_loop(
                                                 true -> writer < before_row,
                                                 _ -> {
                                                     let blk_end: u64 = block_starts[defining_blk + 1u64];
-                                                    writer < 18446744073709551615u64 && writer + 1u64 < blk_end && |fd|::flow_dominates_into(
+                                                    writer < 18446744073709551615u64 && writer + 1u64 < blk_end && |fd|::flow_dominates(
                                                         entry_block,
                                                         block_count,
                                                         blocks,
@@ -1082,7 +1035,7 @@ machine call_literal_walk_loop(
 // Unbounded slice-backed port of `aegraph/byte_site_replay/bindings.rs::call_literal` (`#15766`).
 // Caller provides `seen` of length >= `block_count` and `dfs_stack` of length >=
 // `2 * block_count`; fails closed with `found: false` otherwise.
-public machine call_resolve_dominating_literal_slice(
+public machine call_resolve_dominating_literal(
     entry_block: u64,
     block_count: u64,
     blocks: @[|fd|::FlowBlockSpec],
@@ -1121,30 +1074,4 @@ public machine call_resolve_dominating_literal_slice(
             }
         }
     }
-}
-
-// Mirrors `aegraph/byte_site_replay/bindings.rs::call_literal` (`#15766`) 1:1.
-public machine call_resolve_dominating_literal(
-    entry_block: u64,
-    block_count: u64,
-    blocks: @[|fd|::FlowBlockSpec],
-    block_starts: @[u64],
-    registers: @[ShiftRegisterInfo],
-    rows: @[ShiftRegionRow],
-    call_row: u64,
-    input_reg: u64,
-    flow_ws: @mutable |fd|::FlowWorkspace
-) -> CallLiteralResult {
-    call_resolve_dominating_literal_slice(
-        entry_block,
-        block_count,
-        blocks,
-        block_starts,
-        registers,
-        rows,
-        call_row,
-        input_reg,
-        @mutable flow_ws.seen[..],
-        @mutable flow_ws.stack[..]
-    )
 }
