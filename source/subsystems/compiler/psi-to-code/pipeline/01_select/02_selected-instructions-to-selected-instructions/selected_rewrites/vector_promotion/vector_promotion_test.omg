@@ -1,3 +1,4 @@
+use ymm_flow.omg as flow;
 use vzeroupper.omg as zero;
 use ymm_module.omg as ym;
 use cfg.omg;
@@ -1498,4 +1499,212 @@ public machine test_movemask_disjoint_rewrites_and_id_exhaustion()
     );
     require_true(one.changed && !one.overflow && one.instruction_count == 5u64 && one.next_instruction_id == 4294967295u32 && one.next_vreg_id == 11u32);
     require_true(out[4u64].instruction_id == 6u32 && out[4u64].kind_tag == |vz|::INST_BITWISE_OR_I64);
+}
+
+public machine test_ymm_clean_bypass_and_loop_edges()
+    satisfies VectorPromotionTests::run
+    crashes? Trap {
+    // The loop dirties YMM, and the bypass is clean. Block 3 just jumps to
+    // the foreign call in 4. Only the exit from 1 to 3 needs a transfer.
+    let offsets: [u64; 7] = [0, 2, 4, 5, 6, 6, 6];
+    let targets: [u64; 6] = [1, 2, 1, 3, 3, 4];
+    mutable graph: [|cfg|::Block; 6];
+    mutable calls: [bool8; 6];
+    mutable incoming: [u64; 6];
+    mutable work: [|cfg|::Work; 6];
+    mutable order: [u64; 6];
+    let built: |cfg|::Analysis = |cfg|::analyze_cfg(
+        0,
+        @offsets[..],
+        @targets[..],
+        @calls[..],
+        @mutable graph[..],
+        @mutable incoming[..],
+        @mutable order[..],
+        @mutable work[..]
+    );
+    require_true(built.valid && built.reachable == 5);
+    mutable bodies: [|flow|::Body; 6];
+    bodies[1].end = 1;
+    bodies[2].end = 1;
+    bodies[2].jump = true;
+    bodies[3].end = 1;
+    bodies[3].jump = true;
+    bodies[3].source = true;
+    bodies[4].end = 2;
+    bodies[4].returns = true;
+    bodies[5].end = 4;
+    bodies[5].returns = true;
+    mutable input: [|vz|::BlockInstructionItem; 4];
+    input[0].wide = true;
+    input[1].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
+    input[2].wide = true;
+    input[3].kind_tag = |vz|::INST_HOSTED_WRITE_BYTE_I32;
+    mutable edges: [|flow|::Successor; 6];
+    edges[3] = |flow|::Successor { semantic: true, psi_edge: 9, source_target: 91, .. };
+    mutable states: [|flow|::State; 6];
+    mutable out: [|vz|::BlockInstructionItem; 10];
+    mutable positions: [|zero|::Position; 10];
+    mutable layouts: [|flow|::Layout; 6];
+    mutable routes: [|flow|::Route; 6];
+    let policies: [|ym|::Policy; 0] = [];
+    let own: |ym|::Policy = |ym|::Policy { may_dirty_ymm: true, emit_before_return: true, .. };
+    let placed: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        100,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(placed.valid && placed.instruction_count == 4 && placed.block_count == 7 && placed.next_id == 102);
+    require_true(states[3].needs_clean && states[3].entry_clean && !states[3].entry_dirty);
+    require_true(layouts[1].end == 1 && layouts[4].first == 1 && out[1].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL);
+    require_true(layouts[5].first == 2 && layouts[5].end == 4 && out[3].kind_tag == |vz|::INST_HOSTED_WRITE_BYTE_I32);
+    require_true(positions[9].index == 2);
+    let split: bool8 = match routes[3] {
+        |flow|::Route::Transfer { block_index, psi_edge, source_target, clear, jump_id, continuation } ->
+            block_index == 6 && psi_edge == 9 && source_target == 91 && clear.instruction_id == 100 && clear.kind_tag == |vz|::INST_VZEROUPPER
+                && jump_id == 101 && continuation == 3,
+        |flow|::Route::Direct { target } -> false
+    };
+    require_true(split);
+    let backedge: bool8 = match routes[2] {
+        |flow|::Route::Direct { target } -> target == 1,
+        _ -> false
+    };
+    require_true(backedge);
+    let short: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        4294967294u32,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(!short.valid && short.block_count == 0 && short.next_id == 4294967294u32);
+
+    // A semantic binding must stay attached to its original edge.
+    edges[3].has_bindings = true;
+    let forced: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        10,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(forced.valid && forced.instruction_count == 5 && forced.block_count == 6 && forced.next_id == 11);
+    require_true(layouts[1].end == 2 && out[1].kind_tag == |vz|::INST_VZEROUPPER && positions[2].index == 2);
+
+    // A fresh vector instruction after the join makes the earlier paths irrelevant.
+    input[1].kind_tag = |vz|::INST_OTHER;
+    input[1].wide = true;
+    let late: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        30,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(late.valid && late.block_count == 6 && !states[3].needs_clean && states[3].entry_clean && states[3].entry_dirty);
+    require_true(layouts[1].end == 1 && layouts[4].end == 3 && out[2].kind_tag == |vz|::INST_VZEROUPPER);
+    // An existing clear at the join is unsafe on the bypass, even though
+    // the loop has already proved AVX on the other incoming edge.
+    input[1].kind_tag = |vz|::INST_VZEROUPPER;
+    input[1].wide = false;
+    let unsafe_clear: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        100,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(!unsafe_clear.valid);
+    // Once the bypass executes the same wide operation, the clear is safe.
+    bodies[0].end = 1;
+    let safe_clear: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        100,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(safe_clear.valid && safe_clear.instruction_count == 4 && safe_clear.block_count == 6);
+    bodies[2].end = 0;
+    let malformed: |flow|::Result = |flow|::rewrite(
+        0,
+        own,
+        @policies[..],
+        30,
+        @input[..],
+        @bodies[..],
+        @graph[..],
+        @targets[..],
+        @incoming[..],
+        @edges[..],
+        @mutable states[..],
+        @mutable out[..],
+        @mutable positions[..],
+        @mutable layouts[..],
+        @mutable routes[..]
+    );
+    require_true(!malformed.valid);
 }
