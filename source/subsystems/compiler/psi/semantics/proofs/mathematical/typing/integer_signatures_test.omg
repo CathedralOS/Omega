@@ -784,3 +784,39 @@ machine verify_and_reject<const N: u64>(
         }
     }
 }
+
+public machine test_ieee_narrow_widen_32()
+    satisfies IeeeSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 149];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_ieee_narrow_widen_law(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let before: u64 = arena.term_count;
+    require_true(arena.declaration_count == 149 && !theory.has_core && !theory.has_ieee_order_laws);
+    require_true(|theory|::ensure_ieee_narrow_widen_law(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(arena.term_count == before);
+    let final_law: u32 = theory.ieee_narrow_widen_law.ieee_narrow_widen_32;
+    require_true(final_law == 148);
+    let wrong: u32 = decls[147].body;
+    verify_and_reject::<149>(@arena, @mutable terms[..], @mutable decls, wrong);
+}
