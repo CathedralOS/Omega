@@ -19,12 +19,13 @@ trait PublicationChecks {
         crashes? Trap;
 }
 
-machine test_custody_requires_matching_identity()
+machine test_custody_requires_matching_deployment()
     satisfies PublicationChecks::run
     crashes? Trap {
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     |fixtures|::require_ok(|publisher|::validate_publication_custody(@custody));
-    custody.artifact_custody_hi = 2;
+    custody.requested_target_id = 3;
+    custody.selection_target_id = 2;
     |fixtures|::require_ok(!|publisher|::validate_publication_custody(@custody))
 }
 

@@ -2,7 +2,7 @@
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
 // into `{psi_artifact_codec}/publication/canonical_publish.omg::CanonicalPublishInput`,
-// enforces Stage 07 production/custody subpackage invariants, invokes
+// checks deployment and consent before encoding, invokes
 // `publish_canonical_psiart_v4` to emit sealed canonical `PSIART` v4 bytes,
 // and verifies closed-module custody and scalar inspection round-trips.
 
@@ -84,15 +84,15 @@ public data CanonicalPsiPublishResult [copy] {
     machine_count: u64;
 }
 
+// Source selections belong to one execution identity. Publication
+// obtains the artifact side of this comparison only by reopening the bytes.
+public data SelectionOwner [copy] {
+    case Absent;
+    case Bound(identity: |closed_module|::TerminalExecutionIdentity);
+}
+
 public data CanonicalPublicationCustody [copy] {
-    owner_custody_lo: u64;
-    owner_custody_hi: u64;
-    artifact_custody_lo: u64;
-    artifact_custody_hi: u64;
-    is_portable_artifact: bool8;
-    has_source_selections: bool8;
-    artifact_view_id: u64;
-    selections_owner_view_id: u64;
+    selections: SelectionOwner;
     requires_anonymous_source: bool8;
     has_invocation_consent: bool8;
     requested_target_id: u32;
@@ -181,14 +181,7 @@ public data CanonicalPsiPublishWorkspace {
 public machine default_portable_publication_custody(
 ) -> CanonicalPublicationCustody {
     CanonicalPublicationCustody {
-        owner_custody_lo: 1u64,
-        owner_custody_hi: 1u64,
-        artifact_custody_lo: 1u64,
-        artifact_custody_hi: 1u64,
-        is_portable_artifact: true,
-        has_source_selections: false,
-        artifact_view_id: 1u64,
-        selections_owner_view_id: 1u64,
+        selections: SelectionOwner::Absent,
         requires_anonymous_source: false,
         has_invocation_consent: false,
         requested_target_id: 1u32,
@@ -197,8 +190,8 @@ public machine default_portable_publication_custody(
     }
 }
 
-// Enforces Stage 07 subpackage custody, portable publication, source selection,
-// invocation consent, and provider-target preconditions before emitting bytes.
+// Check the request before encoding. Selection custody must also match
+// the portable identity recovered by seal_publication.
 public machine validate_publication_custody(
     custody: @CanonicalPublicationCustody
 ) -> bool8 {
@@ -765,7 +758,7 @@ public machine append_checked_callable(
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     transition {
         status != CANONICAL_PUB_OK -> RetainedCallable::Refused { status: status },
-        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || !custody.is_portable_artifact ->
+        workspace.application_target == 0 || custody.requested_target_id != workspace.application_target || custody.selection_target_id != workspace.application_target || !validate_publication_custody(custody) || custody.selections in SelectionOwner::Bound ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
         base == 0 || !all_boundaries_discharged(workspace) || program.service_closure_count != 0 ->
             RetainedCallable::Refused { status: CANONICAL_PUB_CUSTODY_REFUSED },
@@ -873,7 +866,7 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
                                                 purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) ->
                                                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),
-                                                boundary_count != 0 && (!custody.is_portable_artifact || !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id)) ->
+                                                boundary_count != 0 && !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
@@ -927,25 +920,30 @@ machine seal_publication(
                 ) {
                 |report|::ReopenedPublication::Refused -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
                 |report|::ReopenedPublication::Checked { module } -> {
-                    // Retain only a reopened portable Product for policy attachment.
-                    // A Build publishes its own invocation record instead.
-                    match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.is_portable_artifact {
+                    transition |publication_checks|::owns_publication(custody.selections, @module) {
+                        false -> failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, entry_id, machine_count),
                         true -> {
-                            workspace.application_target = custody.requested_target_id;
-                        },
-                        false -> {}
-                    };
-                    CanonicalPsiCustodyPublishResult {
-                        result: CanonicalPsiPublishResult {
-                            ok: true,
-                            error_code: CANONICAL_PUB_OK,
-                            written: published.written,
-                            entry_machine_id: entry_id,
-                            machine_count: machine_count
-                        },
-                        fingerprint: published.fingerprint,
-                        optimization_mask: published.optimization_mask,
-                        closed_module: module
+                            // Appending a policy changes the module identity. Only
+                            // an unbound application may be extended and resealed.
+                            match purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && custody.selections in SelectionOwner::Absent {
+                                true -> {
+                                    workspace.application_target = custody.requested_target_id;
+                                },
+                                false -> {}
+                            };
+                            CanonicalPsiCustodyPublishResult {
+                                result: CanonicalPsiPublishResult {
+                                    ok: true,
+                                    error_code: CANONICAL_PUB_OK,
+                                    written: published.written,
+                                    entry_machine_id: entry_id,
+                                    machine_count: machine_count
+                                },
+                                fingerprint: published.fingerprint,
+                                optimization_mask: published.optimization_mask,
+                                closed_module: module
+                            }
+                        }
                     }
                 }
             }

@@ -3,10 +3,6 @@ use {compiler_foundation}/semantic-records/source/source_selections.omg as selec
 use publish_canonical_psiart.omg as publisher;
 use production/boundary_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {stage07_build_bindings}/bindings.omg as stage07_bindings;
-use {stage07_build_custody}/custody.omg as stage07_custody;
-use {stage07_production_and_build}/production_verification.omg as stage07_production;
-use {stage07_source}/selections.omg as stage07_source_selections;
 
 machine default_package_key(
 ) -> [u8; 32] {
@@ -88,63 +84,24 @@ machine empty_closed_module_meta(
 machine validate_publication_custody(
     custody: @|publisher|::CanonicalPublicationCustody
 ) -> bool8 {
-    transition !package_key_is_nonzero(@custody.package_key) {
+    package_key_is_nonzero(@custody.package_key) && (!custody.requires_anonymous_source || custody.has_invocation_consent) && (custody.selection_target_id == 0
+        || custody.selection_target_id == custody.requested_target_id)
+}
+
+machine owns_publication(
+    selections: |publisher|::SelectionOwner,
+    module: @|closed_module|::ClosedTerminalModuleMeta
+) -> bool8 {
+    transition !|closed_module|::closed_is_portable(module) {
         true -> false,
-        false -> {
-            let owner_identity: |stage07_bindings|::CustodyIdentity = |stage07_bindings|::CustodyIdentity {
-                lo: custody.owner_custody_lo,
-                hi: custody.owner_custody_hi
-            };
-            let artifact_identity: |stage07_bindings|::CustodyIdentity = |stage07_bindings|::CustodyIdentity {
-                lo: custody.artifact_custody_lo,
-                hi: custody.artifact_custody_hi
-            };
-            let binding_custody_ok: bool8 = |stage07_bindings|::custody_matches(owner_identity, artifact_identity);
-
-            let program_meta: |stage07_custody|::ProducedProgramMeta = |stage07_custody|::ProducedProgramMeta {
-                has_portable_artifact: custody.is_portable_artifact,
-                artifact_view_id: custody.artifact_view_id,
-                has_source_selections: custody.has_source_selections,
-                selections_owner_view_id: custody.selections_owner_view_id,
-                selections_question_count: 0u64,
-                has_evidence_seals: false,
-                provenance_count: 0u64,
-                calling_location_count: 0u64,
-                exported_data_count: 0u64,
-                source_record_count: 0u64
-            };
-            let portable_seal: |stage07_custody|::PortablePublicationResult = |stage07_custody|::into_portable_publication(program_meta);
-            let consent_status: u64 = |stage07_custody|::check_invocation_source_consent(
-                custody.requires_anonymous_source,
-                |stage07_custody|::TerminalProductionCustody { has_invocation_consent: custody.has_invocation_consent }
-            );
-
-            let production_custody: |stage07_production|::ProducedProgramCustody = |stage07_production|::ProducedProgramCustody {
-                artifact_custody_identity: custody.artifact_custody_lo,
-                has_source_selections: custody.has_source_selections,
-                selections_custody_identity: custody.owner_custody_lo,
-                has_evidence_seals: false
-            };
-            let production_status: u32 = |stage07_production|::verify_portable_publication_custody(production_custody);
-
-            let selection_metadata: |stage07_source_selections|::SelectionMetadata = |stage07_source_selections|::SelectionMetadata {
-                custody_lo: custody.owner_custody_lo,
-                custody_hi: custody.owner_custody_hi,
-                has_captured_entry: false,
-                captured_entry: 0u64
-            };
-            let selection_custody_ok: bool8 = |stage07_source_selections|::custody_matches(
-                selection_metadata,
-                custody.artifact_custody_lo,
-                custody.artifact_custody_hi
-            );
-            // A zero selection is target-independent. A qualified selection
-            // needs the same concrete deployment at publication.
-            let target_ok: bool8 = custody.selection_target_id == 0 || custody.selection_target_id == custody.requested_target_id;
-
-            binding_custody_ok && portable_seal.status == |stage07_custody|::CUSTODY_OK && consent_status == |stage07_custody|::CUSTODY_OK && production_status == |stage07_production|::PRODUCTION_OK
-                && selection_custody_ok && target_ok
-        }
+        false ->
+            match selections {
+                |publisher|::SelectionOwner::Absent -> true,
+                |publisher|::SelectionOwner::Bound { identity } -> {
+                    let published: |closed_module|::TerminalExecutionIdentity = |closed_module|::closed_custody_identity(module);
+                    |closed_module|::execution_identity_eq(@identity, @published)
+                }
+            }
     }
 }
 
