@@ -104,6 +104,10 @@ data ConstructionBuildResult {
     successor: OmegaRelativeSpan;
     checking_scope: i32;
     checkpoint: GroundBuildCheckpoint;
+    // Successes for the two nested sums in a native locator. These spans
+    // belong only to this attempt's immutable file and import tables.
+    binding_owner: OmegaRelativeSpan;
+    import_owner: OmegaRelativeSpan;
     scope: OmegaBuildScope;
     product_parse_failed: i32;
     // Indexed by the current Build's checked Product implementation rows.
@@ -943,6 +947,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.preparing_stage = 0;
     self.build.successor.end = 0;
     self.build.product_parse_failed = 0;
+    self.build.binding_owner.end = 0;
+    self.build.import_owner.end = 0;
     self.build.terminal_failure_code = 0;
     self.reset_test_groups();
     self.build.pending_test_group = -1;
@@ -1520,12 +1526,13 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
     }
     machine binding(row: OmegaStructLiteralSyntax) {
         transition (row.type_member_count == 2) && (row.field_count == 1) && (row.has_omission == 0) &&
-            (self.locator_constructor(source, row, "ForeignBinding") == 1) {
-            true -> payload(self.parser.members[row.first_type_member + 1], self.parser.struct_literal_fields[row.first_field])
+            (self.locator_constructor(source, row, "ForeignBinding", self.build.binding_owner) == 1) {
+            true -> payload(row, self.parser.members[row.first_type_member + 1], self.parser.struct_literal_fields[row.first_field])
             _ -> 0
         }
     }
-    machine payload(tag: OmegaRelativeSpan, item: OmegaStructLiteralFieldSyntax) {
+    machine payload(row: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan, item: OmegaStructLiteralFieldSyntax) {
+        self.build.binding_owner = self.parser.members[row.first_type_member];
         transition self.build_spelling(source, tag, "DllImport") {
             1 -> field(item)
             _ -> ((target == 2) || (target == 3) || (target == 16)) && (self.build_spelling(source, tag, "Syscall") == 1) &&
@@ -1547,12 +1554,13 @@ machine OmegaScalarCompiler::native_locator(@mutable self, source: @[u8], target
     }
     machine variant(inner: OmegaStructLiteralSyntax) {
         transition (inner.type_member_count == 2) && (inner.has_omission == 0) &&
-            (self.locator_constructor(source, inner, "DllImport") == 1) {
+            (self.locator_constructor(source, inner, "DllImport", self.build.import_owner) == 1) {
             true -> format(inner, self.parser.members[inner.first_type_member + 1])
             _ -> 0
         }
     }
     machine format(inner: OmegaStructLiteralSyntax, tag: OmegaRelativeSpan) {
+        self.build.import_owner = self.parser.members[inner.first_type_member];
         transition (target == 1) || (target == 6) {
             true -> pe(inner, tag)
             _ -> elf(inner, tag)
@@ -1679,11 +1687,22 @@ machine OmegaScalarCompiler::binding_constructor(@mutable self, source: @[u8], r
 }
 
 machine OmegaScalarCompiler::locator_constructor(@mutable self, source: @[u8], row: OmegaStructLiteralSyntax,
-    expected: @[u8]) -> i32 {
-    let index: i32 = self.binding_declaration(source, row, expected);
-    transition index >= 0 {
-        true -> self.locator_schema(source, self.parser.data_items[index])
-        _ -> 0
+    expected: @[u8], checked: OmegaRelativeSpan) -> i32 {
+    // Only the declaration and its schema repeat. Every literal still has
+    // its own target, case, fields and payload. Identical aliases in other
+    // files can denote different declarations.
+    let owner: OmegaRelativeSpan = self.parser.members[row.first_type_member];
+    transition (row.owner_type < 0) && (checked.end > 0) && (checked.end <= source.len) &&
+        (self.parser.sources.equal_name(source, owner, checked) == 1) &&
+        (self.parser.reference_unit(owner.start) == self.parser.reference_unit(checked.start)) {
+        true -> 1
+        _ -> validate(self.binding_declaration(source, row, expected))
+    }
+    machine validate(index: i32) {
+        transition index >= 0 {
+            true -> self.locator_schema(source, self.parser.data_items[index])
+            _ -> 0
+        }
     }
 }
 
