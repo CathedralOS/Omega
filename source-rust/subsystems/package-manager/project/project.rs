@@ -232,6 +232,7 @@ fn materialize_bundled_live_build(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
+        settled_by_source: Vec::new(),
         settled_by_identity: Vec::new(),
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
@@ -311,6 +312,7 @@ pub fn resolve_build_sources(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
+        settled_by_source: Vec::new(),
         settled_by_identity: Vec::new(),
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
@@ -509,6 +511,7 @@ struct SourceHost<'session, 'policy> {
     pre_executed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Speculatively pre-executed independent local-path Product dependency Builds.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
+    settled_by_source: Vec<usize>, // Indices into `settled`, sorted by `AcquiredBuildSource::cmp_source` for O(log N) reuse lookup.
     settled_by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>, // Sorted by identity for O(log N) requester lookup.
     project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
@@ -579,6 +582,12 @@ impl SourceHost<'_, '_> {
                 ExecutedSourceResolution::Complete(graph) => {
                     for settled_source_index in settled_source_indexes {
                         let settled = &self.settled[settled_source_index];
+                        if let Some(settled_graph) = &settled.graph
+                            && graph
+                                .agrees_with_settled_graph(settled.declaration.key(), settled_graph)
+                        {
+                            continue;
+                        }
                         let current = graph.compilation_inputs(settled.declaration.identity())?;
                         if current.source_inputs() != settled.build.inputs().source_inputs() {
                             return Err("settled helper Build differs from the final source graph"
@@ -1143,7 +1152,7 @@ fn open_products_with(
         }
         let mut host = SourceHost {
             staged,
-            keep_live_bundled_builds: false,
+            keep_live_bundled_builds: true,
             check_log: match purpose {
                 OpenPurpose::Product => None,
                 OpenPurpose::Check(log, _) | OpenPurpose::Member(_, _, log) => Some(log),
@@ -1160,6 +1169,7 @@ fn open_products_with(
             pre_executed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
+            settled_by_source: Vec::new(),
             settled_by_identity: Vec::new(),
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,

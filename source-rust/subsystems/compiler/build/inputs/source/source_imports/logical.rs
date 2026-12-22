@@ -174,81 +174,106 @@ fn owner_inventory_at<'a>(
             .flatten();
         if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount.as_ref()) {
             let shared_hit = {
-                let entries = shared.lock().unwrap_or_else(|error| error.into_inner());
+                let entries = shared.read().unwrap_or_else(|error| error.into_inner());
                 let start = entries.partition_point(|entry| entry.root.as_path() < root);
                 entries[start..]
                     .iter()
                     .take_while(|entry| entry.root == root)
                     .find(|entry| {
                         entry.mount_root == *mount_root
-                            && entry.tree == *tree
-                            && entry.excluded_paths == combined_excluded
+                            && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
                     })
-                    .map(|entry| (Arc::clone(&entry.units), Arc::clone(&entry.by_path)))
+                    .map(|entry| {
+                        (
+                            Arc::clone(&entry.boundaries),
+                            Arc::clone(&entry.units),
+                            Arc::clone(&entry.by_path),
+                        )
+                    })
             };
-            if let Some((units, by_path)) = shared_hit {
-                owner.logical_inventory = Some(LogicalSourceInventory {
-                    filesystem: filesystem.clone(),
-                    excluded_paths: combined_excluded,
-                    units: units
-                        .iter()
-                        .map(|unit| LogicalSourceUnit {
-                            path: unit.path.clone(),
-                            declares_operator_family: unit.declares_operator_family,
-                            syntax: Some(Arc::clone(&unit.syntax)),
-                        })
-                        .collect(),
-                    by_path: by_path.to_vec(),
-                });
+            if let Some((boundaries, units, by_path)) = &shared_hit
+                && can_filter_base_inventory(root, boundaries, &combined_excluded)
+            {
+                owner.logical_inventory = Some(filter_shared_inventory(
+                    filesystem,
+                    combined_excluded,
+                    units,
+                    by_path,
+                ));
                 return Ok(owner
                     .logical_inventory
                     .as_ref()
                     .expect("owner inventory was retained"));
             }
-        }
-        let parsed =
-            LogicalSourceInventory::parse(root, filesystem, &combined_excluded, catalogue)?;
-        if let (Some(shared), Some((mount_root, tree))) = (shared, exclusive_mount) {
-            let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> = parsed
-                .units
-                .iter()
-                .filter_map(|unit| {
-                    unit.syntax.as_ref().map(|syntax| {
-                        crate::source_assembly::SharedLogicalInventoryUnit {
-                            path: unit.path.clone(),
-                            declares_operator_family: unit.declares_operator_family,
-                            syntax: Arc::clone(syntax),
+            if shared_hit.is_none()
+                && let Ok(base_filesystem) =
+                    SourceFileSystem::from_captures(vec![(mount_root.clone(), Arc::clone(tree))])
+                && let Ok((base_parsed, base_boundaries)) =
+                    LogicalSourceInventory::parse_with_boundaries(
+                        root,
+                        &base_filesystem,
+                        &[],
+                        catalogue,
+                    )
+            {
+                let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> =
+                    base_parsed
+                        .units
+                        .iter()
+                        .filter_map(|unit| {
+                            unit.syntax.as_ref().map(|syntax| {
+                                crate::source_assembly::SharedLogicalInventoryUnit {
+                                    path: unit.path.clone(),
+                                    declares_operator_family: unit.declares_operator_family,
+                                    syntax: Arc::clone(syntax),
+                                }
+                            })
+                        })
+                        .collect();
+                if shared_units.len() == base_parsed.units.len() {
+                    let boundaries_arc: Arc<[PathBuf]> = Arc::from(base_boundaries);
+                    let by_path_arc: Arc<[u32]> = Arc::from(base_parsed.by_path.as_slice());
+                    {
+                        let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
+                        let start = entries.partition_point(|entry| entry.root.as_path() < root);
+                        let already_present = entries[start..]
+                            .iter()
+                            .take_while(|entry| entry.root == root)
+                            .any(|entry| {
+                                entry.mount_root == *mount_root
+                                    && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
+                            });
+                        if !already_present {
+                            entries.insert(
+                                start,
+                                crate::source_assembly::SharedLogicalInventoryRecord {
+                                    root: root.to_path_buf(),
+                                    mount_root: mount_root.clone(),
+                                    tree: Arc::clone(tree),
+                                    boundaries: Arc::clone(&boundaries_arc),
+                                    units: Arc::clone(&shared_units),
+                                    by_path: Arc::clone(&by_path_arc),
+                                },
+                            );
                         }
-                    })
-                })
-                .collect();
-            if shared_units.len() == parsed.units.len() {
-                let by_path: Arc<[u32]> = Arc::from(parsed.by_path.as_slice());
-                let mut entries = shared.lock().unwrap_or_else(|error| error.into_inner());
-                let start = entries.partition_point(|entry| entry.root.as_path() < root);
-                let already_present = entries[start..]
-                    .iter()
-                    .take_while(|entry| entry.root == root)
-                    .any(|entry| {
-                        entry.mount_root == mount_root
-                            && entry.tree == tree
-                            && entry.excluded_paths == combined_excluded
-                    });
-                if !already_present {
-                    entries.insert(
-                        start,
-                        crate::source_assembly::SharedLogicalInventoryRecord {
-                            root: root.to_path_buf(),
-                            mount_root,
-                            tree,
-                            excluded_paths: combined_excluded,
-                            units: shared_units,
-                            by_path,
-                        },
-                    );
+                    }
+                    if can_filter_base_inventory(root, &boundaries_arc, &combined_excluded) {
+                        owner.logical_inventory = Some(filter_shared_inventory(
+                            filesystem,
+                            combined_excluded,
+                            &shared_units,
+                            &by_path_arc,
+                        ));
+                        return Ok(owner
+                            .logical_inventory
+                            .as_ref()
+                            .expect("owner inventory was retained"));
+                    }
                 }
             }
         }
+        let parsed =
+            LogicalSourceInventory::parse(root, filesystem, &combined_excluded, catalogue)?;
         owner.logical_inventory = Some(parsed);
     }
     Ok(owner
@@ -265,6 +290,84 @@ fn excluded_by(roots: &[PathBuf], path: &Path) -> bool {
         .is_some_and(|root| path.starts_with(root))
 }
 
+/// Base inventories exclude every discovered nested `build.omg` subpackage
+/// directory. Filtering a base inventory by `excluded_paths` is exact unless
+/// `excluded_paths` excludes a nested `sub/build.omg` file without excluding
+/// its owning `sub/` directory (which can only happen for a non-root Build
+/// entry file inside a subdirectory).
+fn can_filter_base_inventory(
+    root: &Path,
+    boundaries: &[PathBuf],
+    excluded_paths: &[PathBuf],
+) -> bool {
+    if excluded_paths.is_empty() || boundaries.is_empty() {
+        return true;
+    }
+    for boundary in boundaries {
+        if boundary == root {
+            continue;
+        }
+        if !excluded_by(excluded_paths, boundary)
+            && excluded_by(
+                excluded_paths,
+                &boundary.join(crate::build_declarations::BUILD_FILE_NAME),
+            )
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn filter_shared_inventory(
+    filesystem: &SourceFileSystem,
+    excluded_paths: Vec<PathBuf>,
+    shared_units: &[crate::source_assembly::SharedLogicalInventoryUnit],
+    shared_by_path: &[u32],
+) -> LogicalSourceInventory {
+    if excluded_paths.is_empty() {
+        return LogicalSourceInventory {
+            filesystem: filesystem.clone(),
+            excluded_paths,
+            units: shared_units
+                .iter()
+                .map(|unit| LogicalSourceUnit {
+                    path: unit.path.clone(),
+                    declares_operator_family: unit.declares_operator_family,
+                    syntax: Some(Arc::clone(&unit.syntax)),
+                })
+                .collect(),
+            by_path: shared_by_path.to_vec(),
+        };
+    }
+    let mut old_to_new: Vec<Option<u32>> = vec![None; shared_units.len()];
+    let mut units = Vec::with_capacity(shared_units.len());
+    for (old_index, unit) in shared_units.iter().enumerate() {
+        if excluded_by(&excluded_paths, &unit.path) {
+            continue;
+        }
+        let new_index = units.len() as u32;
+        old_to_new[old_index] = Some(new_index);
+        units.push(LogicalSourceUnit {
+            path: unit.path.clone(),
+            declares_operator_family: unit.declares_operator_family,
+            syntax: Some(Arc::clone(&unit.syntax)),
+        });
+    }
+    let mut by_path = Vec::with_capacity(units.len());
+    for &old_index in shared_by_path {
+        if let Some(new_index) = old_to_new[old_index as usize] {
+            by_path.push(new_index);
+        }
+    }
+    LogicalSourceInventory {
+        filesystem: filesystem.clone(),
+        excluded_paths,
+        units,
+        by_path,
+    }
+}
+
 impl LogicalSourceInventory {
     pub(super) fn subject_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.units.iter().map(|unit| unit.path.clone())
@@ -276,6 +379,16 @@ impl LogicalSourceInventory {
         excluded_paths: &[PathBuf],
         catalogue: &mut CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
+        Self::parse_with_boundaries(root, filesystem, excluded_paths, catalogue)
+            .map(|(inventory, _)| inventory)
+    }
+
+    fn parse_with_boundaries(
+        root: &Path,
+        filesystem: &SourceFileSystem,
+        excluded_paths: &[PathBuf],
+        catalogue: &mut CompilationSources,
+    ) -> Result<(Self, Vec<PathBuf>), Vec<Diagnostic>> {
         let inventory = filesystem.captured_files(root).map_err(|error| {
             vec![
                 Diagnostic::error(format!(
@@ -404,7 +517,7 @@ impl LogicalSourceInventory {
                 .path
                 .cmp(&result.units[*right as usize].path)
         });
-        Ok(result)
+        Ok((result, boundaries))
     }
 
     fn find_path_position(&self, path: &Path) -> Option<usize> {

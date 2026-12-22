@@ -39,12 +39,17 @@ pub(crate) struct PackageSourceCustody {
 
 impl PartialEq for PackageSourceCustody {
     fn eq(&self, other: &Self) -> bool {
+        let same_captured = match (&self.captured_source, &other.captured_source) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
         self.key == other.key
             && self.role == other.role
             && self.resolution == other.resolution
             && self.materialization == other.materialization
             && self.snapshot_root == other.snapshot_root
-            && self.captured_source == other.captured_source
+            && same_captured
             && self.preparing_source == other.preparing_source
             && self.build_entries == other.build_entries
             && self.navigation == other.navigation
@@ -148,7 +153,10 @@ impl PackageSourceCustody {
             Some(original) => original == source,
             None => {
                 self.snapshot_root() == source.canonical_live_root()
-                    && self.captured_source().map(Arc::as_ref) == Some(source.tree().as_ref())
+                    && self.captured_source().is_some_and(|captured| {
+                        Arc::ptr_eq(captured, source.tree())
+                            || captured.as_ref() == source.tree().as_ref()
+                    })
             }
         }
     }

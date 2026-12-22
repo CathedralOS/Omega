@@ -45,7 +45,7 @@ use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 #[derive(Default)]
 pub struct CompilationSources {
     pub admission: crate::source_inputs::SourceCatalogue, // Forked per dependency opening so each branch gets an isolated source-ID prefix.
-    parsed: std::sync::Arc<std::sync::Mutex<parsed_unit_table::ParsedUnitTable>>, // Shared across forks to avoid re-parsing identical files.
+    parsed: std::sync::Arc<std::sync::RwLock<parsed_unit_table::ParsedUnitTable>>, // Shared across forks to avoid re-parsing identical files.
 }
 
 impl CompilationSources {
@@ -63,7 +63,7 @@ impl CompilationSources {
     pub fn clear(&mut self) {
         self.admission = Default::default();
         self.parsed
-            .lock()
+            .write()
             .unwrap_or_else(|error| error.into_inner())
             .clear();
     }
@@ -73,7 +73,7 @@ impl CompilationSources {
         file: &LoadedSource,
     ) -> Option<std::sync::Arc<RetainedSourceParse>> {
         self.parsed
-            .lock()
+            .read()
             .unwrap_or_else(|error| error.into_inner())
             .cached_parse(file)
     }

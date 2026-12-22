@@ -96,6 +96,8 @@ pub struct BuildSourceAcquisitions<'operation> {
     locked_activations: bool,
     pub(crate) local_members: Option<Arc<LocalWorkspaceMembers>>,
     git_sources: Vec<(GitSourceRequest, ResolvedGitSource)>, // Memoized per-operation Git acquisitions so reuse never re-fetches.
+    canonical_local_roots: Vec<(PathBuf, ExternalSourceContext, ExternalLocalLineage)>, // Sorted memo of local path canonicalizations within this operation.
+    last_verified_root_request: Option<PackageRootSourceRequest>, // Fast-path cache for repeated `acquire_or_reuse` calls with the same sub-root.
     pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
     pub(super) bundled: Option<super::bundled::BundledPackages>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
@@ -161,6 +163,8 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             locked_activations: false,
             local_members: None,
             git_sources: Vec::new(),
+            canonical_local_roots: Vec::new(),
+            last_verified_root_request: None,
             sources: Vec::new(),
             bundled: None,
             workspaces: Vec::new(),
@@ -242,16 +246,21 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         pending: PendingBuildSource,
         frozen: Option<AcquiredBuildSource>,
     ) -> Result<BuildSourceAcquisition, String> {
-        if pending.request.root_request() != &self.root_request
-            && !self
+        let pending_root = pending.request.root_request();
+        if pending_root != &self.root_request
+            && self.last_verified_root_request.as_ref() != Some(pending_root)
+        {
+            if !self
                 .sources
                 .iter()
-                .any(|source| &source.root_request == pending.request.root_request())
-        {
-            return Err(pending
-                .request
-                .fail("source acquisition policy belongs to another project request")
-                .to_string());
+                .any(|source| &source.root_request == pending_root)
+            {
+                return Err(pending
+                    .request
+                    .fail("source acquisition policy belongs to another project request")
+                    .to_string());
+            }
+            self.last_verified_root_request = Some(pending_root.clone());
         }
         if let Some(source) = self.locked_source
             && let Err(error) = admit_locked_source_request(source, &pending.request)
@@ -424,10 +433,26 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                             .retain_source(source)
                             .map(AcquiredSourceSelection::Source);
                     }
-                    let selected_lineage = SourceLineage::ExternalLocal(
-                        ExternalLocalLineage::canonicalize(&root, lineage.source_context().clone())
-                            .map_err(|error| error.to_string())?,
-                    );
+                    let context = lineage.source_context();
+                    let canonical_lineage = match self.canonical_local_roots.binary_search_by(
+                        |(existing_root, existing_context, _)| {
+                            existing_root
+                                .as_path()
+                                .cmp(root.as_path())
+                                .then_with(|| existing_context.cmp(context))
+                        },
+                    ) {
+                        Ok(slot) => self.canonical_local_roots[slot].2.clone(),
+                        Err(slot) => {
+                            let resolved =
+                                ExternalLocalLineage::canonicalize(&root, context.clone())
+                                    .map_err(|error| error.to_string())?;
+                            self.canonical_local_roots
+                                .insert(slot, (root.clone(), context.clone(), resolved.clone()));
+                            resolved
+                        }
+                    };
+                    let selected_lineage = SourceLineage::ExternalLocal(canonical_lineage);
                     if let Some(source) =
                         self.find_source(&selected_lineage, &super::PackageSourceNavigation::Root)
                     {
@@ -652,6 +677,12 @@ impl AcquiredBuildSource {
 
     pub fn same_source(&self, other: &Self) -> bool {
         self.lineage == other.lineage && self.navigation == other.navigation
+    }
+
+    pub fn cmp_source(&self, other: &Self) -> std::cmp::Ordering {
+        self.lineage
+            .cmp(&other.lineage)
+            .then_with(|| self.navigation.cmp(&other.navigation))
     }
 
     /// Admit a completed Build only for the same source and exact captured authority.

@@ -335,11 +335,7 @@ impl SourceHost<'_, '_> {
         alias: Option<&str>,
     ) -> Result<usize, PackageCommandError> {
         self.acquisitions.admit_build_descent(&self.active, child)?;
-        if let Some(settled_source_index) = self
-            .settled
-            .iter()
-            .position(|settled| settled.source.same_source(child))
-        {
+        if let Some(settled_source_index) = self.find_settled_by_source(child) {
             child.verify_reused_capture(&self.settled[settled_source_index].source)?;
             if let Some(registration) = self.settled[settled_source_index]
                 .registrations
@@ -1389,171 +1385,236 @@ impl HandoffSources<'_> {
 
         if !nodes.is_empty() {
             let node_count = nodes.len();
-            let mut handoffs: Vec<Option<PackageBuildHandoff>> = vec![None; node_count];
-            let mut outcomes: Vec<Option<WaveOutcome<'_>>> =
-                (0..node_count).map(|_| None).collect();
-            let mut remaining: Vec<usize> = (0..node_count).collect();
-            let mut next_commit = 0usize;
-
-            while !remaining.is_empty() {
-                let mut ready_indices = Vec::new();
-                let mut still_waiting = Vec::new();
-                for node_index in remaining {
-                    if nodes[node_index]
-                        .uncompleted_dependencies
-                        .iter()
-                        .all(|&dependency_index| handoffs[dependency_index].is_some())
-                    {
-                        ready_indices.push(node_index);
-                    } else {
-                        still_waiting.push(node_index);
+            let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); node_count];
+            let mut remaining_deps: Vec<usize> = vec![0; node_count];
+            let mut initial_ready: Vec<usize> = Vec::new();
+            for (node_index, node) in nodes.iter().enumerate() {
+                let mut unique_deps = node.uncompleted_dependencies.clone();
+                if unique_deps.len() > 1 {
+                    unique_deps.sort_unstable();
+                    unique_deps.dedup();
+                }
+                remaining_deps[node_index] = unique_deps.len();
+                if unique_deps.is_empty() {
+                    initial_ready.push(node_index);
+                } else {
+                    for dep_index in unique_deps {
+                        dependents[dep_index].push(node_index);
                     }
                 }
+            }
 
-                let mut wave_jobs: Vec<(usize, OpenHandoff<'_>)> = Vec::new();
-                for node_index in ready_indices {
-                    let node = &nodes[node_index];
-                    let mut bundles = Vec::with_capacity(node.required_instances.len());
-                    let mut missing_bundle = false;
-                    for &(dep_package, dep_purpose) in &node.required_instances {
-                        let dep_deployment = match dep_purpose {
-                            DependencyPurpose::Product => node.deployment,
-                            DependencyPurpose::Build => self.profile,
-                        };
-                        let dep_key = (dep_package, dep_purpose, dep_deployment.target_name());
-                        if let Ok(slot) = lookup_node_index(&node_index_by_key, &dep_key) {
-                            if let Some(bundle) = &handoffs[node_index_by_key[slot].1] {
-                                bundles.push(bundle.clone());
-                            } else {
-                                missing_bundle = true;
-                                break;
+            struct DagState<'batch> {
+                ready: Vec<usize>,
+                active: usize,
+                remaining_deps: Vec<usize>,
+                handoffs: Vec<Option<PackageBuildHandoff>>,
+                outcomes: Vec<Option<WaveOutcome<'batch>>>,
+                closed: bool,
+            }
+
+            let state = std::sync::Mutex::new(DagState {
+                ready: initial_ready,
+                active: 0,
+                remaining_deps,
+                handoffs: vec![None; node_count],
+                outcomes: (0..node_count).map(|_| None).collect(),
+                closed: false,
+            });
+            let wake = std::sync::Condvar::new();
+            let worker_count = worker_budget::current_workers().min(node_count).max(1);
+            let run_worker = || {
+                loop {
+                    let (node_index, prepared_bundles) = {
+                        let mut guard = state.lock().expect("handoff DAG lock poisoned");
+                        loop {
+                            if guard.closed {
+                                return;
                             }
-                        } else if let Some(row) =
-                            products.find_completed(dep_package, dep_purpose, dep_deployment)
-                        {
-                            bundles.push(row.handoff.clone());
-                        } else {
-                            missing_bundle = true;
-                            break;
-                        }
-                    }
-                    if missing_bundle {
-                        outcomes[node_index] = Some(WaveOutcome::Failure(
-                            refused("dependency Product did not produce its requested handoff")
-                                .into(),
-                        ));
-                        continue;
-                    }
-                    let assembled = node
-                        .selected
-                        .clone()
-                        .with_complete_dependency_build_handoffs(bundles)
-                        .map_err(|errors| {
-                            HandoffFailure::from(refused(format!(
-                                "cannot admit dependency Build handoffs: {errors:?}"
-                            )))
-                        })
-                        .and_then(|joined| {
-                            joined
-                                .validate_execution_context(
-                                    Some(node.deployment),
-                                    Some(self.profile),
-                                )
-                                .map_err(CompileFailure::from)
-                                .map_err(HandoffFailure::from)?;
-                            Ok(joined)
-                        });
-                    let child_inputs = match assembled {
-                        Ok(child_inputs) => child_inputs,
-                        Err(failure) => {
-                            outcomes[node_index] = Some(WaveOutcome::Failure(failure));
-                            continue;
+                            if let Some(node_index) = guard.ready.pop() {
+                                guard.active += 1;
+                                let node = &nodes[node_index];
+                                let mut bundles = Vec::with_capacity(node.required_instances.len());
+                                let mut missing_bundle = false;
+                                for &(dep_package, dep_purpose) in &node.required_instances {
+                                    let dep_deployment = match dep_purpose {
+                                        DependencyPurpose::Product => node.deployment,
+                                        DependencyPurpose::Build => self.profile,
+                                    };
+                                    let dep_key =
+                                        (dep_package, dep_purpose, dep_deployment.target_name());
+                                    if let Ok(slot) =
+                                        lookup_node_index(&node_index_by_key, &dep_key)
+                                    {
+                                        if let Some(bundle) =
+                                            &guard.handoffs[node_index_by_key[slot].1]
+                                        {
+                                            bundles.push(bundle.clone());
+                                        } else {
+                                            missing_bundle = true;
+                                            break;
+                                        }
+                                    } else if let Some(row) = products.find_completed(
+                                        dep_package,
+                                        dep_purpose,
+                                        dep_deployment,
+                                    ) {
+                                        bundles.push(row.handoff.clone());
+                                    } else {
+                                        missing_bundle = true;
+                                        break;
+                                    }
+                                }
+                                break (node_index, (!missing_bundle).then_some(bundles));
+                            }
+                            if guard.active == 0 {
+                                guard.closed = true;
+                                wake.notify_all();
+                                return;
+                            }
+                            guard = wake.wait(guard).expect("handoff DAG lock poisoned");
                         }
                     };
-                    let child = &self.settled[node.child_index];
-                    match stored_handoff(child, node.purpose, node.deployment, &child_inputs) {
-                        Ok(Some(bundle)) => {
-                            let bundle = bundle.clone();
-                            handoffs[node_index] = Some(bundle.clone());
-                            outcomes[node_index] = Some(WaveOutcome::Stored {
-                                package: node.package,
-                                purpose: node.purpose,
-                                deployment: node.deployment,
-                                handoff: bundle,
-                            });
-                            continue;
-                        }
-                        Ok(None) => {}
-                        Err(failure) => {
-                            outcomes[node_index] = Some(WaveOutcome::Failure(failure.into()));
-                            continue;
-                        }
-                    }
-                    if !child.build.has_live_source() {
-                        outcomes[node_index] = Some(WaveOutcome::Failure(
-                            HandoffFailure::NeedsLiveBuild(node.child_index),
-                        ));
-                        continue;
-                    }
-                    wave_jobs.push((
-                        node_index,
-                        OpenHandoff {
-                            package: node.package,
-                            purpose: node.purpose,
-                            deployment: node.deployment,
-                            settled: &child.build,
-                            inputs: Some(child_inputs),
-                            product: None,
-                            keep_supplier: false,
-                            reuse: None,
-                            timings: super::planning_timings(self.timings),
-                        },
-                    ));
-                }
 
-                let formed: Vec<Result<PackageBuildHandoff, CompileFailure>> =
-                    if wave_jobs.len() <= 1 {
-                        wave_jobs
-                            .iter_mut()
-                            .map(|(_, job)| job.open_and_form())
-                            .collect()
-                    } else {
-                        use worker_budget::prelude::*;
-                        wave_jobs
-                            .par_iter_mut()
-                            .with_max_len(1)
-                            .map(|(_, job)| job.open_and_form())
-                            .collect()
+                    let node = &nodes[node_index];
+                    let (produced_handoff, outcome) = match prepared_bundles {
+                        None => (
+                            None,
+                            WaveOutcome::Failure(
+                                refused("dependency Product did not produce its requested handoff")
+                                    .into(),
+                            ),
+                        ),
+                        Some(bundles) => {
+                            let assembled = node
+                                .selected
+                                .clone()
+                                .with_complete_dependency_build_handoffs(bundles)
+                                .map_err(|errors| {
+                                    HandoffFailure::from(refused(format!(
+                                        "cannot admit dependency Build handoffs: {errors:?}"
+                                    )))
+                                })
+                                .and_then(|joined| {
+                                    joined
+                                        .validate_execution_context(
+                                            Some(node.deployment),
+                                            Some(self.profile),
+                                        )
+                                        .map_err(CompileFailure::from)
+                                        .map_err(HandoffFailure::from)?;
+                                    Ok(joined)
+                                });
+                            match assembled {
+                                Err(failure) => (None, WaveOutcome::Failure(failure)),
+                                Ok(child_inputs) => {
+                                    let child = &self.settled[node.child_index];
+                                    match stored_handoff(
+                                        child,
+                                        node.purpose,
+                                        node.deployment,
+                                        &child_inputs,
+                                    ) {
+                                        Ok(Some(bundle)) => {
+                                            let bundle = bundle.clone();
+                                            (
+                                                Some(bundle.clone()),
+                                                WaveOutcome::Stored {
+                                                    package: node.package,
+                                                    purpose: node.purpose,
+                                                    deployment: node.deployment,
+                                                    handoff: bundle,
+                                                },
+                                            )
+                                        }
+                                        Err(failure) => {
+                                            (None, WaveOutcome::Failure(failure.into()))
+                                        }
+                                        Ok(None) if !child.build.has_live_source() => (
+                                            None,
+                                            WaveOutcome::Failure(HandoffFailure::NeedsLiveBuild(
+                                                node.child_index,
+                                            )),
+                                        ),
+                                        Ok(None) => {
+                                            let mut job = OpenHandoff {
+                                                package: node.package,
+                                                purpose: node.purpose,
+                                                deployment: node.deployment,
+                                                settled: &child.build,
+                                                inputs: Some(child_inputs),
+                                                product: None,
+                                                keep_supplier: false,
+                                                reuse: None,
+                                                timings: super::planning_timings(self.timings),
+                                            };
+                                            let result = job.open_and_form();
+                                            let ok_bundle = result.as_ref().ok().cloned();
+                                            (ok_bundle, WaveOutcome::Opened { job, result })
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     };
-                for ((node_index, job), result) in wave_jobs.into_iter().zip(formed) {
-                    if let Ok(bundle) = &result {
-                        handoffs[node_index] = Some(bundle.clone());
-                    }
-                    outcomes[node_index] = Some(WaveOutcome::Opened { job, result });
-                }
 
-                while next_commit < node_count {
-                    let Some(outcome) = outcomes[next_commit].take() else {
-                        break;
-                    };
-                    match outcome {
-                        WaveOutcome::Stored {
-                            package,
-                            purpose,
-                            deployment,
-                            handoff,
-                        } => {
-                            products.record_completed(package, purpose, deployment, handoff);
-                        }
-                        WaveOutcome::Opened { job, result } => {
-                            job.commit(result, products)?;
-                        }
-                        WaveOutcome::Failure(failure) => return Err(failure),
+                    let mut guard = state.lock().expect("handoff DAG lock poisoned");
+                    guard.active -= 1;
+                    let succeeded = produced_handoff.is_some();
+                    if let Some(bundle) = produced_handoff {
+                        guard.handoffs[node_index] = Some(bundle);
                     }
-                    next_commit += 1;
+                    guard.outcomes[node_index] = Some(outcome);
+                    if succeeded {
+                        let mut newly_ready = 0usize;
+                        for &dependent in &dependents[node_index] {
+                            guard.remaining_deps[dependent] -= 1;
+                            if guard.remaining_deps[dependent] == 0 {
+                                guard.ready.push(dependent);
+                                newly_ready += 1;
+                            }
+                        }
+                        if newly_ready == 1 {
+                            wake.notify_one();
+                        } else if newly_ready > 1 {
+                            wake.notify_all();
+                        }
+                    }
+                    if guard.active == 0 && guard.ready.is_empty() {
+                        guard.closed = true;
+                        wake.notify_all();
+                    }
                 }
+            };
 
-                remaining = still_waiting;
+            if worker_count <= 1 {
+                run_worker();
+            } else {
+                use worker_budget::prelude::*;
+                (0..worker_count).into_par_iter().for_each(|_| run_worker());
+            }
+            let outcomes = state
+                .into_inner()
+                .expect("handoff DAG lock poisoned")
+                .outcomes;
+            for outcome in outcomes {
+                let Some(outcome) = outcome else {
+                    return Err(refused("dependency handoff DAG did not complete a node").into());
+                };
+                match outcome {
+                    WaveOutcome::Stored {
+                        package,
+                        purpose,
+                        deployment,
+                        handoff,
+                    } => {
+                        products.record_completed(package, purpose, deployment, handoff);
+                    }
+                    WaveOutcome::Opened { job, result } => {
+                        job.commit(result, products)?;
+                    }
+                    WaveOutcome::Failure(failure) => return Err(failure),
+                }
             }
         }
 

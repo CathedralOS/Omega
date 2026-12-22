@@ -397,6 +397,10 @@ impl SourceHost<'_, '_> {
                 if declared.require_dependency().is_err() {
                     return None;
                 }
+                // Warm the immutable tree's retained source metadata/hashes in
+                // parallel on worker threads so sequential `join_sources` hits
+                // the in-process memo in O(1).
+                let _ = declared.source_binding();
                 Some((child, declared, stage))
             };
 

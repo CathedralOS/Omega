@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use terminal_psi::TerminalPsiIdentity;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PackageSourceBinding {
     pub(super) build_entries: super::PackageBuildEntries, // Entered Build files verified against `captured_source`.
     pub(super) identity: PackageKeyIdentity,
@@ -25,6 +25,28 @@ pub struct PackageSourceBinding {
         Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     pub(super) captured_build_source: Option<build_consent::build_output::CapturedBuildSourceInput>, // Retained Build input derived from `captured_source`.
 }
+
+impl PartialEq for PackageSourceBinding {
+    fn eq(&self, other: &Self) -> bool {
+        let same_captured = match (&self.captured_source, &other.captured_source) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
+        self.identity == other.identity
+            && self.canonical_name == other.canonical_name
+            && self.resolution == other.resolution
+            && self.source_root == other.source_root
+            && self.local_lineage == other.local_lineage
+            && self.build_entries == other.build_entries
+            && self.preparing_source == other.preparing_source
+            && self.canonical_source_metadata == other.canonical_source_metadata
+            && self.captured_build_source == other.captured_build_source
+            && same_captured
+    }
+}
+
+impl Eq for PackageSourceBinding {}
 
 impl PackageSourceBinding {
     pub fn new(
@@ -61,6 +83,11 @@ impl PackageSourceBinding {
         entries: &super::PackageBuildEntries,
         selected: Option<&Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
     ) -> bool {
+        let same_captured = match (self.captured_source.as_ref(), selected) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
         self.identity == requested.identity
             && self.canonical_name == requested.canonical_name
             && self.resolution == requested.resolution
@@ -68,7 +95,7 @@ impl PackageSourceBinding {
             && self.local_lineage == requested.local_lineage
             && self.preparing_source == requested.preparing_source
             && &self.build_entries == entries
-            && self.captured_source.as_ref() == selected
+            && same_captured
     }
 
     pub fn with_build_entries(
@@ -107,7 +134,7 @@ impl PackageSourceBinding {
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
     ) -> Result<Self, String> {
         self.build_entries.require_capture(&tree)?;
-        let input = source_snapshot::retained_source_input(&tree)?;
+        let input = source_snapshot::retained_source_input_cached(&tree)?;
         self.canonical_source_metadata = None;
         self.captured_source = Some(tree);
         self.captured_build_source = Some(input);
