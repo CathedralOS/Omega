@@ -1025,6 +1025,7 @@ fn uefi_staged_build_uses_designated_contract_with_same_named_dependency_and_rej
     let fake_entry = r#"public data EfiImageHandle { raw: address; }
 public data EfiSystemTable { boot_services: u64; console_out: u64; }
 public data EfiStatus { code: u64; }
+public data UefiRootRegion [linear] { base: address; length: u64; }
 public boundary trait UefiPhysicalEntry {
     machine enter(image_handle: EfiImageHandle, system_table: @EfiSystemTable) -> EfiStatus
         reaches none crashes? Trap crashes? Abort;
@@ -1065,14 +1066,13 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "firmware/main.omg",
-                r#"use {omega}/language/core/memory/extent.omg as memory;
-use {bundled_system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
+                r#"use {bundled_system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {bundled_system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {bundled_system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 use {system}/helper.omg as other;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
-    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry {
+    reaches |boot|::UefiBootServices invokes |firmware|::UefiStorageEntry {
         match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
@@ -1081,7 +1081,7 @@ RejectArrival satisfies |firmware|::UefiPhysicalEntry {
         }
     }
 }
-machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
+machine semantic_entry(image: |firmware|::UefiRootRegion, storage: |firmware|::UefiRootRegion)
 crashes? Abort { crash Abort; }"#,
             ),
         ],
@@ -1135,14 +1135,13 @@ machine build(builder: @mutable BuildPlan) {
             ),
             (
                 "main.omg",
-                r#"use {omega}/language/core/memory/extent.omg as memory;
-use {system}/entry/platforms/uefi/x86_64/entry.omg as fake;
+                r#"use {system}/entry/platforms/uefi/x86_64/entry.omg as fake;
 SpoofArrival satisfies |fake|::UefiPhysicalEntry {
     machine enter(image_handle: |fake|::EfiImageHandle, system_table: @|fake|::EfiSystemTable) -> |fake|::EfiStatus {
         |fake|::EfiStatus { code: 0u64 }
     }
 }
-machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
+machine semantic_entry(image: |fake|::UefiRootRegion, storage: |fake|::UefiRootRegion)
 crashes? Abort { crash Abort; }"#,
             ),
         ],

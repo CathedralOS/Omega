@@ -916,11 +916,31 @@ impl TargetProfile {
                 None,
             ),
         };
+        let semantic_arrival_requirement = match self {
+            Self::UefiX64 => "targets::uefi_x86_64::UefiStorageEntry::enter",
+            Self::MacosArm64
+            | Self::IosArm64
+            | Self::IosArm64Simulator
+            | Self::LinuxX64
+            | Self::LinuxArm64
+            | Self::LinuxRiscv64
+            | Self::MacosX64
+            | Self::WindowsX64
+            | Self::WindowsArm64
+            | Self::AlphaBootstrap
+            | Self::Wasm32Wasi
+            | Self::Wasm32Freestanding
+            | Self::Wasm32WasiP2
+            | Self::Wasm64Wasi
+            | Self::Wasm64Freestanding
+            | Self::CrossPlatformCli
+            | Self::LocalUnchecked => "HostedProgramEntry::enter",
+        };
         ProgramEntrySlotDeclaration {
             owner: self,
             slot_name: "ProgramEntry",
             schema,
-            semantic_arrival_requirement: "ProgramStorageEntry::enter",
+            semantic_arrival_requirement,
             physical_arrival_requirement,
             physical_contract_package,
             boundary_schema,
@@ -1558,7 +1578,7 @@ mod tests {
         assert_eq!(slot.owner, TargetProfile::WindowsX64);
         assert_eq!(slot.slot_name, "ProgramEntry");
         assert_eq!(slot.schema, ProgramEntrySchema::HostedApplication);
-        eq!(slot.semantic_arrival_requirement => "ProgramStorageEntry::enter");
+        eq!(slot.semantic_arrival_requirement => "HostedProgramEntry::enter");
         assert_eq!(
             slot.boundary_schema,
             Some("targets::windows_x86_64::WindowsX86_64Application")
@@ -1827,7 +1847,7 @@ mod tests {
             slot.physical_contract_package,
             Some(ProgramEntryPhysicalContractPackage::AlphaBootstrap)
         );
-        eq!(slot.semantic_arrival_requirement => "ProgramStorageEntry::enter");
+        eq!(slot.semantic_arrival_requirement => "HostedProgramEntry::enter");
         assert_eq!(
             profile
                 .required_root_slot("ProgramEntry")
@@ -1922,7 +1942,7 @@ mod tests {
             slot.semantic_calling_convention,
             Some(super::ProgramEntryCallingConvention::SystemVAMD64)
         );
-        eq!(slot.semantic_arrival_requirement => "ProgramStorageEntry::enter");
+        eq!(slot.semantic_arrival_requirement => "HostedProgramEntry::enter");
         assert_eq!(
             profile
                 .required_root_slot("ProgramEntry")

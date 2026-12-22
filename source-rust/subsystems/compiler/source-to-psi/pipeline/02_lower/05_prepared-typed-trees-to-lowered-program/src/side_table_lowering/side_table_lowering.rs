@@ -975,6 +975,8 @@ pub fn attach_side_table_program_entry_contracts(
             }
         } else if is_linux_cli {
             (vec![cli_arg_type.clone().unwrap_or_default()], None, None)
+        } else if entry.entry_schema == semantic_vocabulary::ProgramEntrySchema::HostedApplication {
+            (Vec::new(), None, Some((Vec::new(), None)))
         } else if let Some((param_names, result_name, abi_params, abi_result)) =
             visible_entry_signature
                 .as_ref()
@@ -986,214 +988,8 @@ pub fn attach_side_table_program_entry_contracts(
                 Some((abi_params.clone(), *abi_result)),
             )
         } else {
-            (vec!["Extent".to_owned(), "Extent".to_owned()], None, None)
+            (Vec::new(), None, None)
         };
-        let mut storage_grant_carrier_key: Option<String> = None;
-        let mut semantic_param_names = semantic_param_names;
-        if !is_direct_physical
-            && !is_linux_cli
-            && let Some((ref abi_params, None)) = semantic_abi_override
-            && abi_params.len() == 2
-            && abi_params[0].0 == abi_params[1].0
-        {
-            let extent_type_id = abi_params[0].0;
-            let is_extent_carrier = elaboration
-                .module
-                .types
-                .structural_types
-                .iter()
-                .find(|row| row.id == extent_type_id)
-                .is_some_and(|row| {
-                    row.owns_linear_claim
-                        && row.multiplicity == terminal_psi::StructuralMultiplicity::Linear
-                        && matches!(row.shape, terminal_psi::StructuralTypeShape::Record { ref fields, .. } if fields.len() == 2)
-                });
-            if is_extent_carrier {
-                use application_identity::type_identity::{
-                    encoding::{CoordinateTag, atom, bare, byte_atom, compound},
-                    vocabulary::{ConstraintForm, Label, NameForm, OwnerForm, TypeForm},
-                };
-                let nominal = |path: &str| {
-                    compound(
-                        NameForm::Nominal,
-                        [bare(OwnerForm::Toolchain), atom(Label::Path, path)],
-                    )
-                };
-                let bundled_extent = |path: &str| {
-                    compound(
-                        NameForm::Nominal,
-                        [
-                            byte_atom(
-                                OwnerForm::ToolchainSource,
-                                &language_core::bundled_files::core_revision::EXTENT,
-                            ),
-                            atom(Label::Path, path),
-                        ],
-                    )
-                };
-                let carrier_key =
-                    compound(TypeForm::Named, [atom(Label::Name, &nominal("Extent"))]);
-                let owned = compound(
-                    CoordinateTag::Declaration,
-                    [
-                        atom(CoordinateTag::Path, "Extent::Granted"),
-                        compound(CoordinateTag::Owner, [carrier_key.clone()]),
-                    ],
-                );
-                let domain_key = bundled_extent(&owned);
-                let owner_key = bundled_extent("ProgramStorageEntry::enter");
-                let inner_domain = compound(
-                    ConstraintForm::DeclaredDomain,
-                    [atom(Label::Name, &nominal("Extent::Granted"))],
-                );
-                let outer_domain = compound(
-                    ConstraintForm::DeclaredDomain,
-                    [atom(Label::Name, &inner_domain)],
-                );
-                let checked_key =
-                    compound(TypeForm::Constrained, [carrier_key.clone(), outer_domain]);
-
-                let carrier_decl_id = identities.intern("toolchain::Extent");
-                let carrier_key_id = identities.intern(&carrier_key);
-                let domain_key_id = identities.intern(&domain_key);
-                let owner_key_id = identities.intern(&owner_key);
-                let req_key_id = identities.intern(entry.semantic_arrival_requirement);
-                let checked_key_id = identities.intern(&checked_key);
-
-                let mut extent_field_ids = None;
-                if let Some(carrier_row) = elaboration
-                    .module
-                    .types
-                    .structural_types
-                    .iter_mut()
-                    .find(|row| row.id == extent_type_id)
-                {
-                    carrier_row.declaration_identity = carrier_decl_id;
-                    carrier_row.identity = carrier_key_id;
-                    if let terminal_psi::StructuralTypeShape::Record { ref fields, .. } =
-                        carrier_row.shape
-                        && fields.len() == 2
-                    {
-                        extent_field_ids = Some((fields[0].id, fields[1].id));
-                    }
-                }
-                if let Some(domain_row) = elaboration
-                    .module
-                    .types
-                    .structural_domains
-                    .iter_mut()
-                    .find(|row| {
-                        row.carrier == extent_type_id
-                            && identities
-                                .text(row.identity)
-                                .is_some_and(|text| text.contains("Granted"))
-                    })
-                {
-                    domain_row.identity = domain_key_id;
-                    domain_row.subject_identity = carrier_key_id;
-                    domain_row.complete_predicate_theory = true;
-                    let route = terminal_psi::StructuralEstablishmentRoute::BoundaryRequirement {
-                        requirement_identity: req_key_id,
-                        declaration: terminal_psi::NominalDeclarationIdentity::new(owner_key_id),
-                    };
-                    let routes = domain_row.establishment_routes.get_or_insert_with(Vec::new);
-                    if !routes.contains(&route) {
-                        routes.push(route);
-                    }
-                    if let Some((base_field, length_field)) = extent_field_ids {
-                        let subject = domain_row
-                            .predicate
-                            .as_ref()
-                            .map(|pred| pred.subject)
-                            .unwrap_or(
-                                semantic_vocabulary::PlaceId::new(1).expect("nonzero place"),
-                            );
-                        let field_term = |field, scalar_type| {
-                            Box::new(semantic_vocabulary::IntegerMathTerm::Embed(Box::new(
-                                semantic_vocabulary::ScalarTerm::IntegerField {
-                                    version: semantic_vocabulary::ContentPlaceVersion::Current,
-                                    root: subject,
-                                    path: vec![
-                                        semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                                            field,
-                                        ),
-                                    ],
-                                    scalar_type,
-                                },
-                            )))
-                        };
-                        let no_wrap = semantic_vocabulary::Proposition::IntegerMathLessOrEqual(
-                            semantic_vocabulary::IntegerMathTerm::Add(
-                                field_term(
-                                    base_field,
-                                    IntegerType::address(64).expect("address64"),
-                                ),
-                                field_term(
-                                    length_field,
-                                    IntegerType::new(
-                                        semantic_vocabulary::IntegerSign::Unsigned,
-                                        64,
-                                    )
-                                    .expect("u64"),
-                                ),
-                            ),
-                            semantic_vocabulary::IntegerMathTerm::IntegerLiteral(
-                                semantic_vocabulary::IntegerMathLiteral::from_integer_value(
-                                    semantic_vocabulary::IntegerValue::Unsigned(1u128 << 64),
-                                ),
-                            ),
-                        );
-                        domain_row.predicate = Some(terminal_psi::StructuralDomainPredicate {
-                            subject,
-                            proposition: no_wrap,
-                        });
-                    }
-                }
-                if let Some(entry_tm) = elaboration
-                    .module
-                    .machines
-                    .iter_mut()
-                    .find(|machine| machine.id == target_entry_id)
-                    && let Some(checked) = entry_tm.declaration.as_mut()
-                {
-                    checked.parameter_types = vec![checked_key_id, checked_key_id];
-                    let matching_handles: Vec<_> = elaboration
-                        .module
-                        .scalars
-                        .scalar_applications
-                        .proof_scope
-                        .declarations
-                        .iter()
-                        .filter_map(|(handle, scope_entry)| {
-                            if let terminal_psi::ProofScopeDeclaration::Callable(scope_decl) =
-                                scope_entry
-                                && scope_decl.callable == checked.callable
-                                && scope_decl.semantic_declaration == checked.semantic_declaration
-                            {
-                                Some(handle)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    for handle in matching_handles {
-                        if let terminal_psi::ProofScopeDeclaration::Callable(scope_decl) =
-                            elaboration
-                                .module
-                                .scalars
-                                .scalar_applications
-                                .proof_scope
-                                .declarations
-                                .get_mut(handle)
-                        {
-                            scope_decl.parameter_types = vec![checked_key_id, checked_key_id];
-                        }
-                    }
-                }
-                semantic_param_names = vec![checked_key.clone(), checked_key];
-                storage_grant_carrier_key = Some(carrier_key);
-            }
-        }
         use typed_trees::side_table::TypeId;
         fn physical_type((name, ty): &(String, TypeId)) -> (&str, Option<TypeId>) {
             (name, Some(*ty))
@@ -1277,24 +1073,6 @@ pub fn attach_side_table_program_entry_contracts(
                     .as_deref()
                     .map(|name| surface.identities.intern(name))
                     .unwrap_or_default();
-                let entry_claims = if requirement == entry.semantic_arrival_requirement
-                    && let Some(ref carrier_key) = storage_grant_carrier_key
-                {
-                    let carrier_id = surface.identities.intern(carrier_key);
-                    (0..params.len())
-                        .map(|parameter_index| service_surface::ServiceEntryClaim {
-                            parameter_index,
-                            carrier_identity: carrier_id,
-                            domain: terminal_semantics::program_storage_entry::SURFACE_GRANT
-                                .to_owned(),
-                            predicate_presence: language_core::DomainPredicatePresence::Present,
-                            effective_carry: language_core::CarryPolicy::default(),
-                            authority_flow: service_surface::ServiceEntryAuthorityFlow::Accepts,
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
                 surface.methods.push(service_surface::ServiceMethod {
                     name: name.to_owned(),
                     requirement_owner: owner.to_owned(),
@@ -1304,7 +1082,7 @@ pub fn attach_side_table_program_entry_contracts(
                     parameter_type_identities,
                     result_type_identity,
                     declared_type_signature,
-                    entry_claims,
+                    entry_claims: Vec::new(),
                     ..Default::default()
                 });
             }

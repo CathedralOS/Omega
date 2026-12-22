@@ -142,11 +142,11 @@ mod tests {
         let declaration = std::sync::Arc::make_mut(&mut schema.declaration);
         declaration.identities.intern("unrelated identity");
         declaration.trait_name = declaration.identities.intern(slot.boundary_schema.unwrap());
-        let requirement = "ProgramStorageEntry::enter";
+        let requirement = "HostedProgramEntry::enter";
         let source_identity = declaration.identities.intern(requirement);
         declaration.methods.push(ServiceMethod {
             name: "enter".into(),
-            requirement_owner: "ProgramStorageEntry".into(),
+            requirement_owner: "HostedProgramEntry".into(),
             requirement_identity: source_identity,
             ..Default::default()
         });

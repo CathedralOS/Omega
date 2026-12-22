@@ -210,6 +210,7 @@ public machine test_target_profile_and_app_id(
     let alpha_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_ALPHA_BOOTSTRAP);
     require_true(alpha_slot.exists && alpha_slot.visible_param_count == 0u8);
     require_true(alpha_slot.physical_contract_package == |tp|::ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(alpha_slot), "HostedProgramEntry::enter"));
     require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(alpha_slot), "targets::alpha_bootstrap::AlphaBootstrapPhysicalEntry::enter"));
     require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(alpha_slot), "targets::alpha_bootstrap::AlphaBootstrapApplication"));
 
@@ -218,7 +219,7 @@ public machine test_target_profile_and_app_id(
     require_true(uefi_slot.visible_param_roles[0u64] == |tp|::ROOT_ROLE_IMAGE && uefi_slot.visible_param_roles[1u64] == |tp|::ROOT_ROLE_INITIAL_STORAGE);
     require_true(uefi_slot.physical_contract_package == |ec|::ENTRY_PKG_UEFI_X64);
     require_true(|tp|::bytes_eq(|tp|::entry_slot_name(uefi_slot), "ProgramEntry"));
-    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(uefi_slot), "ProgramStorageEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(uefi_slot), "targets::uefi_x86_64::UefiStorageEntry::enter"));
     require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(uefi_slot), "targets::uefi_x86_64::UefiPhysicalEntry::enter"));
     require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(uefi_slot), "targets::uefi_x86_64::UefiApplication"));
 
@@ -245,6 +246,7 @@ public machine test_target_profile_and_app_id(
     ));
 
     let mac_primary: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_MACOS_ARM64);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(mac_primary), "HostedProgramEntry::enter"));
     require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(mac_primary), "targets::macos_arm64::MacosArm64PhysicalEntry::enter"));
     let forged_mac_alt: |tp|::EntrySlotInfo = |tp|::EntrySlotInfo {
         exists: true,
@@ -379,6 +381,15 @@ public machine test_target_profile_and_app_id(
                 require_true(|tp|::profile_admit_address_representation(p));
                 require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(p)) == p);
                 require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
+                let primary_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(p);
+                match p == |tp|::PROFILE_UEFI_X64 {
+                    true ->
+                        require_true(|tp|::bytes_eq(
+                            |tp|::entry_slot_semantic_arrival_requirement(primary_slot),
+                            "targets::uefi_x86_64::UefiStorageEntry::enter"
+                        )),
+                    false -> require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(primary_slot), "HostedProgramEntry::enter"))
+                };
                 check_all_profiles(profile_index + 1u64)
             },
             _ -> {}

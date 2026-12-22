@@ -181,7 +181,6 @@ machine build(builder: @mutable BuildPlan) {
     .replace("SYSTEM_SOURCE", &system);
 
     let main_hosted_forbidden = r#"use {omega}/language/core/hardware/assembly.omg;
-use {omega}/language/core/memory/extent.omg as memory;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
@@ -196,15 +195,15 @@ FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
-    invokes |memory|::ProgramStorageEntry
+    invokes |firmware|::UefiStorageEntry
      {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
 
 machine firmware_entry(
-    image: |memory|::Extent in |memory|::Extent::Granted,
-    storage: |memory|::Extent in |memory|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl crashes? Abort {
     mask_interrupts();
     crash Abort;
@@ -300,7 +299,6 @@ machine build(builder: @mutable BuildPlan) {
     .replace("SYSTEM_SOURCE", &system);
 
     let main = r#"use {omega}/language/core/hardware/assembly.omg;
-use {omega}/language/core/memory/extent.omg as memory;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 
@@ -310,15 +308,15 @@ QemuBoot satisfies |firmware|::UefiPhysicalEntry {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
-    invokes |memory|::ProgramStorageEntry
+    invokes |firmware|::UefiStorageEntry
      {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
 
 machine semantic_entry(
-    image: |memory|::Extent in |memory|::Extent::Granted,
-    storage: |memory|::Extent in |memory|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
 crashes? Abort {
     mutable masked_flags: u64 = 0u64;
@@ -479,7 +477,6 @@ machine build(builder: @mutable BuildPlan) {{
         )
     };
     let root_main = r#"use {omega}/language/core/hardware/assembly.omg;
-use {omega}/language/core/memory/extent.omg as memory;
 use {system}/entry/platforms/uefi/x86_64/entry.omg as firmware;
 use {system}/firmware/platforms/uefi/x86_64/handoff.omg as boot;
 use {asm_dep}/main.omg as dep;
@@ -490,14 +487,14 @@ FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
         system_table: @|firmware|::EfiSystemTable
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
-    invokes |memory|::ProgramStorageEntry {
+    invokes |firmware|::UefiStorageEntry {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
 
 machine firmware_entry(
-    image: |memory|::Extent in |memory|::Extent::Granted,
-    storage: |memory|::Extent in |memory|::Extent::Granted
+    image: |firmware|::UefiRootRegion,
+    storage: |firmware|::UefiRootRegion
 ) reaches |assembly|::MachineControl crashes Abort {
     |dep|::halt_once();
     halt_here();

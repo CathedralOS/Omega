@@ -1347,7 +1347,11 @@ public machine entry_slot_semantic_arrival_requirement(
     transition slot.exists && profile_is_valid(slot.owner) {
         true ->
             match slot.slot_kind {
-                1u8 -> "ProgramStorageEntry::enter",
+                1u8 ->
+                    match slot.owner == PROFILE_UEFI_X64 {
+                        true -> "targets::uefi_x86_64::UefiStorageEntry::enter",
+                        false -> "HostedProgramEntry::enter"
+                    },
                 2u8 ->
                     match slot.owner {
                         2u8 -> "targets::linux_x86_64::LinuxX86_64CliEntry::enter",

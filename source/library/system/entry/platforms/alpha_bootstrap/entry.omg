@@ -1,9 +1,8 @@
 use calling/calling.omg as abi;
 use entry/entry_shapes.omg as shapes;
-use {omega}/language/core/memory/extent.omg as storage;
 
-// Execution starts at tape offset zero without arguments. A program that
-// binds the storage entry receives image and storage extents from its bridge.
+// Execution starts at tape offset zero without arguments; `HostedProgramEntry`
+// invokes the bound zero-argument program entry from the generated bridge.
 boundary trait AlphaBootstrapPhysicalEntry {
     machine enter()
         reaches none
@@ -24,53 +23,15 @@ machine alpha_bootstrap_entry_plan(
 ) -> |abi|::BoundaryPlanResult satisfies |abi|::CallingPolicy::plan {
     transition {
         signature.has_result -> reject(),
-        signature.parameter_count == 0 -> build_plan(false),
-        signature.parameter_count == 2 -> semantic(signature, signature.parameters[0], signature.parameters[1]),
+        signature.parameter_count == 0 -> build_plan(),
         _ -> reject()
     }
 
-    machine semantic(
-        signature: |abi|::BoundarySignature,
-        image: u64,
-        storage: u64
-    ) -> |abi|::BoundaryPlanResult {
-        transition {
-            image >= signature.shape_count || storage >= signature.shape_count || image >= 256 || storage >= 256 -> reject(),
-            !|shapes|::hosted_entry_extent_shape(signature.shapes[image], @signature) || !|shapes|::hosted_entry_extent_shape(signature.shapes[storage], @signature) ->
-                reject(),
-            _ -> build_plan(true)
-        }
-    }
-
-    machine extent(
-        stack_offset: u64
-    ) -> |abi|::ValuePlacement {
-        mutable value: |abi|::ValuePlacement;
-        value.shape.class = |abi|::AbiValueClass::Integer;
-        value.shape.byte_size = 16;
-        value.shape.alignment = 8;
-        value.location_count = 1;
-        value.locations[0] = |abi|::ValueLocation::Stack {
-            stack_byte_offset: stack_offset,
-            value_byte_offset: 0,
-            byte_size: 16,
-            alignment: 8
-        };
-        value
-    }
-
     machine build_plan(
-        storage: bool8
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan;
-        match storage {
-            true -> {
-                plan.call.parameter_count = 2;
-                plan.call.parameters[0] = extent(0);
-                plan.call.parameters[1] = extent(16);
-            },
-            false -> {}
-        };
+        plan.call.parameter_count = 0;
+        plan.call.has_result = false;
         plan.call.stack_alignment = 16;
         plan.call.entry_control = |abi|::EntryControl::CallReturn;
         plan.state.initial_regime = |abi|::MachineRegime::Alpha;
@@ -88,10 +49,10 @@ machine alpha_bootstrap_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         |abi|::BoundaryPlanResult::Rejected {
             reason: |abi|::CallingPolicyRejection {
-                reason: "AlphaBootstrapApplication requires exact physical or program-storage entry shapes" as + |abi|::Utf8
+                reason: "AlphaBootstrapApplication requires exact physical or hosted entry shapes" as + |abi|::Utf8
             }
         }
     }
 }
 
-boundary trait AlphaBootstrapApplication: |storage|::ProgramStorageEntry + AlphaBootstrapPhysicalEntry + |abi|::Calling<AlphaBootstrapCallingPolicy> {}
+boundary trait AlphaBootstrapApplication: |shapes|::HostedProgramEntry + AlphaBootstrapPhysicalEntry + |abi|::Calling<AlphaBootstrapCallingPolicy> {}

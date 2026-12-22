@@ -2021,9 +2021,9 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
     assert!(
         schema
             .surface
-            .entry_requirement("ProgramStorageEntry::enter")
+            .entry_requirement("HostedProgramEntry::enter")
             .is_ok(),
-        "emitted entry schema should declare ProgramStorageEntry::enter"
+        "emitted entry schema should declare HostedProgramEntry::enter"
     );
     assert!(
         !module.interfaces.calling_policy_requests.is_empty(),

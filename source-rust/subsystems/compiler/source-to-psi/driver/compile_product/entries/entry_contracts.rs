@@ -96,8 +96,11 @@ impl SideTableEntryContractSchema {
                     let prefix = semantic_vocabulary::RequirementName::parse(schema_path)
                         .map_or_else(String::new, |schema| format!("{}::", schema.owner));
                     let requirement = format!("{prefix}{}", method.requirement_name);
-                    if entry.schema == semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
-                        && requirement == entry.semantic_arrival_requirement
+                    if matches!(
+                        entry.schema,
+                        semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
+                            | semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication
+                    ) && requirement == entry.semantic_arrival_requirement
                     {
                         continue;
                     }

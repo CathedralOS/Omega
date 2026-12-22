@@ -2,10 +2,7 @@
 
 use super::model::ValidatedNativeProgramEntryCallingPlans;
 use build_providers::plans::{ServiceMethod, ServiceSchema};
-use calling_conventions::ValidatedBoundaryEntryPlan;
-use calling_conventions::{
-    BoundaryCallingApplication, BoundarySignatureGeometry, BoundaryValueClass,
-};
+use calling_conventions::{BoundaryCallingApplication, ValidatedBoundaryEntryPlan};
 use program_entry_contracts::{SelectedProgramEntrySignature, SelectedProgramStorageEntryPlan};
 
 pub(crate) fn validate_paired_calling_plans(
@@ -100,28 +97,12 @@ pub(crate) fn validate_paired_calling_plans(
                 && physical_plan.plan().call.result.is_some()
         }
         target::ProgramEntrySchema::HostedApplication => {
-            // Hosted applications pass two `{ptr, len}` extents; Darwin AAPCS64
-            // classifies the 16-byte pair as an integer aggregate whereas other
-            // targets pass it as a 16-byte integer shape.
-            let expected_extent_shape = if semantic_plan.plan().call.policy
-                == calling_conventions::CallingPolicy::DarwinAapcs64
-            {
-                calling_conventions::ValueShape::integer_aggregate(16, 8)
-            } else {
-                calling_conventions::ValueShape::integer(16, 8)
-            };
             source.visible_parameters().is_empty()
-                && semantic_method.parameter_count == 2
-                && semantic_method.parameter_type_identities.len() == 2
-                && semantic_method
-                    .parameter_type_identities
-                    .iter()
-                    .all(|identity| identity == &semantic_method.parameter_type_identities[0])
-                && semantic_shapes().eq([expected_extent_shape; 2])
-                && has_internal_storage_signature(
-                    &semantic.signature,
-                    slot.owner.native_target().pointer_size,
-                )
+                && semantic_method.parameter_count == 0
+                && semantic_method.parameter_type_identities.is_empty()
+                && semantic_plan.plan().call.parameters.is_empty()
+                && semantic.signature.parameters.is_empty()
+                && semantic.signature.result.is_none()
                 && !semantic_method.has_result
                 && !semantic_method.result_type_identity.is_valid()
                 && semantic_plan.plan().call.result.is_none()
@@ -169,53 +150,6 @@ pub(crate) fn validate_paired_calling_plans(
         semantic: semantic_plan.clone(),
         physical: physical_plan.clone(),
     })
-}
-
-fn has_internal_storage_signature(
-    signature: &BoundarySignatureGeometry,
-    pointer_size: usize,
-) -> bool {
-    let Ok(pointer_bytes) = u16::try_from(pointer_size) else {
-        return false;
-    };
-    signature.parameters.len() == 2
-        && signature.result.is_none()
-        && signature.parameters.iter().all(|root| {
-            let Some(shape) = signature.shapes.get(usize::from(*root)) else {
-                return false;
-            };
-            let BoundaryValueClass::Record {
-                first_field,
-                field_count: 2,
-            } = shape.class()
-            else {
-                return false;
-            };
-            if shape.byte_size() != 16 || shape.alignment() != 8 {
-                return false;
-            }
-            let Some(fields) = signature
-                .fields
-                .get(usize::from(first_field)..)
-                .and_then(|fields| fields.get(..2))
-            else {
-                return false;
-            };
-            fields
-                .iter()
-                .zip([(0u16, pointer_bytes, pointer_bytes), (8u16, 8u16, 8u16)])
-                .all(|(field, (offset, byte_size, alignment))| {
-                    field.byte_offset() == offset
-                        && signature
-                            .shapes
-                            .get(usize::from(field.shape()))
-                            .is_some_and(|word| {
-                                word.class() == BoundaryValueClass::Integer
-                                    && word.byte_size() == byte_size
-                                    && word.alignment() == alignment
-                            })
-                })
-        })
 }
 
 fn selected_method<'schema>(

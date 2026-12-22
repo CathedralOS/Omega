@@ -57,26 +57,40 @@ pub fn bound_program_entry_shapes_from_side_tables(
                     .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
             })?;
             let slot = &slot_declaration.entry;
-            // Physical entry schemas resolve their arrival trait from the target's
-            // authenticated `SourceEntryContract` file; hosted schemas resolve
-            // against the bundled toolchain `core` boundary trait instead.
-            let (requirement_owner_item, requirement_signature) = if matches!(
-                slot.schema,
+            // Target-owned entry schemas (`UefiPhysicalImage`, `LinuxCliApplication`,
+            // `ProgramStorageApplication`) resolve their arrival trait from the target's
+            // authenticated `SourceEntryContract` file; hosted schemas with a target
+            // contract resolve `HostedProgramEntry` from the companion
+            // `entry/entry_shapes.omg` file in that same contract package, while
+            // contract-less standalone test targets fall back to core.
+            let (requirement_owner_item, requirement_signature) = match slot.schema {
                 semantic_vocabulary::ProgramEntrySchema::UefiPhysicalImage
-                    | semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
-            ) {
-                target_arrival_requirement_in_syntax(
-                    syntax,
-                    sources,
-                    profile,
-                    slot.semantic_arrival_requirement,
-                )
-            } else {
-                core_arrival_requirement_in_syntax(
-                    syntax,
-                    sources,
-                    slot.semantic_arrival_requirement,
-                )
+                | semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
+                | semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication => {
+                    target_arrival_requirement_in_syntax(
+                        syntax,
+                        sources,
+                        profile,
+                        slot.semantic_arrival_requirement,
+                    )
+                }
+                semantic_vocabulary::ProgramEntrySchema::HostedApplication
+                    if profile.entry_contract.is_some() =>
+                {
+                    hosted_arrival_requirement_in_syntax(
+                        syntax,
+                        sources,
+                        profile,
+                        slot.semantic_arrival_requirement,
+                    )
+                }
+                semantic_vocabulary::ProgramEntrySchema::HostedApplication => {
+                    core_arrival_requirement_in_syntax(
+                        syntax,
+                        sources,
+                        slot.semantic_arrival_requirement,
+                    )
+                }
             }
             .map_err(|reason| {
                 Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)
@@ -266,6 +280,57 @@ fn target_arrival_requirement_in_syntax<'syntax>(
     }
     let signature =
         unique_trait_machine_signature(syntax, definition, method, requirement, "physical")?;
+    Ok((trait_handle, signature))
+}
+
+fn hosted_arrival_requirement_in_syntax<'syntax>(
+    syntax: &'syntax SyntaxTrees,
+    sources: &crate::source_inputs::SourceMap,
+    profile: &crate::compile_product::source_targets::SourceTarget,
+    requirement: &str,
+) -> Result<(ItemHandle, &'syntax StateSignature), String> {
+    let contract = profile.entry_contract.as_ref().ok_or_else(|| {
+        format!(
+            "target `{}` has no authenticated physical entry contract",
+            profile.name
+        )
+    })?;
+    let (owner_name, method) = semantic_vocabulary::SourceLocator::parse(requirement)
+        .filter(|locator| locator.alias.is_none())
+        .and_then(|locator| locator.direct_member())
+        .ok_or_else(|| "hosted semantic arrival has no requirement owner".to_owned())?;
+    let mut matching_files = sources
+        .selected_files()
+        .filter(|file| contract.owns_companion(file, "entry/entry_shapes.omg"));
+    let (Some(file), None) = (matching_files.next(), matching_files.next()) else {
+        return Err(format!(
+            "target `{}` hosted entry shapes helper does not have one exact selected source occurrence",
+            profile.name
+        ));
+    };
+    let mut matching_traits = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            let matches_companion = definition.is_boundary
+                && definition.name.source_span().source_id == file.source_id
+                && definition.name.as_str(syntax) == owner_name;
+            matches_companion.then_some((handle, definition))
+        });
+    let (trait_handle, definition) = matching_traits.next().ok_or_else(|| {
+        format!("hosted semantic arrival `{requirement}` has no exact declaration")
+    })?;
+    if matching_traits.next().is_some() {
+        return Err(format!(
+            "hosted semantic arrival `{requirement}` has multiple declaration instances"
+        ));
+    }
+    let signature =
+        unique_trait_machine_signature(syntax, definition, method, requirement, "semantic")?;
     Ok((trait_handle, signature))
 }
 

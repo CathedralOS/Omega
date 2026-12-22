@@ -163,7 +163,7 @@ pub(super) fn collect_reachable_machine_sources(
     }
     // Explicit providers are roots. A dependency default enters the worklist
     // when its service is used, including from another provider.
-    let mut default_methods = Vec::new();
+    let mut default_methods: Vec<(u32, MachineSource, bool)> = Vec::new();
     let mut register =
         |explicit: bool,
          candidate: MachineSource,
@@ -173,7 +173,16 @@ pub(super) fn collect_reachable_machine_sources(
             } else if let Some(requirement) = requirement
                 && let Some(member) = context.resolved.boundary_member(requirement.signature)
             {
-                default_methods.push((member.raw(), candidate));
+                let is_generic = candidate
+                    .conformance()
+                    .and_then(|item| match context.syntax.items.item(item) {
+                        Item::Conformance(conformance) => {
+                            Some(!conformance.trait_arguments.is_empty())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(false);
+                default_methods.push((member.raw(), candidate, is_generic));
             }
         };
     for method in &context.selected_provider_methods {
@@ -452,10 +461,34 @@ pub(super) fn collect_reachable_machine_sources(
             }
         }
         referenced_symbols.clear();
+        let has_generic_defaults = default_methods.iter().any(|&(_, _, is_generic)| is_generic);
+        let mut default_call_sites: Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)> =
+            Vec::new();
 
         for state in (0..).map_while(|index| context.machine_state(source, index)) {
             for &stmt_handle in context.syntax.items.statements(state.statements) {
-                collect_machine_refs_in_stmt(context, stmt_handle, &mut referenced_symbols);
+                if has_generic_defaults {
+                    collect_refs_in_stmt(
+                        context,
+                        stmt_handle,
+                        &mut referenced_symbols,
+                        Some(&mut default_call_sites),
+                    );
+                } else {
+                    collect_machine_refs_in_stmt(context, stmt_handle, &mut referenced_symbols);
+                }
+            }
+        }
+        if has_generic_defaults {
+            for &(sym, call_expr) in &default_call_sites {
+                for &(member, implementation, is_generic) in &default_methods {
+                    if is_generic
+                        && member == sym
+                        && default_method_matches_call_site(context, implementation, call_expr)
+                    {
+                        enqueue(implementation, &mut reachable, &mut worklist);
+                    }
+                }
             }
         }
 
@@ -474,8 +507,8 @@ pub(super) fn collect_reachable_machine_sources(
                     .filter(|row| row.requirement == sym)
                     .map(|row| row.implementation),
             );
-            for &(member, implementation) in &default_methods {
-                if member == sym {
+            for &(member, implementation, is_generic) in &default_methods {
+                if !is_generic && member == sym {
                     enqueue(implementation, &mut reachable, &mut worklist);
                 }
             }
@@ -496,7 +529,32 @@ pub(super) fn collect_reachable_machine_sources(
                 }
                 // The initializer has its own lexical scope. Only carry
                 // resolved symbols into the referencing machine's closure.
-                collect_machine_refs_in_expr(context, value, &mut referenced_symbols);
+                if has_generic_defaults {
+                    let prev_len = default_call_sites.len();
+                    collect_refs_in_expr(
+                        context,
+                        value,
+                        &mut referenced_symbols,
+                        Some(&mut default_call_sites),
+                        None,
+                    );
+                    for &(call_sym, call_expr) in &default_call_sites[prev_len..] {
+                        for &(member, implementation, is_generic) in &default_methods {
+                            if is_generic
+                                && member == call_sym
+                                && default_method_matches_call_site(
+                                    context,
+                                    implementation,
+                                    call_expr,
+                                )
+                            {
+                                enqueue(implementation, &mut reachable, &mut worklist);
+                            }
+                        }
+                    }
+                } else {
+                    collect_machine_refs_in_expr(context, value, &mut referenced_symbols);
+                }
             }
         }
         while let Some(slot) = pending.pop() {
@@ -517,7 +575,7 @@ pub(super) fn collect_reachable_machine_sources(
 
     // Prepared calls may reach a provider implementation directly. Its
     // declared requirement still owns the contract and any issuer routes.
-    for (member, implementation) in default_methods {
+    for (member, implementation, _) in default_methods {
         if reachable.contains_key(implementation) {
             all_symbols.insert(member, ());
         }
@@ -584,10 +642,71 @@ impl ClosedCallEdges {
     }
 }
 
+fn default_method_matches_call_site(
+    context: &SideTableContext<'_>,
+    implementation: MachineSource,
+    call_expr: Option<syntax_trees::expression::ExpressionHandle>,
+) -> bool {
+    let Some(call_expr) = call_expr else {
+        return true;
+    };
+    let syntax_trees::expression::ExpressionNode::Call(call) =
+        context.syntax.expressions.expression(call_expr)
+    else {
+        return true;
+    };
+    let Some(state) = context.machine_state(implementation, 0) else {
+        return true;
+    };
+    if state.return_type.is_valid()
+        && let Some(impl_ret) = context.type_reference_type(state.return_type)
+        && !super::boundary_methods::type_contains_generic_param(context.typed, impl_ret)
+        && let Some(call_ret) = context
+            .dense_index
+            .expression_slot(call_expr)
+            .and_then(|slot| context.typed.expression_type(slot))
+        && !super::boundary_methods::type_contains_generic_param(context.typed, call_ret)
+        && impl_ret != call_ret
+    {
+        return false;
+    }
+    let params = context.syntax.items.state_parameters(state.parameters);
+    let args = context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments);
+    if params.len() == args.len() {
+        for (&param_handle, &arg_handle) in params.iter().zip(args.iter()) {
+            let param = context.syntax.items.state_parameter(param_handle);
+            if let Some(impl_param) = context.type_reference_type(param.type_reference)
+                && !super::boundary_methods::type_contains_generic_param(context.typed, impl_param)
+                && let Some(call_arg) = context
+                    .dense_index
+                    .expression_slot(arg_handle)
+                    .and_then(|slot| context.typed.expression_type(slot))
+                && !super::boundary_methods::type_contains_generic_param(context.typed, call_arg)
+                && impl_param != call_arg
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub(super) fn collect_machine_refs_in_stmt(
     context: &SideTableContext<'_>,
     stmt_handle: syntax_trees::statement::StatementHandle,
     symbols: &mut Vec<u32>,
+) {
+    collect_refs_in_stmt(context, stmt_handle, symbols, None);
+}
+
+fn collect_refs_in_stmt(
+    context: &SideTableContext<'_>,
+    stmt_handle: syntax_trees::statement::StatementHandle,
+    symbols: &mut Vec<u32>,
+    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
 ) {
     use syntax_trees::statement::{StatementNode, TransitionGuardNode};
     if !stmt_handle.is_valid() {
@@ -595,24 +714,54 @@ pub(super) fn collect_machine_refs_in_stmt(
     }
     match context.syntax.statements.statement(stmt_handle) {
         StatementNode::LocalData(local) => {
-            collect_machine_refs_in_expr(context, local.initial_value, symbols);
+            collect_refs_in_expr(
+                context,
+                local.initial_value,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         StatementNode::Assignment(assignment) => {
-            collect_machine_refs_in_expr(context, assignment.target, symbols);
-            collect_machine_refs_in_expr(context, assignment.value, symbols);
+            collect_refs_in_expr(
+                context,
+                assignment.target,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
+            collect_refs_in_expr(
+                context,
+                assignment.value,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         StatementNode::Call(call) => {
-            collect_machine_refs_in_expr(context, call.expression, symbols);
+            collect_refs_in_expr(
+                context,
+                call.expression,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         StatementNode::ProofOutputBindingStatement(proof_stmt) => {
-            collect_machine_refs_in_expr(context, proof_stmt.call, symbols);
+            collect_refs_in_expr(
+                context,
+                proof_stmt.call,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         StatementNode::Expression(expr) => {
-            collect_machine_refs_in_expr(context, *expr, symbols);
+            collect_refs_in_expr(context, *expr, symbols, call_sites.as_deref_mut(), None);
         }
         StatementNode::Transition(transition) => {
             if let TransitionGuardNode::When(expr) = transition.guard {
-                collect_machine_refs_in_expr(context, expr, symbols);
+                collect_refs_in_expr(context, expr, symbols, call_sites.as_deref_mut(), None);
             }
             if let Some(expr) = context
                 .syntax
@@ -620,7 +769,7 @@ pub(super) fn collect_machine_refs_in_stmt(
                 .transition_target(transition.target)
                 .expression()
             {
-                collect_machine_refs_in_expr(context, expr, symbols);
+                collect_refs_in_expr(context, expr, symbols, call_sites.as_deref_mut(), None);
             }
         }
         StatementNode::Dispatch(dispatch_handle) => {
@@ -630,14 +779,19 @@ pub(super) fn collect_machine_refs_in_stmt(
                 .statements
                 .expression_handles(dispatch.subjects)
             {
-                collect_machine_refs_in_expr(context, subject, symbols);
+                collect_refs_in_expr(context, subject, symbols, call_sites.as_deref_mut(), None);
             }
             for arm in &dispatch.arms {
                 for pattern in &arm.patterns {
-                    collect_machine_refs_in_pattern(context, pattern.pattern, symbols);
+                    collect_refs_in_pattern(
+                        context,
+                        pattern.pattern,
+                        symbols,
+                        call_sites.as_deref_mut(),
+                    );
                 }
                 if let TransitionGuardNode::When(expr) = arm.guard {
-                    collect_machine_refs_in_expr(context, expr, symbols);
+                    collect_refs_in_expr(context, expr, symbols, call_sites.as_deref_mut(), None);
                 }
                 if let Some(expr) = context
                     .syntax
@@ -645,7 +799,7 @@ pub(super) fn collect_machine_refs_in_stmt(
                     .transition_target(arm.target)
                     .expression()
                 {
-                    collect_machine_refs_in_expr(context, expr, symbols);
+                    collect_refs_in_expr(context, expr, symbols, call_sites.as_deref_mut(), None);
                 }
             }
         }
@@ -656,7 +810,7 @@ pub(super) fn collect_machine_refs_in_stmt(
                 .authored_assembly(*authored_handle);
             let asm_source_id = authored.source_span.source_id;
             for (_, reg_expr) in &authored.registers {
-                collect_machine_refs_in_expr(context, *reg_expr, symbols);
+                collect_refs_in_expr(context, *reg_expr, symbols, call_sites.as_deref_mut(), None);
             }
             for block in &authored.blocks {
                 for instr in &block.instructions {
@@ -664,7 +818,13 @@ pub(super) fn collect_machine_refs_in_stmt(
                         instr.operands
                     {
                         for &operand in operands.as_ref() {
-                            collect_machine_refs_in_expr(context, operand, symbols);
+                            collect_refs_in_expr(
+                                context,
+                                operand,
+                                symbols,
+                                call_sites.as_deref_mut(),
+                                None,
+                            );
                             if operand.is_valid()
                                 && let syntax_trees::expression::ExpressionNode::Name {
                                     members,
@@ -684,6 +844,9 @@ pub(super) fn collect_machine_refs_in_stmt(
                                             .item_symbol(context.dense_index, root_item)
                                     {
                                         symbols.push(sym.raw());
+                                        if let Some(sites) = call_sites.as_deref_mut() {
+                                            sites.push((sym.raw(), None));
+                                        }
                                     }
                                 }
                             }
@@ -696,24 +859,25 @@ pub(super) fn collect_machine_refs_in_stmt(
     }
 }
 
-pub(super) fn collect_machine_refs_in_pattern(
+fn collect_refs_in_pattern(
     context: &SideTableContext<'_>,
     pattern: syntax_trees::expression::MatchPattern,
     symbols: &mut Vec<u32>,
+    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
 ) {
     use syntax_trees::expression::{MatchFieldAction, MatchPattern};
     match pattern {
         MatchPattern::Wildcard => {}
         MatchPattern::Value(value) => {
-            collect_machine_refs_in_expr(context, value, symbols);
+            collect_refs_in_expr(context, value, symbols, call_sites.as_deref_mut(), None);
         }
         MatchPattern::Destructure(pattern) => {
             for field in context.syntax.expressions.match_fields(pattern.fields) {
                 if let MatchFieldAction::Equal(value) = field.action {
-                    collect_machine_refs_in_expr(context, value, symbols);
+                    collect_refs_in_expr(context, value, symbols, call_sites.as_deref_mut(), None);
                 }
             }
-            collect_machine_refs_in_expr(context, pattern.guard, symbols);
+            collect_refs_in_expr(context, pattern.guard, symbols, call_sites, None);
         }
     }
 }
@@ -722,6 +886,16 @@ pub(super) fn collect_machine_refs_in_expr(
     context: &SideTableContext<'_>,
     expr_handle: syntax_trees::expression::ExpressionHandle,
     symbols: &mut Vec<u32>,
+) {
+    collect_refs_in_expr(context, expr_handle, symbols, None, None);
+}
+
+fn collect_refs_in_expr(
+    context: &SideTableContext<'_>,
+    expr_handle: syntax_trees::expression::ExpressionHandle,
+    symbols: &mut Vec<u32>,
+    mut call_sites: Option<&mut Vec<(u32, Option<syntax_trees::expression::ExpressionHandle>)>>,
+    suppress_symbol: Option<u32>,
 ) {
     use syntax_trees::expression::ExpressionNode;
     if !expr_handle.is_valid() {
@@ -741,21 +915,44 @@ pub(super) fn collect_machine_refs_in_expr(
     ) {
         return;
     }
+    let mut call_target_for_callee_suppress = None;
     if let Some(slot) = context.dense_index.expression_slot(expr_handle)
         && let Some(default) = context.typed.trait_default_call(slot)
     {
-        symbols.push(
-            prepared_source::side_table::encode_conformance_method_symbol(
-                default.conformance_symbol,
-                default.member_index as usize,
-            ),
+        let sym = prepared_source::side_table::encode_conformance_method_symbol(
+            default.conformance_symbol,
+            default.member_index as usize,
         );
+        symbols.push(sym);
+        if Some(sym) != suppress_symbol
+            && let Some(sites) = call_sites.as_deref_mut()
+        {
+            sites.push((sym, None));
+        }
     } else if let Some(slot) = context.dense_index.expression_slot(expr_handle)
         && let Some(call_sym) = context.typed.call_target_for_expression(slot)
     {
         symbols.push(call_sym);
+        if matches!(
+            context.syntax.expressions.expression(expr_handle),
+            ExpressionNode::Call(_)
+        ) {
+            call_target_for_callee_suppress = Some(call_sym);
+            if let Some(sites) = call_sites.as_deref_mut() {
+                sites.push((call_sym, Some(expr_handle)));
+            }
+        } else if Some(call_sym) != suppress_symbol
+            && let Some(sites) = call_sites.as_deref_mut()
+        {
+            sites.push((call_sym, None));
+        }
     } else if let Some(sym) = context.effective_expression_symbol(None, expr_handle) {
         symbols.push(sym.raw());
+        if Some(sym.raw()) != suppress_symbol
+            && let Some(sites) = call_sites.as_deref_mut()
+        {
+            sites.push((sym.raw(), None));
+        }
     }
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::Call(call) => {
@@ -766,12 +963,21 @@ pub(super) fn collect_machine_refs_in_expr(
                 {
                     // Enum exclusions evaluate their value and call the installed encoder.
                     symbols.push(encoder);
+                    if let Some(sites) = call_sites.as_deref_mut() {
+                        sites.push((encoder, None));
+                    }
                     for &argument in context
                         .syntax
                         .expressions
                         .expression_handles(call.arguments)
                     {
-                        collect_machine_refs_in_expr(context, argument, symbols);
+                        collect_refs_in_expr(
+                            context,
+                            argument,
+                            symbols,
+                            call_sites.as_deref_mut(),
+                            None,
+                        );
                     }
                     return;
                 }
@@ -784,7 +990,13 @@ pub(super) fn collect_machine_refs_in_expr(
                     .expression_handles(call.arguments)
                     .first()
                 {
-                    collect_machine_refs_in_expr(context, builder_arg, symbols);
+                    collect_refs_in_expr(
+                        context,
+                        builder_arg,
+                        symbols,
+                        call_sites.as_deref_mut(),
+                        None,
+                    );
                 }
                 return;
             }
@@ -795,6 +1007,9 @@ pub(super) fn collect_machine_refs_in_expr(
                             context.resolved.static_machine_argument(name.source_span())
                     {
                         symbols.push(machine.raw());
+                        if let Some(sites) = call_sites.as_deref_mut() {
+                            sites.push((machine.raw(), None));
+                        }
                     }
                 };
             for arg in &call.machine_arguments {
@@ -810,22 +1025,40 @@ pub(super) fn collect_machine_refs_in_expr(
                     record_static_arg(arg);
                 }
             }
-            collect_machine_refs_in_expr(context, call.receiver, symbols);
-            collect_machine_refs_in_expr(context, call.callee, symbols);
+            collect_refs_in_expr(
+                context,
+                call.receiver,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
+            collect_refs_in_expr(
+                context,
+                call.callee,
+                symbols,
+                call_sites.as_deref_mut(),
+                call_target_for_callee_suppress,
+            );
             for &arg in context
                 .syntax
                 .expressions
                 .expression_handles(call.arguments)
             {
-                collect_machine_refs_in_expr(context, arg, symbols);
+                collect_refs_in_expr(context, arg, symbols, call_sites.as_deref_mut(), None);
             }
         }
         ExpressionNode::Binary(bin) => {
-            collect_machine_refs_in_expr(context, bin.left, symbols);
-            collect_machine_refs_in_expr(context, bin.right, symbols);
+            collect_refs_in_expr(context, bin.left, symbols, call_sites.as_deref_mut(), None);
+            collect_refs_in_expr(context, bin.right, symbols, call_sites.as_deref_mut(), None);
         }
         ExpressionNode::Unary(unary) => {
-            collect_machine_refs_in_expr(context, unary.operand, symbols);
+            collect_refs_in_expr(
+                context,
+                unary.operand,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Cast(cast) => {
             use numerics::intrinsics::{NumericIntrinsic, NumericType};
@@ -871,58 +1104,121 @@ pub(super) fn collect_machine_refs_in_expr(
                         });
                 if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
                     symbols.push(declaration.raw());
+                    if let Some(sites) = call_sites.as_deref_mut() {
+                        sites.push((declaration.raw(), None));
+                    }
                 }
             }
-            collect_machine_refs_in_expr(context, cast.value, symbols);
+            collect_refs_in_expr(
+                context,
+                cast.value,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Borrow(borrow) => {
-            collect_machine_refs_in_expr(context, borrow.target, symbols);
+            collect_refs_in_expr(
+                context,
+                borrow.target,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Member(member) => {
-            collect_machine_refs_in_expr(context, member.receiver, symbols);
+            collect_refs_in_expr(
+                context,
+                member.receiver,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Indexed(indexed) => {
-            collect_machine_refs_in_expr(context, indexed.collection, symbols);
-            collect_machine_refs_in_expr(context, indexed.index, symbols);
+            collect_refs_in_expr(
+                context,
+                indexed.collection,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
+            collect_refs_in_expr(
+                context,
+                indexed.index,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::ArrayLiteral(elements) => {
             for &elem in context.syntax.expressions.expression_handles(*elements) {
-                collect_machine_refs_in_expr(context, elem, symbols);
+                collect_refs_in_expr(context, elem, symbols, call_sites.as_deref_mut(), None);
             }
         }
         ExpressionNode::StructLiteral(lit) => {
             for field in context.syntax.expressions.struct_fields(lit.fields) {
-                collect_machine_refs_in_expr(context, field.value, symbols);
+                collect_refs_in_expr(
+                    context,
+                    field.value,
+                    symbols,
+                    call_sites.as_deref_mut(),
+                    None,
+                );
             }
         }
         ExpressionNode::Block(block) => {
             for &stmt in context.syntax.statements.block_statements(block.statements) {
-                collect_machine_refs_in_stmt(context, stmt, symbols);
+                collect_refs_in_stmt(context, stmt, symbols, call_sites.as_deref_mut());
             }
-            collect_machine_refs_in_expr(context, block.tail, symbols);
+            collect_refs_in_expr(
+                context,
+                block.tail,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Match(match_expr) => {
             for &capture_handle in context.syntax.expressions.match_captures(*match_expr) {
                 let capture = context.syntax.expressions.match_subject(capture_handle);
-                collect_machine_refs_in_expr(context, capture.subject, symbols);
+                collect_refs_in_expr(
+                    context,
+                    capture.subject,
+                    symbols,
+                    call_sites.as_deref_mut(),
+                    None,
+                );
             }
             for arm in context.syntax.expressions.match_arms(match_expr.arms) {
                 for &pattern in context.syntax.expressions.match_patterns(arm.patterns) {
-                    collect_machine_refs_in_pattern(context, pattern, symbols);
+                    collect_refs_in_pattern(context, pattern, symbols, call_sites.as_deref_mut());
                 }
-                collect_machine_refs_in_expr(context, arm.guard, symbols);
-                collect_machine_refs_in_expr(context, arm.value, symbols);
+                collect_refs_in_expr(context, arm.guard, symbols, call_sites.as_deref_mut(), None);
+                collect_refs_in_expr(context, arm.value, symbols, call_sites.as_deref_mut(), None);
             }
         }
         ExpressionNode::Membership(membership) => {
-            collect_machine_refs_in_expr(context, membership.value, symbols);
+            collect_refs_in_expr(
+                context,
+                membership.value,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
         }
         ExpressionNode::Range(range) => {
-            collect_machine_refs_in_expr(context, range.start, symbols);
-            collect_machine_refs_in_expr(context, range.end, symbols);
+            collect_refs_in_expr(
+                context,
+                range.start,
+                symbols,
+                call_sites.as_deref_mut(),
+                None,
+            );
+            collect_refs_in_expr(context, range.end, symbols, call_sites.as_deref_mut(), None);
         }
         ExpressionNode::RequirementBinding(binding) if binding.machine.is_valid() => {
-            collect_machine_refs_in_expr(context, binding.machine, symbols);
+            collect_refs_in_expr(context, binding.machine, symbols, call_sites, None);
         }
         _ => {}
     }
