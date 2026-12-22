@@ -111,6 +111,8 @@ public const KERNEL_ERR_STEP_CEILING: u8 = 4u8;
 public const KERNEL_ERR_UNKNOWN_DECL: u8 = 5u8;
 public const KERNEL_ERR_OVERFLOW: u8 = 6u8;
 public const KERNEL_ERR_UNBOUND_REFERENCE: u8 = 7u8;
+public const KERNEL_ERR_UNBOUND_LEVEL: u8 = 8u8;
+public const KERNEL_ERR_LEVEL_OVERFLOW: u8 = 9u8;
 public const ASSUMPTION_CLOSURE_ERR: u64 = 18446744073709551615u64;
 
 public data TermNode [copy] {
@@ -157,6 +159,12 @@ public machine term_node_dummy(
         c2: 0u32,
         c3: 0u32
     }
+}
+
+public machine constant_arguments(
+    node: TermNode
+) -> |lv|::Arguments {
+    |lv|::Arguments { first: node.c0, count: node.c1 }
 }
 
 public machine declaration_is_assumption(
@@ -308,12 +316,13 @@ data WorkPushResult [copy] {
     next_sp: u64;
 }
 
-// All three operations rebuild a DAG in postorder. A substitution
+// All remappings rebuild a DAG in postorder. A substitution
 // crossing a binder schedules a shift on this same stack.
 public data Remapping [copy] {
     case Shift(amount: u32);
     case Substitute(argument: u32);
     case Relocate(offset: u32);
+    case Levels(args: |lv|::Arguments);
 }
 
 public data RemapFrame [copy] {
@@ -338,11 +347,28 @@ machine remap_failure(
     }
 }
 
+public machine level_error(
+    status: u8
+) -> u8 {
+    match status {
+        |lv|::LEVEL_ERR_ARENA_FULL -> KERNEL_ERR_ARENA_FULL,
+        |lv|::LEVEL_ERR_STACK_OVERFLOW -> KERNEL_ERR_STACK_OVERFLOW,
+        |lv|::LEVEL_ERR_UNBOUND_PARAMETER -> KERNEL_ERR_UNBOUND_LEVEL,
+        |lv|::LEVEL_ERR_OVERFLOW -> KERNEL_ERR_LEVEL_OVERFLOW,
+        _ -> KERNEL_ERR_INVALID_HANDLE
+    }
+}
+
 machine remap_leaf(
     nodes: @mutable [TermNode],
     len: u32,
     frame: RemapFrame,
-    node: TermNode
+    node: TermNode,
+    input_levels: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    visits: @mutable [|lv|::LevelVisit],
+    remaining: u64
 ) -> TermOpResult {
     let unchanged: TermOpResult = TermOpResult {
         status: KERNEL_OK,
@@ -351,6 +377,28 @@ machine remap_leaf(
         budget: budget_default()
     };
     match frame.operation {
+        Remapping::Levels { args } -> {
+            let count: u32 = match {
+                node.tag == TERM_CONSTANT -> node.c1,
+                node.tag == TERM_SORT -> 1,
+                _ -> 0
+            };
+            transition count == 0 {
+                true -> unchanged,
+                false -> {
+                    let roots: |lv|::Arguments = |lv|::Arguments { first: node.c0, count: count };
+                    let image: |lv|::LevelAllocResult = |lv|::instantiate_arguments(levels, input_levels, $level_len, roots, args, visits, remaining);
+                    transition {
+                        image.status != |lv|::LEVEL_OK -> remap_failure(level_error(image.status), len),
+                        image.handle == node.c0 -> unchanged,
+                        _ -> {
+                            $level_len = image.next_len;
+                            term_push(nodes, len, TermNode { tag: node.tag, payload: node.payload, c0: image.handle, c1: node.c1,.. })
+                        }
+                    }
+                }
+            }
+        },
         Remapping::Shift { amount } ->
             match {
                 node.tag != TERM_VARIABLE || node.payload < frame.depth -> unchanged,
@@ -388,6 +436,7 @@ machine descend(
     let sp: u64 = parent + 1;
     let binders: u32 = match frame.operation {
         Remapping::Relocate { .. } -> 0u32,
+        Remapping::Levels { .. } -> 0u32,
         _ -> term_child_binders(frame.node.tag, slot)
     };
     match {
@@ -412,11 +461,16 @@ machine finish_node(
     nodes: @mutable [TermNode],
     len: u32,
     frame: RemapFrame,
-    node: TermNode
+    node: TermNode,
+    input_levels: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    visits: @mutable [|lv|::LevelVisit],
+    remaining: u64
 ) -> TermOpResult {
     let rebuilt: TermNode = frame.node;
     match {
-        frame.next == 0 -> remap_leaf(nodes, len, frame, node),
+        frame.next == 0 -> remap_leaf(nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
         rebuilt.c0 == node.c0 && rebuilt.c1 == node.c1 && rebuilt.c2 == node.c2 && rebuilt.c3 == node.c3 ->
             TermOpResult {
                 status: KERNEL_OK,
@@ -450,6 +504,7 @@ machine preserved(
 ) -> bool8 {
     match frame.operation {
         Remapping::Relocate { .. } -> summary.required_declarations == 0,
+        Remapping::Levels { .. } -> !summary.has_lparam,
         _ -> bindings_preserved(summary, frame.depth)
     }
 }
@@ -467,13 +522,72 @@ public machine remap_term(
     work: @mutable [RemapFrame],
     max_steps: u64
 ) -> TermOpResult {
+    mutable levels: [|lv|::LevelNode; 0];
+    mutable visits: [|lv|::LevelVisit; 0];
+    mutable count: u32 = 0;
+    remap_graph(summaries, nodes, len, root, depth, operation, slots, work, max_steps, @mutable levels[..], @mutable count, @mutable visits[..])
+}
+
+public machine instantiate_levels(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    args: |lv|::Arguments,
+    visits: @mutable [|lv|::LevelVisit],
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64
+) -> TermOpResult {
+    mutable next: u32 = $level_len;
+    let value: TermOpResult = remap_graph(
+        summaries,
+        nodes,
+        len,
+        root,
+        0,
+        Remapping::Levels { args: args },
+        slots,
+        work,
+        max_steps,
+        levels,
+        @mutable next,
+        visits
+    );
+    transition value.status == KERNEL_OK {
+        true -> {
+            $level_len = next;
+            value
+        },
+        false -> remap_failure(value.status, len)
+    }
+}
+
+machine remap_graph(
+    summaries: @[TermSummary],
+    nodes: @mutable [TermNode],
+    len: u32,
+    root: u32,
+    depth: u32,
+    operation: Remapping,
+    slots: @mutable [|remap|::RemapSlot],
+    work: @mutable [RemapFrame],
+    max_steps: u64,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    visits: @mutable [|lv|::LevelVisit]
+) -> TermOpResult {
     let identity: bool8 = match operation {
         Remapping::Shift { amount } -> amount == 0,
         Remapping::Relocate { offset } -> offset == 0,
+        Remapping::Levels { args } -> args.count == 0,
         Remapping::Substitute { .. } -> false
     };
     let invalid_argument: bool8 = match operation {
         Remapping::Substitute { argument } -> argument >= len,
+        Remapping::Levels { args } -> !|lv|::valid_arguments(args, $level_len) || ($level_len as u64) > levels.length,
         _ -> false
     };
     transition {
@@ -488,12 +602,16 @@ public machine remap_term(
         _ -> {
             work[0] = RemapFrame { term: root, depth: depth, operation: operation, next: 0, .. };
             mutable used: u64 = 0;
-            step(summaries, @mutable used, slots, len, nodes, len, work, 1, max_steps)
+            step(summaries, $level_len, levels, level_len, visits, @mutable used, slots, len, nodes, len, work, 1, max_steps)
         }
     }
 
     machine step(
         summaries: @[TermSummary],
+        input_levels: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: @mutable u32,
+        visits: @mutable [|lv|::LevelVisit],
         used: @mutable u64,
         slots: @mutable [|remap|::RemapSlot],
         input_len: u32,
@@ -531,7 +649,22 @@ public machine remap_term(
                                 let pushed: WorkPushResult = descend(work, top);
                                 transition pushed.status == KERNEL_OK {
                                     false -> remap_failure(pushed.status, len),
-                                    true -> step(summaries, used, slots, input_len, nodes, len, work, pushed.next_sp, remaining - 1)
+                                    true ->
+                                        step(
+                                            summaries,
+                                            input_levels,
+                                            levels,
+                                            level_len,
+                                            visits,
+                                            used,
+                                            slots,
+                                            input_len,
+                                            nodes,
+                                            len,
+                                            work,
+                                            pushed.next_sp,
+                                            remaining - 1
+                                        )
                                 }
                             },
                             !skip && !cached.found && node.tag == TERM_VARIABLE && node.payload == frame.depth && frame.depth > 0 && frame.operation in Remapping::Substitute -> {
@@ -544,7 +677,7 @@ public machine remap_term(
                                             next: 0,
                                             ..
                                         };
-                                        step(summaries, used, slots, input_len, nodes, len, work, sp, remaining - 1)
+                                        step(summaries, input_levels, levels, level_len, visits, used, slots, input_len, nodes, len, work, sp, remaining - 1)
                                     },
                                     _ -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len)
                                 }
@@ -563,7 +696,7 @@ public machine remap_term(
                                             next_len: len,
                                             budget: budget_default()
                                         },
-                                    _ -> finish_node(nodes, len, frame, node)
+                                    _ -> finish_node(nodes, len, frame, node, input_levels, levels, level_len, visits, remaining)
                                 };
                                 transition {
                                     result.status != KERNEL_OK || top == 0 -> result,
@@ -585,7 +718,22 @@ public machine remap_term(
                                                 let pushed: WorkPushResult = descend(work, parent);
                                                 transition pushed.status == KERNEL_OK {
                                                     false -> remap_failure(pushed.status, result.next_len),
-                                                    true -> step(summaries, used, slots, input_len, nodes, result.next_len, work, pushed.next_sp, remaining - 1)
+                                                    true ->
+                                                        step(
+                                                            summaries,
+                                                            input_levels,
+                                                            levels,
+                                                            level_len,
+                                                            visits,
+                                                            used,
+                                                            slots,
+                                                            input_len,
+                                                            nodes,
+                                                            result.next_len,
+                                                            work,
+                                                            pushed.next_sp,
+                                                            remaining - 1
+                                                        )
                                                 }
                                             }
                                         }

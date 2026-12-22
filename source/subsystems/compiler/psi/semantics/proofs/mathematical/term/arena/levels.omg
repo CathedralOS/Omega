@@ -705,6 +705,7 @@ public machine valid_arguments(
 
 public machine level_instantiate(
     nodes: @mutable [LevelNode],
+    input_len: u32,
     len: u32,
     root: u32,
     args: Arguments,
@@ -713,13 +714,13 @@ public machine level_instantiate(
 ) -> LevelAllocResult {
     let ri: u64 = root as u64;
     transition {
-        root >= len || ri >= nodes.length || (len as u64) > nodes.length || !valid_arguments(args, len) ->
+        input_len > len || root >= input_len || ri >= nodes.length || (len as u64) > nodes.length || !valid_arguments(args, input_len) ->
             LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: len, .. },
         step_budget == 0 -> LevelAllocResult { status: LEVEL_ERR_STACK_OVERFLOW, next_len: len, .. },
         nodes[ri].tag == LEVEL_PARAMETER -> argument(args, nodes[ri].payload, len),
         nodes[ri].tag == LEVEL_CONSTANT -> LevelAllocResult { status: LEVEL_OK, handle: root, next_len: len, .. },
         _ -> {
-            let graph: LevelGraph = index_level(@nodes[..], len, root, visits);
+            let graph: LevelGraph = index_level(@nodes[..], input_len, root, visits);
             transition {
                 graph.status != LEVEL_OK -> LevelAllocResult { status: graph.status, next_len: len, .. },
                 graph.arity == 0 -> LevelAllocResult { status: LEVEL_OK, handle: root, next_len: len, .. },
@@ -808,6 +809,104 @@ public machine level_instantiate(
                     false -> {
                         visits[i].image = mapped.handle;
                         rebuild(nodes, mapped.next_len, args, visits, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Compute the caller arity required by all arguments, including unused ones.
+public machine argument_arity(
+    nodes: @[LevelNode],
+    len: u32,
+    args: Arguments,
+    visits: @mutable [LevelVisit]
+) -> LevelGraph {
+    transition {
+        (len as u64) > nodes.length || !valid_arguments(args, len) -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+        _ -> scan(nodes, len, args.first, args.count, visits, 0)
+    }
+
+    machine scan(
+        nodes: @[LevelNode],
+        len: u32,
+        first: u32,
+        count: u32,
+        visits: @mutable [LevelVisit],
+        arity: u32
+    ) -> LevelGraph
+        terminates by count {
+        transition {
+            count == 0 -> LevelGraph { status: LEVEL_OK, arity: arity },
+            first >= len -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
+            _ -> {
+                let current: LevelGraph = index_level(nodes, len, first, visits);
+                let required: u32 = match current.arity > arity {
+                    true -> current.arity,
+                    false -> arity
+                };
+                transition current.status == LEVEL_OK {
+                    true -> scan(nodes, len, first + 1, count - 1, visits, required),
+                    false -> current
+                }
+            }
+        }
+    }
+}
+
+// Nested constants need consecutive roots even if the images refer to
+// unrelated graphs. Reserve just the roots and share their descendants.
+public machine instantiate_arguments(
+    nodes: @mutable [LevelNode],
+    input_len: u32,
+    len: u32,
+    roots: Arguments,
+    args: Arguments,
+    visits: @mutable [LevelVisit],
+    steps: u64
+) -> LevelAllocResult {
+    transition {
+        input_len > len || (len as u64) > nodes.length || !valid_arguments(roots, input_len) || !valid_arguments(args, input_len) ->
+            LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: len, .. },
+        roots.count == 1 -> level_instantiate(nodes, input_len, len, roots.first, args, visits, steps),
+        _ -> {
+            let graph: LevelGraph = argument_arity(@nodes[..], input_len, roots, visits);
+            transition {
+                graph.status != LEVEL_OK -> LevelAllocResult { status: graph.status, next_len: len, .. },
+                graph.arity == 0 -> LevelAllocResult { status: LEVEL_OK, next_len: len, handle: roots.first, .. },
+                roots.count > U32_MAX - len || (len as u64) + (roots.count as u64) > nodes.length ->
+                    LevelAllocResult { status: LEVEL_ERR_ARENA_FULL, next_len: len, .. },
+                _ -> fill(nodes, input_len, len + roots.count, roots.first, len, len, roots.count, args, visits, steps)
+            }
+        }
+    }
+
+    machine fill(
+        nodes: @mutable [LevelNode],
+        input_len: u32,
+        len: u32,
+        source: u32,
+        first: u32,
+        target: u32,
+        count: u32,
+        args: Arguments,
+        visits: @mutable [LevelVisit],
+        steps: u64
+    ) -> LevelAllocResult
+        terminates by count {
+        transition {
+            count == 0 -> LevelAllocResult { status: LEVEL_OK, handle: first, next_len: len, .. },
+            target >= len || (target as u64) >= nodes.length || source >= input_len -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: first, .. },
+            _ -> {
+                let image: LevelAllocResult = level_instantiate(nodes, input_len, len, source, args, visits, steps);
+                let i: u64 = image.handle as u64;
+                transition {
+                    image.status != LEVEL_OK -> image,
+                    i >= nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: first, .. },
+                    _ -> {
+                        nodes[target as u64] = nodes[i];
+                        fill(nodes, input_len, image.next_len, source + 1, first, target + 1, count - 1, args, visits, steps)
                     }
                 }
             }

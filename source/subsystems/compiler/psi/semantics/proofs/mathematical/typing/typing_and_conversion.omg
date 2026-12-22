@@ -236,6 +236,9 @@ machine map_kernel_error(
         2u8 -> TYPE_ERR_INVALID_HANDLE,
         3u8 -> TYPE_ERR_STACK_OVERFLOW,
         4u8 -> TYPE_ERR_STEP_CEILING,
+        |terms_mod|::KERNEL_ERR_UNKNOWN_DECL -> TYPE_ERR_UNKNOWN_DECL,
+        |terms_mod|::KERNEL_ERR_LEVEL_OVERFLOW -> TYPE_ERR_LEVEL_OVERFLOW,
+        |terms_mod|::KERNEL_ERR_UNBOUND_LEVEL -> TYPE_ERR_UNBOUND_LEVEL,
         _ -> TYPE_ERR_INVALID_HANDLE
     }
 }
@@ -543,17 +546,45 @@ public machine infer_leaf_type(
                         true -> error_judgment(TYPE_ERR_UNKNOWN_DECL, term_len, level_len, budget),
                         _ -> {
                             let decl: |terms_mod|::Declaration = decls[decl_index];
-                            match decl.level_arity != 0u32 {
+                            let args: |levels_mod|::Arguments = |terms_mod|::constant_arguments(node);
+                            transition decl.level_arity != args.count {
                                 true -> error_judgment(TYPE_ERR_ARITY_MISMATCH, term_len, level_len, budget),
-                                _ ->
-                                    JudgmentResult {
-                                        status: TYPE_OK,
-                                        term: decl.ty,
-                                        converted: false,
-                                        next_term_len: term_len,
-                                        next_level_len: level_len,
-                                        budget: budget
+                                false -> {
+                                    let required: |levels_mod|::LevelGraph = |levels_mod|::argument_arity(@levels[..], level_len, args, level_visits);
+                                    transition {
+                                        required.status != |levels_mod|::LEVEL_OK ->
+                                            error_judgment(map_kernel_error(|terms_mod|::level_error(required.status)), term_len, level_len, budget),
+                                        required.arity > level_arity -> error_judgment(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
+                                        _ -> {
+                                            mutable next: u32 = level_len;
+                                            let instance: |terms_mod|::TermOpResult = |terms_mod|::instantiate_levels(
+                                                @|terms_mod|::NO_SUMMARIES[..],
+                                                terms,
+                                                term_len,
+                                                decl.ty,
+                                                levels,
+                                                @mutable next,
+                                                args,
+                                                level_visits,
+                                                remap_slots,
+                                                remap_frames,
+                                                remap_steps
+                                            );
+                                            transition instance.status == |terms_mod|::KERNEL_OK {
+                                                true ->
+                                                    JudgmentResult {
+                                                        status: TYPE_OK,
+                                                        term: instance.handle,
+                                                        converted: false,
+                                                        next_term_len: instance.next_len,
+                                                        next_level_len: next,
+                                                        budget: budget
+                                                    },
+                                                false -> error_judgment(map_kernel_error(instance.status), term_len, level_len, budget)
+                                            }
+                                        }
                                     }
+                                }
                             }
                         }
                     }
