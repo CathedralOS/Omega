@@ -1,4 +1,4 @@
-// Support module for `rules`: computes the seven repository count ratchets and
+// Support module for `rules`: computes the repository count ratchets and
 // checking interior-state scans, formats baseline files, and enforces monotonic
 // ceilings.
 
@@ -6,13 +6,14 @@ use bytes_core.omg as byte_helpers;
 use bootstrap_subset.omg as subset;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
+use nesting_indent.omg as nesting;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {system}/virtual_memory/pages.omg;
 use {system}/filesystem/filesystem.omg as fs_api;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
-public const RATCHET_COUNT: u64 = 10;
+public const RATCHET_COUNT: u64 = 11;
 
 public machine rust_root(
 ) -> @[u8]
@@ -48,6 +49,12 @@ public machine fail_open_is_none_or_root(
         3 -> "source-rust/subsystems/interpreter",
         _ -> ""
     }
+}
+
+public machine omega_source_root(
+) -> @[u8]
+    reaches none {
+    "source"
 }
 
 public machine interpreter_omega_root(
@@ -121,6 +128,7 @@ public machine ratchet_baseline_path(
         7 -> "tools/ratchets/fail_open_patterns.txt",
         8 -> "tools/ratchets/fail_open_silent_drops.txt",
         9 -> "tools/ratchets/wildcard_defaults.txt",
+        10 -> "tools/ratchets/max_nesting_indent.txt",
         _ -> ""
     }
 }
@@ -140,53 +148,33 @@ public machine ratchet_flag(
         7 -> "update-fail-open-patterns",
         8 -> "update-fail-open-silent-drops",
         9 -> "update-wildcard-defaults",
+        10 -> "update-max-nesting-indent",
         _ -> ""
     }
 }
 
+// The ratchet whose update flag is `flag`, or `RATCHET_COUNT` when none is.
 public machine find_ratchet_flag_index(
     flag: @[u8]
 ) -> u64
     reaches none {
-    transition |byte_helpers|::slice_equal(flag, "update-source-reads") {
-        true -> 0,
-        false ->
-            match |byte_helpers|::slice_equal(flag, "update-status-phrases") {
-                true -> 1,
-                false ->
-                    match |byte_helpers|::slice_equal(flag, "update-dense-id-maps") {
-                        true -> 2,
-                        false ->
-                            match |byte_helpers|::slice_equal(flag, "update-cache-state") {
-                                true -> 3,
-                                false ->
-                                    match |byte_helpers|::slice_equal(flag, "update-place-transport") {
-                                        true -> 4,
-                                        false ->
-                                            match |byte_helpers|::slice_equal(flag, "update-clause-term-readers") {
-                                                true -> 5,
-                                                false ->
-                                                    match |byte_helpers|::slice_equal(flag, "update-workspace-crate-count") {
-                                                        true -> 6,
-                                                        false ->
-                                                            match |byte_helpers|::slice_equal(flag, "update-fail-open-patterns") {
-                                                                true -> 7,
-                                                                false ->
-                                                                    match |byte_helpers|::slice_equal(flag, "update-fail-open-silent-drops") {
-                                                                        true -> 8,
-                                                                        false ->
-                                                                            match |byte_helpers|::slice_equal(flag, "update-wildcard-defaults") {
-                                                                                true -> 9,
-                                                                                false -> 99
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    step(flag, 0)
+
+    machine step(
+        flag: @[u8],
+        ratchet_index: u64
+    ) -> u64
+        requires ratchet_index <= RATCHET_COUNT
+        reaches none
+        terminates by RATCHET_COUNT - ratchet_index {
+        transition ratchet_index < RATCHET_COUNT {
+            false -> RATCHET_COUNT,
+            true ->
+                match |byte_helpers|::slice_equal(flag, ratchet_flag(ratchet_index)) {
+                    true -> ratchet_index,
+                    false -> step(flag, ratchet_index + 1)
+                }
+        }
     }
 }
 
@@ -205,6 +193,7 @@ machine ratchet_noun(
         7 -> "fail-open wildcard/default patterns",
         8 -> "fail-open silent-drop/is_none_or patterns",
         9 -> "wildcard defaults",
+        10 -> "leading spaces at the deepest code line (ceiling 48 for unlisted files)",
         _ -> ""
     }
 }
@@ -227,6 +216,8 @@ machine ratchet_advice(
         8 ->
             "Fail closed when unsure (AGENTS.md): replace `.is_none_or(`, `_ -> {}`, or `_ -> *OK`/`PROVED`/`Admitted` with exhaustive matching or explicit refusal.",
         9 -> "Match valid variants explicitly and refuse unsupported input.",
+        10 ->
+            "Flatten the `transition`/`match` staircase into a state machine: move each nested arm into a nested `machine step(...)` or a named machine that takes the state it needs.",
         _ -> ""
     }
 }
@@ -2873,7 +2864,7 @@ machine mask_omega_buffer(
     }
 }
 
-public data AllRatchetMaps [linear] {
+public data PatternRatchetMaps [linear] {
     source_reads: |dyn|::StringMap;
     status_phrases: |dyn|::StringMap;
     dense_id_maps: |dyn|::StringMap;
@@ -2886,13 +2877,13 @@ public data AllRatchetMaps [linear] {
     wildcard_defaults: |dyn|::StringMap;
 }
 
-public machine release_all_ratchet_maps(
-    maps: AllRatchetMaps
+machine release_pattern_ratchet_maps(
+    maps: PatternRatchetMaps
 )
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let AllRatchetMaps {
+    let PatternRatchetMaps {
         source_reads,
         status_phrases,
         dense_id_maps,
@@ -2916,8 +2907,29 @@ public machine release_all_ratchet_maps(
     |dyn|::string_map_release(move wildcard_defaults);
 }
 
+public data AllRatchetMaps [linear] {
+    patterns: PatternRatchetMaps;
+    nesting_indents: |dyn|::StringMap;
+}
+
+public machine release_all_ratchet_maps(
+    maps: AllRatchetMaps
+)
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let AllRatchetMaps { patterns, nesting_indents } = move maps;
+    release_pattern_ratchet_maps(move patterns);
+    |dyn|::string_map_release(move nesting_indents);
+}
+
 public data AllRatchetOutcome {
     case Ok(counts: AllRatchetMaps, interior_violations: |dyn|::StringList);
+    case Failed(error_message: |byte_helpers|::DynamicBytes);
+}
+
+data PatternRatchetOutcome {
+    case Ok(counts: PatternRatchetMaps, interior_violations: |dyn|::StringList);
     case Failed(error_message: |byte_helpers|::DynamicBytes);
 }
 
@@ -2927,8 +2939,15 @@ public data SingleRatchetOutcome {
 }
 
 data EightMapsOutcome {
-    case Ok(maps: AllRatchetMaps);
+    case Ok(maps: PatternRatchetMaps);
     case Failed;
+}
+
+// What a single-ratchet scan measures in each Omega or Epsilon file.
+data OmegaFileMeasure [copy] {
+    case AllWildcardDefaults;
+    case ZeroDefaults;
+    case NestingIndent;
 }
 
 data ContractScanOutcome {
@@ -3346,20 +3365,61 @@ public machine compute_all_ratchet_counts(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+    transition blocks? compute_ratchet_counts(repo_root, 10, semantic_ids) {
+        SingleRatchetOutcome::Failed { error_message } -> AllRatchetOutcome::Failed { error_message: move error_message },
+        SingleRatchetOutcome::Ok { counts as nesting_indents } -> blocks? add_patterns(repo_root, semantic_ids, move nesting_indents)
+    }
+
+    machine add_patterns(
+        repo_root: @[u8],
+        semantic_ids: @|dyn|::StringMap,
+        nesting_indents: |dyn|::StringMap
+    ) -> AllRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition blocks? compute_pattern_ratchet_counts(repo_root, semantic_ids) {
+            PatternRatchetOutcome::Failed { error_message } -> {
+                |dyn|::string_map_release(move nesting_indents);
+                AllRatchetOutcome::Failed { error_message: move error_message }
+            },
+            PatternRatchetOutcome::Ok { counts as patterns, interior_violations } ->
+                AllRatchetOutcome::Ok {
+                    counts: AllRatchetMaps {
+                        patterns: move patterns,
+                        nesting_indents: move nesting_indents
+                    },
+                    interior_violations: move interior_violations
+                }
+        }
+    }
+}
+
+machine compute_pattern_ratchet_counts(
+    repo_root: @[u8],
+    semantic_ids: @|dyn|::StringMap
+) -> PatternRatchetOutcome
+    blocks?
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
     transition |dyn|::string_list_new() {
-        |dyn|::StringListOutcome::Failed -> AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
+        |dyn|::StringListOutcome::Failed -> PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
         |dyn|::StringListOutcome::Ok { list as rs_files } ->
             match |dyn|::string_list_new() {
                 |dyn|::StringListOutcome::Failed -> {
                     |dyn|::string_list_release(move rs_files);
-                    AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                    PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                 },
                 |dyn|::StringListOutcome::Ok { list as walk_errs } ->
                     match |byte_helpers|::buffer_allocate(repo_root.length +| rust_root().length +| 4) {
                         |byte_helpers|::BufferCreateOutcome::Failed -> {
                             |dyn|::string_list_release(move rs_files);
                             |dyn|::string_list_release(move walk_errs);
-                            AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                            PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                         },
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as rust_directory_storage } ->
                             match |dyn|::path_join_posix(move rust_directory_storage, repo_root, rust_root()) {
@@ -3367,7 +3427,7 @@ public machine compute_all_ratchet_counts(
                                     |byte_helpers|::buffer_release(move failed_item);
                                     |dyn|::string_list_release(move rs_files);
                                     |dyn|::string_list_release(move walk_errs);
-                                    AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                                    PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                                 },
                                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready_rust_dir } -> {
                                     let rust_dir_view: @[u8] = |pages|::as_slice::<u8>(@ready_rust_dir.run);
@@ -3393,7 +3453,7 @@ public machine compute_all_ratchet_counts(
         repo_root: @[u8],
         semantic_ids: @|dyn|::StringMap,
         walk_outcome: |dyn|::CollectFilesOutcome
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
@@ -3403,7 +3463,7 @@ public machine compute_all_ratchet_counts(
             |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } -> {
                 |dyn|::string_list_release(move f_files);
                 |dyn|::string_list_release(move f_errs);
-                AllRatchetOutcome::Failed {
+                PatternRatchetOutcome::Failed {
                     error_message: alloc_error_message(rust_root(), ": cannot read directory")
                 }
             },
@@ -3415,11 +3475,11 @@ public machine compute_all_ratchet_counts(
                         let message_buffer: |byte_helpers|::DynamicBytes = alloc_error_message(@walk_text_view[message_span.start..message_span.end_offset], "");
                         |dyn|::string_list_release(move rs_files);
                         |dyn|::string_list_release(move walk_errs);
-                        AllRatchetOutcome::Failed { error_message: move message_buffer }
+                        PatternRatchetOutcome::Failed { error_message: move message_buffer }
                     },
                     false -> {
                         |dyn|::string_list_release(move walk_errs);
-                        let call_outcome: AllRatchetOutcome = blocks? check_configured_roots(repo_root, semantic_ids, @rs_files, cargo_toml_count);
+                        let call_outcome: PatternRatchetOutcome = blocks? check_configured_roots(repo_root, semantic_ids, @rs_files, cargo_toml_count);
                         |dyn|::string_list_release(move rs_files);
                         move call_outcome
                     }
@@ -3432,7 +3492,7 @@ public machine compute_all_ratchet_counts(
         semantic_ids: @|dyn|::StringMap,
         rs_files: @|dyn|::StringList,
         cargo_toml_count: u64
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
@@ -3440,12 +3500,12 @@ public machine compute_all_ratchet_counts(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let place_err_index: u64 = blocks? first_unreadable_place_root(repo_root, 0);
         transition place_err_index < 9 {
-            true -> AllRatchetOutcome::Failed {
+            true -> PatternRatchetOutcome::Failed {
                     error_message: alloc_error_message(place_transport_root(place_err_index), ": cannot read directory")
                 },
             false ->
                 match blocks? verify_dir_readable(repo_root, clause_reader_root()) {
-                    false -> AllRatchetOutcome::Failed {
+                    false -> PatternRatchetOutcome::Failed {
                             error_message: alloc_error_message(clause_reader_root(), ": cannot read directory")
                         },
                     true -> blocks? run_scans(repo_root, semantic_ids, rs_files, cargo_toml_count)
@@ -3477,19 +3537,19 @@ public machine compute_all_ratchet_counts(
         semantic_ids: @|dyn|::StringMap,
         rs_files: @|dyn|::StringList,
         cargo_toml_count: u64
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition alloc_eight_maps() {
-            EightMapsOutcome::Failed -> AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
+            EightMapsOutcome::Failed -> PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
             EightMapsOutcome::Ok { maps as initial_maps } ->
                 match |dyn|::string_list_new() {
                     |dyn|::StringListOutcome::Failed -> {
-                        release_all_ratchet_maps(move initial_maps);
-                        AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                        release_pattern_ratchet_maps(move initial_maps);
+                        PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                     },
                     |dyn|::StringListOutcome::Ok { list as interior_v0 } -> {
                         let interior_v1: |dyn|::StringList = blocks? check_interior_roots(repo_root, 0, move interior_v0);
@@ -3504,9 +3564,9 @@ public machine compute_all_ratchet_counts(
         semantic_ids: @|dyn|::StringMap,
         rs_files: @|dyn|::StringList,
         cargo_toml_count: u64,
-        maps: AllRatchetMaps,
+        maps: PatternRatchetMaps,
         interior_v: |dyn|::StringList
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
@@ -3514,26 +3574,26 @@ public machine compute_all_ratchet_counts(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
-                release_all_ratchet_maps(move maps);
+                release_pattern_ratchet_maps(move maps);
                 |dyn|::string_list_release(move interior_v);
-                AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
             },
             |dyn|::StringListOutcome::Ok { list as omega_files0 } ->
                 match |dyn|::string_list_new() {
                     |dyn|::StringListOutcome::Failed -> {
                         |dyn|::string_list_release(move omega_files0);
-                        release_all_ratchet_maps(move maps);
+                        release_pattern_ratchet_maps(move maps);
                         |dyn|::string_list_release(move interior_v);
-                        AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                        PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                     },
                     |dyn|::StringListOutcome::Ok { list as omega_errs0 } ->
                         match blocks? collect_one_ext_dir(repo_root, fail_open_omega_root(), ".omg", move omega_files0, move omega_errs0) {
                             |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } -> {
                                 |dyn|::string_list_release(move f_files);
                                 |dyn|::string_list_release(move f_errs);
-                                release_all_ratchet_maps(move maps);
+                                release_pattern_ratchet_maps(move maps);
                                 |dyn|::string_list_release(move interior_v);
-                                AllRatchetOutcome::Failed {
+                                PatternRatchetOutcome::Failed {
                                     error_message: alloc_error_message(fail_open_omega_root(), ": cannot read directory")
                                 }
                             },
@@ -3548,13 +3608,13 @@ public machine compute_all_ratchet_counts(
                                         );
                                         |dyn|::string_list_release(move omega_files);
                                         |dyn|::string_list_release(move omega_errs);
-                                        release_all_ratchet_maps(move maps);
+                                        release_pattern_ratchet_maps(move maps);
                                         |dyn|::string_list_release(move interior_v);
-                                        AllRatchetOutcome::Failed { error_message: move message_buffer }
+                                        PatternRatchetOutcome::Failed { error_message: move message_buffer }
                                     },
                                     false -> {
                                         |dyn|::string_list_release(move omega_errs);
-                                        let call_outcome: AllRatchetOutcome = blocks? scan_contracts_and_rust(
+                                        let call_outcome: PatternRatchetOutcome = blocks? scan_contracts_and_rust(
                                             repo_root,
                                             semantic_ids,
                                             rs_files,
@@ -3701,7 +3761,7 @@ public machine compute_all_ratchet_counts(
                                                                                     },
                                                                                     |dyn|::StringMapOutcome::Ok { map as wildcard_defaults } ->
                                                                                         EightMapsOutcome::Ok {
-                                                                                            maps: AllRatchetMaps {
+                                                                                            maps: PatternRatchetMaps {
                                                                                                 source_reads: move source_reads,
                                                                                                 status_phrases: move status_phrases,
                                                                                                 dense_id_maps: move dense_id_maps,
@@ -3732,9 +3792,9 @@ public machine compute_all_ratchet_counts(
         rs_files: @|dyn|::StringList,
         omega_files: @|dyn|::StringList,
         cargo_toml_count: u64,
-        maps: AllRatchetMaps,
+        maps: PatternRatchetMaps,
         interior_v: |dyn|::StringList
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
@@ -3742,18 +3802,18 @@ public machine compute_all_ratchet_counts(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> {
-                release_all_ratchet_maps(move maps);
+                release_pattern_ratchet_maps(move maps);
                 |dyn|::string_list_release(move interior_v);
-                AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
             },
             |dyn|::StringListOutcome::Ok { list as c_files_0 } ->
                 match blocks? collect_contract_files(repo_root, move c_files_0) {
                     |dyn|::CollectFilesOutcome::Failed { files as f_files, errors as f_errs } -> {
                         |dyn|::string_list_release(move f_files);
                         |dyn|::string_list_release(move f_errs);
-                        release_all_ratchet_maps(move maps);
+                        release_pattern_ratchet_maps(move maps);
                         |dyn|::string_list_release(move interior_v);
-                        AllRatchetOutcome::Failed {
+                        PatternRatchetOutcome::Failed {
                             error_message: alloc_error_message("wiki/spec: cannot read directory", "")
                         }
                     },
@@ -3768,21 +3828,21 @@ public machine compute_all_ratchet_counts(
                                 );
                                 |dyn|::string_list_release(move c_files);
                                 |dyn|::string_list_release(move c_errs);
-                                release_all_ratchet_maps(move maps);
+                                release_pattern_ratchet_maps(move maps);
                                 |dyn|::string_list_release(move interior_v);
-                                AllRatchetOutcome::Failed { error_message: move message_buffer }
+                                PatternRatchetOutcome::Failed { error_message: move message_buffer }
                             },
                             false -> {
                                 |dyn|::string_list_release(move c_errs);
                                 match |byte_helpers|::buffer_allocate(65536) {
                                     |byte_helpers|::BufferCreateOutcome::Failed -> {
                                         |dyn|::string_list_release(move c_files);
-                                        release_all_ratchet_maps(move maps);
+                                        release_pattern_ratchet_maps(move maps);
                                         |dyn|::string_list_release(move interior_v);
-                                        AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                                        PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                                     },
                                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as reusable_read } -> {
-                                        let AllRatchetMaps {
+                                        let PatternRatchetMaps {
                                             source_reads,
                                             status_phrases,
                                             dense_id_maps,
@@ -3817,7 +3877,7 @@ public machine compute_all_ratchet_counts(
                                                 |dyn|::string_map_release(move fail_open_silent_drops);
                                                 |dyn|::string_map_release(move wildcard_defaults);
                                                 |dyn|::string_list_release(move interior_v);
-                                                AllRatchetOutcome::Failed { error_message: move failure_message_buffer }
+                                                PatternRatchetOutcome::Failed { error_message: move failure_message_buffer }
                                             },
                                             ContractScanOutcome::Ok { map as done_m1, read_storage as reusable_read_step_one } -> {
                                                 let omega_scan: OmegaAllScanOutcome = blocks? scan_omega_and_extended_loop(
@@ -3843,7 +3903,7 @@ public machine compute_all_ratchet_counts(
                                                         |dyn|::string_map_release(move clause_term_readers);
                                                         |dyn|::string_map_release(move m6_filled);
                                                         |dyn|::string_list_release(move interior_v);
-                                                        AllRatchetOutcome::Failed { error_message: move error_step_two }
+                                                        PatternRatchetOutcome::Failed { error_message: move error_step_two }
                                                     },
                                                     OmegaAllScanOutcome::Ok { fail_open_patterns as done_m7, fail_open_silent_drops as omega_silent_drops, wildcard_defaults as done_m9, read_storage as reusable_read_step_two } ->
                                                         match |byte_helpers|::buffer_allocate(65536) {
@@ -3860,7 +3920,7 @@ public machine compute_all_ratchet_counts(
                                                                 |dyn|::string_map_release(move clause_term_readers);
                                                                 |dyn|::string_map_release(move m6_filled);
                                                                 |dyn|::string_list_release(move interior_v);
-                                                                AllRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                                                                PatternRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                                                             },
                                                             |byte_helpers|::BufferCreateOutcome::Ok { buffer as reusable_clean } ->
                                                                 blocks? scan_rust_loop(
@@ -3868,7 +3928,7 @@ public machine compute_all_ratchet_counts(
                                                                     semantic_ids,
                                                                     rs_files,
                                                                     0,
-                                                                    AllRatchetMaps {
+                                                                    PatternRatchetMaps {
                                                                         source_reads: move source_reads,
                                                                         status_phrases: move done_m1,
                                                                         dense_id_maps: move dense_id_maps,
@@ -4228,11 +4288,11 @@ public machine compute_all_ratchet_counts(
         semantic_ids: @|dyn|::StringMap,
         files: @|dyn|::StringList,
         entry_slot_index: u64,
-        maps: AllRatchetMaps,
+        maps: PatternRatchetMaps,
         interior_v: |dyn|::StringList,
         read_storage: |byte_helpers|::DynamicBytes,
         clean_storage: |byte_helpers|::DynamicBytes
-    ) -> AllRatchetOutcome
+    ) -> PatternRatchetOutcome
         blocks?
         crashes? Trap
         crashes? Abort
@@ -4243,7 +4303,7 @@ public machine compute_all_ratchet_counts(
                 |byte_helpers|::buffer_release(move read_storage);
                 |byte_helpers|::buffer_release(move clean_storage);
                 let sorted_v: |dyn|::StringList = |dyn|::string_list_sort_lex(move interior_v);
-                AllRatchetOutcome::Ok { counts: move maps, interior_violations: move sorted_v }
+                PatternRatchetOutcome::Ok { counts: move maps, interior_violations: move sorted_v }
             },
             true -> {
                 let rfiles_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
@@ -4253,9 +4313,9 @@ public machine compute_all_ratchet_counts(
                     |dyn|::FileReadOutcome::Failed { buffer as file_storage_bytes } -> {
                         |byte_helpers|::buffer_release(move file_storage_bytes);
                         |byte_helpers|::buffer_release(move clean_storage);
-                        release_all_ratchet_maps(move maps);
+                        release_pattern_ratchet_maps(move maps);
                         |dyn|::string_list_release(move interior_v);
-                        AllRatchetOutcome::Failed {
+                        PatternRatchetOutcome::Failed {
                             error_message: alloc_error_message(path, ": cannot read file")
                         }
                     },
@@ -4267,14 +4327,14 @@ public machine compute_all_ratchet_counts(
                             false -> {
                                 |byte_helpers|::buffer_release(move ready_read);
                                 |byte_helpers|::buffer_release(move clean_storage);
-                                release_all_ratchet_maps(move maps);
+                                release_pattern_ratchet_maps(move maps);
                                 |dyn|::string_list_release(move interior_v);
-                                AllRatchetOutcome::Failed { error_message: alloc_error_message(path, ": invalid UTF-8") }
+                                PatternRatchetOutcome::Failed { error_message: alloc_error_message(path, ": invalid UTF-8") }
                             },
                             true -> {
                                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
-                                let AllRatchetMaps {
+                                let PatternRatchetMaps {
                                     source_reads,
                                     status_phrases,
                                     dense_id_maps,
@@ -4316,7 +4376,7 @@ public machine compute_all_ratchet_counts(
                                             semantic_ids,
                                             files,
                                             entry_slot_index + 1,
-                                            AllRatchetMaps {
+                                            PatternRatchetMaps {
                                                 source_reads: move next_m0,
                                                 status_phrases: move status_phrases,
                                                 dense_id_maps: move dense_id_maps,
@@ -4394,7 +4454,7 @@ public machine compute_all_ratchet_counts(
                                             semantic_ids,
                                             files,
                                             entry_slot_index + 1,
-                                            AllRatchetMaps {
+                                            PatternRatchetMaps {
                                                 source_reads: move next_m0,
                                                 status_phrases: move status_phrases,
                                                 dense_id_maps: move next_m2,
@@ -4475,6 +4535,7 @@ public machine compute_ratchet_counts(
                 7 -> blocks? count_fail_open_single(repo_root, false),
                 8 -> blocks? count_fail_open_single(repo_root, true),
                 9 -> blocks? count_wildcard_defaults_single(repo_root),
+                10 -> blocks? measure_nesting_single(repo_root),
                 _ -> blocks? count_files_single(repo_root, index, semantic_ids)
             }
     }
@@ -4496,21 +4557,42 @@ public machine compute_ratchet_counts(
                         SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
                     },
                     |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } ->
-                        match blocks? scan_dir_defaults(repo_root, interpreter_omega_root(), ".omg", true, move defaults_map, move read_storage) {
+                        match blocks? scan_dir_measure(
+                                repo_root,
+                                interpreter_omega_root(),
+                                ".omg",
+                                OmegaFileMeasure::AllWildcardDefaults,
+                                move defaults_map,
+                                move read_storage
+                            ) {
                             ContractScanOutcome::Failed { map as failed_map, read_storage as failed_read, error_message } -> {
                                 |dyn|::string_map_release(move failed_map);
                                 |byte_helpers|::buffer_release(move failed_read);
                                 SingleRatchetOutcome::Failed { error_message: move error_message }
                             },
                             ContractScanOutcome::Ok { map as after_interp, read_storage as read_step_one } ->
-                                match blocks? scan_dir_defaults(repo_root, bootstrap_epsilon_root(), ".epsilon", true, move after_interp, move read_step_one) {
+                                match blocks? scan_dir_measure(
+                                        repo_root,
+                                        bootstrap_epsilon_root(),
+                                        ".epsilon",
+                                        OmegaFileMeasure::AllWildcardDefaults,
+                                        move after_interp,
+                                        move read_step_one
+                                    ) {
                                     ContractScanOutcome::Failed { map as failed_map, read_storage as failed_read, error_message } -> {
                                         |dyn|::string_map_release(move failed_map);
                                         |byte_helpers|::buffer_release(move failed_read);
                                         SingleRatchetOutcome::Failed { error_message: move error_message }
                                     },
                                     ContractScanOutcome::Ok { map as after_eps, read_storage as read_step_two } ->
-                                        match blocks? scan_dir_defaults(repo_root, fail_open_omega_root(), ".omg", false, move after_eps, move read_step_two) {
+                                        match blocks? scan_dir_measure(
+                                                repo_root,
+                                                fail_open_omega_root(),
+                                                ".omg",
+                                                OmegaFileMeasure::ZeroDefaults,
+                                                move after_eps,
+                                                move read_step_two
+                                            ) {
                                             ContractScanOutcome::Failed { map as failed_map, read_storage as failed_read, error_message } -> {
                                                 |dyn|::string_map_release(move failed_map);
                                                 |byte_helpers|::buffer_release(move failed_read);
@@ -4527,12 +4609,62 @@ public machine compute_ratchet_counts(
         }
     }
 
-    machine scan_dir_defaults(
+    machine measure_nesting_single(
+        repo_root: @[u8]
+    ) -> SingleRatchetOutcome
+        blocks?
+        crashes? Trap
+        crashes? Abort
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
+        transition |dyn|::string_map_new() {
+            |dyn|::StringMapOutcome::Failed -> SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") },
+            |dyn|::StringMapOutcome::Ok { map as nesting_indents } ->
+                match |byte_helpers|::buffer_allocate(65536) {
+                    |byte_helpers|::BufferCreateOutcome::Failed -> {
+                        |dyn|::string_map_release(move nesting_indents);
+                        SingleRatchetOutcome::Failed { error_message: alloc_error_message("out of memory", "") }
+                    },
+                    |byte_helpers|::BufferCreateOutcome::Ok { buffer as read_storage } -> {
+                        let outcome: ContractScanOutcome = blocks? scan_dir_measure(
+                            repo_root,
+                            omega_source_root(),
+                            ".omg",
+                            OmegaFileMeasure::NestingIndent,
+                            move nesting_indents,
+                            move read_storage
+                        );
+                        finish_scan(move outcome)
+                    }
+                }
+        }
+    }
+
+    machine finish_scan(
+        outcome: ContractScanOutcome
+    ) -> SingleRatchetOutcome
+        crashes? Trap
+        crashes? Abort
+        reaches |vm_api|::OsPageMemory {
+        transition outcome {
+            ContractScanOutcome::Failed { map as partial_measures, read_storage, error_message } -> {
+                |dyn|::string_map_release(move partial_measures);
+                |byte_helpers|::buffer_release(move read_storage);
+                SingleRatchetOutcome::Failed { error_message: move error_message }
+            },
+            ContractScanOutcome::Ok { map as measures, read_storage } -> {
+                |byte_helpers|::buffer_release(move read_storage);
+                SingleRatchetOutcome::Ok { counts: move measures }
+            }
+        }
+    }
+
+    machine scan_dir_measure(
         repo_root: @[u8],
         dir_rel: @[u8],
         ext_with_dot: @[u8],
-        extended_mode: bool8,
-        defaults_map: |dyn|::StringMap,
+        measure: OmegaFileMeasure,
+        measures: |dyn|::StringMap,
         read_storage: |byte_helpers|::DynamicBytes
     ) -> ContractScanOutcome
         blocks?
@@ -4543,7 +4675,7 @@ public machine compute_ratchet_counts(
         transition |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed ->
                 ContractScanOutcome::Failed {
-                    map: move defaults_map,
+                    map: move measures,
                     read_storage: move read_storage,
                     error_message: alloc_error_message("out of memory", "")
                 },
@@ -4552,7 +4684,7 @@ public machine compute_ratchet_counts(
                     |dyn|::StringListOutcome::Failed -> {
                         |dyn|::string_list_release(move files_initial);
                         ContractScanOutcome::Failed {
-                            map: move defaults_map,
+                            map: move measures,
                             read_storage: move read_storage,
                             error_message: alloc_error_message("out of memory", "")
                         }
@@ -4563,7 +4695,7 @@ public machine compute_ratchet_counts(
                                 |dyn|::string_list_release(move failed_files);
                                 |dyn|::string_list_release(move failed_errs);
                                 ContractScanOutcome::Failed {
-                                    map: move defaults_map,
+                                    map: move measures,
                                     read_storage: move read_storage,
                                     error_message: alloc_error_message(dir_rel, ": cannot read directory")
                                 }
@@ -4580,19 +4712,19 @@ public machine compute_ratchet_counts(
                                         |dyn|::string_list_release(move gathered_files);
                                         |dyn|::string_list_release(move gather_errs);
                                         ContractScanOutcome::Failed {
-                                            map: move defaults_map,
+                                            map: move measures,
                                             read_storage: move read_storage,
                                             error_message: move message_buffer
                                         }
                                     },
                                     false -> {
                                         |dyn|::string_list_release(move gather_errs);
-                                        let outcome: ContractScanOutcome = blocks? loop_dir_defaults(
+                                        let outcome: ContractScanOutcome = blocks? loop_dir_measure(
                                             repo_root,
                                             @gathered_files,
                                             0,
-                                            extended_mode,
-                                            move defaults_map,
+                                            measure,
+                                            move measures,
                                             move read_storage
                                         );
                                         |dyn|::string_list_release(move gathered_files);
@@ -4604,12 +4736,12 @@ public machine compute_ratchet_counts(
         }
     }
 
-    machine loop_dir_defaults(
+    machine loop_dir_measure(
         repo_root: @[u8],
         files: @|dyn|::StringList,
         entry_slot_index: u64,
-        extended_mode: bool8,
-        defaults_map: |dyn|::StringMap,
+        measure: OmegaFileMeasure,
+        measures: |dyn|::StringMap,
         read_storage: |byte_helpers|::DynamicBytes
     ) -> ContractScanOutcome
         blocks?
@@ -4618,7 +4750,7 @@ public machine compute_ratchet_counts(
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition entry_slot_index < files.count {
-            false -> ContractScanOutcome::Ok { map: move defaults_map, read_storage: move read_storage },
+            false -> ContractScanOutcome::Ok { map: move measures, read_storage: move read_storage },
             true -> {
                 let files_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
                 let path_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(files, entry_slot_index, files_view.length);
@@ -4626,12 +4758,12 @@ public machine compute_ratchet_counts(
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
                 match |hygiene|::is_product_rel_path(rel) {
-                    false -> blocks? loop_dir_defaults(repo_root, files, entry_slot_index + 1, extended_mode, move defaults_map, move read_storage),
+                    false -> blocks? loop_dir_measure(repo_root, files, entry_slot_index + 1, measure, move measures, move read_storage),
                     true ->
                         match blocks? |dyn|::read_entire_file_exact(path, move read_storage) {
                             |dyn|::FileReadOutcome::Failed { buffer as failed_read } ->
                                 ContractScanOutcome::Failed {
-                                    map: move defaults_map,
+                                    map: move measures,
                                     read_storage: move failed_read,
                                     error_message: alloc_error_message(path, ": cannot read file")
                                 },
@@ -4642,20 +4774,21 @@ public machine compute_ratchet_counts(
                                 match |byte_obs|::valid_utf8(text) {
                                     false ->
                                         ContractScanOutcome::Failed {
-                                            map: move defaults_map,
+                                            map: move measures,
                                             read_storage: move ready,
                                             error_message: alloc_error_message(path, ": invalid UTF-8")
                                         },
                                     true -> {
-                                        let total: u64 = match extended_mode {
-                                            true ->
+                                        let total: u64 = match measure {
+                                            OmegaFileMeasure::AllWildcardDefaults ->
                                                 count_fail_open_patterns_omega(text) +| count_fail_open_silent_drops_omega(text) +| count_zero_defaults(text),
-                                            false -> count_zero_defaults(text)
+                                            OmegaFileMeasure::ZeroDefaults -> count_zero_defaults(text),
+                                            OmegaFileMeasure::NestingIndent -> |nesting|::nesting_indent_over_ceiling(text)
                                         };
                                         let next_map: |dyn|::StringMap = match total > 0 {
-                                            false -> move defaults_map,
+                                            false -> move measures,
                                             true ->
-                                                match |dyn|::string_map_insert_or_set(move defaults_map, rel, total) {
+                                                match |dyn|::string_map_insert_or_set(move measures, rel, total) {
                                                     |dyn|::MapInsertOutcome::Inserted { map as updated_map_entry, entry_index as _ } -> move updated_map_entry,
                                                     |dyn|::MapInsertOutcome::Updated { map as updated_map_entry, entry_index as _, previous as _ } ->
                                                         move updated_map_entry,
@@ -4665,7 +4798,7 @@ public machine compute_ratchet_counts(
                                                     }
                                                 }
                                         };
-                                        blocks? loop_dir_defaults(repo_root, files, entry_slot_index + 1, extended_mode, move next_map, move ready)
+                                        blocks? loop_dir_measure(repo_root, files, entry_slot_index + 1, measure, move next_map, move ready)
                                     }
                                 }
                             }
@@ -5300,6 +5433,11 @@ public machine format_ratchet_file(
                 append_s(
                     move buffer,
                     "# Wildcard 0u8 in the Omega compiler, plus 0u8, true, success and empty defaults\n# in the Omega interpreter and Epsilon-written Omega compiler. Counts may only fall.\n"
+                ),
+            10 ->
+                append_s(
+                    move buffer,
+                    "# Leading spaces at the deepest code line of each non-test source/**/*.omg file\n# indented past 48. Blank and // lines do not count. Depths may only fall:\n# flatten transition/match staircases into nested or named state machines.\n"
                 ),
             _ -> move buffer
         }

@@ -1455,16 +1455,17 @@ machine get_counts_ref<'a>(
 ) -> @'a |dyn|::StringMap
     reaches none {
     transition entry_slot_index {
-        0 -> @all.source_reads,
-        1 -> @all.status_phrases,
-        2 -> @all.dense_id_maps,
-        3 -> @all.cache_state,
-        4 -> @all.place_transport,
-        5 -> @all.clause_term_readers,
-        6 -> @all.workspace_crates,
-        7 -> @all.fail_open_patterns,
-        8 -> @all.fail_open_silent_drops,
-        _ -> @all.wildcard_defaults
+        0 -> @all.patterns.source_reads,
+        1 -> @all.patterns.status_phrases,
+        2 -> @all.patterns.dense_id_maps,
+        3 -> @all.patterns.cache_state,
+        4 -> @all.patterns.place_transport,
+        5 -> @all.patterns.clause_term_readers,
+        6 -> @all.patterns.workspace_crates,
+        7 -> @all.patterns.fail_open_patterns,
+        8 -> @all.patterns.fail_open_silent_drops,
+        9 -> @all.patterns.wildcard_defaults,
+        _ -> @all.nesting_indents
     }
 }
 

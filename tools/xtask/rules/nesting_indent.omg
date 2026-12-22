@@ -1,0 +1,76 @@
+// Measures how deeply the lines of an `.omg` source file are indented, for the
+// `max_nesting_indent` ratchet.
+//
+// The measure looks at one line at a time. Quoted literals cannot hold a raw
+// newline (wiki/spec/language/data_and_literals.md, Quoted bytes), so a line
+// never starts inside one. The body of a `/* */` comment counts as code: that
+// can only over-report, and formatted sources keep those headers at the margin.
+
+use bytes_core.omg as byte_helpers;
+use dynamic_storage.omg as dyn;
+
+public const MAXIMUM_NESTING_INDENT: u64 = 48;
+
+// The deepest indentation of any code line when it passes the ceiling, else 0.
+public machine nesting_indent_over_ceiling(
+    text: @[u8]
+) -> u64
+    reaches none
+    terminates? {
+    let deepest_indent: u64 = deepest_code_indent(text);
+    transition deepest_indent > MAXIMUM_NESTING_INDENT {
+        true -> deepest_indent,
+        false -> 0
+    }
+}
+
+public machine deepest_code_indent(
+    text: @[u8]
+) -> u64
+    reaches none
+    terminates? {
+    measure_lines(text, 0, 0)
+
+    machine measure_lines(
+        text: @[u8],
+        line_offset: u64,
+        deepest_indent: u64
+    ) -> u64
+        reaches none
+        terminates? {
+        transition line_offset < text.length {
+            false -> deepest_indent,
+            true -> {
+                let split: |dyn|::LineSplit = |dyn|::next_line_split(text, line_offset);
+                let line_indent: u64 = code_line_indent(@text[split.line_start..split.line_end], 0, 0);
+                measure_lines(text, split.next_offset, |byte_helpers|::max_u64(deepest_indent, line_indent))
+            }
+        }
+    }
+
+    // Blank and `//` lines measure 0. A tab counts as one four-space level, so
+    // tabs cannot hide nesting.
+    machine code_line_indent(
+        line: @[u8],
+        position: u64,
+        indent: u64
+    ) -> u64
+        requires position <= line.length
+        reaches none
+        terminates by line.length - position {
+        transition position < line.length {
+            false -> 0,
+            true ->
+                match line[position] {
+                    32u8 -> code_line_indent(line, position + 1, indent +| 1),
+                    9u8 -> code_line_indent(line, position + 1, indent +| 4),
+                    47u8 ->
+                        match |byte_helpers|::starts_with(@line[position..line.length], "//") {
+                            true -> 0,
+                            false -> indent
+                        },
+                    _ -> indent
+                }
+        }
+    }
+}
