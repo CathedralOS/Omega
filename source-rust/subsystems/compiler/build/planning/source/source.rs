@@ -502,6 +502,7 @@ impl PlannedProduct {
             handoff_writes,
             query_authors,
             file_imports,
+            observed_product_imports: _,
             declaration_usage,
             evaluated,
             build_profile: _,
