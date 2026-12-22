@@ -1,10 +1,10 @@
 // Bounded subprocess execution with timeout tree-kill, bounded stdout/stderr
 // capture, PATH resolution, JSON execution receipts, and SHA-256 digests.
 
-use bytes.omg;
-use filesystem_helpers.omg as fs_helpers;
-use json.omg;
-use platform.omg as host_platform;
+use foundation/bytes.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/json.omg;
+use foundation/platform.omg as host_platform;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

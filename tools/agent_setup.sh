@@ -77,7 +77,7 @@ if [ "$mbx_only" = false ]; then
 fi
 
 step "mbx $MBX_VERSION"
-bash "$repo/tools/xtask/bootstrap-mbx.sh" --install-dir "$bin"
+bash "$repo/tools/xtask/mbx/bootstrap-mbx.sh" --install-dir "$bin"
 mbx --version
 if [ "$mbx_only" = true ]; then
   exit 0

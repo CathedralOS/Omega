@@ -1,20 +1,20 @@
 // Entry point and CLI dispatch for the pure-Omega repository task runner (`tools/xtask`).
 // Mirrors the legacy `tools/xtask/src/main.rs` command surface and strictly names the portable IR `Psi`.
 
-use alpha_forge.omg;
-use branch_cleanup.omg;
-use bytes.omg;
-use claims.omg;
-use codex_run.omg;
+use bootstrap_tools/alpha_forge.omg;
+use worktree/branch_cleanup.omg;
+use foundation/bytes.omg;
+use worktree/claims.omg;
+use worktree/codex_run.omg;
 use doctor.omg;
-use filesystem_helpers.omg as fs_helpers;
-use fmt.omg;
-use gamma_invoke.omg;
-use provenance.omg;
-use rust_producer_omission.omg;
-use source_closure.omg;
-use string_list.omg as slist;
-use worktree.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use fmt/fmt.omg;
+use bootstrap_tools/gamma_invoke.omg;
+use worktree/provenance.omg;
+use bootstrap_tools/rust_producer_omission.omg;
+use bootstrap_tools/source_closure.omg;
+use foundation/string_list.omg as slist;
+use worktree/worktree.omg;
 use {xtask_bench}/bench.omg;
 use {xtask_omg_boundary}/mod.omg as boundary_mod;
 use {xtask_portable_services}/mod.omg as portable_services;

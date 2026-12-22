@@ -1,12 +1,12 @@
 // Stale remote branch cleanup (`omega-xtask branch-cleanup`).
 // Mirrors `tools/xtask/src/branch_cleanup.rs`.
 
-use bytes.omg;
-use execution.omg;
-use filesystem_helpers.omg as fs_helpers;
-use json.omg;
-use platform.omg as host_platform;
-use string_list.omg as slist;
+use foundation/bytes.omg;
+use foundation/execution.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/json.omg;
+use foundation/platform.omg as host_platform;
+use foundation/string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;

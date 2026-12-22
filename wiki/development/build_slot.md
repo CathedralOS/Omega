@@ -30,7 +30,7 @@ builds.
 ## The host CPU ceiling
 
 The pinned mbx (`1.29.2-omega.3` and later, from
-[`mbx-host-ceiling.patch`](../../tools/xtask/mbx-host-ceiling.patch)) turns that
+[`mbx-host-ceiling.patch`](../../tools/xtask/mbx/mbx-host-ceiling.patch)) turns that
 budget into a hard ceiling. When `scheduler.cpus` minus `scheduler.reserve_cpus`
 is smaller than the machine, every mbx command that runs work (a Cargo command,
 `exec`, `reserve`, `explain` or `prefetch`) limits itself before it starts

@@ -5,12 +5,12 @@
 //   omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
 //   omega run --tests --exclude-tag host tools/xtask/build.omg
 
-use host_ceiling.omg;
-use host_ceiling_darwin.omg as hc_darwin;
-use host_ceiling_linux.omg as hc_linux;
-use host_ceiling_windows.omg as hc_win;
+use host_ceiling/host_ceiling.omg;
+use host_ceiling/host_ceiling_darwin.omg as hc_darwin;
+use host_ceiling/host_ceiling_linux.omg as hc_linux;
+use host_ceiling/host_ceiling_windows.omg as hc_win;
 use main.omg as app;
-use platform.omg as host_platform;
+use foundation/platform.omg as host_platform;
 use tests.omg as suite;
 use tests_integration.omg as integration_suite;
 use {omega}/build/dependency.omg;

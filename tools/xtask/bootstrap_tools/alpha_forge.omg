@@ -1,10 +1,10 @@
 // Two-pass PE listing assembler (`alpha-forge` subcommand).
 // Mirrors `tools/xtask/src/alpha_forge.rs`.
 
-use bytes.omg;
-use filesystem_helpers.omg as fs_helpers;
-use platform.omg as host_platform;
-use string_list.omg as slist;
+use foundation/bytes.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use foundation/platform.omg as host_platform;
+use foundation/string_list.omg as slist;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {system}/virtual_memory/pages.omg;

@@ -1,14 +1,14 @@
 // Host preflight (`omega-xtask doctor [--json <path>]`).
 // Mirrors `tools/xtask/src/doctor.rs`.
 
-use bytes.omg;
-use string_list.omg as slist;
-use execution.omg;
-use filesystem_helpers.omg as fs_helpers;
-use host_ceiling.omg as ceiling;
-use json.omg;
-use platform.omg as host_platform;
-use repository.omg as repo;
+use foundation/bytes.omg;
+use foundation/string_list.omg as slist;
+use foundation/execution.omg;
+use foundation/filesystem_helpers.omg as fs_helpers;
+use host_ceiling/host_ceiling.omg as ceiling;
+use foundation/json.omg;
+use foundation/platform.omg as host_platform;
+use foundation/repository.omg as repo;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
@@ -526,7 +526,7 @@ machine mbx_install_fix(
     reaches none {
     transition |host_platform|::HostPlatform::is_windows() {
         true ->
-            "mbx is required (direct cargo fallback is forbidden); install/update via PowerShell with Git for Windows: `& (Join-Path (git --exec-path) '../../../bin/bash.exe') tools/xtask/bootstrap-mbx.sh --install-dir \"$HOME/.cargo/bin\"; mbx setup --yes`",
+            "mbx is required (direct cargo fallback is forbidden); install/update via PowerShell with Git for Windows: `& (Join-Path (git --exec-path) '../../../bin/bash.exe') tools/xtask/mbx/bootstrap-mbx.sh --install-dir \"$HOME/.cargo/bin\"; mbx setup --yes`",
         false -> "mbx is required (direct cargo fallback is forbidden); install/update via `bash tools/agent_setup.sh`"
     }
 }
