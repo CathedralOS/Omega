@@ -138,7 +138,10 @@ machine boundary_at(
         owner in FactOwner::Domain -> domain_boundary(source, stream, cursor, false),
         owner in FactOwner::DefaultDomain -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-            code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "access"))
+            code == |input|::PUNCT_LEFT_BRACE || starts_requirement(source, stream, cursor) || (code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                word,
+                "access"
+            ))
         },
         owner in FactOwner::Capability -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
