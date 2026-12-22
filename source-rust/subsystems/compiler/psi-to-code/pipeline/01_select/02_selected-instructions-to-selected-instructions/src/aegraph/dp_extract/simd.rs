@@ -2,7 +2,7 @@
 // the same backward dependency and liveness walk.
 
 use super::{
-    AeGraph, DpExtraction, EClassId, ENode, InstructionSchedClass, OpCost, PortPressure,
+    AeGraph, DpExtraction, EClassId, ENode, InstructionSchedulingClass, OpCost, PortPressure,
     ScheduleEntry, TargetCostModel,
 };
 use selected_instructions::{SelectedInstruction, SelectedInstructionKind, VirtualRegisterId};
@@ -38,9 +38,12 @@ impl Schedule {
     }
 
     fn score(&self, model: &TargetCostModel) -> u32 {
-        model.register_budget().bottleneck_q4(
+        model.register_budget().bottleneck_quarter_cycles(
             self.critical_path.saturating_mul(4),
-            model.table.simd.port_issue_q4(&self.port_pressure),
+            model
+                .table
+                .simd
+                .port_issue_quarter_cycles(&self.port_pressure),
             0,
             u16::try_from(self.peak).unwrap_or(u16::MAX),
         )
@@ -120,22 +123,22 @@ pub(in super::super) fn placed_score(
     let mut costs = arithmetic.iter().rev();
     let work = placed_schedule(instructions, outputs, tails, |instruction| {
         if instruction.kind == SelectedInstructionKind::PackedCopy128Reg {
-            let base = model.table.simd.entry(InstructionSchedClass::VecCopy);
+            let base = model.table.simd.entry(InstructionSchedulingClass::VecCopy);
             let copy = model.table.simd.copy;
             Some(ScheduleEntry::new(
                 copy.latency as u16,
-                copy.recip_throughput_q4,
+                copy.cycles_per_issue_quarter_cycles,
                 base.uops,
-                base.port_mask,
+                base.execution_port_mask,
             ))
         } else {
             let cost = costs.next().copied()?;
             let base = model.table.simd.instruction_entry(instruction.kind);
             Some(ScheduleEntry::new(
                 cost.latency as u16,
-                cost.recip_throughput_q4,
+                cost.cycles_per_issue_quarter_cycles,
                 base.uops,
-                base.port_mask,
+                base.execution_port_mask,
             ))
         }
     })?;
@@ -356,7 +359,7 @@ mod tests {
             let cost = plan.class_cost(&graph, root).unwrap();
             assert_eq!(graph.node(cost.best_node), sum);
             assert_eq!(cost.cycle_cost, 4);
-            assert_eq!(cost.throughput_q4, 5);
+            assert_eq!(cost.throughput_quarter_cycles, 5);
             let schedule = plan.schedule_roots(&graph, &[root]);
             assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 16);
             // Four inputs are simultaneously live at entry.
@@ -543,7 +546,7 @@ mod tests {
             .unwrap();
             let cost = plan.class_cost(&graph, root).unwrap();
             assert_eq!(graph.node(cost.best_node), sum);
-            assert_eq!(cost.throughput_q4, issue);
+            assert_eq!(cost.throughput_quarter_cycles, issue);
             let schedule = plan.schedule_roots(&graph, &[root]);
             assert_eq!(
                 graph_score(&graph, &plan, &model, &schedule, &[root]),
@@ -571,11 +574,13 @@ mod tests {
             root
         });
         let mut model = TargetCostModel::for_architecture(Architecture::Aarch64);
-        for (issue_q4, expected_q4, expected_words) in [(2, 12, 2), (14, 20, 3)] {
+        for (issue_quarter_cycles, expected_quarter_cycles, expected_words) in
+            [(2, 12, 2), (14, 20, 3)]
+        {
             // The second, synthetic rate still favors one MLA in isolation.
             // Two MLAs then need 28 quarter cycles, versus 20 for a shared
             // product feeding two independent adds.
-            model.table.simd.mla_i32.recip_throughput_q4 = issue_q4;
+            model.table.simd.mla_i32.cycles_per_issue_quarter_cycles = issue_quarter_cycles;
             let mut route = Err("unreported");
             let plan = DpExtraction::solve_recorded(
                 &graph,
@@ -590,7 +595,7 @@ mod tests {
             assert_eq!(schedule.len() - 4, expected_words);
             assert_eq!(
                 graph_score(&graph, &plan, &model, &schedule, &roots),
-                expected_q4
+                expected_quarter_cycles
             );
             if expected_words == 3 {
                 assert_eq!(route, Err("simd_bottleneck"));

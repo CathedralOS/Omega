@@ -23,11 +23,11 @@
 
 mod effect_introspection;
 mod evex;
-mod sched_class;
+mod scheduling_class;
 mod slot_introspection;
 mod vector_metadata;
 pub use effect_introspection::{InstructionEffect, MemoryEffect, RematerializationClass};
-pub use sched_class::InstructionSchedClass;
+pub use scheduling_class::InstructionSchedulingClass;
 pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};
 pub use vector_metadata::{VectorMemoryRole, VectorOpMetadata, VectorWidthBits};
 

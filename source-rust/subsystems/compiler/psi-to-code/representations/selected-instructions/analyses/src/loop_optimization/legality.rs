@@ -163,11 +163,11 @@ impl LoopVectorBank {
 /// Default Win64 incremental save+restore cost per nonvolatile XMM6-XMM15
 /// register (16-byte aligned store in prologue + reload in epilogue = 4 cycles
 /// = 16 quarter-cycles).
-const WIN64_NONVOLATILE_VECTOR_SAVE_COST_Q4: u32 = 16;
+const WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 16;
 
 /// Default AArch64 incremental save+restore cost per callee-saved D8-D15
 /// register (8-byte store/reload pair = 3 cycles = 12 quarter-cycles).
-const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_Q4: u32 = 12;
+const AARCH64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES: u32 = 12;
 
 /// Target and ABI register-bank capabilities for Tier-2 loop legality checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,7 +191,7 @@ pub struct LoopLegalityTarget {
     pub volatile_vector_units: u16,
     /// Incremental prologue+epilogue save/restore cost in quarter-cycles per
     /// nonvolatile vector register used beyond `volatile_vector_units`.
-    pub callee_save_vector_cost_q4: u32,
+    pub callee_save_vector_cost_quarter_cycles: u32,
 }
 
 impl LoopLegalityTarget {
@@ -232,7 +232,7 @@ impl LoopLegalityTarget {
     ) -> Self {
         let uses_destructive_two_address_sse =
             target.architecture == Architecture::X86_64 && !has_vex_three_operand;
-        let (volatile_vector_units, callee_save_vector_cost_q4) =
+        let (volatile_vector_units, callee_save_vector_cost_quarter_cycles) =
             abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
 
         Self {
@@ -244,7 +244,7 @@ impl LoopLegalityTarget {
             allocatable_gpr_units,
             allocatable_vector_units,
             volatile_vector_units,
-            callee_save_vector_cost_q4,
+            callee_save_vector_cost_quarter_cycles,
         }
     }
 
@@ -298,7 +298,7 @@ fn abi_vector_volatility(
         (Architecture::X86_64, true) => {
             // EVEX adds volatile XMM16..31 without changing the save set.
             let volatile = allocatable_vectors.min(6) + allocatable_vectors.saturating_sub(16);
-            (volatile, WIN64_NONVOLATILE_VECTOR_SAVE_COST_Q4)
+            (volatile, WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES)
         }
         // System V AMD64 ABI: all vector registers are caller-saved (volatile).
         (Architecture::X86_64, _) => (allocatable_vectors, 0),
@@ -309,7 +309,10 @@ fn abi_vector_volatility(
             } else {
                 24
             };
-            (volatile, AARCH64_NONVOLATILE_VECTOR_SAVE_COST_Q4)
+            (
+                volatile,
+                AARCH64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES,
+            )
         }
         // Other targets: assume all allocatable vector registers are volatile.
         (
@@ -381,9 +384,9 @@ pub struct Tier2LegalityVerdict {
     pub estimated_gpr_spills: u16,
     pub estimated_vector_spills: u16,
     pub extra_callee_save_vectors: u16,
-    pub callee_save_cost_q4: u32,
+    pub callee_save_cost_quarter_cycles: u32,
     pub two_address_copy_overhead: u16,
-    pub total_penalty_q4: u32,
+    pub total_penalty_quarter_cycles: u32,
 }
 
 impl Tier2LegalityVerdict {
@@ -584,21 +587,21 @@ pub fn validate_loop_shape_tier2(
         target.volatile_vector_units
     };
     let extra_callee_save_vectors = active_vectors_in_bank.saturating_sub(volatile);
-    let callee_save_cost_q4 =
-        u32::from(extra_callee_save_vectors).saturating_mul(target.callee_save_vector_cost_q4);
+    let callee_save_cost_quarter_cycles = u32::from(extra_callee_save_vectors)
+        .saturating_mul(target.callee_save_vector_cost_quarter_cycles);
 
     let loop_budget = profile.loop_registers(effective_wide);
-    let spill_cycles_q4 = u32::from(estimated_gpr_spills)
+    let spill_quarter_cycles = u32::from(estimated_gpr_spills)
         .saturating_mul(loop_budget.gpr_spill_cycles)
         .saturating_add(
             u32::from(estimated_vector_spills).saturating_mul(loop_budget.vector_spill_cycles),
         )
         .saturating_mul(4);
-    let two_address_copy_q4 = u32::from(two_address_copy_overhead)
-        .saturating_mul(u32::from(profile.copy.recip_throughput_q4));
-    let total_penalty_q4 = spill_cycles_q4
-        .saturating_add(callee_save_cost_q4)
-        .saturating_add(two_address_copy_q4);
+    let two_address_copy_quarter_cycles = u32::from(two_address_copy_overhead)
+        .saturating_mul(u32::from(profile.copy.cycles_per_issue_quarter_cycles));
+    let total_penalty_quarter_cycles = spill_quarter_cycles
+        .saturating_add(callee_save_cost_quarter_cycles)
+        .saturating_add(two_address_copy_quarter_cycles);
 
     let status = if !supported {
         Tier2LegalityStatus::UnsupportedWidth
@@ -620,9 +623,9 @@ pub fn validate_loop_shape_tier2(
         estimated_gpr_spills,
         estimated_vector_spills,
         extra_callee_save_vectors,
-        callee_save_cost_q4,
+        callee_save_cost_quarter_cycles,
         two_address_copy_overhead,
-        total_penalty_q4,
+        total_penalty_quarter_cycles,
     }
 }
 
@@ -766,7 +769,7 @@ mod tests {
         );
         assert_eq!(zen4_4x.status, Tier2LegalityStatus::SpillsRequired);
         assert_eq!(zen4_4x.estimated_vector_spills, 5);
-        assert!(zen4_4x.total_penalty_q4 > 0);
+        assert!(zen4_4x.total_penalty_quarter_cycles > 0);
 
         let m4_4x =
             validate_loop_shape_tier2(&m4_target, &SimdProfile::APPLE_M4, &constraints, shape_4x);
@@ -824,12 +827,14 @@ mod tests {
         assert!(win64_verdict.is_feasible());
         assert_eq!(win64_verdict.extra_callee_save_vectors, 4);
         assert_eq!(
-            win64_verdict.callee_save_cost_q4,
-            4 * WIN64_NONVOLATILE_VECTOR_SAVE_COST_Q4
+            win64_verdict.callee_save_cost_quarter_cycles,
+            4 * WIN64_NONVOLATILE_VECTOR_SAVE_COST_QUARTER_CYCLES
         );
         assert_eq!(linux_verdict.extra_callee_save_vectors, 0);
-        assert_eq!(linux_verdict.callee_save_cost_q4, 0);
-        assert!(win64_verdict.total_penalty_q4 > linux_verdict.total_penalty_q4);
+        assert_eq!(linux_verdict.callee_save_cost_quarter_cycles, 0);
+        assert!(
+            win64_verdict.total_penalty_quarter_cycles > linux_verdict.total_penalty_quarter_cycles
+        );
 
         // Legacy 2-address SSE (no VEX) adds copy overhead and an extra live vector temp.
         let linux_sse = LoopLegalityTarget::from_target_profile(
@@ -848,7 +853,9 @@ mod tests {
             sse_verdict.required_vectors,
             linux_verdict.required_vectors + 1
         );
-        assert!(sse_verdict.total_penalty_q4 > linux_verdict.total_penalty_q4);
+        assert!(
+            sse_verdict.total_penalty_quarter_cycles > linux_verdict.total_penalty_quarter_cycles
+        );
     }
 
     #[test]
@@ -875,7 +882,7 @@ mod tests {
         assert!(!private.is_win64_abi);
         assert_eq!(
             validate_loop_shape_tier2(&private, &SimdProfile::X86_64_ZEN4, &constraints, shape_2x)
-                .callee_save_cost_q4,
+                .callee_save_cost_quarter_cycles,
             0
         );
         let external = capabilities(CallingPolicy::MicrosoftX64, LoopVectorBank::Baseline);

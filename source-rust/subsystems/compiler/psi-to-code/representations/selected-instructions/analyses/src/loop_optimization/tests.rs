@@ -177,7 +177,7 @@ fn recurrence_bound_distinguishes_split_accumulators_from_serial_reduction() {
         shared_extensions: 0,
         reused_addresses: 0,
         arithmetic: 1,
-        arithmetic_q4: 2,
+        arithmetic_quarter_cycles: 2,
         reduction: Some(OpCost::new(4, 2)),
         invariant_vectors: 0,
         peak_vectors: 1,
@@ -189,8 +189,8 @@ fn recurrence_bound_distinguishes_split_accumulators_from_serial_reduction() {
     // of recurrence latency (64 quarter-cycles), so it cannot beat 1x on cycles/iteration.
     let single = reduction_demand.evaluate(LoopShape::vector_group(1, 1, 1, false));
     let serial_4x = reduction_demand.evaluate(LoopShape::vector_group(1, 4, 1, false));
-    assert_eq!(single.score.cycles_q4, 16);
-    assert_eq!(serial_4x.score.cycles_q4, 64);
+    assert_eq!(single.score.quarter_cycles, 16);
+    assert_eq!(serial_4x.score.quarter_cycles, 64);
     assert_eq!(
         serial_4x.cycles_per_iteration_hundredths(),
         single.cycles_per_iteration_hundredths()
@@ -241,7 +241,7 @@ fn zen4_and_apple_m4_register_budgets_choose_different_interleave_factors() {
         shared_extensions: 0,
         reused_addresses: 0,
         arithmetic: 6,
-        arithmetic_q4: 6,
+        arithmetic_quarter_cycles: 6,
         reduction: None,
         invariant_vectors: 1,
         peak_vectors: 9,
@@ -375,12 +375,12 @@ loop #21
 fn loop_score_twice_saturates_without_overflow() {
     assert_eq!(
         LoopScore {
-            cycles_q4: u32::MAX - 1,
+            quarter_cycles: u32::MAX - 1,
             instructions: (u32::MAX / 2) + 10,
         }
         .twice(),
         LoopScore {
-            cycles_q4: u32::MAX,
+            quarter_cycles: u32::MAX,
             instructions: u32::MAX,
         }
     );

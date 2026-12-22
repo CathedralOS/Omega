@@ -25,7 +25,7 @@ pub(crate) enum WidenedOpRole {
     /// 2D strided 16-byte store lowered via `PackedExtract{Low,High}128Of256Reg` + two 128-bit stores.
     StridedStore,
     Arithmetic {
-        recip_throughput_q4: u16,
+        cycles_per_issue_quarter_cycles: u16,
         is_shuffle: bool,
     },
     CopyOrZero,
@@ -48,7 +48,7 @@ pub(crate) struct WideningPlan {
     pub(crate) independent16_stores: u32,
     pub(crate) in_lane_shuffles: u32,
     pub(crate) arithmetic_count: u32,
-    pub(crate) arithmetic_q4: u32,
+    pub(crate) arithmetic_quarter_cycles: u32,
     pub(crate) peak_vectors: u16,
     pub(crate) live_gprs: u16,
 }
@@ -90,7 +90,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAddU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -98,7 +98,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSubU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -106,7 +106,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAndU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -114,7 +114,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedOrU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -122,7 +122,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMinU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -130,7 +130,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMaxU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -138,7 +138,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedEqualU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -146,7 +146,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedCmpGtI8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -154,7 +154,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedShuffleBytesU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -163,7 +163,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg,
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -171,7 +171,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg,
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -179,7 +179,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -187,7 +187,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedPackInLanesI32x8ToI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -195,7 +195,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -203,7 +203,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: true,
             },
         ),
@@ -212,7 +212,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAddI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -220,7 +220,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSubI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -228,7 +228,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -236,7 +236,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulHighI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -244,7 +244,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg,
             keys.packed_mul_high_round_scale_i16x16_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -252,7 +252,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -260,7 +260,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMinI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -268,7 +268,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMaxI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -276,7 +276,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedCmpEqI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -284,7 +284,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedCmpGtI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -292,7 +292,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAndU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -300,7 +300,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAndNotU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -308,7 +308,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAbsDiffI16x16Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -316,7 +316,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAbsI16x16Reg,
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -324,7 +324,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSllI16x16Reg { count },
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -332,7 +332,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSraI16x16Reg { count },
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -341,7 +341,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAddI32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -349,7 +349,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSubI32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -357,7 +357,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulI32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -365,7 +365,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMinI32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -373,7 +373,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMaxI32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -381,7 +381,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAbsI32x8Reg,
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -389,7 +389,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAndU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -397,7 +397,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAndNotU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -405,7 +405,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedOrU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -413,7 +413,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedXorU8x32Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -421,7 +421,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSllI32x8Reg { count },
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -429,7 +429,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSrlI32x8Reg { count },
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -437,7 +437,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSraI32x8Reg { count },
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -445,7 +445,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedCmpEqI64x4Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -453,7 +453,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedCmpGtI64x4Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 1,
+                cycles_per_issue_quarter_cycles: 1,
                 is_shuffle: false,
             },
         ),
@@ -462,7 +462,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedAddF32x8Reg,
             keys.packed_add_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -470,7 +470,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedSubF32x8Reg,
             keys.packed_sub_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -478,7 +478,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedMulF32x8Reg,
             keys.packed_mul_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -486,7 +486,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedFmaF32x8Reg,
             keys.packed_fma_f32x8_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -494,7 +494,7 @@ pub(crate) fn widen_lane_equivalent_instruction(
             SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg,
             keys.packed_copy_256_reg,
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: 2,
+                cycles_per_issue_quarter_cycles: 2,
                 is_shuffle: false,
             },
         ),
@@ -526,7 +526,7 @@ pub(crate) fn build_widening_plan(
     let mut independent16_stores = 0u32;
     let mut in_lane_shuffles = 0u32;
     let mut arithmetic_count = 0u32;
-    let mut arithmetic_q4 = 0u32;
+    let mut arithmetic_quarter_cycles = 0u32;
 
     for (position, instruction) in body.instructions.iter().enumerate() {
         if position == candidate.step_instruction_index {
@@ -623,11 +623,12 @@ pub(crate) fn build_widening_plan(
             }
             WidenedOpRole::ContiguousStore | WidenedOpRole::CopyOrZero => {}
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4,
+                cycles_per_issue_quarter_cycles,
                 is_shuffle,
             } => {
                 arithmetic_count += 1;
-                arithmetic_q4 = arithmetic_q4.saturating_add(u32::from(recip_throughput_q4));
+                arithmetic_quarter_cycles = arithmetic_quarter_cycles
+                    .saturating_add(u32::from(cycles_per_issue_quarter_cycles));
                 if is_shuffle {
                     in_lane_shuffles += 1;
                 }
@@ -678,7 +679,7 @@ pub(crate) fn build_widening_plan(
         independent16_stores,
         in_lane_shuffles,
         arithmetic_count,
-        arithmetic_q4,
+        arithmetic_quarter_cycles,
         peak_vectors: peak_vectors.max(1),
         live_gprs,
     })
@@ -737,7 +738,7 @@ fn explicit_ymm_spec(
                         | Kind::PackedCmpGtI64x4Reg
                 );
             WidenedOpRole::Arithmetic {
-                recip_throughput_q4: if expensive { 2 } else { 1 },
+                cycles_per_issue_quarter_cycles: if expensive { 2 } else { 1 },
                 is_shuffle,
             }
         }

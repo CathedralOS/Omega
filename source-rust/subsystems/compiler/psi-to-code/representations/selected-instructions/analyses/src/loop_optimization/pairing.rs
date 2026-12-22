@@ -14,13 +14,13 @@
 // `evaluate_paired_shape` combines:
 //   - Tier-1 throughput & recurrence (`LoopDemand::evaluate`),
 //   - Pairing pack/unpack costs (`SimdProfile::lane_insert_mem`, `lane_extract_mem`),
-//   - Shuffle/permute port pressure (`SimdProfile::shuffle_issue_q4`),
-//   - Front-end hot-loop op-cache/byte penalties (`SimdProfile::frontend_penalty_q4`),
+//   - Shuffle/permute port pressure (`SimdProfile::shuffle_issue_quarter_cycles`),
+//   - Front-end hot-loop op-cache/byte penalties (`SimdProfile::frontend_penalty_quarter_cycles`),
 //   - Tier-2 constraint-aware spills, Win64 callee-save cost, and 2-address SSE
 //     overhead (`validate_loop_shape_tier2`).
 //
 // `select_best_paired_shape` breaks ties deterministically by
-// `(cycles_per_iteration_q4, spill_count, encoded_bytes, expansion, ordinal)`
+// `(quarter_cycles_per_iteration, spill_count, encoded_bytes, expansion, ordinal)`
 // and requires at least 5% predicted gain to prefer a wider expansion over the
 // narrow 128-bit baseline.
 
@@ -128,16 +128,16 @@ pub struct JointShapeEvaluation {
     pub tier1: LoopCandidateEvaluation,
     pub tier2: Tier2LegalityVerdict,
     /// Extra quarter-cycles for 2D strided lane insert/extract and cross-lane permutes.
-    pub pairing_overhead_q4: u32,
+    pub pairing_overhead_quarter_cycles: u32,
     /// Quarter-cycles of shuffle/permute port pressure across the group.
-    pub shuffle_pressure_q4: u32,
+    pub shuffle_pressure_quarter_cycles: u32,
     /// Quarter-cycle penalty for exceeding the target's front-end op-cache or byte budget.
-    pub frontend_penalty_q4: u32,
+    pub frontend_penalty_quarter_cycles: u32,
     /// Estimated encoded loop-body bytes for this candidate.
     pub encoded_bytes: u32,
     pub decoded_ops: u32,
     /// Total group quarter-cycles combining bottleneck, pairing, frontend, and Tier-2 penalties.
-    pub total_cycles_q4: u32,
+    pub total_quarter_cycles: u32,
 }
 
 impl JointShapeEvaluation {
@@ -149,7 +149,7 @@ impl JointShapeEvaluation {
         } else {
             iterations as u64
         };
-        (self.total_cycles_q4 as u64)
+        (self.total_quarter_cycles as u64)
             .saturating_mul(100)
             .div_ceil(divisor)
     }
@@ -214,21 +214,22 @@ pub fn evaluate_paired_shape(
         .saturating_mul(zmm_streams);
     let cross_permutes = workload.cross_lane_permutes.saturating_mul(pairs);
 
-    let pairing_overhead_q4 = pack_ops
-        .saturating_mul(u32::from(profile.lane_insert_mem.recip_throughput_q4))
-        .saturating_add(
-            unpack_ops.saturating_mul(u32::from(profile.lane_extract_mem.recip_throughput_q4)),
-        )
-        .saturating_add(
-            inserts.saturating_mul(u32::from(profile.lane_insert_reg.recip_throughput_q4)),
-        )
-        .saturating_add(
-            extracts.saturating_mul(u32::from(profile.lane_extract_reg.recip_throughput_q4)),
-        )
-        .saturating_add(
-            cross_permutes
-                .saturating_mul(u32::from(profile.permute_cross_lane.recip_throughput_q4)),
-        );
+    let pairing_overhead_quarter_cycles = pack_ops
+        .saturating_mul(u32::from(
+            profile.lane_insert_mem.cycles_per_issue_quarter_cycles,
+        ))
+        .saturating_add(unpack_ops.saturating_mul(u32::from(
+            profile.lane_extract_mem.cycles_per_issue_quarter_cycles,
+        )))
+        .saturating_add(inserts.saturating_mul(u32::from(
+            profile.lane_insert_reg.cycles_per_issue_quarter_cycles,
+        )))
+        .saturating_add(extracts.saturating_mul(u32::from(
+            profile.lane_extract_reg.cycles_per_issue_quarter_cycles,
+        )))
+        .saturating_add(cross_permutes.saturating_mul(u32::from(
+            profile.permute_cross_lane.cycles_per_issue_quarter_cycles,
+        )));
 
     let in_lane_shuffles = workload
         .in_lane_shuffles
@@ -236,30 +237,30 @@ pub fn evaluate_paired_shape(
         .saturating_mul(parts);
     let mut shuffle_ports = crate::simd_cost::PortPressure::new();
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecShuffleInLane),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecShuffleInLane),
         in_lane_shuffles,
     );
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecLaneInsertReg),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecLaneInsertReg),
         inserts,
     );
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecLaneExtractReg),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecLaneExtractReg),
         extracts,
     );
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecLaneInsertMem),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecLaneInsertMem),
         pack_ops,
     );
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecLaneExtractMem),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecLaneExtractMem),
         unpack_ops,
     );
     shuffle_ports.add_entry_repeated(
-        profile.entry(selected_instructions::InstructionSchedClass::VecPermuteCrossLane),
+        profile.entry(selected_instructions::InstructionSchedulingClass::VecPermuteCrossLane),
         cross_permutes,
     );
-    let shuffle_pressure_q4 = profile.port_issue_q4(&shuffle_ports);
+    let shuffle_pressure_quarter_cycles = profile.port_issue_quarter_cycles(&shuffle_ports);
 
     // Each separated upper half also needs its own load/store.
     let extra_pairing_instructions = pack_ops
@@ -285,36 +286,37 @@ pub fn evaluate_paired_shape(
         .saturating_mul(streams)
         .saturating_add(extra_pairing_instructions.saturating_mul(6))
         .saturating_add(addresses.saturating_mul(4));
-    let frontend_penalty_q4 = profile.frontend_penalty_q4(decoded_ops, encoded_bytes);
+    let frontend_penalty_quarter_cycles =
+        profile.frontend_penalty_quarter_cycles(decoded_ops, encoded_bytes);
 
     // Avoid double-counting Tier-1 raw spill cycles when Tier-2 provides exact
     // constraint-aware spill + callee-save + 2-address penalties: subtract Tier-1's
     // flat spill estimate and apply Tier-2's exact penalty.
 
-    let tier1_flat_spills_q4 = tier1_budget
+    let tier1_flat_spills_quarter_cycles = tier1_budget
         .spill_cycles(tier1.gpr_pressure, tier1.vector_pressure)
         .saturating_mul(4);
-    let base_execution_q4 = tier1
+    let base_execution_quarter_cycles = tier1
         .score
-        .cycles_q4
-        .saturating_sub(tier1_flat_spills_q4)
-        .max(shuffle_pressure_q4);
+        .quarter_cycles
+        .saturating_sub(tier1_flat_spills_quarter_cycles)
+        .max(shuffle_pressure_quarter_cycles);
 
-    let total_cycles_q4 = base_execution_q4
-        .saturating_add(pairing_overhead_q4)
-        .saturating_add(frontend_penalty_q4)
-        .saturating_add(tier2.total_penalty_q4);
+    let total_quarter_cycles = base_execution_quarter_cycles
+        .saturating_add(pairing_overhead_quarter_cycles)
+        .saturating_add(frontend_penalty_quarter_cycles)
+        .saturating_add(tier2.total_penalty_quarter_cycles);
 
     JointShapeEvaluation {
         shape,
         tier1,
         tier2,
-        pairing_overhead_q4,
-        shuffle_pressure_q4,
-        frontend_penalty_q4,
+        pairing_overhead_quarter_cycles,
+        shuffle_pressure_quarter_cycles,
+        frontend_penalty_quarter_cycles,
         encoded_bytes,
         decoded_ops,
-        total_cycles_q4,
+        total_quarter_cycles,
     }
 }
 
@@ -500,7 +502,7 @@ mod tests {
                 shared_extensions: 0,
                 reused_addresses: 0,
                 arithmetic: 20,
-                arithmetic_q4: 56,
+                arithmetic_quarter_cycles: 56,
                 reduction: None,
                 invariant_vectors: 3,
                 peak_vectors: 6,
@@ -550,7 +552,7 @@ mod tests {
                 shared_extensions: 0,
                 reused_addresses: 0,
                 arithmetic: 0,
-                arithmetic_q4: 0,
+                arithmetic_quarter_cycles: 0,
                 reduction: None,
                 invariant_vectors: 0,
                 peak_vectors: 1,
@@ -613,7 +615,7 @@ mod tests {
         )
         .expect("contiguous 1D selects a shape");
         assert_eq!(winner.shape, LoopShape::vector_group(2, 1, 1, false));
-        assert_eq!(winner.pairing_overhead_q4, 0);
+        assert_eq!(winner.pairing_overhead_quarter_cycles, 0);
     }
 
     fn contiguous_workload() -> PairedLoopWorkload {
@@ -629,7 +631,7 @@ mod tests {
                 shared_extensions: 0,
                 reused_addresses: 0,
                 arithmetic: 4,
-                arithmetic_q4: 12,
+                arithmetic_quarter_cycles: 12,
                 reduction: None,
                 invariant_vectors: 1,
                 peak_vectors: 3,
@@ -687,14 +689,18 @@ mod tests {
             |shape| evaluate_paired_shape(&workload, &target, profile, &constraints, shape);
         let wide = evaluate(zmm);
         assert_eq!(wide.tier2.available_vectors, 32);
-        assert_eq!(wide.pairing_overhead_q4, 0);
-        assert_eq!(wide.total_cycles_q4, 2 * evaluate(ymm).total_cycles_q4);
+        assert_eq!(wide.pairing_overhead_quarter_cycles, 0);
+        assert_eq!(
+            wide.total_quarter_cycles,
+            2 * evaluate(ymm).total_quarter_cycles
+        );
         assert_eq!(wide.decoded_ops, evaluate(ymm).decoded_ops);
         let mut native = target;
         native.zmm_execution = ZmmExecution::Native512;
         assert_eq!(
-            evaluate_paired_shape(&workload, &native, profile, &constraints, zmm).total_cycles_q4,
-            evaluate(ymm).total_cycles_q4
+            evaluate_paired_shape(&workload, &native, profile, &constraints, zmm)
+                .total_quarter_cycles,
+            evaluate(ymm).total_quarter_cycles
         );
         let select = |workload: &PairedLoopWorkload, constraints: &LoopRegisterConstraints| {
             select_best_paired_shape(workload, &target, profile, constraints, &[xmm, ymm, zmm])
@@ -736,21 +742,22 @@ mod tests {
             ..contiguous_workload()
         };
         let cost = |workload| {
-            evaluate_paired_shape(workload, &target, profile, &constraints, zmm).pairing_overhead_q4
+            evaluate_paired_shape(workload, &target, profile, &constraints, zmm)
+                .pairing_overhead_quarter_cycles
         };
         assert_eq!(
             cost(&halves),
             u32::from(
-                profile.lane_insert_reg.recip_throughput_q4
-                    + profile.lane_extract_reg.recip_throughput_q4
+                profile.lane_insert_reg.cycles_per_issue_quarter_cycles
+                    + profile.lane_extract_reg.cycles_per_issue_quarter_cycles
             )
         );
         assert_eq!(
             cost(&rows),
             cost(&halves)
                 + 2 * u32::from(
-                    profile.lane_insert_mem.recip_throughput_q4
-                        + profile.lane_extract_mem.recip_throughput_q4
+                    profile.lane_insert_mem.cycles_per_issue_quarter_cycles
+                        + profile.lane_extract_mem.cycles_per_issue_quarter_cycles
                 )
         );
         for workload in [halves, rows] {

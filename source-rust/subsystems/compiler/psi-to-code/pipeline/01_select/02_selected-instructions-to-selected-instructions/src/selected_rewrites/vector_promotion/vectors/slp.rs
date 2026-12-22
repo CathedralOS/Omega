@@ -194,8 +194,16 @@ impl Tree<'_> {
             {
                 return None;
             }
-            let cost = self.facts.costs.lane_insert_reg.recip_throughput_q4
-                + self.facts.costs.shuffle_in_lane.recip_throughput_q4;
+            let cost = self
+                .facts
+                .costs
+                .lane_insert_reg
+                .cycles_per_issue_quarter_cycles
+                + self
+                    .facts
+                    .costs
+                    .shuffle_in_lane
+                    .cycles_per_issue_quarter_cycles;
             return self.emit(&[], form, &[first], false, cost);
         }
         let mut positions = Vec::with_capacity(consumers.len());
@@ -263,7 +271,7 @@ impl Tree<'_> {
             form,
             &[left, right],
             false,
-            cost.recip_throughput_q4,
+            cost.cycles_per_issue_quarter_cycles,
         )
     }
 

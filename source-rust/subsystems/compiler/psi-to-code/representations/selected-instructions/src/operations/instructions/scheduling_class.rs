@@ -16,7 +16,7 @@ use super::{
 /// Hardware execution/scheduling class indexed into a `MicroarchModel` schedule table.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum InstructionSchedClass {
+pub enum InstructionSchedulingClass {
     /// Zero-cost register zeroing idioms (`xor r, r`).
     ZeroIdiom = 0,
     /// Scalar GPR move / constant materialization (`mov r, r`, `mov r, imm`, `movz`/`movn`).
@@ -119,7 +119,7 @@ pub enum InstructionSchedClass {
     CallOrBarrier,
 }
 
-impl InstructionSchedClass {
+impl InstructionSchedulingClass {
     pub const COUNT: usize = 50;
 
     pub const ALL: [Self; Self::COUNT] = [
@@ -183,22 +183,22 @@ impl InstructionSchedClass {
 
 const fn classify_ieee_float_operation(
     operation: IeeeFloatArithmeticOperation,
-) -> InstructionSchedClass {
+) -> InstructionSchedulingClass {
     match operation {
         IeeeFloatArithmeticOperation::DirectedBinary { operation, .. } => match operation {
             IeeeFloatBinaryOperation::Add | IeeeFloatBinaryOperation::Subtract => {
-                InstructionSchedClass::ScalarFpAlu
+                InstructionSchedulingClass::ScalarFpAlu
             }
-            IeeeFloatBinaryOperation::Multiply => InstructionSchedClass::ScalarFpMul,
-            IeeeFloatBinaryOperation::Divide => InstructionSchedClass::ScalarFpDiv,
+            IeeeFloatBinaryOperation::Multiply => InstructionSchedulingClass::ScalarFpMul,
+            IeeeFloatBinaryOperation::Divide => InstructionSchedulingClass::ScalarFpDiv,
         },
         IeeeFloatArithmeticOperation::DirectedSquareRoot { .. }
         | IeeeFloatArithmeticOperation::Divide
-        | IeeeFloatArithmeticOperation::SquareRoot => InstructionSchedClass::ScalarFpDiv,
+        | IeeeFloatArithmeticOperation::SquareRoot => InstructionSchedulingClass::ScalarFpDiv,
         IeeeFloatArithmeticOperation::DirectedFusedMultiplyAdd { .. }
-        | IeeeFloatArithmeticOperation::FusedMultiplyAdd => InstructionSchedClass::ScalarFpFma,
+        | IeeeFloatArithmeticOperation::FusedMultiplyAdd => InstructionSchedulingClass::ScalarFpFma,
         IeeeFloatArithmeticOperation::Multiply | IeeeFloatArithmeticOperation::MultiplyThenAdd => {
-            InstructionSchedClass::ScalarFpMul
+            InstructionSchedulingClass::ScalarFpMul
         }
         IeeeFloatArithmeticOperation::Add
         | IeeeFloatArithmeticOperation::Subtract
@@ -214,11 +214,11 @@ const fn classify_ieee_float_operation(
         | IeeeFloatArithmeticOperation::IsNormal
         | IeeeFloatArithmeticOperation::IsSubnormal
         | IeeeFloatArithmeticOperation::Classify
-        | IeeeFloatArithmeticOperation::Compare(_) => InstructionSchedClass::ScalarFpAlu,
+        | IeeeFloatArithmeticOperation::Compare(_) => InstructionSchedulingClass::ScalarFpAlu,
     }
 }
 
-const fn classify_integer_binary_512(operation: IntegerBinary512) -> InstructionSchedClass {
+const fn classify_integer_binary_512(operation: IntegerBinary512) -> InstructionSchedulingClass {
     match operation {
         IntegerBinary512::AddByte
         | IntegerBinary512::SubByte
@@ -250,7 +250,7 @@ const fn classify_integer_binary_512(operation: IntegerBinary512) -> Instruction
         | IntegerBinary512::CmpEqDword
         | IntegerBinary512::CmpGtSignedDword
         | IntegerBinary512::CmpEqQword
-        | IntegerBinary512::CmpGtSignedQword => InstructionSchedClass::VecIntAlu,
+        | IntegerBinary512::CmpGtSignedQword => InstructionSchedulingClass::VecIntAlu,
         IntegerBinary512::AddUnsignedWordSaturating
         | IntegerBinary512::SubUnsignedWordSaturating
         | IntegerBinary512::AddSignedByteSaturating
@@ -258,40 +258,40 @@ const fn classify_integer_binary_512(operation: IntegerBinary512) -> Instruction
         | IntegerBinary512::AddUnsignedByteSaturating
         | IntegerBinary512::SubUnsignedByteSaturating
         | IntegerBinary512::AddSignedWordSaturating
-        | IntegerBinary512::SubSignedWordSaturating => InstructionSchedClass::VecSatAlu,
+        | IntegerBinary512::SubSignedWordSaturating => InstructionSchedulingClass::VecSatAlu,
         IntegerBinary512::MulLowWord | IntegerBinary512::MulHighRoundScaleWord => {
-            InstructionSchedClass::VecMulI16
+            InstructionSchedulingClass::VecMulI16
         }
-        IntegerBinary512::MulLowDword => InstructionSchedClass::VecMulI32,
+        IntegerBinary512::MulLowDword => InstructionSchedulingClass::VecMulI32,
         IntegerBinary512::MulAddWords | IntegerBinary512::MulAddBytesSaturating => {
-            InstructionSchedClass::VecMlaI16
+            InstructionSchedulingClass::VecMlaI16
         }
         IntegerBinary512::PackUnsignedBytes | IntegerBinary512::PackSignedWords => {
-            InstructionSchedClass::VecNarrow
+            InstructionSchedulingClass::VecNarrow
         }
     }
 }
 
-const fn classify_integer_unary_512(operation: IntegerUnary512) -> InstructionSchedClass {
+const fn classify_integer_unary_512(operation: IntegerUnary512) -> InstructionSchedulingClass {
     match operation {
         IntegerUnary512::AbsByte | IntegerUnary512::AbsWord | IntegerUnary512::AbsDword => {
-            InstructionSchedClass::VecIntAlu
+            InstructionSchedulingClass::VecIntAlu
         }
         IntegerUnary512::LeftWord(_)
         | IntegerUnary512::RightWord(_)
         | IntegerUnary512::RightArithmeticWord(_)
         | IntegerUnary512::LeftDword(_)
         | IntegerUnary512::RightDword(_)
-        | IntegerUnary512::RightArithmeticDword(_) => InstructionSchedClass::VecShift,
+        | IntegerUnary512::RightArithmeticDword(_) => InstructionSchedulingClass::VecShift,
     }
 }
 
-const fn classify_sse_integer_op(operation: SseIntegerOp) -> InstructionSchedClass {
+const fn classify_sse_integer_op(operation: SseIntegerOp) -> InstructionSchedulingClass {
     match operation {
         SseIntegerOp::AddBytesUnsignedSaturating
         | SseIntegerOp::SubBytesUnsignedSaturating
         | SseIntegerOp::AddWordsSignedSaturating
-        | SseIntegerOp::SubWordsSignedSaturating => InstructionSchedClass::VecSatAlu,
+        | SseIntegerOp::SubWordsSignedSaturating => InstructionSchedulingClass::VecSatAlu,
         SseIntegerOp::AddBytes
         | SseIntegerOp::SubBytes
         | SseIntegerOp::AddWords
@@ -311,29 +311,31 @@ const fn classify_sse_integer_op(operation: SseIntegerOp) -> InstructionSchedCla
         | SseIntegerOp::MinDoublewordsSigned
         | SseIntegerOp::MaxDoublewordsSigned
         | SseIntegerOp::MinDoublewordsUnsigned
-        | SseIntegerOp::MaxDoublewordsUnsigned => InstructionSchedClass::VecIntAlu,
-        SseIntegerOp::MulLowWords => InstructionSchedClass::VecMulI16,
-        SseIntegerOp::MulLowDoublewords => InstructionSchedClass::VecMulI32,
-        SseIntegerOp::AddFloat32 | SseIntegerOp::SubFloat32 => InstructionSchedClass::VecF32Alu,
-        SseIntegerOp::MulFloat32 => InstructionSchedClass::VecF32Mul,
-        SseIntegerOp::UnpackLowQuadwords => InstructionSchedClass::VecShuffleInLane,
+        | SseIntegerOp::MaxDoublewordsUnsigned => InstructionSchedulingClass::VecIntAlu,
+        SseIntegerOp::MulLowWords => InstructionSchedulingClass::VecMulI16,
+        SseIntegerOp::MulLowDoublewords => InstructionSchedulingClass::VecMulI32,
+        SseIntegerOp::AddFloat32 | SseIntegerOp::SubFloat32 => {
+            InstructionSchedulingClass::VecF32Alu
+        }
+        SseIntegerOp::MulFloat32 => InstructionSchedulingClass::VecF32Mul,
+        SseIntegerOp::UnpackLowQuadwords => InstructionSchedulingClass::VecShuffleInLane,
     }
 }
 
-const fn classify_sse_unary_op(operation: SseUnaryOp) -> InstructionSchedClass {
+const fn classify_sse_unary_op(operation: SseUnaryOp) -> InstructionSchedulingClass {
     match operation {
-        SseUnaryOp::SplatFloat32 => InstructionSchedClass::VecShuffleInLane,
-        SseUnaryOp::AbsWords | SseUnaryOp::AbsDoublewords => InstructionSchedClass::VecIntAlu,
+        SseUnaryOp::SplatFloat32 => InstructionSchedulingClass::VecShuffleInLane,
+        SseUnaryOp::AbsWords | SseUnaryOp::AbsDoublewords => InstructionSchedulingClass::VecIntAlu,
         SseUnaryOp::SignExtendWordsToDoublewords
         | SseUnaryOp::ZeroExtendBytesToWords
-        | SseUnaryOp::ZeroExtendBytesToDoublewords => InstructionSchedClass::VecWiden,
+        | SseUnaryOp::ZeroExtendBytesToDoublewords => InstructionSchedulingClass::VecWiden,
     }
 }
 
 impl SelectedInstructionKind {
     /// Exhaustive hardware execution/scheduling class for this selected instruction.
-    pub const fn sched_class(self) -> InstructionSchedClass {
-        use InstructionSchedClass as Class;
+    pub const fn scheduling_class(self) -> InstructionSchedulingClass {
+        use InstructionSchedulingClass as Class;
         match self {
             // Calls, barriers, traps, atomics, privileged ops, and bulk memory loops.
             Self::InvokeNoNormal { .. }
@@ -1018,12 +1020,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sched_class_all_indices_are_dense_and_unique() {
+    fn scheduling_class_all_indices_are_dense_and_unique() {
         assert_eq!(
-            InstructionSchedClass::ALL.len(),
-            InstructionSchedClass::COUNT
+            InstructionSchedulingClass::ALL.len(),
+            InstructionSchedulingClass::COUNT
         );
-        for (expected, &class) in InstructionSchedClass::ALL.iter().enumerate() {
+        for (expected, &class) in InstructionSchedulingClass::ALL.iter().enumerate() {
             assert_eq!(class.index(), expected);
         }
     }

@@ -5,7 +5,7 @@
 
 use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, REG_FLAGS, RegMask};
 use selected_instruction_analyses::simd_cost::MicroarchModel;
-use selected_instructions::InstructionSchedClass;
+use selected_instructions::InstructionSchedulingClass;
 
 #[inline]
 const fn x86_gpr(reg: u8) -> RegMask {
@@ -131,7 +131,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::pure_classed(
                 0,
                 x86_gpr(dst),
-                InstructionSchedClass::ScalarMove,
+                InstructionSchedulingClass::ScalarMove,
                 model,
             );
         }
@@ -159,7 +159,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::pure_classed(
                 x86_gpr(reg) | x86_gpr(src) | REG_FLAGS,
                 x86_gpr(reg),
-                InstructionSchedClass::ScalarSelect,
+                InstructionSchedulingClass::ScalarSelect,
                 model,
             );
         }
@@ -176,7 +176,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::pure_classed(
                 x86_gpr(dst) | REG_FLAGS,
                 x86_gpr(dst),
-                InstructionSchedClass::ScalarSelect,
+                InstructionSchedulingClass::ScalarSelect,
                 model,
             );
         }
@@ -193,14 +193,14 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 RmOperand::Reg(src) => DecodedInsn::pure_classed(
                     x86_gpr(reg) | x86_gpr(src),
                     x86_gpr(reg) | REG_FLAGS,
-                    InstructionSchedClass::ScalarMul,
+                    InstructionSchedulingClass::ScalarMul,
                     model,
                 ),
                 RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                     x86_gpr(reg) | reads,
                     x86_gpr(reg) | REG_FLAGS,
                     MemAccess::Load(loc),
-                    InstructionSchedClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarLoad,
                     model,
                 ),
             };
@@ -222,7 +222,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     DecodedInsn::pure_classed(
                         x86_gpr(src),
                         x86_gpr(reg),
-                        InstructionSchedClass::ScalarAlu,
+                        InstructionSchedulingClass::ScalarAlu,
                         model,
                     )
                 }
@@ -230,7 +230,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     reads,
                     x86_gpr(reg),
                     MemAccess::Load(loc),
-                    InstructionSchedClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarLoad,
                     model,
                 ),
             };
@@ -250,14 +250,14 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             RmOperand::Reg(src) => DecodedInsn::pure_classed(
                 x86_gpr(src),
                 x86_gpr(reg),
-                InstructionSchedClass::ScalarAlu,
+                InstructionSchedulingClass::ScalarAlu,
                 model,
             ),
             RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                 reads,
                 x86_gpr(reg),
                 MemAccess::Load(loc),
-                InstructionSchedClass::ScalarLoad,
+                InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
         };
@@ -276,33 +276,33 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             (0x8b, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
                 x86_gpr(src),
                 x86_gpr(reg),
-                InstructionSchedClass::ScalarMove,
+                InstructionSchedulingClass::ScalarMove,
                 model,
             ),
             (0x8b, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
                 reads,
                 x86_gpr(reg),
                 MemAccess::Load(loc),
-                InstructionSchedClass::ScalarLoad,
+                InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
             (0x89, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
                 x86_gpr(reg),
                 x86_gpr(dst),
-                InstructionSchedClass::ScalarMove,
+                InstructionSchedulingClass::ScalarMove,
                 model,
             ),
             (0x89, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
                 reads | x86_gpr(reg),
                 0,
                 MemAccess::Store(loc),
-                InstructionSchedClass::ScalarStore,
+                InstructionSchedulingClass::ScalarStore,
                 model,
             ),
             (0x8d, RmOperand::Mem { reads, .. }) => DecodedInsn::pure_classed(
                 reads,
                 x86_gpr(reg),
-                InstructionSchedClass::ScalarLea,
+                InstructionSchedulingClass::ScalarLea,
                 model,
             ),
             _ => DecodedInsn::BARRIER,
@@ -323,27 +323,27 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             (0x8a, RmOperand::Reg(src)) => DecodedInsn::pure_classed(
                 x86_gpr(src) | x86_gpr(reg),
                 x86_gpr(reg),
-                InstructionSchedClass::ScalarMove,
+                InstructionSchedulingClass::ScalarMove,
                 model,
             ),
             (0x8a, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
                 reads | x86_gpr(reg),
                 x86_gpr(reg),
                 MemAccess::Load(loc),
-                InstructionSchedClass::ScalarLoad,
+                InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
             (0x88, RmOperand::Reg(dst)) => DecodedInsn::pure_classed(
                 x86_gpr(reg) | x86_gpr(dst),
                 x86_gpr(dst),
-                InstructionSchedClass::ScalarMove,
+                InstructionSchedulingClass::ScalarMove,
                 model,
             ),
             (0x88, RmOperand::Mem { reads, loc }) => DecodedInsn::memory_classed(
                 reads | x86_gpr(reg),
                 0,
                 MemAccess::Store(loc),
-                InstructionSchedClass::ScalarStore,
+                InstructionSchedulingClass::ScalarStore,
                 model,
             ),
             _ => DecodedInsn::BARRIER,
@@ -359,7 +359,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::pure_classed(
                 x86_gpr(src) | x86_gpr(dst) | REG_FLAGS,
                 x86_gpr(dst) | REG_FLAGS,
-                InstructionSchedClass::ScalarAlu,
+                InstructionSchedulingClass::ScalarAlu,
                 model,
             );
         }
@@ -371,7 +371,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         return DecodedInsn::pure_classed(
             x86_gpr(0),
             x86_gpr(0) | REG_FLAGS,
-            InstructionSchedClass::ScalarAlu,
+            InstructionSchedulingClass::ScalarAlu,
             model,
         );
     }
@@ -407,9 +407,9 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                     x86_gpr(rm_reg) | REG_FLAGS
                 };
                 let class = if is_zero_idiom {
-                    InstructionSchedClass::ZeroIdiom
+                    InstructionSchedulingClass::ZeroIdiom
                 } else {
-                    InstructionSchedClass::ScalarAlu
+                    InstructionSchedulingClass::ScalarAlu
                 };
                 DecodedInsn::pure_classed(reads, writes, class, model)
             }
@@ -422,7 +422,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                         x86_gpr(reg) | REG_FLAGS
                     },
                     MemAccess::Load(loc),
-                    InstructionSchedClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarLoad,
                     model,
                 )
             }
@@ -441,7 +441,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             return DecodedInsn::pure_classed(
                 x86_gpr(rm_reg),
                 REG_FLAGS,
-                InstructionSchedClass::ScalarAlu,
+                InstructionSchedulingClass::ScalarAlu,
                 model,
             );
         }
@@ -464,7 +464,7 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
         return DecodedInsn::pure_classed(
             destination | count_reads,
             destination | REG_FLAGS,
-            InstructionSchedClass::ScalarShift,
+            InstructionSchedulingClass::ScalarShift,
             model,
         );
     }
@@ -484,14 +484,14 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
                 RmOperand::Reg(register) => DecodedInsn::pure_classed(
                     x86_gpr(register),
                     REG_FLAGS,
-                    InstructionSchedClass::ScalarAlu,
+                    InstructionSchedulingClass::ScalarAlu,
                     model,
                 ),
                 RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                     reads,
                     REG_FLAGS,
                     MemAccess::Load(loc),
-                    InstructionSchedClass::ScalarLoad,
+                    InstructionSchedulingClass::ScalarLoad,
                     model,
                 ),
             };
@@ -516,9 +516,9 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             0
         };
         let class = if op == 0xc1 {
-            InstructionSchedClass::ScalarShift
+            InstructionSchedulingClass::ScalarShift
         } else {
-            InstructionSchedClass::ScalarAlu
+            InstructionSchedulingClass::ScalarAlu
         };
         return DecodedInsn::pure_classed(x86_gpr(rm_reg) | carry, writes, class, model);
     }
@@ -537,14 +537,14 @@ pub(crate) fn decode_x86_64_for_model(bytes: &[u8], model: &MicroarchModel) -> D
             RmOperand::Reg(src) => DecodedInsn::pure_classed(
                 x86_gpr(src),
                 x86_gpr(reg) | REG_FLAGS,
-                InstructionSchedClass::ScalarMul,
+                InstructionSchedulingClass::ScalarMul,
                 model,
             ),
             RmOperand::Mem { reads, loc } => DecodedInsn::memory_classed(
                 reads,
                 x86_gpr(reg) | REG_FLAGS,
                 MemAccess::Load(loc),
-                InstructionSchedClass::ScalarLoad,
+                InstructionSchedulingClass::ScalarLoad,
                 model,
             ),
         };

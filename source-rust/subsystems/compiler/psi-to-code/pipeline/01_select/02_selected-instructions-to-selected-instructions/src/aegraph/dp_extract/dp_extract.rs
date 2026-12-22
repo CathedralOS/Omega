@@ -4,7 +4,7 @@
 // (`1` for leaves, `r_a` for unary, `max(r_a, r_b)` or `r_a + 1` for binary,
 // and `max_i (r_i + i)` over descending distinct child needs for k-ary nodes)
 // and charging `max(0, needed - budget) * spill_penalty` per file. For native
-// SIMD roots we rank on `bottleneck_q4` (the greater of critical path and issue
+// SIMD roots we rank on `bottleneck_quarter_cycles` (the greater of critical path and issue
 // demand, plus vector spills via `simd.rs`) before encoded bytes; x86 scalar
 // regions compare excess GPR demand before size. Shared subgraphs can beat
 // the tree winner, so we score sharing-aware re-solves and — when enabled —
@@ -28,7 +28,7 @@ pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
 use selected_instruction_analyses::simd_cost::{
     PortPressure, RegisterBudget, ScheduleEntry, SimdProfile,
 };
-use selected_instructions::{InstructionSchedClass, SelectedBlockId};
+use selected_instructions::{InstructionSchedulingClass, SelectedBlockId};
 use target::{Architecture, NativeTarget};
 
 pub(super) mod bitwise;
@@ -71,16 +71,20 @@ impl IsaCostTable {
         let simd = *SimdProfile::for_target(target);
         Self {
             simd,
-            alu: simd.entry(InstructionSchedClass::ScalarAlu).op_cost(),
-            shift_bitwise: simd.entry(InstructionSchedClass::ScalarShift).op_cost(),
-            shifted_alu: simd
-                .entry(InstructionSchedClass::ScalarShiftedAlu)
+            alu: simd.entry(InstructionSchedulingClass::ScalarAlu).op_cost(),
+            shift_bitwise: simd
+                .entry(InstructionSchedulingClass::ScalarShift)
                 .op_cost(),
-            lea_3op: simd.entry(InstructionSchedClass::ScalarLea).op_cost(),
-            mul: simd.entry(InstructionSchedClass::ScalarMul).op_cost(),
-            madd: simd.entry(InstructionSchedClass::ScalarMadd).op_cost(),
-            msub: simd.entry(InstructionSchedClass::ScalarMadd).op_cost(),
-            select: simd.entry(InstructionSchedClass::ScalarSelect).op_cost(),
+            shifted_alu: simd
+                .entry(InstructionSchedulingClass::ScalarShiftedAlu)
+                .op_cost(),
+            lea_3op: simd.entry(InstructionSchedulingClass::ScalarLea).op_cost(),
+            mul: simd.entry(InstructionSchedulingClass::ScalarMul).op_cost(),
+            madd: simd.entry(InstructionSchedulingClass::ScalarMadd).op_cost(),
+            msub: simd.entry(InstructionSchedulingClass::ScalarMadd).op_cost(),
+            select: simd
+                .entry(InstructionSchedulingClass::ScalarSelect)
+                .op_cost(),
         }
     }
 }
@@ -196,7 +200,7 @@ impl TargetCostModel {
         matches!(self.arch, Architecture::Aarch64 | Architecture::X86_64)
     }
 
-    /// Calibrated `(latency, recip_throughput_q4)` of executing a single `ENode`
+    /// Calibrated `(latency, cycles_per_issue_quarter_cycles)` of executing a single `ENode`
     /// on the target ISA.
     #[inline]
     pub(crate) const fn node_cost(&self, node: ENode) -> OpCost {
@@ -252,7 +256,9 @@ impl TargetCostModel {
                 // AArch64 emits `sqxtn.4h` + `sqxtn2.8h` (2 narrowing ops).
                 Architecture::Aarch64 => OpCost::new(
                     simd.narrow.latency.saturating_mul(2),
-                    simd.narrow.recip_throughput_q4.saturating_mul(2),
+                    simd.narrow
+                        .cycles_per_issue_quarter_cycles
+                        .saturating_mul(2),
                 ),
                 Architecture::X86_64
                 | Architecture::Alpha
@@ -268,10 +274,10 @@ impl TargetCostModel {
         }
     }
 
-    /// Exhaustive `InstructionSchedClass` for a single `ENode`.
+    /// Exhaustive `InstructionSchedulingClass` for a single `ENode`.
     #[inline]
-    pub(crate) const fn node_sched_class(node: ENode) -> InstructionSchedClass {
-        use InstructionSchedClass as Class;
+    pub(crate) const fn node_scheduling_class(node: ENode) -> InstructionSchedulingClass {
+        use InstructionSchedulingClass as Class;
         match node {
             ENode::External(_) | ENode::ExternalVec(_) => Class::ZeroIdiom,
             ENode::Const(_) => Class::ScalarMove,
@@ -329,7 +335,7 @@ impl TargetCostModel {
         if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
             return ScheduleEntry::ZERO;
         }
-        let class = Self::node_sched_class(node);
+        let class = Self::node_scheduling_class(node);
         let base = self.table.simd.entry(class);
         let cost = self.node_cost(node);
         let uops = if matches!(node, ENode::VecPackI32x4PairToI16x8Sat(..))
@@ -341,9 +347,9 @@ impl TargetCostModel {
         };
         ScheduleEntry::new(
             cost.latency as u16,
-            cost.recip_throughput_q4,
+            cost.cycles_per_issue_quarter_cycles,
             uops,
-            base.port_mask,
+            base.execution_port_mask,
         )
     }
 
@@ -380,12 +386,12 @@ impl TargetCostModel {
 /// Lexicographic schedule order. Scalar size leads when no x86 GPRs spill.
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ForestScore {
-    bottleneck_q4: u32, // Native SIMD roots only.
+    bottleneck_quarter_cycles: u32, // Native SIMD roots only.
     excess_gprs: u16,
     bytes: u64, // Sum of encoded byte prices across scheduled classes (0 if unpriced).
     penalized_cycles: u64, // `cycles` plus the peak per-class register-spill penalty.
     cycles: u64, // Sum of per-node cycle latencies across the schedule.
-    throughput_q4: u64, // Sum of reciprocal throughputs in quarter-cycles.
+    throughput_quarter_cycles: u64, // Sum of reciprocal throughputs in quarter-cycles.
     exact_losses: u64, // Count of scheduled classes that dropped exact-arithmetic provenance.
 }
 
@@ -394,7 +400,7 @@ struct ForestScore {
 pub(crate) struct ClassCost {
     pub(crate) cycle_cost: u32,
     subtree_bytes: u64,
-    pub(crate) throughput_q4: u32,
+    pub(crate) throughput_quarter_cycles: u32,
     /// Peak register need in the winning node's own register file class.
     pub(crate) regs_needed: u16,
     pub(crate) gpr_regs_needed: u16,
@@ -829,14 +835,14 @@ impl DpExtraction {
             }
             let op = model.node_cost(node);
             cycles += u64::from(op.latency);
-            throughput += u64::from(op.recip_throughput_q4);
+            throughput += u64::from(op.cycles_per_issue_quarter_cycles);
             peak_gprs = peak_gprs.max(cost.gpr_regs_needed);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
-        let bottleneck_q4 = simd::graph_score(eg, self, model, &schedule, roots);
+        let bottleneck_quarter_cycles = simd::graph_score(eg, self, model, &schedule, roots);
         ForestScore {
-            bottleneck_q4,
-            excess_gprs: if bottleneck_q4 == 0 {
+            bottleneck_quarter_cycles,
+            excess_gprs: if bottleneck_quarter_cycles == 0 {
                 model.scalar_pressure(peak_gprs)
             } else {
                 0
@@ -844,7 +850,7 @@ impl DpExtraction {
             bytes,
             penalized_cycles: cycles + u64::from(spill),
             cycles,
-            throughput_q4: throughput,
+            throughput_quarter_cycles: throughput,
             exact_losses,
         }
     }
@@ -904,7 +910,8 @@ impl DpExtraction {
                 let vector = model.prices_simd() && node.reg_class() == RegFileClass::Vec128;
                 let mut cycle_cost = op_cost.latency;
                 let mut literal_reads = 0u8;
-                let mut throughput_q4 = u32::from(op_cost.recip_throughput_q4);
+                let mut throughput_quarter_cycles =
+                    u32::from(op_cost.cycles_per_issue_quarter_cycles);
                 let mut child_gpr_regs = [0u16; 3];
                 let mut child_vec_regs = [0u16; 3];
                 let mut max_child_gpr = 0u16;
@@ -933,7 +940,8 @@ impl DpExtraction {
                     // A shared value may be ready, but producing it still takes
                     // execution resources. Keep that tie-breaker so a folded
                     // shift can win even when another producer benefits from reuse.
-                    throughput_q4 = throughput_q4.saturating_add(cc.throughput_q4);
+                    throughput_quarter_cycles =
+                        throughput_quarter_cycles.saturating_add(cc.throughput_quarter_cycles);
                     child_gpr_regs[i] = cc.gpr_regs_needed;
                     child_vec_regs[i] = cc.vec_regs_needed;
                     max_child_gpr = max_child_gpr.max(cc.gpr_regs_needed);
@@ -952,10 +960,10 @@ impl DpExtraction {
                 };
                 let budget = model.register_budget();
                 let spill_penalty = budget.spill_cycles(gpr_regs_needed, vec_regs_needed);
-                let bottleneck_q4 = if vector {
-                    budget.bottleneck_q4(
+                let bottleneck_quarter_cycles = if vector {
+                    budget.bottleneck_quarter_cycles(
                         cycle_cost.saturating_mul(4),
-                        throughput_q4,
+                        throughput_quarter_cycles,
                         gpr_regs_needed,
                         vec_regs_needed,
                     )
@@ -969,7 +977,7 @@ impl DpExtraction {
                 let candidate = ClassCost {
                     subtree_bytes,
                     cycle_cost,
-                    throughput_q4,
+                    throughput_quarter_cycles,
                     regs_needed,
                     gpr_regs_needed,
                     vec_regs_needed,
@@ -980,7 +988,7 @@ impl DpExtraction {
                 // external home live across an overlapping output copy.
                 minimum_bytes = minimum_bytes.min(subtree_bytes);
                 let key = (
-                    bottleneck_q4,
+                    bottleneck_quarter_cycles,
                     if vector {
                         0
                     } else {
@@ -990,7 +998,7 @@ impl DpExtraction {
                     literal_reads,
                     total_cost,
                     cycle_cost,
-                    throughput_q4,
+                    throughput_quarter_cycles,
                     regs_needed,
                     exact_penalty,
                     tie_rank,
@@ -1001,7 +1009,7 @@ impl DpExtraction {
                         && literal_reads == 0
                         && total_cost == 0
                         && cycle_cost == 0
-                        && throughput_q4 == 0
+                        && throughput_quarter_cycles == 0
                         && regs_needed == 1
                         && exact_penalty == 0
                         && tie_rank == 0
@@ -1175,7 +1183,7 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
     }
 }
 
-/// Deterministic tie-breaker when two e-nodes have identical `(total_cost, cycle_cost, throughput_q4, regs_needed)`.
+/// Deterministic tie-breaker when two e-nodes have identical `(total_cost, cycle_cost, throughput_quarter_cycles, regs_needed)`.
 /// Prefers already-live `External` values, then `Const`/`VecZero`, then fused ISA ops.
 #[inline]
 const fn node_tie_rank(node: ENode) -> u8 {

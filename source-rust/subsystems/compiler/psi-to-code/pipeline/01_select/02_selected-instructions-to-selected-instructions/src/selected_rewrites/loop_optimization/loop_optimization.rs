@@ -368,7 +368,7 @@ fn evaluate_loop_candidate_with_versioning(
         shared_extensions: 0,
         reused_addresses: 0,
         arithmetic: plan.arithmetic_count,
-        arithmetic_q4: plan.arithmetic_q4,
+        arithmetic_quarter_cycles: plan.arithmetic_quarter_cycles,
         reduction: None,
         invariant_vectors: 0,
         peak_vectors: plan.peak_vectors,
@@ -411,8 +411,8 @@ fn evaluate_loop_candidate_with_versioning(
         &constraints,
         LoopShape::vector_group(2, 1, 1, false),
     );
-    let narrow_cycles_per_group_q4 = narrow_eval.total_cycles_q4.saturating_mul(2);
-    let wide_cycles_per_group_q4 = wide_eval.total_cycles_q4;
+    let narrow_quarter_cycles_per_group = narrow_eval.total_quarter_cycles.saturating_mul(2);
+    let wide_quarter_cycles_per_group = wide_eval.total_quarter_cycles;
     let known_trip_groups = match candidate.bound {
         LoopBound::Runtime(_) => None,
         LoopBound::Constant(limit) => Some((limit / candidate.step) / 2),
@@ -423,8 +423,8 @@ fn evaluate_loop_candidate_with_versioning(
         availability,
         candidate.header_block,
         avx2,
-        narrow_cycles_per_group_q4,
-        wide_cycles_per_group_q4,
+        narrow_quarter_cycles_per_group,
+        wide_quarter_cycles_per_group,
         wide_eval.tier2.is_feasible(),
         known_trip_groups,
         VersioningCostBreakdown::X86_AVX2_DEFAULT,
@@ -678,7 +678,7 @@ fn evaluate_loop_candidate(
         shared_extensions: 0,
         reused_addresses: 0,
         arithmetic: plan.arithmetic_count,
-        arithmetic_q4: plan.arithmetic_q4,
+        arithmetic_quarter_cycles: plan.arithmetic_quarter_cycles,
         reduction: None,
         invariant_vectors: 0,
         peak_vectors: plan.peak_vectors,

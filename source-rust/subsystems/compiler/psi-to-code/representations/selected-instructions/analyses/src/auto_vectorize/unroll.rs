@@ -35,7 +35,7 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
         shared_extensions: 0,
         reused_addresses: 0,
         arithmetic: 0,
-        arithmetic_q4: 0,
+        arithmetic_quarter_cycles: 0,
         reduction: None,
         invariant_vectors: 0,
         peak_vectors: 0,
@@ -77,7 +77,7 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                     | Operation::Accumulate(Extension::UnsignedByteToWord, _) => return None,
                 };
                 demand.arithmetic += 1;
-                demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
+                demand.arithmetic_quarter_cycles += u32::from(cost.cycles_per_issue_quarter_cycles);
             }
             VecDagNode::Broadcast(source) => {
                 demand.invariant_vectors = demand.invariant_vectors.saturating_add(1);
@@ -93,7 +93,8 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
             }
             VecDagNode::SignExtend { .. } if x86 => {
                 demand.arithmetic += 2;
-                demand.arithmetic_q4 += 2 * u32::from(profile.shift.recip_throughput_q4);
+                demand.arithmetic_quarter_cycles +=
+                    2 * u32::from(profile.shift.cycles_per_issue_quarter_cycles);
             }
             VecDagNode::Binary { op, .. } => {
                 let cost = match op {
@@ -110,12 +111,12 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                                     | absolute_difference::Operation::WrappedWords
                             ) {
                                 demand.arithmetic += 1;
-                                demand.arithmetic_q4 +=
-                                    u32::from(profile.int_alu.recip_throughput_q4);
+                                demand.arithmetic_quarter_cycles +=
+                                    u32::from(profile.int_alu.cycles_per_issue_quarter_cycles);
                             } else {
                                 demand.arithmetic += 2;
-                                demand.arithmetic_q4 +=
-                                    2 * u32::from(profile.int_alu.recip_throughput_q4);
+                                demand.arithmetic_quarter_cycles +=
+                                    2 * u32::from(profile.int_alu.cycles_per_issue_quarter_cycles);
                             }
                         } else if !x86
                             && matches!(
@@ -125,7 +126,8 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                             )
                         {
                             demand.arithmetic += 1;
-                            demand.arithmetic_q4 += u32::from(profile.int_alu.recip_throughput_q4);
+                            demand.arithmetic_quarter_cycles +=
+                                u32::from(profile.int_alu.cycles_per_issue_quarter_cycles);
                         }
                         profile.int_alu
                     }
@@ -161,12 +163,13 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                     VectorBinaryOp::AddF32x4 | VectorBinaryOp::SubF32x4 => profile.f32_alu,
                 };
                 demand.arithmetic += 1;
-                demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
+                demand.arithmetic_quarter_cycles += u32::from(cost.cycles_per_issue_quarter_cycles);
             }
             VecDagNode::Select { .. } => {
                 let ops = if x86 { 4 } else { 2 };
                 demand.arithmetic += ops;
-                demand.arithmetic_q4 += ops * u32::from(profile.int_alu.recip_throughput_q4);
+                demand.arithmetic_quarter_cycles +=
+                    ops * u32::from(profile.int_alu.cycles_per_issue_quarter_cycles);
             }
             VecDagNode::Widening(_) | VecDagNode::SignExtend { .. } => return None,
         }
@@ -181,7 +184,7 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
         };
         demand.reduction = Some(operation);
         demand.arithmetic += 1;
-        demand.arithmetic_q4 += u32::from(operation.recip_throughput_q4);
+        demand.arithmetic_quarter_cycles += u32::from(operation.cycles_per_issue_quarter_cycles);
         // The seed survives the loop until the vector exit.
         demand.live_gprs = demand.live_gprs.saturating_add(1);
     }
@@ -1600,14 +1603,14 @@ mod score_tests {
     #[test]
     fn score_twice_saturates_and_select_short_circuits_below_two_vectors() {
         let saturated = Score {
-            cycles_q4: u32::MAX - 1,
+            quarter_cycles: u32::MAX - 1,
             instructions: (u32::MAX / 2) + 10,
         }
         .twice();
         assert_eq!(
             saturated,
             Score {
-                cycles_q4: u32::MAX,
+                quarter_cycles: u32::MAX,
                 instructions: u32::MAX,
             }
         );
@@ -1621,7 +1624,7 @@ mod score_tests {
             shared_extensions: 0,
             reused_addresses: 0,
             arithmetic: 1,
-            arithmetic_q4: 1,
+            arithmetic_quarter_cycles: 1,
             reduction: None,
             invariant_vectors: 0,
             peak_vectors: 1,
