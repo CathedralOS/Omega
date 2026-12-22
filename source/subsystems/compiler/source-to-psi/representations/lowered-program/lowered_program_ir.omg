@@ -135,6 +135,11 @@ public const OP_STORAGE_ADDRESS: u8 = 54u8;
 // ByteSequencePredicate reads the byte view in arg_a. arg_b holds the
 // language-core predicate index. The result is a plain boolean.
 public const OP_BYTE_PREDICATE: u8 = 55u8;
+// Little-endian word access. arg_a is the byte view and arg_b the byte
+// offset. The read result or the write operand in imm_u64 supplies the
+// word type (u32 or u64). Unlike indexing, the proof spans multiple bytes.
+public const OP_BYTE_WORD_READ: u8 = 56u8;
+public const OP_BYTE_WORD_WRITE: u8 = 57u8;
 
 public const ATOMIC_OP_LOAD: u32 = 1u32;
 public const ATOMIC_OP_STORE: u32 = 2u32;

@@ -1592,25 +1592,90 @@ public machine test_installed_byte_observations_read_shared_slices(
     check(published.ok && published.written > 0 && published.entry_machine_id != 0);
 }
 
-machine lower_observations(
-    work: @mutable |envelope|::Stage06Workspace
+machine lower_byte_module(
+    words: bool8,
+    pair: @mutable PreparedPair,
+    program: @mutable |ir|::LoweredProgram
 )
     crashes? Trap {
-    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; machine main() { let bytes: @[u8] = \"ok\"; let a: bool8 = |obs|::valid_utf8(bytes); let b: bool8 = |obs|::no_nul(bytes); let c: bool8 = |obs|::ascii_only(bytes); let d: bool8 = |obs|::non_empty(bytes); let accepted: bool8 = a && b && c && d; }language/core/collections/byte_observation.omg// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine no_nul<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine ascii_only<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine non_empty<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u32\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine load_u64_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u64\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u32_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u32\n)\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u64_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u64\n)\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n";
-    let entry: @[u8] = @bytes[..309];
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; machine main() { let bytes: @[u8] = \"ok\"; let a: bool8 = |obs|::valid_utf8(bytes); let b: bool8 = |obs|::no_nul(bytes); let c: bool8 = |obs|::ascii_only(bytes); let d: bool8 = |obs|::non_empty(bytes); let accepted: bool8 = a && b && c && d; }language/core/collections/byte_observation.omg// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine no_nul<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine ascii_only<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\npublic machine non_empty<'input>(\n    bytes: @'input [u8]\n) -> bool8\n    reaches none;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u32\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine load_u64_le<'input>(\n    bytes: @'input [u8],\n    offset: u64\n) -> u64\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u32_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u32\n)\n    requires embed(offset) + 4 <= embed(bytes.length)\n    reaches none;\n\npublic machine store_u64_le<'input>(\n    bytes: @'input mutable [u8],\n    offset: u64,\n    value: u64\n)\n    requires embed(offset) + 8 <= embed(bytes.length)\n    reaches none;\nuse {omega}/language/core/collections/byte_observation.omg as words; machine main(source: @[u8], destination: @mutable [u8]) { |words|::store_u32_le(destination, 1, |words|::load_u32_le(source, 2)); |words|::store_u64_le(destination, 3, |words|::load_u64_le(source, 4)); }";
+    let start: u64 = match words {
+        true -> 1830,
+        false -> 0
+    };
+    let end: u64 = match words {
+        true -> bytes.length,
+        false -> 309
+    };
+    check(start <= end && end <= bytes.length);
+    let entry: @[u8] = @bytes[start..end];
     let files: [|custody|::SourceFile; 2] = [
-        file(0, 0, entry.length),
+        file(0, start, entry.length),
         |custody|::SourceFile {
             source_id: |source_text|::source_id_new(1),
             origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
-            path: |custody|::TextSpan { start: entry.length, len: 46 },
+            path: |custody|::TextSpan { start: 309, len: 46 },
             source: |custody|::TextSpan { start: 355, len: 1475 },
             ..
         }
     ];
+    prepare_files(bytes, entry, @files[..], pair);
+    check(lower_files(bytes, entry, pair, program) in |lower|::ModuleResult::Complete);
+}
+
+public machine test_installed_byte_words_preserve_view_offset_and_width()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
     mutable pair: PreparedPair;
-    prepare_files(bytes, entry, @files[..], @mutable pair);
-    check(lower_files(bytes, entry, @mutable pair, @mutable work.lowered) in |lower|::ModuleResult::Complete);
+    lower_byte_module(true, @mutable pair, @mutable program);
+    check(accesses(@program, 0, 0, 0) == 4);
+
+    machine accesses(
+        program: @|ir|::LoweredProgram,
+        at: u64,
+        count: u32,
+        read: u64
+    ) -> u32
+        crashes? Trap
+        terminates by ((program.inst_count as u64) -| at) {
+        transition {
+            at >= (program.inst_count as u64) -> count,
+            at >= program.insts.length -> 0,
+            _ -> {
+                let inst: |ir|::LoweredInst = program.insts[at];
+                check(inst.op != |ir|::OP_CALL);
+                let load: bool8 = inst.op == |ir|::OP_BYTE_WORD_READ;
+                transition load || inst.op == |ir|::OP_BYTE_WORD_WRITE {
+                    false -> accesses(program, at + 1, count, read),
+                    true -> {
+                        check(inst.arg_a > 0 && (inst.arg_a as u64) <= at && inst.arg_b > 0 && (inst.arg_b as u64) <= at);
+                        let offset: |ir|::LoweredInst = program.insts[(inst.arg_b as u64) - 1];
+                        check(offset.type_id == |types|::TYPE_U64 && offset.op == |ir|::OP_CONST_UINT);
+                        transition load {
+                            true -> {
+                                check(inst.imm_u64 == 0 && ((count == 0 && inst.type_id == |types|::TYPE_U32 && offset.imm_u64 == 2) || (count == 2
+                                    && inst.type_id == |types|::TYPE_U64 && offset.imm_u64 == 4)));
+                                accesses(program, at + 1, count +| 1, at + 1)
+                            },
+                            false -> {
+                                check(read > 0 && inst.imm_u64 == read && inst.type_id == |types|::TYPE_UNIT && offset.imm_u64 == (count as u64));
+                                accesses(program, at + 1, count +| 1, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_observations(
+    work: @mutable |envelope|::Stage06Workspace
+)
+    crashes? Trap {
+    mutable pair: PreparedPair;
+    lower_byte_module(false, @mutable pair, @mutable work.lowered);
     let result: u32 = |types|::find_boolean(@pair.typed.pool, 8);
     check(result != |types|::TYPE_NONE && observations(@work.lowered, result, 0, 0) == 4);
     work.parsed = pair.pages[0].parsed;
