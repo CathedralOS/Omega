@@ -498,10 +498,9 @@ machine walk(
                 row.shape_kind > 7u64 -> invalid,
                 record && (current.next > current.end || current.end > fields.length) -> invalid,
                 current.next < current.end -> {
-                    let id: u64 = match {
-                        !record -> row.target_type,
-                        current.next < fields.length -> fields[current.next],
-                        _ -> 0u64
+                    let id: u64 = match record {
+                        true -> fields[current.next],
+                        false -> row.target_type
                     };
                     let prefix: u64 = $dense_prefix;
                     let found: TypeLookup = match prefix <= declarations.length {
