@@ -16,7 +16,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_mathematical_kernel" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/binary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "term/arena" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/bitwise_and_binary_bridge" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "arithmetic/ieee_and_bitwise_arithmetic" }));
@@ -25,6 +24,7 @@ machine build(
     _ = builder.tests.group::<|remap_tests|::TermRemapTests::run>();
     _ = builder.tests.group::<|block_tests|::InductiveBlockTests::run>();
     _ = builder.tests.group::<|integer_tests|::IntegerSignatureTests::run>();
+    _ = builder.tests.group::<|integer_tests|::BinarySignatureTests::run>();
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
     _ = builder.tests.group::<|evidence_tests|::ProofEvidenceTests::run>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();

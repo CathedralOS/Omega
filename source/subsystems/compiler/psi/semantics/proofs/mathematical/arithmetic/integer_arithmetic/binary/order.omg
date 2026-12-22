@@ -1,0 +1,2539 @@
+// Prove comparison reflexivity, equality and transitivity for unsigned and signed binary numerals.
+use binary/operations.omg;
+use integer_core_and_order.omg as ico;
+use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
+use {psi_mathematical_term_arena}/signature_shape.omg as shape;
+
+const CMP3_LT: u8 = 0u8;
+const CMP3_EQ: u8 = 1u8;
+const CMP3_GT: u8 = 2u8;
+
+public machine emit(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> |ico|::BinaryOrderLaws {
+    let pos_helpers: PosOrderLawHelpers = emit_pos_order_helpers(terms, decls, state, binary_ops, memo, work);
+    let bin_eq_sym: u32 = emit_bin_eq_sym_def(terms, decls, state, binary_ops, pos_helpers.pos_eq_sym);
+    let bin_eq_true_to_id: u32 = emit_bin_eq_true_to_id_def(terms, decls, state, binary_ops, pos_helpers.pos_eq_true_to_id, memo, work);
+    let bin_eq_to_le: u32 = emit_bin_weaken_def(terms, decls, state, binary_ops, pos_helpers, false, memo, work);
+    let bin_lt_to_le: u32 = emit_bin_weaken_def(terms, decls, state, binary_ops, pos_helpers, true, memo, work);
+    let bin_eq_trans: u32 = emit_bin_eq_trans_def(terms, decls, state, binary_ops, bin_eq_true_to_id, memo, work);
+    let bin_le_trans: u32 = emit_bin_trans_def(terms, decls, state, binary_ops, pos_helpers, false, false, memo, work);
+    let bin_lt_trans: u32 = emit_bin_trans_def(terms, decls, state, binary_ops, pos_helpers, true, true, memo, work);
+    let bin_lt_le_trans: u32 = emit_bin_trans_def(terms, decls, state, binary_ops, pos_helpers, true, false, memo, work);
+    let bin_le_lt_trans: u32 = emit_bin_trans_def(terms, decls, state, binary_ops, pos_helpers, false, true, memo, work);
+    let bin_pos_ne_zero: u32 = emit_bin_nonzero_ne_zero_def(terms, decls, state, binary_ops, true, memo, work);
+    let bin_neg_ne_zero: u32 = emit_bin_nonzero_ne_zero_def(terms, decls, state, binary_ops, false, memo, work);
+
+    |ico|::BinaryOrderLaws {
+        bin_eq_sym: bin_eq_sym,
+        bin_eq_true_to_id: bin_eq_true_to_id,
+        bin_eq_to_le: bin_eq_to_le,
+        bin_lt_to_le: bin_lt_to_le,
+        bin_eq_trans: bin_eq_trans,
+        bin_le_trans: bin_le_trans,
+        bin_lt_trans: bin_lt_trans,
+        bin_lt_le_trans: bin_lt_le_trans,
+        bin_le_lt_trans: bin_le_lt_trans,
+        bin_pos_ne_zero: bin_pos_ne_zero,
+        bin_neg_ne_zero: bin_neg_ne_zero
+    }
+}
+
+data PosOrderLawHelpers [copy] {
+    cmp3_is_eq_true: u32;
+    cmp3_is_lt_true: u32;
+    pos_cmp_acc_refl: u32;
+    pos_cmp_acc_eq_spec: u32;
+    pos_cmp_acc_flip: u32;
+    pos_cmp_acc_mono: u32;
+    pos_cmp_acc_trans: u32;
+    pos_eq_sym: u32;
+    pos_eq_true_to_id: u32;
+    pos_eq_to_le: u32;
+    pos_lt_to_le: u32;
+    pos_le_trans: u32;
+    pos_lt_trans: u32;
+    pos_lt_le_trans: u32;
+    pos_le_lt_trans: u32;
+}
+
+machine proof_var_at(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    scope_depth: u32,
+    binder_depth: u32
+) -> u32 {
+    match binder_depth < scope_depth {
+        false -> {
+            state.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
+            0u32
+        },
+        true -> |ico|::term_variable(state, terms, (scope_depth - 1u32) - binder_depth)
+    }
+}
+
+machine cmp3_ctor_decl(
+    binary_ops: |ico|::BinaryOps,
+    tag_value: u8
+) -> u32 {
+    match tag_value {
+        0u8 -> binary_ops.cmp_lt,
+        1u8 -> binary_ops.cmp_eq,
+        _ -> binary_ops.cmp_gt
+    }
+}
+
+machine proof_cmp3_disc(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    left_tag: u8,
+    right_tag: u8,
+    goal_term: u32,
+    eq_proof: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let rec_level_one: u32 = |ico|::term_constant_level(state, terms, binary_ops.cmp3_rec, |ico|::TYPE_ONE);
+    let left_const: u32 = |ico|::term_constant_zero(state, terms, cmp3_ctor_decl(binary_ops, left_tag));
+    let right_const: u32 = |ico|::term_constant_zero(state, terms, cmp3_ctor_decl(binary_ops, right_tag));
+    let bound_w_one: u32 = |ico|::term_variable(state, terms, 0u32);
+    let id_dom: u32 = |ico|::term_id(state, terms, cmp3_type, left_const, bound_w_one);
+    let bound_w_two: u32 = |ico|::term_variable(state, terms, 1u32);
+    let goal_shifted: u32 = |ico|::term_shift(state, terms, memo, work, goal_term, 0u32, 2u32);
+    let self_id: u32 = |ico|::term_id(state, terms, cmp3_type, left_const, left_const);
+    let type_zero: u32 = |ico|::term_sort_type(state, terms, |ico|::TYPE_ZERO);
+    let disc_motive: u32 = |ico|::term_lambda(state, terms, cmp3_type, type_zero);
+    let branch_zero: u32 = match left_tag == CMP3_LT {
+        true -> self_id,
+        false -> goal_shifted
+    };
+    let branch_one: u32 = match left_tag == CMP3_EQ {
+        true -> self_id,
+        false -> goal_shifted
+    };
+    let branch_two: u32 = match left_tag == CMP3_GT {
+        true -> self_id,
+        false -> goal_shifted
+    };
+    let rec_args: [u32; 5] = [disc_motive, branch_zero, branch_one, branch_two, bound_w_two];
+    let inner_body: u32 = |ico|::term_apply_many(state, terms, rec_level_one, @rec_args[..]);
+    let inner_lam: u32 = |ico|::term_lambda(state, terms, id_dom, inner_body);
+    let motive: u32 = |ico|::term_lambda(state, terms, cmp3_type, inner_lam);
+    let base_refl: u32 = |ico|::term_refl(state, terms, cmp3_type, left_const);
+    |ico|::term_id_elim(state, terms, motive, base_refl, right_const, eq_proof)
+}
+
+machine proof_bin_nonzero_ne_zero(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    is_positive: bool8,
+    left_term: u32,
+    eq_proof: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let bin_int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let bin_pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let empty_type: u32 = |ico|::term_empty(state, terms);
+    let box_empty: u32 = |ico|::term_box(state, terms, empty_type);
+    let type_zero: u32 = |ico|::term_sort_type(state, terms, |ico|::TYPE_ZERO);
+    let rec_level_one: u32 = |ico|::term_constant_level(state, terms, binary_ops.bin_int_rec, |ico|::TYPE_ONE);
+    let disc_motive: u32 = |ico|::term_lambda(state, terms, bin_int_type, type_zero);
+    let pos_result: u32 = match is_positive {
+        true -> two_type,
+        false -> box_empty
+    };
+    let neg_result: u32 = match is_positive {
+        true -> box_empty,
+        false -> two_type
+    };
+    let branch_pos: u32 = |ico|::term_lambda(state, terms, bin_pos_type, pos_result);
+    let branch_neg: u32 = |ico|::term_lambda(state, terms, bin_pos_type, neg_result);
+    let bound_x: u32 = |ico|::term_variable(state, terms, 0u32);
+    let disc_args: [u32; 5] = [disc_motive, box_empty, branch_pos, branch_neg, bound_x];
+    let disc_body: u32 = |ico|::term_apply_many(state, terms, rec_level_one, @disc_args[..]);
+    let disc_pred: u32 = |ico|::term_lambda(state, terms, bin_int_type, disc_body);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let boxed_empty_proof: u32 = |ico|::proof_transport(state, terms, memo, work, bin_int_type, disc_pred, left_term, zero_const, eq_proof, two_zero);
+    let unbox_motive: u32 = |ico|::term_lambda(state, terms, box_empty, empty_type);
+    let bound_empty: u32 = |ico|::term_variable(state, terms, 0u32);
+    let unbox_body: u32 = |ico|::term_lambda(state, terms, empty_type, bound_empty);
+    |ico|::term_box_elim(state, terms, unbox_motive, unbox_body, boxed_empty_proof)
+}
+
+machine proof_bin_case(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    motive_term: u32,
+    scrutinee_term: u32,
+    branch_zero: u32,
+    branch_pos: u32,
+    branch_neg: u32
+) -> u32 {
+    let rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.bin_int_rec, |ico|::TYPE_ZERO);
+    let rec_args: [u32; 5] = [
+        motive_term,
+        branch_zero,
+        branch_pos,
+        branch_neg,
+        scrutinee_term
+    ];
+    |ico|::term_apply_many(state, terms, rec_zero, @rec_args[..])
+}
+
+machine emit_cmp3_pred_true_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    is_lt_predicate: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.cmp3_rec, |ico|::TYPE_ZERO);
+    let pred_decl: u32 = match is_lt_predicate {
+        true -> binary_ops.cmp3_is_lt,
+        false -> binary_ops.cmp3_is_eq
+    };
+    let target_ctor_decl: u32 = match is_lt_predicate {
+        true -> binary_ops.cmp_lt,
+        false -> binary_ops.cmp_eq
+    };
+    let target_const: u32 = |ico|::term_constant_zero(state, terms, target_ctor_decl);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+
+    let x_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pred_x: u32 = |ico|::term_apply1(state, terms, pred_decl, x_var);
+    let hyp_ty: u32 = |ico|::term_id(state, terms, two_type, pred_x, two_one);
+    let concl_ty: u32 = |ico|::term_id(state, terms, cmp3_type, x_var, target_const);
+    let body_prop: u32 = |ico|::term_arrow(state, terms, memo, work, hyp_ty, concl_ty);
+    let def_type: u32 = |ico|::term_pi(state, terms, cmp3_type, body_prop);
+    let motive: u32 = |ico|::term_lambda(state, terms, cmp3_type, body_prop);
+
+    let id_01: u32 = |ico|::term_id(state, terms, two_type, two_zero, two_one);
+    let id_11: u32 = |ico|::term_id(state, terms, two_type, two_one, two_one);
+    let h_var: u32 = |ico|::term_variable(state, terms, 0u32);
+
+    let refl_target: u32 = |ico|::term_refl(state, terms, cmp3_type, target_const);
+    let refl_branch: u32 = |ico|::term_lambda(state, terms, id_11, refl_target);
+
+    let lt_goal: u32 = |ico|::term_id(state, terms, cmp3_type, lt_const, target_const);
+    let lt_absurd_body: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, lt_goal, h_var);
+    let lt_absurd_branch: u32 = |ico|::term_lambda(state, terms, id_01, lt_absurd_body);
+
+    let eq_goal: u32 = |ico|::term_id(state, terms, cmp3_type, eq_const, target_const);
+    let eq_absurd_body: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, eq_goal, h_var);
+    let eq_absurd_branch: u32 = |ico|::term_lambda(state, terms, id_01, eq_absurd_body);
+
+    let gt_goal: u32 = |ico|::term_id(state, terms, cmp3_type, gt_const, target_const);
+    let gt_absurd_body: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, gt_goal, h_var);
+    let gt_branch: u32 = |ico|::term_lambda(state, terms, id_01, gt_absurd_body);
+
+    let lt_branch: u32 = match is_lt_predicate {
+        true -> refl_branch,
+        false -> lt_absurd_branch
+    };
+    let eq_branch: u32 = match is_lt_predicate {
+        true -> eq_absurd_branch,
+        false -> refl_branch
+    };
+
+    let rec_args: [u32; 5] = [motive, lt_branch, eq_branch, gt_branch, x_var];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, cmp3_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 2, |shape|::Conclusion::Identity { declaration: binary_ops.cmp3 })
+}
+
+machine emit_pos_cmp_acc_refl_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+
+    let a_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let acc_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cmp_aa: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_var, a_var, acc_var);
+    let id_eq: u32 = |ico|::term_id(state, terms, cmp3_type, cmp_aa, acc_var);
+    let inner_pi: u32 = |ico|::term_pi(state, terms, cmp3_type, id_eq);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, inner_pi);
+    let motive: u32 = |ico|::term_lambda(state, terms, pos_type, inner_pi);
+
+    let c1_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_refl: u32 = |ico|::term_refl(state, terms, cmp3_type, c1_acc);
+    let c1: u32 = |ico|::term_lambda(state, terms, cmp3_type, c1_refl);
+
+    let ih_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let step_ih: u32 = |ico|::term_lambda(state, terms, inner_pi, ih_var);
+    let step_branch: u32 = |ico|::term_lambda(state, terms, pos_type, step_ih);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let rec_args: [u32; 5] = [motive, c1, step_branch, step_branch, outer_a];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 2, |shape|::Conclusion::Identity { declaration: binary_ops.cmp3 })
+}
+
+machine build_eq_spec_goal(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    left_term: u32,
+    right_term: u32,
+    acc_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+    let id_ab: u32 = |ico|::term_id(state, terms, pos_type, left_term, right_term);
+    let acc_shifted: u32 = |ico|::term_shift(state, terms, memo, work, acc_term, 0u32, 1u32);
+    let id_acc: u32 = |ico|::term_id(state, terms, cmp3_type, acc_shifted, eq_const);
+    |ico|::term_sigma(state, terms, id_ab, id_acc)
+}
+
+machine build_eq_spec_step_branch(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_is_one: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+    let ctor_a: u32 = match bit_is_one {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+
+    // IH type under `a'` (depth 0): Pi(b : BinPos) (acc : Cmp3). cmp(a', b, acc) = CEq -> goal(a', b, acc)
+    let ih_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ih_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ih_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ih_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ih_a, ih_b, ih_acc);
+    let ih_h: u32 = |ico|::term_id(state, terms, cmp3_type, ih_cmp, eq_const);
+    let ih_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, ih_a, ih_b, ih_acc, memo, work);
+    let ih_arr: u32 = |ico|::term_arrow(state, terms, memo, work, ih_h, ih_goal);
+    let ih_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, ih_arr);
+    let ih_type: u32 = |ico|::term_pi(state, terms, pos_type, ih_pi_acc);
+
+    // Motive mb under `a'`(0), `ih`(1), `b`(2) -> inside `b_`(3), `acc`(4):
+    let mb_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let mb_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, mb_a);
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, mb_xa, mb_b, mb_acc);
+    let mb_h: u32 = |ico|::term_id(state, terms, cmp3_type, mb_cmp, eq_const);
+    let mb_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, mb_xa, mb_b, mb_acc, memo, work);
+    let mb_arr: u32 = |ico|::term_arrow(state, terms, memo, work, mb_h, mb_goal);
+    let mb_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, mb_arr);
+    let motive_b: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_acc);
+
+    // Branch b = POne: under `a'`(0), `ih`(1), `b`(2), `acc`(3), `h`(4): a'=var(4), acc=var(1), h=var(0)
+    let b1_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let b1_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, b1_a);
+    let b1_acc: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b1_h: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b1_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, b1_xa, one_const, b1_acc, memo, work);
+    let b1_body: u32 = proof_cmp3_disc(terms, state, binary_ops, CMP3_GT, CMP3_EQ, b1_goal, b1_h, memo, work);
+    let id_gt_eq: u32 = |ico|::term_id(state, terms, cmp3_type, gt_const, eq_const);
+    let b1_lh: u32 = |ico|::term_lambda(state, terms, id_gt_eq, b1_body);
+    let branch_one: u32 = |ico|::term_lambda(state, terms, cmp3_type, b1_lh);
+
+    // Branch b = PX0 b0: inside pos_case(depth 5: a'=0, ih=1, b=2, b0=3, _ihb=4),
+    // then `acc`(5) -> depth 6 (`a'`=var(5), `b0`=var(2), `acc`=var(0)),
+    // then `h`(6) -> depth 7 (`a'`=var(6), `ih`=var(5), `b0`=var(3), `acc`=var(1), `h`=var(0)).
+    let x0_a_d6: u32 = |ico|::term_variable(state, terms, 5u32);
+    let x0_b0_d6: u32 = |ico|::term_variable(state, terms, 2u32);
+    let x0_acc_d6: u32 = |ico|::term_variable(state, terms, 0u32);
+    let x0_rec_acc_d6: u32 = match bit_is_one {
+        true -> gt_const,
+        false -> x0_acc_d6
+    };
+    let x0_cmp_d6: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, x0_a_d6, x0_b0_d6, x0_rec_acc_d6);
+    let x0_h_ty: u32 = |ico|::term_id(state, terms, cmp3_type, x0_cmp_d6, eq_const);
+
+    let x0_a_d7: u32 = |ico|::term_variable(state, terms, 6u32);
+    let x0_ih_d7: u32 = |ico|::term_variable(state, terms, 5u32);
+    let x0_b0_d7: u32 = |ico|::term_variable(state, terms, 3u32);
+    let x0_acc_d7: u32 = |ico|::term_variable(state, terms, 1u32);
+    let x0_h_d7: u32 = |ico|::term_variable(state, terms, 0u32);
+    let x0_rec_acc_d7: u32 = match bit_is_one {
+        true -> gt_const,
+        false -> x0_acc_d7
+    };
+    let x0_ih_args: [u32; 3] = [x0_b0_d7, x0_rec_acc_d7, x0_h_d7];
+    let x0_res: u32 = |ico|::term_apply_many(state, terms, x0_ih_d7, @x0_ih_args[..]);
+    let x0_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, x0_a_d7);
+    let x0_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, x0_b0_d7);
+    let x0_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, x0_xa, x0_xb, x0_acc_d7, memo, work);
+    let x0_res_snd: u32 = |ico|::term_snd(state, terms, x0_res);
+    let x0_body: u32 = build_eq_spec_branch_conclusion(
+        terms,
+        state,
+        binary_ops,
+        bit_is_one,
+        CMP3_GT,
+        binary_ops.pos_x0,
+        x0_a_d7,
+        x0_b0_d7,
+        x0_res,
+        x0_res_snd,
+        x0_goal,
+        memo,
+        work
+    );
+    let x0_lh: u32 = |ico|::term_lambda(state, terms, x0_h_ty, x0_body);
+    let branch_x0_body: u32 = |ico|::term_lambda(state, terms, cmp3_type, x0_lh);
+
+    // Branch b = PX1 b1: same depths as PX0 b0.
+    let x1_rec_acc_d6: u32 = match bit_is_one {
+        true -> x0_acc_d6,
+        false -> lt_const
+    };
+    let x1_cmp_d6: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, x0_a_d6, x0_b0_d6, x1_rec_acc_d6);
+    let x1_h_ty: u32 = |ico|::term_id(state, terms, cmp3_type, x1_cmp_d6, eq_const);
+
+    let x1_rec_acc_d7: u32 = match bit_is_one {
+        true -> x0_acc_d7,
+        false -> lt_const
+    };
+    let x1_ih_args: [u32; 3] = [x0_b0_d7, x1_rec_acc_d7, x0_h_d7];
+    let x1_res: u32 = |ico|::term_apply_many(state, terms, x0_ih_d7, @x1_ih_args[..]);
+    let x1_xb: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, x0_b0_d7);
+    let x1_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, x0_xa, x1_xb, x0_acc_d7, memo, work);
+    let x1_res_snd: u32 = |ico|::term_snd(state, terms, x1_res);
+    let x1_body: u32 = build_eq_spec_branch_conclusion(
+        terms,
+        state,
+        binary_ops,
+        !bit_is_one,
+        CMP3_LT,
+        binary_ops.pos_x1,
+        x0_a_d7,
+        x0_b0_d7,
+        x1_res,
+        x1_res_snd,
+        x1_goal,
+        memo,
+        work
+    );
+    let x1_lh: u32 = |ico|::term_lambda(state, terms, x1_h_ty, x1_body);
+    let branch_x1_body: u32 = |ico|::term_lambda(state, terms, cmp3_type, x1_lh);
+
+    let scrutinee_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_b, scrutinee_b, branch_one, branch_x0_body, branch_x1_body, memo, work);
+    let lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, b_case);
+    let lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, lam_b);
+    |ico|::term_lambda(state, terms, pos_type, lam_ih)
+}
+
+machine build_eq_spec_branch_conclusion(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    is_mismatch: bool8,
+    mismatch_left_tag: u8,
+    ctor_decl: u32,
+    a_term: u32,
+    b_term: u32,
+    res_pair: u32,
+    res_snd: u32,
+    goal_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    match is_mismatch {
+        true -> proof_cmp3_disc(terms, state, binary_ops, mismatch_left_tag, CMP3_EQ, goal_term, res_snd, memo, work),
+        false -> {
+            let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+            let eq_ab: u32 = |ico|::term_fst(state, terms, res_pair);
+            let z_var: u32 = |ico|::term_variable(state, terms, 0u32);
+            let ctor_z: u32 = |ico|::term_apply1(state, terms, ctor_decl, z_var);
+            let fn_ctor: u32 = |ico|::term_lambda(state, terms, pos_type, ctor_z);
+            let eq_x: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, pos_type, fn_ctor, a_term, b_term, eq_ab);
+            let pair_val: u32 = |ico|::term_pair(state, terms, eq_x, res_snd);
+            |ico|::term_ascribe(state, terms, goal_term, pair_val)
+        }
+    }
+}
+
+machine emit_pos_cmp_acc_eq_spec_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+
+    // Type & motive_a:
+    let a_v: u32 = |ico|::term_variable(state, terms, 2u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let acc_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cmp_v: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_v, b_v, acc_v);
+    let h_v: u32 = |ico|::term_id(state, terms, cmp3_type, cmp_v, eq_const);
+    let goal_v: u32 = build_eq_spec_goal(terms, state, binary_ops, a_v, b_v, acc_v, memo, work);
+    let arr_v: u32 = |ico|::term_arrow(state, terms, memo, work, h_v, goal_v);
+    let pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, arr_v);
+    let pi_b: u32 = |ico|::term_pi(state, terms, pos_type, pi_acc);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, pos_type, pi_b);
+
+    // Base case a = POne:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, one_const, mb_b, mb_acc);
+    let mb_h: u32 = |ico|::term_id(state, terms, cmp3_type, mb_cmp, eq_const);
+    let mb_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, one_const, mb_b, mb_acc, memo, work);
+    let mb_arr: u32 = |ico|::term_arrow(state, terms, memo, work, mb_h, mb_goal);
+    let mb_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, mb_arr);
+    let c1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_acc);
+
+    // b = POne:
+    let c1_b1_acc_d1: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_b1_hty: u32 = |ico|::term_id(state, terms, cmp3_type, c1_b1_acc_d1, eq_const);
+    let c1_b1_acc_d2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c1_b1_h_d2: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_b1_goal: u32 = build_eq_spec_goal(terms, state, binary_ops, one_const, one_const, c1_b1_acc_d2, memo, work);
+    let c1_b1_refl: u32 = |ico|::term_refl(state, terms, pos_type, one_const);
+    let c1_b1_pair: u32 = |ico|::term_pair(state, terms, c1_b1_refl, c1_b1_h_d2);
+    let c1_b1_asc: u32 = |ico|::term_ascribe(state, terms, c1_b1_goal, c1_b1_pair);
+    let c1_b1_lh: u32 = |ico|::term_lambda(state, terms, c1_b1_hty, c1_b1_asc);
+    let c1_b1: u32 = |ico|::term_lambda(state, terms, cmp3_type, c1_b1_lh);
+
+    // b = PX0 b0 / PX1 b1 (inside pos_case + acc + h: b0 = var(3), acc = var(1), h = var(0)):
+    let id_lt_eq: u32 = |ico|::term_id(state, terms, cmp3_type, lt_const, eq_const);
+    let c1_bsub: u32 = |ico|::term_variable(state, terms, 3u32);
+    let c1_acc_in: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c1_h_in: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_xb0: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c1_bsub);
+    let c1_g0: u32 = build_eq_spec_goal(terms, state, binary_ops, one_const, c1_xb0, c1_acc_in, memo, work);
+    let c1_d0: u32 = proof_cmp3_disc(terms, state, binary_ops, CMP3_LT, CMP3_EQ, c1_g0, c1_h_in, memo, work);
+    let c1_x0_lh: u32 = |ico|::term_lambda(state, terms, id_lt_eq, c1_d0);
+    let c1_bx0: u32 = |ico|::term_lambda(state, terms, cmp3_type, c1_x0_lh);
+
+    let c1_xb1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, c1_bsub);
+    let c1_g1: u32 = build_eq_spec_goal(terms, state, binary_ops, one_const, c1_xb1, c1_acc_in, memo, work);
+    let c1_d1: u32 = proof_cmp3_disc(terms, state, binary_ops, CMP3_LT, CMP3_EQ, c1_g1, c1_h_in, memo, work);
+    let c1_x1_lh: u32 = |ico|::term_lambda(state, terms, id_lt_eq, c1_d1);
+    let c1_bx1: u32 = |ico|::term_lambda(state, terms, cmp3_type, c1_x1_lh);
+
+    let c1_scrut: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_case: u32 = |operations|::pos_case(terms, state, binary_ops, c1_mb, c1_scrut, c1_b1, c1_bx0, c1_bx1, memo, work);
+    let c1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_case);
+
+    let c0: u32 = build_eq_spec_step_branch(terms, state, binary_ops, false, memo, work);
+    let cx1: u32 = build_eq_spec_step_branch(terms, state, binary_ops, true, memo, work);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let rec_args: [u32; 5] = [motive_a, c1, c0, cx1, outer_a];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 4, |shape|::Conclusion::Sigma)
+}
+
+machine build_flip_step_branch(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_is_one: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+    let ctor_a: u32 = match bit_is_one {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+
+    // IH type under `a'` (depth 0): Pi(b : BinPos) (acc : Cmp3). Id Cmp3 (cmp b a' (flip acc)) (flip (cmp a' b acc))
+    let ih_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ih_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ih_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ih_flip_acc: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, ih_acc);
+    let ih_lhs: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ih_b, ih_a, ih_flip_acc);
+    let ih_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ih_a, ih_b, ih_acc);
+    let ih_rhs: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, ih_cmp);
+    let ih_id: u32 = |ico|::term_id(state, terms, cmp3_type, ih_lhs, ih_rhs);
+    let ih_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, ih_id);
+    let ih_type: u32 = |ico|::term_pi(state, terms, pos_type, ih_pi_acc);
+
+    // Motive mb under `a'`(0), `ih`(1), `b`(2) -> inside `b_`(3), `acc`(4):
+    let mb_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let mb_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, mb_a);
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_flip_acc: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, mb_acc);
+    let mb_lhs: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, mb_b, mb_xa, mb_flip_acc);
+    let mb_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, mb_xa, mb_b, mb_acc);
+    let mb_rhs: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, mb_cmp);
+    let mb_id: u32 = |ico|::term_id(state, terms, cmp3_type, mb_lhs, mb_rhs);
+    let mb_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, mb_id);
+    let motive_b: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_acc);
+
+    let refl_lt: u32 = |ico|::term_refl(state, terms, cmp3_type, lt_const);
+    let branch_one: u32 = |ico|::term_lambda(state, terms, cmp3_type, refl_lt);
+
+    // Inside pos_case + acc (depth 6: a'=0, ih=1, b=2, bsub=3, _ihb=4, acc=5):
+    // ih = var(4), bsub = var(2), acc = var(0).
+    let ih_d6: u32 = |ico|::term_variable(state, terms, 4u32);
+    let bsub_d6: u32 = |ico|::term_variable(state, terms, 2u32);
+    let acc_d6: u32 = |ico|::term_variable(state, terms, 0u32);
+
+    let rec_acc_x0: u32 = match bit_is_one {
+        true -> gt_const,
+        false -> acc_d6
+    };
+    let x0_args: [u32; 2] = [bsub_d6, rec_acc_x0];
+    let x0_inner: u32 = |ico|::term_apply_many(state, terms, ih_d6, @x0_args[..]);
+    let branch_x0_body: u32 = |ico|::term_lambda(state, terms, cmp3_type, x0_inner);
+
+    let rec_acc_x1: u32 = match bit_is_one {
+        true -> acc_d6,
+        false -> lt_const
+    };
+    let x1_args: [u32; 2] = [bsub_d6, rec_acc_x1];
+    let x1_inner: u32 = |ico|::term_apply_many(state, terms, ih_d6, @x1_args[..]);
+    let branch_x1_body: u32 = |ico|::term_lambda(state, terms, cmp3_type, x1_inner);
+
+    let scrut_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_b, scrut_b, branch_one, branch_x0_body, branch_x1_body, memo, work);
+    let lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, b_case);
+    let lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, lam_b);
+    |ico|::term_lambda(state, terms, pos_type, lam_ih)
+}
+
+machine emit_pos_cmp_acc_flip_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 2u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let acc_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let flip_acc: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, acc_v);
+    let lhs_v: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, b_v, a_v, flip_acc);
+    let cmp_v: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_v, b_v, acc_v);
+    let rhs_v: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, cmp_v);
+    let id_v: u32 = |ico|::term_id(state, terms, cmp3_type, lhs_v, rhs_v);
+    let pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, id_v);
+    let pi_b: u32 = |ico|::term_pi(state, terms, pos_type, pi_acc);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, pos_type, pi_b);
+
+    // Base case a = POne:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_flip_acc: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, mb_acc);
+    let mb_lhs: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, mb_b, one_const, mb_flip_acc);
+    let mb_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, one_const, mb_b, mb_acc);
+    let mb_rhs: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, mb_cmp);
+    let mb_id: u32 = |ico|::term_id(state, terms, cmp3_type, mb_lhs, mb_rhs);
+    let mb_pi_acc: u32 = |ico|::term_pi(state, terms, cmp3_type, mb_id);
+    let c1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_acc);
+
+    let c1_b1_acc: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_b1_flip: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, c1_b1_acc);
+    let c1_b1_refl: u32 = |ico|::term_refl(state, terms, cmp3_type, c1_b1_flip);
+    let c1_b1: u32 = |ico|::term_lambda(state, terms, cmp3_type, c1_b1_refl);
+    let refl_gt: u32 = |ico|::term_refl(state, terms, cmp3_type, gt_const);
+    let c1_b_gt: u32 = |ico|::term_lambda(state, terms, cmp3_type, refl_gt);
+    let c1_scrut: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_case: u32 = |operations|::pos_case(terms, state, binary_ops, c1_mb, c1_scrut, c1_b1, c1_b_gt, c1_b_gt, memo, work);
+    let c1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_case);
+
+    let c0: u32 = build_flip_step_branch(terms, state, binary_ops, false, memo, work);
+    let cx1: u32 = build_flip_step_branch(terms, state, binary_ops, true, memo, work);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let rec_args: [u32; 5] = [motive_a, c1, c0, cx1, outer_a];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 3, |shape|::Conclusion::Identity { declaration: binary_ops.cmp3 })
+}
+
+machine build_mono_body_type(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    left_term: u32,
+    right_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let a_s: u32 = |ico|::term_shift(state, terms, memo, work, left_term, 0u32, 2u32);
+    let b_s: u32 = |ico|::term_shift(state, terms, memo, work, right_term, 0u32, 2u32);
+    let a1: u32 = |ico|::term_variable(state, terms, 1u32);
+    let a2: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cmp1: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s, b_s, a1);
+    let h_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp1, lt_const);
+    let a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a1, lt_const);
+    let a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a2, lt_const);
+    let imp_ty: u32 = |ico|::term_arrow(state, terms, memo, work, a1_lt, a2_lt);
+    let cmp2: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s, b_s, a2);
+    let concl_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp2, lt_const);
+    let inner_arr: u32 = |ico|::term_arrow(state, terms, memo, work, imp_ty, concl_ty);
+    let outer_arr: u32 = |ico|::term_arrow(state, terms, memo, work, h_ty, inner_arr);
+    let pi_a2: u32 = |ico|::term_pi(state, terms, cmp3_type, outer_arr);
+    |ico|::term_pi(state, terms, cmp3_type, pi_a2)
+}
+
+machine build_mono_const_h_branch(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    h_ty_at_acc2: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    // Under acc1(0), acc2(1), h(2): acc1=var(2), acc2=var(1), h=var(0); inside _imp: h=var(1).
+    let a1_at_h: u32 = |ico|::term_variable(state, terms, 2u32);
+    let a2_at_h: u32 = |ico|::term_variable(state, terms, 1u32);
+    let a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a1_at_h, lt_const);
+    let a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a2_at_h, lt_const);
+    let imp_ty: u32 = |ico|::term_arrow(state, terms, memo, work, a1_lt, a2_lt);
+    let h_in_imp: u32 = |ico|::term_variable(state, terms, 1u32);
+    let lam_imp: u32 = |ico|::term_lambda(state, terms, imp_ty, h_in_imp);
+    let lam_h: u32 = |ico|::term_lambda(state, terms, h_ty_at_acc2, lam_imp);
+    let lam_a2: u32 = |ico|::term_lambda(state, terms, cmp3_type, lam_h);
+    |ico|::term_lambda(state, terms, cmp3_type, lam_a2)
+}
+
+machine build_mono_step_branch(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_is_one: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+    let ctor_a: u32 = match bit_is_one {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+
+    // IH type under `a'`(0): Pi(b : BinPos). body_ty(a', b)
+    let ih_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ih_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ih_body: u32 = build_mono_body_type(terms, state, binary_ops, ih_a, ih_b, memo, work);
+    let ih_type: u32 = |ico|::term_pi(state, terms, pos_type, ih_body);
+
+    // Motive mb under `a'`(0), `ih`(1), `b`(2) -> inside `b_`(3): a'=var(3), b_=var(0)
+    let mb_a: u32 = |ico|::term_variable(state, terms, 3u32);
+    let mb_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, mb_a);
+    let mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_body: u32 = build_mono_body_type(terms, state, binary_ops, mb_xa, mb_b, memo, work);
+    let motive_b: u32 = |ico|::term_lambda(state, terms, pos_type, mb_body);
+
+    // Branch b = POne: h : Id Cmp3 CGt CLt -> h
+    let id_gt_lt: u32 = |ico|::term_id(state, terms, cmp3_type, gt_const, lt_const);
+    let branch_one: u32 = build_mono_const_h_branch(terms, state, binary_ops, id_gt_lt, memo, work);
+
+    // Branch b = PX0 b0 and b = PX1 b1: inside pos_case (depth 5: a'=0, ih=1, b=2, bsub=3, _ihb=4),
+    // then `acc1`(5), `acc2`(6) -> depth 7: a'=var(6), ih=var(5), bsub=var(3), acc1=var(1), acc2=var(0).
+    let a_d7: u32 = |ico|::term_variable(state, terms, 6u32);
+    let ih_d7: u32 = |ico|::term_variable(state, terms, 5u32);
+    let bsub_d7: u32 = |ico|::term_variable(state, terms, 3u32);
+    let acc1_d7: u32 = |ico|::term_variable(state, terms, 1u32);
+    let acc2_d7: u32 = |ico|::term_variable(state, terms, 0u32);
+
+    let ih_call_args: [u32; 3] = [bsub_d7, acc1_d7, acc2_d7];
+    let ih_call_inner: u32 = |ico|::term_apply_many(state, terms, ih_d7, @ih_call_args[..]);
+    let ih_call_l2: u32 = |ico|::term_lambda(state, terms, cmp3_type, ih_call_inner);
+    let ih_call_branch: u32 = |ico|::term_lambda(state, terms, cmp3_type, ih_call_l2);
+
+    let cmp_gt_d7: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_d7, bsub_d7, gt_const);
+    let h_gt_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp_gt_d7, lt_const);
+    let gt_const_branch: u32 = build_mono_const_h_branch(terms, state, binary_ops, h_gt_ty, memo, work);
+
+    let cmp_lt_d7: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_d7, bsub_d7, lt_const);
+    let h_lt_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp_lt_d7, lt_const);
+    let lt_const_branch: u32 = build_mono_const_h_branch(terms, state, binary_ops, h_lt_ty, memo, work);
+
+    let branch_x0_body: u32 = match bit_is_one {
+        true -> gt_const_branch,
+        false -> ih_call_branch
+    };
+    let branch_x1_body: u32 = match bit_is_one {
+        true -> ih_call_branch,
+        false -> lt_const_branch
+    };
+
+    let scrut_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_b, scrut_b, branch_one, branch_x0_body, branch_x1_body, memo, work);
+    let lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, b_case);
+    let lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, lam_b);
+    |ico|::term_lambda(state, terms, pos_type, lam_ih)
+}
+
+machine emit_pos_cmp_acc_mono_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+
+    let ty_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ty_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ty_tail: u32 = build_mono_body_type(terms, state, binary_ops, ty_a, ty_b, memo, work);
+    let pi_b: u32 = |ico|::term_pi(state, terms, pos_type, ty_tail);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, pos_type, pi_b);
+
+    // Base case a = POne:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_body: u32 = build_mono_body_type(terms, state, binary_ops, one_const, mb_b, memo, work);
+    let c1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, mb_body);
+
+    // b = POne: λacc1 acc2 h imp. imp h
+    let b1_a1_at_a2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b1_h_ty: u32 = |ico|::term_id(state, terms, cmp3_type, b1_a1_at_a2, lt_const);
+    let b1_a1_at_h: u32 = |ico|::term_variable(state, terms, 2u32);
+    let b1_a2_at_h: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b1_a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, b1_a1_at_h, lt_const);
+    let b1_a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, b1_a2_at_h, lt_const);
+    let b1_imp_ty: u32 = |ico|::term_arrow(state, terms, memo, work, b1_a1_lt, b1_a2_lt);
+    let b1_imp_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b1_h_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b1_apply: u32 = |ico|::term_apply(state, terms, b1_imp_var, b1_h_var);
+    let b1_l4: u32 = |ico|::term_lambda(state, terms, b1_imp_ty, b1_apply);
+    let b1_l3: u32 = |ico|::term_lambda(state, terms, b1_h_ty, b1_l4);
+    let b1_l2: u32 = |ico|::term_lambda(state, terms, cmp3_type, b1_l3);
+    let c1_b1: u32 = |ico|::term_lambda(state, terms, cmp3_type, b1_l2);
+
+    // b = PX0 / PX1: λacc1 acc2 h _imp. refl CLt
+    let id_lt_lt: u32 = |ico|::term_id(state, terms, cmp3_type, lt_const, lt_const);
+    let refl_lt: u32 = |ico|::term_refl(state, terms, cmp3_type, lt_const);
+    let bsub_l4: u32 = |ico|::term_lambda(state, terms, b1_imp_ty, refl_lt);
+    let bsub_l3: u32 = |ico|::term_lambda(state, terms, id_lt_lt, bsub_l4);
+    let bsub_l2: u32 = |ico|::term_lambda(state, terms, cmp3_type, bsub_l3);
+    let c1_bsub: u32 = |ico|::term_lambda(state, terms, cmp3_type, bsub_l2);
+
+    let c1_scrut: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_case: u32 = |operations|::pos_case(terms, state, binary_ops, c1_mb, c1_scrut, c1_b1, c1_bsub, c1_bsub, memo, work);
+    let c1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_case);
+
+    let c0: u32 = build_mono_step_branch(terms, state, binary_ops, false, memo, work);
+    let cx1: u32 = build_mono_step_branch(terms, state, binary_ops, true, memo, work);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let rec_args: [u32; 5] = [motive_a, c1, c0, cx1, outer_a];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 6, |shape|::Conclusion::Identity { declaration: binary_ops.cmp3 })
+}
+
+machine proof_lift_non_lt_acc(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_cmp_acc_mono_decl: u32,
+    left_term: u32,
+    right_term: u32,
+    src_tag: u8,
+    dst_term: u32,
+    hyp_proof: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let src_const: u32 = |ico|::term_constant_zero(state, terms, cmp3_ctor_decl(binary_ops, src_tag));
+    let abs_ty: u32 = |ico|::term_id(state, terms, cmp3_type, src_const, lt_const);
+    let dst_shifted: u32 = |ico|::term_shift(state, terms, memo, work, dst_term, 0u32, 1u32);
+    let dst_lt: u32 = |ico|::term_id(state, terms, cmp3_type, dst_shifted, lt_const);
+    let abs_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let disc_body: u32 = proof_cmp3_disc(terms, state, binary_ops, src_tag, CMP3_LT, dst_lt, abs_var, memo, work);
+    let imp_lam: u32 = |ico|::term_lambda(state, terms, abs_ty, disc_body);
+    let mono_const: u32 = |ico|::term_constant_zero(state, terms, pos_cmp_acc_mono_decl);
+    let mono_args: [u32; 6] = [left_term, right_term, src_const, dst_term, hyp_proof, imp_lam];
+    |ico|::term_apply_many(state, terms, mono_const, @mono_args[..])
+}
+
+machine build_trans_tail_type(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    a_term: u32,
+    b_term: u32,
+    c_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let a_s: u32 = |ico|::term_shift(state, terms, memo, work, a_term, 0u32, 3u32);
+    let b_s: u32 = |ico|::term_shift(state, terms, memo, work, b_term, 0u32, 3u32);
+    let c_s: u32 = |ico|::term_shift(state, terms, memo, work, c_term, 0u32, 3u32);
+    let a1: u32 = |ico|::term_variable(state, terms, 2u32);
+    let a2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let a3: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cmp1: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s, b_s, a1);
+    let cmp2: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, b_s, c_s, a2);
+    let cmp3_app: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s, c_s, a3);
+    let h1: u32 = |ico|::term_id(state, terms, cmp3_type, cmp1, lt_const);
+    let h2: u32 = |ico|::term_id(state, terms, cmp3_type, cmp2, lt_const);
+    let a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a1, lt_const);
+    let a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a2, lt_const);
+    let a3_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a3, lt_const);
+    let comb_inner: u32 = |ico|::term_arrow(state, terms, memo, work, a2_lt, a3_lt);
+    let comb: u32 = |ico|::term_arrow(state, terms, memo, work, a1_lt, comb_inner);
+    let concl: u32 = |ico|::term_id(state, terms, cmp3_type, cmp3_app, lt_const);
+    let arr3: u32 = |ico|::term_arrow(state, terms, memo, work, comb, concl);
+    let arr2: u32 = |ico|::term_arrow(state, terms, memo, work, h2, arr3);
+    let arr1: u32 = |ico|::term_arrow(state, terms, memo, work, h1, arr2);
+    let pi3: u32 = |ico|::term_pi(state, terms, cmp3_type, arr1);
+    let pi2: u32 = |ico|::term_pi(state, terms, cmp3_type, pi3);
+    |ico|::term_pi(state, terms, cmp3_type, pi2)
+}
+
+machine build_trans_abs_lam(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    a_term: u32,
+    b_term: u32,
+    c_term: u32,
+    which_mode: u8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let a_s3: u32 = |ico|::term_shift(state, terms, memo, work, a_term, 0u32, 3u32);
+    let b_s3: u32 = |ico|::term_shift(state, terms, memo, work, b_term, 0u32, 3u32);
+    let c_s3: u32 = |ico|::term_shift(state, terms, memo, work, c_term, 0u32, 3u32);
+    let a1: u32 = |ico|::term_variable(state, terms, 2u32);
+    let a2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let a3: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cmp1: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s3, b_s3, a1);
+    let cmp2: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, b_s3, c_s3, a2);
+    let h1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp1, lt_const);
+    let h2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp2, lt_const);
+    let a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a1, lt_const);
+    let a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a2, lt_const);
+    let a3_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a3, lt_const);
+    let comb_inner: u32 = |ico|::term_arrow(state, terms, memo, work, a2_lt, a3_lt);
+    let comb_ty: u32 = |ico|::term_arrow(state, terms, memo, work, a1_lt, comb_inner);
+
+    let h2_ty_s1: u32 = |ico|::term_shift(state, terms, memo, work, h2_ty, 0u32, 1u32);
+    let comb_ty_s2: u32 = |ico|::term_shift(state, terms, memo, work, comb_ty, 0u32, 2u32);
+    let a_s6: u32 = |ico|::term_shift(state, terms, memo, work, a_s3, 0u32, 3u32);
+    let c_s6: u32 = |ico|::term_shift(state, terms, memo, work, c_s3, 0u32, 3u32);
+    let a3_in: u32 = |ico|::term_variable(state, terms, 3u32);
+    let cmp_goal: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_s6, c_s6, a3_in);
+    let goal_id: u32 = |ico|::term_id(state, terms, cmp3_type, cmp_goal, lt_const);
+    let h1_var: u32 = |ico|::term_variable(state, terms, 2u32);
+    let h2_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let leaf_body: u32 = build_trans_abs_leaf(terms, state, binary_ops, which_mode, goal_id, h1_var, h2_var, memo, work);
+
+    let l_comb: u32 = |ico|::term_lambda(state, terms, comb_ty_s2, leaf_body);
+    let l_h2: u32 = |ico|::term_lambda(state, terms, h2_ty_s1, l_comb);
+    let l_h1: u32 = |ico|::term_lambda(state, terms, h1_ty, l_h2);
+    let l_a3: u32 = |ico|::term_lambda(state, terms, cmp3_type, l_h1);
+    let l_a2: u32 = |ico|::term_lambda(state, terms, cmp3_type, l_a3);
+    |ico|::term_lambda(state, terms, cmp3_type, l_a2)
+}
+
+machine build_trans_abs_leaf(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    which_mode: u8,
+    goal_id: u32,
+    h1_var: u32,
+    h2_var: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    match which_mode {
+        0u8 -> |ico|::term_refl(state, terms, cmp3_type, lt_const),
+        1u8 -> proof_cmp3_disc(terms, state, binary_ops, CMP3_GT, CMP3_LT, goal_id, h1_var, memo, work),
+        _ -> proof_cmp3_disc(terms, state, binary_ops, CMP3_GT, CMP3_LT, goal_id, h2_var, memo, work)
+    }
+}
+
+machine select_trans_bit_acc(
+    binary_ops: |ico|::BinaryOps,
+    left_bit: bool8,
+    right_bit: bool8,
+    lt_const: u32,
+    gt_const: u32,
+    fallback_acc: u32
+) -> u32 {
+    match !left_bit && right_bit {
+        true -> lt_const,
+        false ->
+            match left_bit && !right_bit {
+                true -> gt_const,
+                false -> fallback_acc
+            }
+    }
+}
+
+machine build_trans_inner_comb(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_a: bool8,
+    bit_b: bool8,
+    bit_c: bool8,
+    r1_term: u32,
+    r2_term: u32,
+    r3_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+    let all_same: bool8 = bit_a == bit_b && bit_b == bit_c;
+    match all_same {
+        true -> |ico|::term_variable(state, terms, 0u32),
+        false ->
+            match !bit_a && bit_c {
+                true -> {
+                    // r3 = CLt
+                    let p1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, r1_term, lt_const);
+                    let r2_s1: u32 = |ico|::term_shift(state, terms, memo, work, r2_term, 0u32, 1u32);
+                    let p2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, r2_s1, lt_const);
+                    let refl_lt: u32 = |ico|::term_refl(state, terms, cmp3_type, lt_const);
+                    let l2: u32 = |ico|::term_lambda(state, terms, p2_ty, refl_lt);
+                    |ico|::term_lambda(state, terms, p1_ty, l2)
+                },
+                false ->
+                    match bit_a && !bit_b {
+                        true -> {
+                            // r1 = CGt -> absurd!
+                            let p1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, gt_const, lt_const);
+                            let r2_s1: u32 = |ico|::term_shift(state, terms, memo, work, r2_term, 0u32, 1u32);
+                            let p2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, r2_s1, lt_const);
+                            let r3_s2: u32 = |ico|::term_shift(state, terms, memo, work, r3_term, 0u32, 2u32);
+                            let goal: u32 = |ico|::term_id(state, terms, cmp3_type, r3_s2, lt_const);
+                            let p1_var: u32 = |ico|::term_variable(state, terms, 1u32);
+                            let disc: u32 = proof_cmp3_disc(terms, state, binary_ops, CMP3_GT, CMP3_LT, goal, p1_var, memo, work);
+                            let l2: u32 = |ico|::term_lambda(state, terms, p2_ty, disc);
+                            |ico|::term_lambda(state, terms, p1_ty, l2)
+                        },
+                        false -> {
+                            // r2 = CGt -> absurd!
+                            let p1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, r1_term, lt_const);
+                            let p2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, gt_const, lt_const);
+                            let r3_s2: u32 = |ico|::term_shift(state, terms, memo, work, r3_term, 0u32, 2u32);
+                            let goal: u32 = |ico|::term_id(state, terms, cmp3_type, r3_s2, lt_const);
+                            let p2_var: u32 = |ico|::term_variable(state, terms, 0u32);
+                            let disc: u32 = proof_cmp3_disc(terms, state, binary_ops, CMP3_GT, CMP3_LT, goal, p2_var, memo, work);
+                            let l2: u32 = |ico|::term_lambda(state, terms, p2_ty, disc);
+                            |ico|::term_lambda(state, terms, p1_ty, l2)
+                        }
+                    }
+            }
+    }
+}
+
+machine build_trans_step_c(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_a: bool8,
+    bit_b: bool8,
+    bit_c: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let gt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_gt);
+    // At depth 11 (after acc1, acc2, acc3):
+    // a'=0, ih=1, b=2, bsub=3, _ihb=4, c=5, csub=6, _ihc=7, acc1=8, acc2=9, acc3=10.
+    let a_d11: u32 = |ico|::term_variable(state, terms, 10u32);
+    let bsub_d11: u32 = |ico|::term_variable(state, terms, 7u32);
+    let csub_d11: u32 = |ico|::term_variable(state, terms, 4u32);
+    let a1_d11: u32 = |ico|::term_variable(state, terms, 2u32);
+    let a2_d11: u32 = |ico|::term_variable(state, terms, 1u32);
+    let a3_d11: u32 = |ico|::term_variable(state, terms, 0u32);
+
+    let r1_d11: u32 = select_trans_bit_acc(binary_ops, bit_a, bit_b, lt_const, gt_const, a1_d11);
+    let r2_d11: u32 = select_trans_bit_acc(binary_ops, bit_b, bit_c, lt_const, gt_const, a2_d11);
+    let r3_d11: u32 = select_trans_bit_acc(binary_ops, bit_a, bit_c, lt_const, gt_const, a3_d11);
+
+    let cmp1_d11: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_d11, bsub_d11, r1_d11);
+    let cmp2_d11: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, bsub_d11, csub_d11, r2_d11);
+    let h1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp1_d11, lt_const);
+    let h2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, cmp2_d11, lt_const);
+    let a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a1_d11, lt_const);
+    let a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a2_d11, lt_const);
+    let a3_lt: u32 = |ico|::term_id(state, terms, cmp3_type, a3_d11, lt_const);
+    let comb_inner: u32 = |ico|::term_arrow(state, terms, memo, work, a2_lt, a3_lt);
+    let comb_ty: u32 = |ico|::term_arrow(state, terms, memo, work, a1_lt, comb_inner);
+
+    let h2_ty_s1: u32 = |ico|::term_shift(state, terms, memo, work, h2_ty, 0u32, 1u32);
+    let comb_ty_s2: u32 = |ico|::term_shift(state, terms, memo, work, comb_ty, 0u32, 2u32);
+
+    // At depth 14 (after h1=11, h2=12, comb=13):
+    // ih = var(12), bsub = var(10), csub = var(7), h1 = var(2), h2 = var(1), comb = var(0).
+    let ih_d14: u32 = |ico|::term_variable(state, terms, 12u32);
+    let bsub_d14: u32 = |ico|::term_variable(state, terms, 10u32);
+    let csub_d14: u32 = |ico|::term_variable(state, terms, 7u32);
+    let r1_d14: u32 = |ico|::term_shift(state, terms, memo, work, r1_d11, 0u32, 3u32);
+    let r2_d14: u32 = |ico|::term_shift(state, terms, memo, work, r2_d11, 0u32, 3u32);
+    let r3_d14: u32 = |ico|::term_shift(state, terms, memo, work, r3_d11, 0u32, 3u32);
+    let h1_d14: u32 = |ico|::term_variable(state, terms, 2u32);
+    let h2_d14: u32 = |ico|::term_variable(state, terms, 1u32);
+    let inner_comb: u32 = build_trans_inner_comb(terms, state, binary_ops, bit_a, bit_b, bit_c, r1_d14, r2_d14, r3_d14, memo, work);
+    let ih_args: [u32; 8] = [
+        bsub_d14,
+        csub_d14,
+        r1_d14,
+        r2_d14,
+        r3_d14,
+        h1_d14,
+        h2_d14,
+        inner_comb
+    ];
+    let body_call: u32 = |ico|::term_apply_many(state, terms, ih_d14, @ih_args[..]);
+
+    let l_comb: u32 = |ico|::term_lambda(state, terms, comb_ty_s2, body_call);
+    let l_h2: u32 = |ico|::term_lambda(state, terms, h2_ty_s1, l_comb);
+    let l_h1: u32 = |ico|::term_lambda(state, terms, h1_ty, l_h2);
+    let l_a3: u32 = |ico|::term_lambda(state, terms, cmp3_type, l_h1);
+    let l_a2: u32 = |ico|::term_lambda(state, terms, cmp3_type, l_a3);
+    |ico|::term_lambda(state, terms, cmp3_type, l_a2)
+}
+
+machine build_trans_step_b(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_a: bool8,
+    bit_b: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let ctor_a: u32 = match bit_a {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+    let ctor_b: u32 = match bit_b {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+    // Inside pos_case on b (depth 5: a'=0, ih=1, b=2, bsub=3, _ihb=4),
+    // then `lam("c", p, ...)` -> depth 6 (`a'`=var(5), `bsub`=var(2), `c`=var(0)),
+    // inside motive `c_` (depth 7): `a'`=var(6), `bsub`=var(3), `c_`=var(0).
+    let mc_a: u32 = |ico|::term_variable(state, terms, 6u32);
+    let mc_bsub: u32 = |ico|::term_variable(state, terms, 3u32);
+    let mc_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mc_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, mc_a);
+    let mc_xb: u32 = |ico|::term_apply1(state, terms, ctor_b, mc_bsub);
+    let mc_body: u32 = build_trans_tail_type(terms, state, binary_ops, mc_xa, mc_xb, mc_c, memo, work);
+    let motive_c: u32 = |ico|::term_lambda(state, terms, pos_type, mc_body);
+
+    let c1_a: u32 = |ico|::term_variable(state, terms, 5u32);
+    let c1_bsub: u32 = |ico|::term_variable(state, terms, 2u32);
+    let c1_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, c1_a);
+    let c1_xb: u32 = |ico|::term_apply1(state, terms, ctor_b, c1_bsub);
+    let branch_c_one: u32 = build_trans_abs_lam(terms, state, binary_ops, c1_xa, c1_xb, one_const, 2u8, memo, work);
+    let branch_c_x0: u32 = build_trans_step_c(terms, state, binary_ops, bit_a, bit_b, false, memo, work);
+    let branch_c_x1: u32 = build_trans_step_c(terms, state, binary_ops, bit_a, bit_b, true, memo, work);
+
+    let scrut_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_c, scrut_c, branch_c_one, branch_c_x0, branch_c_x1, memo, work);
+    |ico|::term_lambda(state, terms, pos_type, c_case)
+}
+
+machine build_trans_step_a(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bit_a: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let ctor_a: u32 = match bit_a {
+        true -> binary_ops.pos_x1,
+        false -> binary_ops.pos_x0
+    };
+
+    // IH type under `a'`(0): Pi(b : BinPos) (c : BinPos). tail_ty(a', b, c)
+    let ih_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ih_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ih_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ih_tail: u32 = build_trans_tail_type(terms, state, binary_ops, ih_a, ih_b, ih_c, memo, work);
+    let ih_pi_c: u32 = |ico|::term_pi(state, terms, pos_type, ih_tail);
+    let ih_type: u32 = |ico|::term_pi(state, terms, pos_type, ih_pi_c);
+
+    // Motive mb under `a'`(0), `ih`(1), `b`(2) -> inside `b_`(3), `c`(4): a'=var(4), b_=var(1), c=var(0)
+    let mb_a: u32 = |ico|::term_variable(state, terms, 4u32);
+    let mb_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, mb_a);
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_tail: u32 = build_trans_tail_type(terms, state, binary_ops, mb_xa, mb_b, mb_c, memo, work);
+    let mb_pi_c: u32 = |ico|::term_pi(state, terms, pos_type, mb_tail);
+    let motive_b: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_c);
+
+    // Branch b = POne: under `a'`(0), `ih`(1), `b`(2), `c`(3): a'=var(3), c=var(0)
+    let b1_a: u32 = |ico|::term_variable(state, terms, 3u32);
+    let b1_xa: u32 = |ico|::term_apply1(state, terms, ctor_a, b1_a);
+    let b1_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b1_abs: u32 = build_trans_abs_lam(terms, state, binary_ops, b1_xa, one_const, b1_c, 1u8, memo, work);
+    let branch_one: u32 = |ico|::term_lambda(state, terms, pos_type, b1_abs);
+
+    let branch_x0_body: u32 = build_trans_step_b(terms, state, binary_ops, bit_a, false, memo, work);
+    let branch_x1_body: u32 = build_trans_step_b(terms, state, binary_ops, bit_a, true, memo, work);
+
+    let scrut_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_b, scrut_b, branch_one, branch_x0_body, branch_x1_body, memo, work);
+    let lam_b: u32 = |ico|::term_lambda(state, terms, pos_type, b_case);
+    let lam_ih: u32 = |ico|::term_lambda(state, terms, ih_type, lam_b);
+    |ico|::term_lambda(state, terms, pos_type, lam_ih)
+}
+
+machine build_trans_base_bsub(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    ctor_b: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    // Inside a=POne, b=PX(bsub) (depth 3: b=0, bsub=1, _ihb=2), then `lam("c", p, ...)` (depth 4: bsub=var(2), c=var(0)).
+    let mc_bsub: u32 = |ico|::term_variable(state, terms, 3u32);
+    let mc_xb: u32 = |ico|::term_apply1(state, terms, ctor_b, mc_bsub);
+    let mc_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mc_body: u32 = build_trans_tail_type(terms, state, binary_ops, one_const, mc_xb, mc_c, memo, work);
+    let motive_c: u32 = |ico|::term_lambda(state, terms, pos_type, mc_body);
+
+    let c1_bsub: u32 = |ico|::term_variable(state, terms, 2u32);
+    let c1_xb: u32 = |ico|::term_apply1(state, terms, ctor_b, c1_bsub);
+    let branch_c1: u32 = build_trans_abs_lam(terms, state, binary_ops, one_const, c1_xb, one_const, 2u8, memo, work);
+
+    // Inside pos_case on c (depth 6: b=0, bsub=1, _ihb=2, c=3, csub=4, _ihc=5): bsub=var(4), csub=var(1).
+    let cx_bsub: u32 = |ico|::term_variable(state, terms, 4u32);
+    let cx_xb: u32 = |ico|::term_apply1(state, terms, ctor_b, cx_bsub);
+    let cx_csub: u32 = |ico|::term_variable(state, terms, 1u32);
+    let cx_xc0: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, cx_csub);
+    let cx_xc1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, cx_csub);
+    let branch_cx0: u32 = build_trans_abs_lam(terms, state, binary_ops, one_const, cx_xb, cx_xc0, 0u8, memo, work);
+    let branch_cx1: u32 = build_trans_abs_lam(terms, state, binary_ops, one_const, cx_xb, cx_xc1, 0u8, memo, work);
+
+    let scrut_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c_case: u32 = |operations|::pos_case(terms, state, binary_ops, motive_c, scrut_c, branch_c1, branch_cx0, branch_cx1, memo, work);
+    |ico|::term_lambda(state, terms, pos_type, c_case)
+}
+
+machine emit_pos_cmp_acc_trans_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let pos_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.pos_rec, |ico|::TYPE_ZERO);
+    let one_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.pos_one);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+
+    let ty_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ty_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ty_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ty_tail: u32 = build_trans_tail_type(terms, state, binary_ops, ty_a, ty_b, ty_c, memo, work);
+    let pi_c: u32 = |ico|::term_pi(state, terms, pos_type, ty_tail);
+    let pi_b: u32 = |ico|::term_pi(state, terms, pos_type, pi_c);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, pos_type, pi_b);
+
+    // Base case a = POne:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let mb_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_tail: u32 = build_trans_tail_type(terms, state, binary_ops, one_const, mb_b, mb_c, memo, work);
+    let mb_pi_c: u32 = |ico|::term_pi(state, terms, pos_type, mb_tail);
+    let c1_mb: u32 = |ico|::term_lambda(state, terms, pos_type, mb_pi_c);
+
+    // a = POne, b = POne:
+    let mc1_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mc1_body: u32 = build_trans_tail_type(terms, state, binary_ops, one_const, one_const, mc1_c, memo, work);
+    let mc1: u32 = |ico|::term_lambda(state, terms, pos_type, mc1_body);
+
+    // c = POne: λacc1 acc2 acc3 h1 h2 comb. comb h1 h2
+    let p1_a1: u32 = |ico|::term_variable(state, terms, 2u32);
+    let p1_a2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let p1_a3: u32 = |ico|::term_variable(state, terms, 0u32);
+    let p1_a1_lt: u32 = |ico|::term_id(state, terms, cmp3_type, p1_a1, lt_const);
+    let p1_a2_lt: u32 = |ico|::term_id(state, terms, cmp3_type, p1_a2, lt_const);
+    let p1_a3_lt: u32 = |ico|::term_id(state, terms, cmp3_type, p1_a3, lt_const);
+    let p1_comb_inner: u32 = |ico|::term_arrow(state, terms, memo, work, p1_a2_lt, p1_a3_lt);
+    let p1_comb_ty: u32 = |ico|::term_arrow(state, terms, memo, work, p1_a1_lt, p1_comb_inner);
+    let p1_h2_ty: u32 = |ico|::term_shift(state, terms, memo, work, p1_a2_lt, 0u32, 1u32);
+    let p1_comb_s2: u32 = |ico|::term_shift(state, terms, memo, work, p1_comb_ty, 0u32, 2u32);
+    let p1_comb_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let p1_h1_var: u32 = |ico|::term_variable(state, terms, 2u32);
+    let p1_h2_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let p1_call_args: [u32; 2] = [p1_h1_var, p1_h2_var];
+    let p1_call: u32 = |ico|::term_apply_many(state, terms, p1_comb_var, @p1_call_args[..]);
+    let p1_l6: u32 = |ico|::term_lambda(state, terms, p1_comb_s2, p1_call);
+    let p1_l5: u32 = |ico|::term_lambda(state, terms, p1_h2_ty, p1_l6);
+    let p1_l4: u32 = |ico|::term_lambda(state, terms, p1_a1_lt, p1_l5);
+    let p1_l3: u32 = |ico|::term_lambda(state, terms, cmp3_type, p1_l4);
+    let p1_l2: u32 = |ico|::term_lambda(state, terms, cmp3_type, p1_l3);
+    let c1_b1_c1: u32 = |ico|::term_lambda(state, terms, cmp3_type, p1_l2);
+
+    let c1_b1_csub: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c1_b1_xc0: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x0, c1_b1_csub);
+    let c1_b1_xc1: u32 = |ico|::term_apply1(state, terms, binary_ops.pos_x1, c1_b1_csub);
+    let c1_b1_cx0: u32 = build_trans_abs_lam(terms, state, binary_ops, one_const, one_const, c1_b1_xc0, 0u8, memo, work);
+    let c1_b1_cx1: u32 = build_trans_abs_lam(terms, state, binary_ops, one_const, one_const, c1_b1_xc1, 0u8, memo, work);
+    let c1_b1_scrut: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_b1_case: u32 = |operations|::pos_case(terms, state, binary_ops, mc1, c1_b1_scrut, c1_b1_c1, c1_b1_cx0, c1_b1_cx1, memo, work);
+    let c1_b1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_b1_case);
+
+    let c1_bx0: u32 = build_trans_base_bsub(terms, state, binary_ops, binary_ops.pos_x0, memo, work);
+    let c1_bx1: u32 = build_trans_base_bsub(terms, state, binary_ops, binary_ops.pos_x1, memo, work);
+    let c1_scrut: u32 = |ico|::term_variable(state, terms, 0u32);
+    let c1_case: u32 = |operations|::pos_case(terms, state, binary_ops, c1_mb, c1_scrut, c1_b1, c1_bx0, c1_bx1, memo, work);
+    let c1: u32 = |ico|::term_lambda(state, terms, pos_type, c1_case);
+
+    let c0: u32 = build_trans_step_a(terms, state, binary_ops, false, memo, work);
+    let cx1: u32 = build_trans_step_a(terms, state, binary_ops, true, memo, work);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let rec_args: [u32; 5] = [motive_a, c1, c0, cx1, outer_a];
+    let body_inner: u32 = |ico|::term_apply_many(state, terms, pos_rec_zero, @rec_args[..]);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 9, |shape|::Conclusion::Identity { declaration: binary_ops.cmp3 })
+}
+
+machine emit_pos_trans_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    cmp3_is_lt_true_decl: u32,
+    pos_cmp_acc_trans_decl: u32,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+    let r1_decl: u32 = match r1_strict {
+        true -> binary_ops.pos_lt,
+        false -> binary_ops.pos_le
+    };
+    let r2_decl: u32 = match r2_strict {
+        true -> binary_ops.pos_lt,
+        false -> binary_ops.pos_le
+    };
+    let r3_strict: bool8 = r1_strict || r2_strict;
+    let r3_decl: u32 = match r3_strict {
+        true -> binary_ops.pos_lt,
+        false -> binary_ops.pos_le
+    };
+
+    let ty_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ty_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ty_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let r1_ab: u32 = |ico|::term_apply2(state, terms, r1_decl, ty_a, ty_b);
+    let r2_bc: u32 = |ico|::term_apply2(state, terms, r2_decl, ty_b, ty_c);
+    let r3_ac: u32 = |ico|::term_apply2(state, terms, r3_decl, ty_a, ty_c);
+    let id1: u32 = |ico|::term_id(state, terms, two_type, r1_ab, two_one);
+    let id2: u32 = |ico|::term_id(state, terms, two_type, r2_bc, two_one);
+    let id3: u32 = |ico|::term_id(state, terms, two_type, r3_ac, two_one);
+    let arr2: u32 = |ico|::term_arrow(state, terms, memo, work, id2, id3);
+    let arr1: u32 = |ico|::term_arrow(state, terms, memo, work, id1, arr2);
+    let pi_c: u32 = |ico|::term_pi(state, terms, pos_type, arr1);
+    let pi_b: u32 = |ico|::term_pi(state, terms, pos_type, pi_c);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, pi_b);
+
+    // Body under a(0), b(1), c(2), h1(3), h2(4):
+    let h2_ty: u32 = |ico|::term_shift(state, terms, memo, work, id2, 0u32, 1u32);
+    let a_in: u32 = |ico|::term_variable(state, terms, 4u32);
+    let b_in: u32 = |ico|::term_variable(state, terms, 3u32);
+    let c_in: u32 = |ico|::term_variable(state, terms, 2u32);
+    let h1_in: u32 = |ico|::term_variable(state, terms, 1u32);
+    let h2_in: u32 = |ico|::term_variable(state, terms, 0u32);
+    let acc1: u32 = match r1_strict {
+        true -> eq_const,
+        false -> lt_const
+    };
+    let acc2: u32 = match r2_strict {
+        true -> eq_const,
+        false -> lt_const
+    };
+    let acc3: u32 = match r3_strict {
+        true -> eq_const,
+        false -> lt_const
+    };
+    let cmp1_in: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_in, b_in, acc1);
+    let cmp2_in: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, b_in, c_in, acc2);
+    let c1_proof: u32 = |ico|::term_apply2(state, terms, cmp3_is_lt_true_decl, cmp1_in, h1_in);
+    let c2_proof: u32 = |ico|::term_apply2(state, terms, cmp3_is_lt_true_decl, cmp2_in, h2_in);
+
+    let p1_ty: u32 = |ico|::term_id(state, terms, cmp3_type, acc1, lt_const);
+    let p2_ty: u32 = |ico|::term_id(state, terms, cmp3_type, acc2, lt_const);
+    let eq_lt_goal: u32 = |ico|::term_id(state, terms, cmp3_type, eq_const, lt_const);
+    let p1_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let p2_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let comb_body: u32 = build_pos_trans_comb_leaf(terms, state, binary_ops, r1_strict, r3_strict, eq_lt_goal, p1_var, p2_var, memo, work);
+    let comb_l2: u32 = |ico|::term_lambda(state, terms, p2_ty, comb_body);
+    let comb_lam: u32 = |ico|::term_lambda(state, terms, p1_ty, comb_l2);
+
+    let trans_head: u32 = |ico|::term_constant_zero(state, terms, pos_cmp_acc_trans_decl);
+    let trans_args: [u32; 9] = [
+        a_in,
+        b_in,
+        c_in,
+        acc1,
+        acc2,
+        acc3,
+        c1_proof,
+        c2_proof,
+        comb_lam
+    ];
+    let c3_proof: u32 = |ico|::term_apply_many(state, terms, trans_head, @trans_args[..]);
+
+    let z_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let is_lt_z: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_lt, z_c);
+    let fn_is_lt: u32 = |ico|::term_lambda(state, terms, cmp3_type, is_lt_z);
+    let cmp3_in: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, a_in, c_in, acc3);
+    let final_proof: u32 = |ico|::proof_cong(state, terms, memo, work, cmp3_type, two_type, fn_is_lt, cmp3_in, lt_const, c3_proof);
+
+    let l_h2: u32 = |ico|::term_lambda(state, terms, h2_ty, final_proof);
+    let l_h1: u32 = |ico|::term_lambda(state, terms, id1, l_h2);
+    let l_c: u32 = |ico|::term_lambda(state, terms, pos_type, l_h1);
+    let l_b: u32 = |ico|::term_lambda(state, terms, pos_type, l_c);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, l_b);
+    |ico|::define(state, terms, decls, def_type, def_body, 5, |shape|::Conclusion::TwoIdentity)
+}
+
+machine build_pos_trans_comb_leaf(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    r1_strict: bool8,
+    r3_strict: bool8,
+    eq_lt_goal: u32,
+    p1_var: u32,
+    p2_var: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    match !r3_strict {
+        true -> |ico|::term_refl(state, terms, cmp3_type, lt_const),
+        false ->
+            match r1_strict {
+                true -> proof_cmp3_disc(terms, state, binary_ops, CMP3_EQ, CMP3_LT, eq_lt_goal, p1_var, memo, work),
+                false -> proof_cmp3_disc(terms, state, binary_ops, CMP3_EQ, CMP3_LT, eq_lt_goal, p2_var, memo, work)
+            }
+    }
+}
+
+machine emit_pos_order_helpers(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> PosOrderLawHelpers {
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let cmp3_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp3);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let lt_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_lt);
+    let eq_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.cmp_eq);
+    let cmp3_rec_zero: u32 = |ico|::term_constant_level(state, terms, binary_ops.cmp3_rec, |ico|::TYPE_ZERO);
+
+    let cmp3_is_eq_true: u32 = emit_cmp3_pred_true_def(terms, decls, state, binary_ops, false, memo, work);
+    let cmp3_is_lt_true: u32 = emit_cmp3_pred_true_def(terms, decls, state, binary_ops, true, memo, work);
+    let pos_cmp_acc_refl: u32 = emit_pos_cmp_acc_refl_def(terms, decls, state, binary_ops);
+    let pos_cmp_acc_eq_spec: u32 = emit_pos_cmp_acc_eq_spec_def(terms, decls, state, binary_ops, memo, work);
+    let pos_cmp_acc_flip: u32 = emit_pos_cmp_acc_flip_def(terms, decls, state, binary_ops, memo, work);
+    let pos_cmp_acc_mono: u32 = emit_pos_cmp_acc_mono_def(terms, decls, state, binary_ops, memo, work);
+    let pos_cmp_acc_trans: u32 = emit_pos_cmp_acc_trans_def(terms, decls, state, binary_ops, memo, work);
+
+    // pos_eq_sym : Pi a b. Id Two (pos_eq a b) (pos_eq b a)
+    let sym_a: u32 = |ico|::term_variable(state, terms, 1u32);
+    let sym_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let peq_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, sym_a, sym_b);
+    let peq_ba: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, sym_b, sym_a);
+    let sym_id: u32 = |ico|::term_id(state, terms, two_type, peq_ab, peq_ba);
+    let sym_pi_b: u32 = |ico|::term_pi(state, terms, pos_type, sym_id);
+    let sym_ty: u32 = |ico|::term_pi(state, terms, pos_type, sym_pi_b);
+
+    let ab_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, sym_a, sym_b, eq_const);
+    let ba_cmp: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, sym_b, sym_a, eq_const);
+    let flip_eq: u32 = |ico|::term_apply3(state, terms, pos_cmp_acc_flip, sym_a, sym_b, eq_const);
+    let z_c: u32 = |ico|::term_variable(state, terms, 0u32);
+    let is_eq_z: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_eq, z_c);
+    let fn_is_eq: u32 = |ico|::term_lambda(state, terms, cmp3_type, is_eq_z);
+    let flip_ab: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, ab_cmp);
+    let step1: u32 = |ico|::proof_cong(state, terms, memo, work, cmp3_type, two_type, fn_is_eq, ba_cmp, flip_ab, flip_eq);
+
+    // is_eq_flip(ab_cmp)
+    let flip_z: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_flip, z_c);
+    let is_eq_flip_z: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_eq, flip_z);
+    let ief_id: u32 = |ico|::term_id(state, terms, two_type, is_eq_flip_z, is_eq_z);
+    let ief_motive: u32 = |ico|::term_lambda(state, terms, cmp3_type, ief_id);
+    let refl_t0: u32 = |ico|::term_refl(state, terms, two_type, two_zero);
+    let refl_t1: u32 = |ico|::term_refl(state, terms, two_type, two_one);
+    let ief_args: [u32; 5] = [ief_motive, refl_t0, refl_t1, refl_t0, ab_cmp];
+    let step2: u32 = |ico|::term_apply_many(state, terms, cmp3_rec_zero, @ief_args[..]);
+
+    let is_eq_ba: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_eq, ba_cmp);
+    let is_eq_flip_ab: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_eq, flip_ab);
+    let is_eq_ab: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_eq, ab_cmp);
+    let ba_eq_ab: u32 = |ico|::proof_trans(state, terms, memo, work, two_type, is_eq_ba, is_eq_flip_ab, is_eq_ab, step1, step2);
+    let sym_proof: u32 = |ico|::proof_sym(state, terms, memo, work, two_type, is_eq_ba, is_eq_ab, ba_eq_ab);
+    let sym_lb: u32 = |ico|::term_lambda(state, terms, pos_type, sym_proof);
+    let sym_body: u32 = |ico|::term_lambda(state, terms, pos_type, sym_lb);
+    let pos_eq_sym: u32 = |ico|::define(state, terms, decls, sym_ty, sym_body, 2, |shape|::Conclusion::TwoIdentity);
+
+    // pos_eq_true_to_id : Pi a b. Id Two (pos_eq a b) One -> Id BinPos a b
+    let id_peq_1: u32 = |ico|::term_id(state, terms, two_type, peq_ab, two_one);
+    let id_ab: u32 = |ico|::term_id(state, terms, pos_type, sym_a, sym_b);
+    let eq_id_arr: u32 = |ico|::term_arrow(state, terms, memo, work, id_peq_1, id_ab);
+    let eq_id_pi_b: u32 = |ico|::term_pi(state, terms, pos_type, eq_id_arr);
+    let eq_id_ty: u32 = |ico|::term_pi(state, terms, pos_type, eq_id_pi_b);
+
+    let ei_a: u32 = |ico|::term_variable(state, terms, 2u32);
+    let ei_b: u32 = |ico|::term_variable(state, terms, 1u32);
+    let ei_h: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ei_ab: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ei_a, ei_b, eq_const);
+    let ei_ab_eq: u32 = |ico|::term_apply2(state, terms, cmp3_is_eq_true, ei_ab, ei_h);
+    let eq_spec_head: u32 = |ico|::term_constant_zero(state, terms, pos_cmp_acc_eq_spec);
+    let eq_spec_args: [u32; 4] = [ei_a, ei_b, eq_const, ei_ab_eq];
+    let ei_pair: u32 = |ico|::term_apply_many(state, terms, eq_spec_head, @eq_spec_args[..]);
+    let ei_fst: u32 = |ico|::term_fst(state, terms, ei_pair);
+    let ei_lh: u32 = |ico|::term_lambda(state, terms, id_peq_1, ei_fst);
+    let ei_lb: u32 = |ico|::term_lambda(state, terms, pos_type, ei_lh);
+    let ei_body: u32 = |ico|::term_lambda(state, terms, pos_type, ei_lb);
+    let pos_eq_true_to_id: u32 = |ico|::define(state, terms, decls, eq_id_ty, ei_body, 3, |shape|::Conclusion::Identity { declaration: binary_ops.bin_pos });
+
+    // pos_eq_to_le : Pi a b. Id Two (pos_eq a b) One -> Id Two (pos_le a b) One
+    let ple_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_le, sym_a, sym_b);
+    let id_ple_1: u32 = |ico|::term_id(state, terms, two_type, ple_ab, two_one);
+    let eq_le_arr: u32 = |ico|::term_arrow(state, terms, memo, work, id_peq_1, id_ple_1);
+    let eq_le_pi_b: u32 = |ico|::term_pi(state, terms, pos_type, eq_le_arr);
+    let eq_le_ty: u32 = |ico|::term_pi(state, terms, pos_type, eq_le_pi_b);
+
+    let eq_ab_proof: u32 = |ico|::term_apply3(state, terms, pos_eq_true_to_id, ei_a, ei_b, ei_h);
+    let refl_le: u32 = |ico|::term_apply2(state, terms, pos_cmp_acc_refl, ei_a, lt_const);
+    let is_lt_z: u32 = |ico|::term_apply1(state, terms, binary_ops.cmp3_is_lt, z_c);
+    let fn_is_lt: u32 = |ico|::term_lambda(state, terms, cmp3_type, is_lt_z);
+    let cmp_aa_lt: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ei_a, ei_a, lt_const);
+    let aa_le: u32 = |ico|::proof_cong(state, terms, memo, work, cmp3_type, two_type, fn_is_lt, cmp_aa_lt, lt_const, refl_le);
+    // pred = lam("w", p, Id Two (pos_le a w) One) at depth 3 -> inside `w`: a=var(3), w=var(0)
+    let pred_a: u32 = |ico|::term_variable(state, terms, 3u32);
+    let pred_w: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pred_ple: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_le, pred_a, pred_w);
+    let pred_id: u32 = |ico|::term_id(state, terms, two_type, pred_ple, two_one);
+    let pred_lam: u32 = |ico|::term_lambda(state, terms, pos_type, pred_id);
+    let eq_le_proof: u32 = |ico|::proof_transport(state, terms, memo, work, pos_type, pred_lam, ei_a, ei_b, eq_ab_proof, aa_le);
+    let eq_le_lh: u32 = |ico|::term_lambda(state, terms, id_peq_1, eq_le_proof);
+    let eq_le_lb: u32 = |ico|::term_lambda(state, terms, pos_type, eq_le_lh);
+    let eq_le_body: u32 = |ico|::term_lambda(state, terms, pos_type, eq_le_lb);
+    let pos_eq_to_le: u32 = |ico|::define(state, terms, decls, eq_le_ty, eq_le_body, 3, |shape|::Conclusion::TwoIdentity);
+
+    // pos_lt_to_le : Pi a b. Id Two (pos_lt a b) One -> Id Two (pos_le a b) One
+    let plt_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_lt, sym_a, sym_b);
+    let id_plt_1: u32 = |ico|::term_id(state, terms, two_type, plt_ab, two_one);
+    let lt_le_arr: u32 = |ico|::term_arrow(state, terms, memo, work, id_plt_1, id_ple_1);
+    let lt_le_pi_b: u32 = |ico|::term_pi(state, terms, pos_type, lt_le_arr);
+    let lt_le_ty: u32 = |ico|::term_pi(state, terms, pos_type, lt_le_pi_b);
+
+    let ab_lt_proof: u32 = |ico|::term_apply2(state, terms, cmp3_is_lt_true, ei_ab, ei_h);
+    let ab_le_proof: u32 = proof_lift_non_lt_acc(terms, state, binary_ops, pos_cmp_acc_mono, ei_a, ei_b, CMP3_EQ, lt_const, ab_lt_proof, memo, work);
+    let cmp_ab_lt: u32 = |ico|::term_apply3(state, terms, binary_ops.pos_cmp_acc, ei_a, ei_b, lt_const);
+    let lt_le_proof: u32 = |ico|::proof_cong(state, terms, memo, work, cmp3_type, two_type, fn_is_lt, cmp_ab_lt, lt_const, ab_le_proof);
+    let lt_le_lh: u32 = |ico|::term_lambda(state, terms, id_plt_1, lt_le_proof);
+    let lt_le_lb: u32 = |ico|::term_lambda(state, terms, pos_type, lt_le_lh);
+    let lt_le_body: u32 = |ico|::term_lambda(state, terms, pos_type, lt_le_lb);
+    let pos_lt_to_le: u32 = |ico|::define(state, terms, decls, lt_le_ty, lt_le_body, 3, |shape|::Conclusion::TwoIdentity);
+
+    let pos_le_trans: u32 = emit_pos_trans_def(terms, decls, state, binary_ops, cmp3_is_lt_true, pos_cmp_acc_trans, false, false, memo, work);
+    let pos_lt_trans: u32 = emit_pos_trans_def(terms, decls, state, binary_ops, cmp3_is_lt_true, pos_cmp_acc_trans, true, true, memo, work);
+    let pos_lt_le_trans: u32 = emit_pos_trans_def(terms, decls, state, binary_ops, cmp3_is_lt_true, pos_cmp_acc_trans, true, false, memo, work);
+    let pos_le_lt_trans: u32 = emit_pos_trans_def(terms, decls, state, binary_ops, cmp3_is_lt_true, pos_cmp_acc_trans, false, true, memo, work);
+
+    PosOrderLawHelpers {
+        cmp3_is_eq_true: cmp3_is_eq_true,
+        cmp3_is_lt_true: cmp3_is_lt_true,
+        pos_cmp_acc_refl: pos_cmp_acc_refl,
+        pos_cmp_acc_eq_spec: pos_cmp_acc_eq_spec,
+        pos_cmp_acc_flip: pos_cmp_acc_flip,
+        pos_cmp_acc_mono: pos_cmp_acc_mono,
+        pos_cmp_acc_trans: pos_cmp_acc_trans,
+        pos_eq_sym: pos_eq_sym,
+        pos_eq_true_to_id: pos_eq_true_to_id,
+        pos_eq_to_le: pos_eq_to_le,
+        pos_lt_to_le: pos_lt_to_le,
+        pos_le_trans: pos_le_trans,
+        pos_lt_trans: pos_lt_trans,
+        pos_lt_le_trans: pos_lt_le_trans,
+        pos_le_lt_trans: pos_le_lt_trans
+    }
+}
+
+machine emit_bin_eq_sym_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_eq_sym_decl: u32
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+    let refl_zero: u32 = |ico|::term_refl(state, terms, two_type, two_zero);
+    let refl_one: u32 = |ico|::term_refl(state, terms, two_type, two_one);
+    let lam_refl_zero: u32 = |ico|::term_lambda(state, terms, pos_type, refl_zero);
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let beq_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, a_v, b_v);
+    let beq_ba: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, b_v, a_v);
+    let id_v: u32 = |ico|::term_id(state, terms, two_type, beq_ab, beq_ba);
+    let pi_b: u32 = |ico|::term_pi(state, terms, int_type, id_v);
+    let def_type: u32 = |ico|::term_pi(state, terms, int_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, int_type, pi_b);
+
+    // a = BZero:
+    let cz_mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cz_l: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, zero_const, cz_mb_b);
+    let cz_r: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, cz_mb_b, zero_const);
+    let cz_id: u32 = |ico|::term_id(state, terms, two_type, cz_l, cz_r);
+    let cz_mb: u32 = |ico|::term_lambda(state, terms, int_type, cz_id);
+    let cz_case: u32 = proof_bin_case(terms, state, binary_ops, cz_mb, cz_mb_b, refl_one, lam_refl_zero, lam_refl_zero);
+    let cz: u32 = |ico|::term_lambda(state, terms, int_type, cz_case);
+
+    // a = BPos pa:
+    let pa_in_mb: u32 = |ico|::term_variable(state, terms, 2u32);
+    let bpos_pa_mb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pa_in_mb);
+    let cp_l: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, bpos_pa_mb, cz_mb_b);
+    let cp_r: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, cz_mb_b, bpos_pa_mb);
+    let cp_id: u32 = |ico|::term_id(state, terms, two_type, cp_l, cp_r);
+    let cp_mb: u32 = |ico|::term_lambda(state, terms, int_type, cp_id);
+    let pa_in_pb: u32 = |ico|::term_variable(state, terms, 2u32);
+    let pb_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let sym_pa_pb: u32 = |ico|::term_apply2(state, terms, pos_eq_sym_decl, pa_in_pb, pb_var);
+    let lam_sym: u32 = |ico|::term_lambda(state, terms, pos_type, sym_pa_pb);
+    let cp_case: u32 = proof_bin_case(terms, state, binary_ops, cp_mb, cz_mb_b, refl_zero, lam_sym, lam_refl_zero);
+    let cp_lb: u32 = |ico|::term_lambda(state, terms, int_type, cp_case);
+    let cp: u32 = |ico|::term_lambda(state, terms, pos_type, cp_lb);
+
+    // a = BNeg pa:
+    let bneg_pa_mb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, pa_in_mb);
+    let cn_l: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, bneg_pa_mb, cz_mb_b);
+    let cn_r: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, cz_mb_b, bneg_pa_mb);
+    let cn_id: u32 = |ico|::term_id(state, terms, two_type, cn_l, cn_r);
+    let cn_mb: u32 = |ico|::term_lambda(state, terms, int_type, cn_id);
+    let cn_case: u32 = proof_bin_case(terms, state, binary_ops, cn_mb, cz_mb_b, refl_zero, lam_refl_zero, lam_sym);
+    let cn_lb: u32 = |ico|::term_lambda(state, terms, int_type, cn_case);
+    let cn: u32 = |ico|::term_lambda(state, terms, pos_type, cn_lb);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let body_inner: u32 = proof_bin_case(terms, state, binary_ops, motive_a, outer_a, cz, cp, cn);
+    let def_body: u32 = |ico|::term_lambda(state, terms, int_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 2, |shape|::Conclusion::TwoIdentity)
+}
+
+machine build_bin_eq_id_absurd(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    left_term: u32,
+    right_term: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let id_01: u32 = |ico|::term_id(state, terms, two_type, two_zero, two_one);
+    let left_s1: u32 = |ico|::term_shift(state, terms, memo, work, left_term, 0u32, 1u32);
+    let right_s1: u32 = |ico|::term_shift(state, terms, memo, work, right_term, 0u32, 1u32);
+    let goal: u32 = |ico|::term_id(state, terms, int_type, left_s1, right_s1);
+    let h_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let disc: u32 = |ico|::proof_two_disc(state, terms, memo, work, false, goal, h_var);
+    |ico|::term_lambda(state, terms, id_01, disc)
+}
+
+machine build_bin_eq_id_same_sign(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_eq_true_to_id_decl: u32,
+    ctor_decl: u32,
+    is_pos: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+
+    // Under pa(0), b(1):
+    let pa_d2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let xa_d2: u32 = |ico|::term_apply1(state, terms, ctor_decl, pa_d2);
+    let xa_d3: u32 = |ico|::term_shift(state, terms, memo, work, xa_d2, 0u32, 1u32);
+    let b_mb: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_beq: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, xa_d3, b_mb);
+    let mb_h: u32 = |ico|::term_id(state, terms, two_type, mb_beq, two_one);
+    let mb_id: u32 = |ico|::term_id(state, terms, int_type, xa_d3, b_mb);
+    let mb_arr: u32 = |ico|::term_arrow(state, terms, memo, work, mb_h, mb_id);
+    let motive_b: u32 = |ico|::term_lambda(state, terms, int_type, mb_arr);
+
+    // match_branch: under pa(0), b(1), pb(2), h(3):
+    let pa_d3: u32 = |ico|::term_variable(state, terms, 2u32);
+    let pb_d3: u32 = |ico|::term_variable(state, terms, 0u32);
+    let peq_papb: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, pa_d3, pb_d3);
+    let h_ty: u32 = |ico|::term_id(state, terms, two_type, peq_papb, two_one);
+    let pa_d4: u32 = |ico|::term_variable(state, terms, 3u32);
+    let pb_d4: u32 = |ico|::term_variable(state, terms, 1u32);
+    let h_d4: u32 = |ico|::term_variable(state, terms, 0u32);
+    let eq_p: u32 = |ico|::term_apply3(state, terms, pos_eq_true_to_id_decl, pa_d4, pb_d4, h_d4);
+    let z_p: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ctor_z: u32 = |ico|::term_apply1(state, terms, ctor_decl, z_p);
+    let fn_ctor: u32 = |ico|::term_lambda(state, terms, pos_type, ctor_z);
+    let cong_proof: u32 = |ico|::proof_cong(state, terms, memo, work, pos_type, int_type, fn_ctor, pa_d4, pb_d4, eq_p);
+    let match_lh: u32 = |ico|::term_lambda(state, terms, h_ty, cong_proof);
+    let match_branch: u32 = |ico|::term_lambda(state, terms, pos_type, match_lh);
+
+    let xa_d3_m: u32 = |ico|::term_apply1(state, terms, ctor_decl, pa_d3);
+    let bpos_pb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pb_d3);
+    let bneg_pb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, pb_d3);
+    let mis_p_inner: u32 = build_bin_eq_id_absurd(terms, state, binary_ops, xa_d3_m, bpos_pb, memo, work);
+    let mis_p: u32 = |ico|::term_lambda(state, terms, pos_type, mis_p_inner);
+    let mis_n_inner: u32 = build_bin_eq_id_absurd(terms, state, binary_ops, xa_d3_m, bneg_pb, memo, work);
+    let mis_n: u32 = |ico|::term_lambda(state, terms, pos_type, mis_n_inner);
+
+    let bz_branch: u32 = build_bin_eq_id_absurd(terms, state, binary_ops, xa_d2, zero_const, memo, work);
+    let bp_branch: u32 = match is_pos {
+        true -> match_branch,
+        false -> mis_p
+    };
+    let bn_branch: u32 = match is_pos {
+        true -> mis_n,
+        false -> match_branch
+    };
+    let scrut_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let b_case: u32 = proof_bin_case(terms, state, binary_ops, motive_b, scrut_b, bz_branch, bp_branch, bn_branch);
+    let lam_b: u32 = |ico|::term_lambda(state, terms, int_type, b_case);
+    |ico|::term_lambda(state, terms, pos_type, lam_b)
+}
+
+machine emit_bin_eq_true_to_id_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_eq_true_to_id_decl: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let beq_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, a_v, b_v);
+    let h_v: u32 = |ico|::term_id(state, terms, two_type, beq_ab, two_one);
+    let id_ab: u32 = |ico|::term_id(state, terms, int_type, a_v, b_v);
+    let arr_v: u32 = |ico|::term_arrow(state, terms, memo, work, h_v, id_ab);
+    let pi_b: u32 = |ico|::term_pi(state, terms, int_type, arr_v);
+    let def_type: u32 = |ico|::term_pi(state, terms, int_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, int_type, pi_b);
+
+    // a = BZero:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let mb_beq: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, zero_const, mb_b);
+    let mb_h: u32 = |ico|::term_id(state, terms, two_type, mb_beq, two_one);
+    let mb_id: u32 = |ico|::term_id(state, terms, int_type, zero_const, mb_b);
+    let mb_arr: u32 = |ico|::term_arrow(state, terms, memo, work, mb_h, mb_id);
+    let cz_mb: u32 = |ico|::term_lambda(state, terms, int_type, mb_arr);
+
+    let id_11: u32 = |ico|::term_id(state, terms, two_type, two_one, two_one);
+    let refl_zero: u32 = |ico|::term_refl(state, terms, int_type, zero_const);
+    let cz_bz: u32 = |ico|::term_lambda(state, terms, id_11, refl_zero);
+    let pb_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let bpos_pb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pb_var);
+    let bneg_pb: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, pb_var);
+    let cz_bp_in: u32 = build_bin_eq_id_absurd(terms, state, binary_ops, zero_const, bpos_pb, memo, work);
+    let cz_bp: u32 = |ico|::term_lambda(state, terms, pos_type, cz_bp_in);
+    let cz_bn_in: u32 = build_bin_eq_id_absurd(terms, state, binary_ops, zero_const, bneg_pb, memo, work);
+    let cz_bn: u32 = |ico|::term_lambda(state, terms, pos_type, cz_bn_in);
+    let cz_case: u32 = proof_bin_case(terms, state, binary_ops, cz_mb, mb_b, cz_bz, cz_bp, cz_bn);
+    let cz: u32 = |ico|::term_lambda(state, terms, int_type, cz_case);
+
+    let cp: u32 = build_bin_eq_id_same_sign(terms, state, binary_ops, pos_eq_true_to_id_decl, binary_ops.bin_pos_ctor, true, memo, work);
+    let cn: u32 = build_bin_eq_id_same_sign(terms, state, binary_ops, pos_eq_true_to_id_decl, binary_ops.bin_neg_ctor, false, memo, work);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let body_inner: u32 = proof_bin_case(terms, state, binary_ops, motive_a, outer_a, cz, cp, cn);
+    let def_body: u32 = |ico|::term_lambda(state, terms, int_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 3, |shape|::Conclusion::Identity { declaration: binary_ops.bin_int })
+}
+
+machine emit_bin_weaken_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    is_lt: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_zero: u32 = |ico|::term_two_zero(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+    let src_decl: u32 = match is_lt {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_eq
+    };
+    let pos_w_decl: u32 = match is_lt {
+        true -> pos_helpers.pos_lt_to_le,
+        false -> pos_helpers.pos_eq_to_le
+    };
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let src_ab: u32 = |ico|::term_apply2(state, terms, src_decl, a_v, b_v);
+    let le_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_le, a_v, b_v);
+    let id_src: u32 = |ico|::term_id(state, terms, two_type, src_ab, two_one);
+    let id_le: u32 = |ico|::term_id(state, terms, two_type, le_ab, two_one);
+    let arr_v: u32 = |ico|::term_arrow(state, terms, memo, work, id_src, id_le);
+    let pi_b: u32 = |ico|::term_pi(state, terms, int_type, arr_v);
+    let def_type: u32 = |ico|::term_pi(state, terms, int_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, int_type, pi_b);
+
+    let id_11: u32 = |ico|::term_id(state, terms, two_type, two_one, two_one);
+    let id_01: u32 = |ico|::term_id(state, terms, two_type, two_zero, two_one);
+    let refl_1: u32 = |ico|::term_refl(state, terms, two_type, two_one);
+    let trivial_one: u32 = |ico|::term_lambda(state, terms, id_11, refl_1);
+    let trivial_zero_ok: u32 = |ico|::term_lambda(state, terms, id_01, refl_1);
+    let h_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    let trivial_absurd: u32 = |ico|::term_lambda(state, terms, id_01, h_var);
+    let lam_trivial_absurd: u32 = |ico|::term_lambda(state, terms, pos_type, trivial_absurd);
+    let ok_choice_lt_true: u32 = match is_lt {
+        true -> trivial_one,
+        false -> trivial_zero_ok
+    };
+    let ok_choice_eq_true: u32 = match is_lt {
+        true -> trivial_zero_ok,
+        false -> trivial_one
+    };
+    let lam_ok_lt_true: u32 = |ico|::term_lambda(state, terms, pos_type, ok_choice_lt_true);
+
+    // a = BZero:
+    let mb_b: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cz_src: u32 = |ico|::term_apply2(state, terms, src_decl, zero_const, mb_b);
+    let cz_le: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_le, zero_const, mb_b);
+    let cz_id_src: u32 = |ico|::term_id(state, terms, two_type, cz_src, two_one);
+    let cz_id_le: u32 = |ico|::term_id(state, terms, two_type, cz_le, two_one);
+    let cz_arr: u32 = |ico|::term_arrow(state, terms, memo, work, cz_id_src, cz_id_le);
+    let cz_mb: u32 = |ico|::term_lambda(state, terms, int_type, cz_arr);
+    let cz_case: u32 = proof_bin_case(terms, state, binary_ops, cz_mb, mb_b, ok_choice_eq_true, lam_ok_lt_true, lam_trivial_absurd);
+    let cz: u32 = |ico|::term_lambda(state, terms, int_type, cz_case);
+
+    // a = BPos pa:
+    let pa_d3: u32 = |ico|::term_variable(state, terms, 2u32);
+    let bpos_pa_d3: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, pa_d3);
+    let cp_src: u32 = |ico|::term_apply2(state, terms, src_decl, bpos_pa_d3, mb_b);
+    let cp_le: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_le, bpos_pa_d3, mb_b);
+    let cp_id_src: u32 = |ico|::term_id(state, terms, two_type, cp_src, two_one);
+    let cp_id_le: u32 = |ico|::term_id(state, terms, two_type, cp_le, two_one);
+    let cp_arr: u32 = |ico|::term_arrow(state, terms, memo, work, cp_id_src, cp_id_le);
+    let cp_mb: u32 = |ico|::term_lambda(state, terms, int_type, cp_arr);
+    let pb_d3: u32 = |ico|::term_variable(state, terms, 0u32);
+    let cp_bp_body: u32 = |ico|::term_apply2(state, terms, pos_w_decl, pa_d3, pb_d3);
+    let cp_bp: u32 = |ico|::term_lambda(state, terms, pos_type, cp_bp_body);
+    let cp_case: u32 = proof_bin_case(terms, state, binary_ops, cp_mb, mb_b, trivial_absurd, cp_bp, lam_trivial_absurd);
+    let cp_lb: u32 = |ico|::term_lambda(state, terms, int_type, cp_case);
+    let cp: u32 = |ico|::term_lambda(state, terms, pos_type, cp_lb);
+
+    // a = BNeg pa:
+    let bneg_pa_d3: u32 = |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, pa_d3);
+    let cn_src: u32 = |ico|::term_apply2(state, terms, src_decl, bneg_pa_d3, mb_b);
+    let cn_le: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_le, bneg_pa_d3, mb_b);
+    let cn_id_src: u32 = |ico|::term_id(state, terms, two_type, cn_src, two_one);
+    let cn_id_le: u32 = |ico|::term_id(state, terms, two_type, cn_le, two_one);
+    let cn_arr: u32 = |ico|::term_arrow(state, terms, memo, work, cn_id_src, cn_id_le);
+    let cn_mb: u32 = |ico|::term_lambda(state, terms, int_type, cn_arr);
+    let cn_bn_inner: u32 = build_bin_weaken_neg_neg(terms, state, binary_ops, pos_helpers, is_lt, memo, work);
+    let cn_bn: u32 = |ico|::term_lambda(state, terms, pos_type, cn_bn_inner);
+    let cn_case: u32 = proof_bin_case(terms, state, binary_ops, cn_mb, mb_b, ok_choice_lt_true, lam_ok_lt_true, cn_bn);
+    let cn_lb: u32 = |ico|::term_lambda(state, terms, int_type, cn_case);
+    let cn: u32 = |ico|::term_lambda(state, terms, pos_type, cn_lb);
+
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let body_inner: u32 = proof_bin_case(terms, state, binary_ops, motive_a, outer_a, cz, cp, cn);
+    let def_body: u32 = |ico|::term_lambda(state, terms, int_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 3, |shape|::Conclusion::TwoIdentity)
+}
+
+machine build_bin_weaken_neg_neg(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    is_lt: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    // Inside pa(0), b(1), pb(2): pa = var(2), pb = var(0).
+    let pa_d3: u32 = |ico|::term_variable(state, terms, 2u32);
+    let pb_d3: u32 = |ico|::term_variable(state, terms, 0u32);
+    match is_lt {
+        true -> |ico|::term_apply2(state, terms, pos_helpers.pos_lt_to_le, pb_d3, pa_d3),
+        false -> {
+            let peq_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, pa_d3, pb_d3);
+            let h_ty: u32 = |ico|::term_id(state, terms, two_type, peq_ab, two_one);
+            let pa_d4: u32 = |ico|::term_variable(state, terms, 3u32);
+            let pb_d4: u32 = |ico|::term_variable(state, terms, 1u32);
+            let h_d4: u32 = |ico|::term_variable(state, terms, 0u32);
+            let sym_ba: u32 = |ico|::term_apply2(state, terms, pos_helpers.pos_eq_sym, pb_d4, pa_d4);
+            let peq_ba_d4: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, pb_d4, pa_d4);
+            let peq_ab_d4: u32 = |ico|::term_apply2(state, terms, binary_ops.pos_eq, pa_d4, pb_d4);
+            let h_ba: u32 = |ico|::proof_trans(state, terms, memo, work, two_type, peq_ba_d4, peq_ab_d4, two_one, sym_ba, h_d4);
+            let eq_to_le: u32 = |ico|::term_apply3(state, terms, pos_helpers.pos_eq_to_le, pb_d4, pa_d4, h_ba);
+            |ico|::term_lambda(state, terms, h_ty, eq_to_le)
+        }
+    }
+}
+
+machine emit_bin_eq_trans_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    bin_eq_true_to_id_decl: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 2u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let eq_ab: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, a_v, b_v);
+    let eq_bc: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, b_v, c_v);
+    let eq_ac: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, a_v, c_v);
+    let id1: u32 = |ico|::term_id(state, terms, two_type, eq_ab, two_one);
+    let id2: u32 = |ico|::term_id(state, terms, two_type, eq_bc, two_one);
+    let id3: u32 = |ico|::term_id(state, terms, two_type, eq_ac, two_one);
+    let arr2: u32 = |ico|::term_arrow(state, terms, memo, work, id2, id3);
+    let arr1: u32 = |ico|::term_arrow(state, terms, memo, work, id1, arr2);
+    let pi_c: u32 = |ico|::term_pi(state, terms, int_type, arr1);
+    let pi_b: u32 = |ico|::term_pi(state, terms, int_type, pi_c);
+    let def_type: u32 = |ico|::term_pi(state, terms, int_type, pi_b);
+
+    let h2_ty: u32 = |ico|::term_shift(state, terms, memo, work, id2, 0u32, 1u32);
+    // Inside a(0), b(1), c(2), h1(3), h2(4): a=var(4), b=var(3), c=var(2), h1=var(1), h2=var(0).
+    let a_in: u32 = |ico|::term_variable(state, terms, 4u32);
+    let b_in: u32 = |ico|::term_variable(state, terms, 3u32);
+    let h1_in: u32 = |ico|::term_variable(state, terms, 1u32);
+    let h2_in: u32 = |ico|::term_variable(state, terms, 0u32);
+    let eq_ab_id: u32 = |ico|::term_apply3(state, terms, bin_eq_true_to_id_decl, a_in, b_in, h1_in);
+    let eq_ba_id: u32 = |ico|::proof_sym(state, terms, memo, work, int_type, a_in, b_in, eq_ab_id);
+    // pred = lam("w", bi, Id Two (bin_eq w c) One): inside `w`, c=var(3), w=var(0).
+    let pred_w: u32 = |ico|::term_variable(state, terms, 0u32);
+    let pred_c: u32 = |ico|::term_variable(state, terms, 3u32);
+    let pred_eq: u32 = |ico|::term_apply2(state, terms, binary_ops.bin_eq, pred_w, pred_c);
+    let pred_id: u32 = |ico|::term_id(state, terms, two_type, pred_eq, two_one);
+    let pred_lam: u32 = |ico|::term_lambda(state, terms, int_type, pred_id);
+    let proof_body: u32 = |ico|::proof_transport(state, terms, memo, work, int_type, pred_lam, b_in, a_in, eq_ba_id, h2_in);
+
+    let l_h2: u32 = |ico|::term_lambda(state, terms, h2_ty, proof_body);
+    let l_h1: u32 = |ico|::term_lambda(state, terms, id1, l_h2);
+    let l_c: u32 = |ico|::term_lambda(state, terms, int_type, l_h1);
+    let l_b: u32 = |ico|::term_lambda(state, terms, int_type, l_c);
+    let def_body: u32 = |ico|::term_lambda(state, terms, int_type, l_b);
+    |ico|::define(state, terms, decls, def_type, def_body, 5, |shape|::Conclusion::TwoIdentity)
+}
+
+// Tag encoding for `emit_bin_trans`: 0 = Zero, 1 = Pos, 2 = Neg.
+// Returns: 0 = Unknown (same nonzero sign), 1 = False, 2 = True.
+machine eval_bin_tag_order(
+    strict: bool8,
+    left_tag: u8,
+    right_tag: u8
+) -> u8 {
+    match left_tag == 0u8 && right_tag == 0u8 {
+        true ->
+            match strict {
+                true -> 1u8,
+                false -> 2u8
+            },
+        false ->
+            match (left_tag == 2u8 && right_tag == 0u8) || (left_tag == 2u8 && right_tag == 1u8) || (left_tag == 0u8 && right_tag == 1u8) {
+                true -> 2u8,
+                false ->
+                    match (left_tag == 0u8 && right_tag == 2u8) || (left_tag == 1u8 && right_tag == 2u8) || (left_tag == 1u8 && right_tag == 0u8) {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+machine build_bin_tag_term(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    tag_kind: u8,
+    scope_depth: u32,
+    var_depth: u32
+) -> u32 {
+    match tag_kind {
+        0u8 -> |ico|::term_constant_zero(state, terms, binary_ops.bin_zero),
+        1u8 -> {
+            let payload_var: u32 = proof_var_at(terms, state, scope_depth, var_depth);
+            |ico|::term_apply1(state, terms, binary_ops.bin_pos_ctor, payload_var)
+        },
+        _ -> {
+            let payload_var: u32 = proof_var_at(terms, state, scope_depth, var_depth);
+            |ico|::term_apply1(state, terms, binary_ops.bin_neg_ctor, payload_var)
+        }
+    }
+}
+
+machine select_pos_trans_decl(
+    pos_helpers: PosOrderLawHelpers,
+    first_strict: bool8,
+    second_strict: bool8
+) -> u32 {
+    match first_strict {
+        false ->
+            match second_strict {
+                false -> pos_helpers.pos_le_trans,
+                true -> pos_helpers.pos_le_lt_trans
+            },
+        true ->
+            match second_strict {
+                false -> pos_helpers.pos_lt_le_trans,
+                true -> pos_helpers.pos_lt_trans
+            }
+    }
+}
+
+machine build_bin_trans_leaf_body(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    pos_helpers: PosOrderLawHelpers,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    ta: u8,
+    tb: u8,
+    tc: u8,
+    inner_depth: u32,
+    pa_depth: u32,
+    pb_depth: u32,
+    pc_depth: u32,
+    goal_shifted: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let r3_strict: bool8 = r1_strict || r2_strict;
+    let eval1: u8 = eval_bin_tag_order(r1_strict, ta, tb);
+    let eval2: u8 = eval_bin_tag_order(r2_strict, tb, tc);
+    let eval3: u8 = eval_bin_tag_order(r3_strict, ta, tc);
+    let h1_var: u32 = |ico|::term_variable(state, terms, 1u32);
+    let h2_var: u32 = |ico|::term_variable(state, terms, 0u32);
+    match eval1 == 1u8 {
+        true -> |ico|::proof_two_disc(state, terms, memo, work, false, goal_shifted, h1_var),
+        false ->
+            match eval2 == 1u8 {
+                true -> |ico|::proof_two_disc(state, terms, memo, work, false, goal_shifted, h2_var),
+                false ->
+                    match eval3 == 2u8 {
+                        true -> |ico|::term_refl(state, terms, two_type, two_one),
+                        false -> {
+                            let pa_var: u32 = proof_var_at(terms, state, inner_depth, pa_depth);
+                            let pb_var: u32 = proof_var_at(terms, state, inner_depth, pb_depth);
+                            let pc_var: u32 = proof_var_at(terms, state, inner_depth, pc_depth);
+                            match ta == 1u8 {
+                                true -> {
+                                    let fwd_decl: u32 = select_pos_trans_decl(pos_helpers, r1_strict, r2_strict);
+                                    let fwd_head: u32 = |ico|::term_constant_zero(state, terms, fwd_decl);
+                                    let fwd_args: [u32; 5] = [pa_var, pb_var, pc_var, h1_var, h2_var];
+                                    |ico|::term_apply_many(state, terms, fwd_head, @fwd_args[..])
+                                },
+                                false -> {
+                                    let rev_decl: u32 = select_pos_trans_decl(pos_helpers, r2_strict, r1_strict);
+                                    let rev_head: u32 = |ico|::term_constant_zero(state, terms, rev_decl);
+                                    let rev_args: [u32; 5] = [pc_var, pb_var, pa_var, h2_var, h1_var];
+                                    |ico|::term_apply_many(state, terms, rev_head, @rev_args[..])
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine build_bin_trans_leaf(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    ta: u8,
+    tb: u8,
+    tc: u8,
+    scope_depth: u32,
+    pa_depth: u32,
+    pb_depth: u32,
+    pc_depth: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let r1_decl: u32 = match r1_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+    let r2_decl: u32 = match r2_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+    let r3_decl: u32 = match r1_strict || r2_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+    let av: u32 = build_bin_tag_term(terms, state, binary_ops, ta, scope_depth, pa_depth);
+    let bv: u32 = build_bin_tag_term(terms, state, binary_ops, tb, scope_depth, pb_depth);
+    let cv: u32 = build_bin_tag_term(terms, state, binary_ops, tc, scope_depth, pc_depth);
+    let r1_ab: u32 = |ico|::term_apply2(state, terms, r1_decl, av, bv);
+    let r2_bc: u32 = |ico|::term_apply2(state, terms, r2_decl, bv, cv);
+    let r3_ac: u32 = |ico|::term_apply2(state, terms, r3_decl, av, cv);
+    let h1_ty: u32 = |ico|::term_id(state, terms, two_type, r1_ab, two_one);
+    let h2_ty: u32 = |ico|::term_id(state, terms, two_type, r2_bc, two_one);
+    let goal: u32 = |ico|::term_id(state, terms, two_type, r3_ac, two_one);
+    let h2_ty_s1: u32 = |ico|::term_shift(state, terms, memo, work, h2_ty, 0u32, 1u32);
+    let goal_s2: u32 = |ico|::term_shift(state, terms, memo, work, goal, 0u32, 2u32);
+    let inner_depth: u32 = match scope_depth <= |ico|::U32_MAXIMUM - 2 {
+        true -> scope_depth + 2u32,
+        false -> {
+            state.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
+            0u32
+        }
+    };
+    let leaf_body: u32 = build_bin_trans_leaf_body(
+        terms,
+        state,
+        pos_helpers,
+        r1_strict,
+        r2_strict,
+        ta,
+        tb,
+        tc,
+        inner_depth,
+        pa_depth,
+        pb_depth,
+        pc_depth,
+        goal_s2,
+        memo,
+        work
+    );
+    let l_h2: u32 = |ico|::term_lambda(state, terms, h2_ty_s1, leaf_body);
+    |ico|::term_lambda(state, terms, h1_ty, l_h2)
+}
+
+machine build_bin_trans_for_b(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    ta: u8,
+    tb: u8,
+    scope_depth: u32,
+    pa_depth: u32,
+    pb_depth: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    match scope_depth <= |ico|::U32_MAXIMUM - 2 {
+        false -> {
+            state.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
+            0u32
+        },
+        true -> {
+            let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+            let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+            let two_type: u32 = |ico|::term_two(state, terms);
+            let two_one: u32 = |ico|::term_two_one(state, terms);
+            let r1_decl: u32 = match r1_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+            let r2_decl: u32 = match r2_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+            let r3_decl: u32 = match r1_strict || r2_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+
+            // Inside `lam("c", bi, ...)`: depth_c = scope_depth + 1.
+            // Inside `mc = lam("c_", bi, ...)`: depth_mc = scope_depth + 2.
+            let depth_c: u32 = scope_depth + 1u32;
+            let depth_mc: u32 = scope_depth + 2u32;
+            let mc_a: u32 = build_bin_tag_term(terms, state, binary_ops, ta, depth_mc, pa_depth);
+            let mc_b: u32 = build_bin_tag_term(terms, state, binary_ops, tb, depth_mc, pb_depth);
+            let mc_c: u32 = |ico|::term_variable(state, terms, 0u32);
+            let mc_r1: u32 = |ico|::term_apply2(state, terms, r1_decl, mc_a, mc_b);
+            let mc_r2: u32 = |ico|::term_apply2(state, terms, r2_decl, mc_b, mc_c);
+            let mc_r3: u32 = |ico|::term_apply2(state, terms, r3_decl, mc_a, mc_c);
+            let mc_id1: u32 = |ico|::term_id(state, terms, two_type, mc_r1, two_one);
+            let mc_id2: u32 = |ico|::term_id(state, terms, two_type, mc_r2, two_one);
+            let mc_id3: u32 = |ico|::term_id(state, terms, two_type, mc_r3, two_one);
+            let mc_arr2: u32 = |ico|::term_arrow(state, terms, memo, work, mc_id2, mc_id3);
+            let mc_arr1: u32 = |ico|::term_arrow(state, terms, memo, work, mc_id1, mc_arr2);
+            let motive_c: u32 = |ico|::term_lambda(state, terms, int_type, mc_arr1);
+
+            let leaf_z: u32 = build_bin_trans_leaf(
+                terms,
+                state,
+                binary_ops,
+                pos_helpers,
+                r1_strict,
+                r2_strict,
+                ta,
+                tb,
+                0u8,
+                depth_c,
+                pa_depth,
+                pb_depth,
+                0u32,
+                memo,
+                work
+            );
+            let leaf_p_in: u32 = build_bin_trans_leaf(
+                terms,
+                state,
+                binary_ops,
+                pos_helpers,
+                r1_strict,
+                r2_strict,
+                ta,
+                tb,
+                1u8,
+                depth_mc,
+                pa_depth,
+                pb_depth,
+                depth_c,
+                memo,
+                work
+            );
+            let leaf_p: u32 = |ico|::term_lambda(state, terms, pos_type, leaf_p_in);
+            let leaf_n_in: u32 = build_bin_trans_leaf(
+                terms,
+                state,
+                binary_ops,
+                pos_helpers,
+                r1_strict,
+                r2_strict,
+                ta,
+                tb,
+                2u8,
+                depth_mc,
+                pa_depth,
+                pb_depth,
+                depth_c,
+                memo,
+                work
+            );
+            let leaf_n: u32 = |ico|::term_lambda(state, terms, pos_type, leaf_n_in);
+            let scrut_c: u32 = |ico|::term_variable(state, terms, 0u32);
+            let c_case: u32 = proof_bin_case(terms, state, binary_ops, motive_c, scrut_c, leaf_z, leaf_p, leaf_n);
+            |ico|::term_lambda(state, terms, int_type, c_case)
+        }
+    }
+}
+
+machine build_bin_trans_for_a(
+    terms: @mutable [|tw|::TermNode],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    ta: u8,
+    scope_depth: u32,
+    pa_depth: u32,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    match scope_depth <= |ico|::U32_MAXIMUM - 3 {
+        false -> {
+            state.status = |ico|::ARITH_STATUS_INVALID_HANDLE;
+            0u32
+        },
+        true -> {
+            let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+            let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+            let two_type: u32 = |ico|::term_two(state, terms);
+            let two_one: u32 = |ico|::term_two_one(state, terms);
+            let r1_decl: u32 = match r1_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+            let r2_decl: u32 = match r2_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+            let r3_decl: u32 = match r1_strict || r2_strict {
+                true -> binary_ops.bin_lt,
+                false -> binary_ops.bin_le
+            };
+
+            // Inside `lam("b", bi, ...)`: depth_b = scope_depth + 1.
+            // Inside `mb = lam("b_", bi, pi("c", bi, ...))`: depth_mb_c = scope_depth + 3.
+            let depth_b: u32 = scope_depth + 1u32;
+            let depth_pb: u32 = scope_depth + 2u32;
+            let depth_mb_c: u32 = scope_depth + 3u32;
+            let mb_a: u32 = build_bin_tag_term(terms, state, binary_ops, ta, depth_mb_c, pa_depth);
+            let mb_b: u32 = |ico|::term_variable(state, terms, 1u32);
+            let mb_c: u32 = |ico|::term_variable(state, terms, 0u32);
+            let mb_r1: u32 = |ico|::term_apply2(state, terms, r1_decl, mb_a, mb_b);
+            let mb_r2: u32 = |ico|::term_apply2(state, terms, r2_decl, mb_b, mb_c);
+            let mb_r3: u32 = |ico|::term_apply2(state, terms, r3_decl, mb_a, mb_c);
+            let mb_id1: u32 = |ico|::term_id(state, terms, two_type, mb_r1, two_one);
+            let mb_id2: u32 = |ico|::term_id(state, terms, two_type, mb_r2, two_one);
+            let mb_id3: u32 = |ico|::term_id(state, terms, two_type, mb_r3, two_one);
+            let mb_arr2: u32 = |ico|::term_arrow(state, terms, memo, work, mb_id2, mb_id3);
+            let mb_arr1: u32 = |ico|::term_arrow(state, terms, memo, work, mb_id1, mb_arr2);
+            let mb_pi_c: u32 = |ico|::term_pi(state, terms, int_type, mb_arr1);
+            let motive_b: u32 = |ico|::term_lambda(state, terms, int_type, mb_pi_c);
+
+            let for_bz: u32 = build_bin_trans_for_b(terms, state, binary_ops, pos_helpers, r1_strict, r2_strict, ta, 0u8, depth_b, pa_depth, 0u32, memo, work);
+            let for_bp_in: u32 = build_bin_trans_for_b(
+                terms,
+                state,
+                binary_ops,
+                pos_helpers,
+                r1_strict,
+                r2_strict,
+                ta,
+                1u8,
+                depth_pb,
+                pa_depth,
+                depth_b,
+                memo,
+                work
+            );
+            let for_bp: u32 = |ico|::term_lambda(state, terms, pos_type, for_bp_in);
+            let for_bn_in: u32 = build_bin_trans_for_b(
+                terms,
+                state,
+                binary_ops,
+                pos_helpers,
+                r1_strict,
+                r2_strict,
+                ta,
+                2u8,
+                depth_pb,
+                pa_depth,
+                depth_b,
+                memo,
+                work
+            );
+            let for_bn: u32 = |ico|::term_lambda(state, terms, pos_type, for_bn_in);
+            let scrut_b: u32 = |ico|::term_variable(state, terms, 0u32);
+            let b_case: u32 = proof_bin_case(terms, state, binary_ops, motive_b, scrut_b, for_bz, for_bp, for_bn);
+            |ico|::term_lambda(state, terms, int_type, b_case)
+        }
+    }
+}
+
+machine emit_bin_trans_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    pos_helpers: PosOrderLawHelpers,
+    r1_strict: bool8,
+    r2_strict: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let two_type: u32 = |ico|::term_two(state, terms);
+    let two_one: u32 = |ico|::term_two_one(state, terms);
+    let r1_decl: u32 = match r1_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+    let r2_decl: u32 = match r2_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+    let r3_decl: u32 = match r1_strict || r2_strict {
+        true -> binary_ops.bin_lt,
+        false -> binary_ops.bin_le
+    };
+
+    let a_v: u32 = |ico|::term_variable(state, terms, 2u32);
+    let b_v: u32 = |ico|::term_variable(state, terms, 1u32);
+    let c_v: u32 = |ico|::term_variable(state, terms, 0u32);
+    let r1_ab: u32 = |ico|::term_apply2(state, terms, r1_decl, a_v, b_v);
+    let r2_bc: u32 = |ico|::term_apply2(state, terms, r2_decl, b_v, c_v);
+    let r3_ac: u32 = |ico|::term_apply2(state, terms, r3_decl, a_v, c_v);
+    let id1: u32 = |ico|::term_id(state, terms, two_type, r1_ab, two_one);
+    let id2: u32 = |ico|::term_id(state, terms, two_type, r2_bc, two_one);
+    let id3: u32 = |ico|::term_id(state, terms, two_type, r3_ac, two_one);
+    let arr2: u32 = |ico|::term_arrow(state, terms, memo, work, id2, id3);
+    let arr1: u32 = |ico|::term_arrow(state, terms, memo, work, id1, arr2);
+    let pi_c: u32 = |ico|::term_pi(state, terms, int_type, arr1);
+    let pi_b: u32 = |ico|::term_pi(state, terms, int_type, pi_c);
+    let def_type: u32 = |ico|::term_pi(state, terms, int_type, pi_b);
+    let motive_a: u32 = |ico|::term_lambda(state, terms, int_type, pi_b);
+
+    // Inside `lam("a", bi, ...)`: depth = 1 (`a` at depth 0).
+    let for_az: u32 = build_bin_trans_for_a(terms, state, binary_ops, pos_helpers, r1_strict, r2_strict, 0u8, 1u32, 0u32, memo, work);
+    let for_ap_in: u32 = build_bin_trans_for_a(terms, state, binary_ops, pos_helpers, r1_strict, r2_strict, 1u8, 2u32, 1u32, memo, work);
+    let for_ap: u32 = |ico|::term_lambda(state, terms, pos_type, for_ap_in);
+    let for_an_in: u32 = build_bin_trans_for_a(terms, state, binary_ops, pos_helpers, r1_strict, r2_strict, 2u8, 2u32, 1u32, memo, work);
+    let for_an: u32 = |ico|::term_lambda(state, terms, pos_type, for_an_in);
+    let outer_a: u32 = |ico|::term_variable(state, terms, 0u32);
+    let body_inner: u32 = proof_bin_case(terms, state, binary_ops, motive_a, outer_a, for_az, for_ap, for_an);
+    let def_body: u32 = |ico|::term_lambda(state, terms, int_type, body_inner);
+    |ico|::define(state, terms, decls, def_type, def_body, 5, |shape|::Conclusion::TwoIdentity)
+}
+
+machine emit_bin_nonzero_ne_zero_def(
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    state: @mutable |ico|::IntegerProofState,
+    binary_ops: |ico|::BinaryOps,
+    is_positive: bool8,
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame]
+) -> u32 {
+    let int_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_int);
+    let pos_type: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_pos);
+    let zero_const: u32 = |ico|::term_constant_zero(state, terms, binary_ops.bin_zero);
+    let empty_type: u32 = |ico|::term_empty(state, terms);
+    let ctor_decl: u32 = match is_positive {
+        true -> binary_ops.bin_pos_ctor,
+        false -> binary_ops.bin_neg_ctor
+    };
+    let p_d1: u32 = |ico|::term_variable(state, terms, 0u32);
+    let lhs_d1: u32 = |ico|::term_apply1(state, terms, ctor_decl, p_d1);
+    let h_ty: u32 = |ico|::term_id(state, terms, int_type, lhs_d1, zero_const);
+    let arr_ty: u32 = |ico|::term_arrow(state, terms, memo, work, h_ty, empty_type);
+    let def_type: u32 = |ico|::term_pi(state, terms, pos_type, arr_ty);
+
+    let p_d2: u32 = |ico|::term_variable(state, terms, 1u32);
+    let lhs_d2: u32 = |ico|::term_apply1(state, terms, ctor_decl, p_d2);
+    let h_d2: u32 = |ico|::term_variable(state, terms, 0u32);
+    let ne_proof: u32 = proof_bin_nonzero_ne_zero(terms, state, binary_ops, is_positive, lhs_d2, h_d2, memo, work);
+    let lh: u32 = |ico|::term_lambda(state, terms, h_ty, ne_proof);
+    let def_body: u32 = |ico|::term_lambda(state, terms, pos_type, lh);
+    |ico|::define(state, terms, decls, def_type, def_body, 2, |shape|::Conclusion::Empty)
+}

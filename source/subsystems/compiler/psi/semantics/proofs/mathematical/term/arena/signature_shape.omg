@@ -17,6 +17,7 @@ public data Conclusion [copy] {
     case Value;
     case TwoIdentity;
     case Empty;
+    case Sigma;
     case TaggedSum;
     case Motive;
     case Identity(declaration: u32);
@@ -105,6 +106,7 @@ public machine matches_conclusion(
             match expected {
                 Conclusion::Value -> node.tag == |tw|::TERM_SORT || node.tag == |tw|::TERM_TWO || node.tag == |tw|::TERM_CONSTANT,
                 Conclusion::Empty -> node.tag == |tw|::TERM_EMPTY,
+                Conclusion::Sigma -> node.tag == |tw|::TERM_SIGMA,
                 Conclusion::TaggedSum ->
                     match first < terms.length {
                         true -> node.tag == |tw|::TERM_SIGMA && terms[first].tag == |tw|::TERM_TWO,
