@@ -1339,7 +1339,6 @@
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/custody/receiver.omg
 156 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/publication_companions/locator_shapes.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build/publication_companions/protocol_classification.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/checked_program_to_psi.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/production_and_build/build_custody.omg
 68 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/production_and_build/production_verification.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/providers/selected_providers.omg
@@ -1350,9 +1349,6 @@
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/publication/view_reads.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/storage_types.omg
 76 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/stored_views.omg
-76 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply/publication/supply_resolution.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply/publication/validation.omg
-72 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/provider_supply/validation.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/publish_canonical_psiart.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/package_review/package_review.omg
 92 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/source/selection_publication/publication_questions/declarations.omg
