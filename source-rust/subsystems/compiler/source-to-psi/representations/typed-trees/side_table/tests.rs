@@ -12,7 +12,7 @@ use source_text::{SourceId, SourceSpan, Span};
 #[test]
 fn type_pool_preseeds_canonical_builtins_and_deduplicates_structured_types() {
     let mut pool = TypePool::new();
-    assert_eq!(pool.len(), 18);
+    assert_eq!(pool.len(), TypeId::UNTYPED_FLOAT.raw() as usize);
     assert_eq!(pool.kind(TypeId::UNIT), Some(TypeKind::Unit));
     assert_eq!(pool.kind(TypeId::BOOL), Some(TypeKind::Bool));
     assert_eq!(pool.kind(TypeId::NEVER), Some(TypeKind::Never));
@@ -20,7 +20,7 @@ fn type_pool_preseeds_canonical_builtins_and_deduplicates_structured_types() {
     assert_eq!(pool.kind(TypeId::U8), Some(TypeKind::Int));
     assert_eq!(pool.kind(TypeId::I64), Some(TypeKind::Int));
     assert_eq!(pool.kind(TypeId::ADDRESS), Some(TypeKind::Int));
-    assert_eq!(pool.kind(TypeId::USIZE), Some(TypeKind::Int));
+    assert_ne!(TypeId::ADDRESS, TypeId::U64);
     assert_eq!(pool.kind(TypeId::F64), Some(TypeKind::Float));
     assert_eq!(pool.kind(TypeId::UNTYPED_INT), Some(TypeKind::UntypedInt));
     assert_eq!(
@@ -112,7 +112,10 @@ fn explicit_boolean_widths_survive_type_pool_roundtrip() {
     assert_eq!(pool.row(TypeId::U8).unwrap().boolean_width(), None);
     let widths = [1, 8, 1 << 32, (1 << 32) + 8, u64::MAX];
     let ids = widths.map(|width| pool.intern_boolean(width).unwrap());
-    assert_eq!(pool.len(), 18 + widths.len());
+    assert_eq!(
+        pool.len(),
+        TypeId::UNTYPED_FLOAT.raw() as usize + widths.len()
+    );
     let limits = record_storage::RecordLimits::default();
     let bytes = record_storage::encode(&pool, limits).unwrap();
     let mut decoded: TypePool = record_storage::decode(&bytes, limits).unwrap();

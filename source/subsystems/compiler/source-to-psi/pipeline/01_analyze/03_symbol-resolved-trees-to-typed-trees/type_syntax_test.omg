@@ -154,6 +154,30 @@ public machine test_field_selection_is_local_to_one_check()
     require_ok(|tside|::select_field_once(@mutable selection, 65));
 }
 
+public machine test_address_is_distinct_from_counts_and_host_type_spellings()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    check(@mutable resolved.names, @mutable typed, "address", |tside|::TYPE_ADDRESS);
+    check(@mutable resolved.names, @mutable typed, "u64", |tside|::TYPE_U64);
+    check(@mutable resolved.names, @mutable typed, "usize", |tside|::TYPE_NONE);
+    check(@mutable resolved.names, @mutable typed, "isize", |tside|::TYPE_NONE);
+
+    machine check(
+        names: @mutable |rside|::NamePool,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        spelling: @[u8],
+        expected: u32
+    )
+        crashes? Trap {
+        let id: u32 = |rside|::intern_name(names, spelling);
+        require_ok(id != 0 && |type_declarations|::builtin_type_id_for_name(names, id, typed) == expected);
+    }
+}
+
 public machine test_mathematical_integer_signatures()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
@@ -1297,7 +1321,7 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::GreaterOrEqual, |tside|::TYPE_I16, |tside|::TYPE_I64, true);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Add, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_BOOL, |tside|::TYPE_U8, false);
-    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_USIZE, |tside|::TYPE_U64, false);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_ADDRESS, |tside|::TYPE_U64, false);
     check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_F32, |tside|::TYPE_F64, false);
     mutable seeded: |tside|::TypedSyntaxSideTable;
     |type_declarations|::init_typed_side_table(@resolved, @mutable seeded);

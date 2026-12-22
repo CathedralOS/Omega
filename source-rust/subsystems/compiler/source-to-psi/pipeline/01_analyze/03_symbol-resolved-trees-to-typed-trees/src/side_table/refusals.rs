@@ -101,19 +101,11 @@ impl SideTableTyper<'_> {
         let row = pool.row(carrier)?;
         let inner = || self.type_description(TypeId::new(row.data_first)?, depth + 1, None);
         Some(match row.kind {
-            TypeKind::Int if row.data_second == 0 => if row.data_first == 0 {
-                "address"
-            } else {
-                "isize"
+            TypeKind::Int if carrier == TypeId::ADDRESS => "address".into(),
+            TypeKind::Int if row.data_second == 0 && row.data_third == 1 => {
+                if row.data_first == 0 { "u" } else { "i" }.into()
             }
-            .into(),
-            TypeKind::Int => format!(
-                "{}{}",
-                if row.data_first == 0 { "u" } else { "i" },
-                row.data_second
-            ),
-            TypeKind::Float => format!("f{}", row.data_first),
-            TypeKind::Bool => pool.scalar_name(carrier)?,
+            TypeKind::Int | TypeKind::Float | TypeKind::Bool => pool.scalar_name(carrier)?,
             TypeKind::Unit => "()".into(),
             TypeKind::Str => "str".into(),
             TypeKind::UntypedInt => "anonymous integer".into(),

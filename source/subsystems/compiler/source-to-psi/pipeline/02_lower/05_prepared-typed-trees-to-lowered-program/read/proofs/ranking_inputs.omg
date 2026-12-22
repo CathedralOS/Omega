@@ -952,7 +952,7 @@ machine admits(
     bounded: bool8
 ) -> bool8 {
     let collection: bool8 = kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY;
-    let integer: bool8 = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || ty == |tside|::TYPE_ISIZE || |rankings|::is_supported_rank_integer(
+    let integer: bool8 = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || |rankings|::is_supported_rank_integer(
         |rankings|::WIDTH_BITS,
         |tside|::type_data_b(pool, ty) as u64
     ));

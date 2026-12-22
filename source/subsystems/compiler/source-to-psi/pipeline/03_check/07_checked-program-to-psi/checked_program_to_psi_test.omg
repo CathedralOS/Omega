@@ -135,7 +135,7 @@ public machine test_multi_arg_generic_and_address_storage_twins()
     crashes? Trap {
     // Positive & negative twins for fixed_storage_scalar with `address`.
     require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_ADDRESS) == |facts|::TYPE_ADDRESS);
-    require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_ISIZE) == |facts|::TYPE_NONE);
+    require_ok(|applications|::fixed_storage_scalar(|facts|::TYPE_UNTYPED_INT) == |facts|::TYPE_NONE);
 
     // Build a 2-arg generic record `Pair<A, B>` (sym 1) with nominal tags `TagA` (sym 2), `TagB` (sym 3),
     // and inner 1-arg generic `Wrap<T>` (sym 4).

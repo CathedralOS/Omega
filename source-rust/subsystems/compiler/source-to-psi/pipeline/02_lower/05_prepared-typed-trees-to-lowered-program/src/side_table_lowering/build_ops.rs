@@ -850,7 +850,6 @@ fn lower_typed_id_to_build_type(
         TypeId::I32 => Some("i32"),
         TypeId::I64 => Some("i64"),
         TypeId::ADDRESS => Some("address"),
-        TypeId::ISIZE => Some("isize"),
         TypeId::F32 => Some("f32"),
         TypeId::F64 => Some("f64"),
         _ => None,

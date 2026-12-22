@@ -2,7 +2,7 @@
 // Dense per-slot type assignments (`expr_types`, `type_ref_types`, `item_types`,
 // `local_types`, `symbol_types`) live in pre-sized `DenseU32Table` arrays (`0 = NONE`).
 // Canonical interned types live in `TypePool` (`rows`, shared variable-arity `arguments`,
-// and `array_extents`), with builtins `1..=18` pre-seeded so `intern` hits a zero-allocation
+// and `array_extents`), with builtins `1..=17` pre-seeded so `intern` hits a zero-allocation
 // fast path before allocating hash buckets. Sparse tables (`coercions`, `member_fields`,
 // `call_targets`, `field_applications`, etc.) pair flat `Vec` storage with `#[record(skip)]`
 // derived indices (`SparseEntryIndex` or direct-mapped `ExpressionEntryIndex`) that detect
@@ -40,7 +40,7 @@ impl TypeId {
     /// Sentinel value marking an unassigned or absent type in dense tables.
     pub const NONE: u32 = DenseU32Table::NONE;
 
-    // @Volatile: pre-seeded canonical builtin TypeIds (1..=18) must match `typed_syntax_side_table.omg`
+    // @Volatile: pre-seeded canonical builtin TypeIds (1..=17) must match `typed_syntax_side_table.omg`
     // and `TypePool::seed_builtins` in exact order.
     pub const UNIT: Self = Self(1);
     pub const BOOL: Self = Self(2);
@@ -56,12 +56,10 @@ impl TypeId {
     pub const I64: Self = Self(12);
     /// Address and landed address literals share the unsigned width-zero carrier.
     pub const ADDRESS: Self = Self(13);
-    pub const USIZE: Self = Self::ADDRESS;
-    pub const ISIZE: Self = Self(14);
-    pub const F32: Self = Self(15);
-    pub const F64: Self = Self(16);
-    pub const UNTYPED_INT: Self = Self(17);
-    pub const UNTYPED_FLOAT: Self = Self(18);
+    pub const F32: Self = Self(14);
+    pub const F64: Self = Self(15);
+    pub const UNTYPED_INT: Self = Self(16);
+    pub const UNTYPED_FLOAT: Self = Self(17);
 
     /// Wraps a raw 1-based type ID, returning `None` for `0` (`NONE`).
     #[inline]
@@ -215,7 +213,7 @@ pub enum FixedArrayExtent {
 /// Field layout by [`TypeKind`]:
 /// - `Bool`: `data_first` = 0, `data_second` and `data_third` = low and high width words.
 ///   The seeded truth row has no explicit width and keeps both words zero.
-/// - `Int`: `data_first` = signed (`0` unsigned, `1` signed), `data_second` = bit width (`0` for address/isize).
+/// - `Int`: `data_first` = signed (`0` unsigned, `1` signed), `data_second` = bit width (`0` for address and open integers).
 /// - `Float`: `data_first` = bit width (`32` or `64`).
 /// - `Data` / `GenericParam` / `MathematicalSort`: `data_first` = 1-based symbol ID.
 /// - `Reference`: `data_first` = referent [`TypeId`], `data_second` = access tag (`REFERENCE_ACCESS_*`).
@@ -332,7 +330,7 @@ struct ArrayExtentIndex {
     indexed_extents: usize,
 }
 
-/// Flat canonical interned type pool with pre-seeded builtin [`TypeId`]s (`1..=18`).
+/// Flat canonical interned type pool with pre-seeded builtin [`TypeId`]s (`1..=17`).
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct TypePool {
     pub rows: Vec<TypeRow>,
@@ -365,7 +363,7 @@ impl Default for TypePool {
 }
 
 impl TypePool {
-    /// Creates a [`TypePool`] pre-seeded with the 18 canonical builtin types in exact
+    /// Creates a [`TypePool`] pre-seeded with the 17 canonical builtin types in exact
     /// `TypeId::UNIT..=TypeId::UNTYPED_FLOAT` order.
     pub fn new() -> Self {
         let mut pool = Self {
@@ -426,7 +424,6 @@ impl TypePool {
             (TypeKind::Int, 1, 32, 0),
             (TypeKind::Int, 1, 64, 0),
             (TypeKind::Int, 0, 0, 0),
-            (TypeKind::Int, 1, 0, 0),
             (TypeKind::Float, 32, 0, 0),
             (TypeKind::Float, 64, 0, 0),
             (TypeKind::UntypedInt, 0, 0, 0),
@@ -579,7 +576,6 @@ impl TypePool {
                 (1, 32) => Some(TypeId::I32),
                 (1, 64) => Some(TypeId::I64),
                 (0, 0) => Some(TypeId::ADDRESS),
-                (1, 0) => Some(TypeId::ISIZE),
                 _ => None,
             },
             TypeKind::Float if data_second == 0 => match data_first {
@@ -1781,7 +1777,7 @@ impl TypedSideTable {
         Some(&self.exact_decimals[index].1)
     }
     /// Pre-sizes all dense sentinel tables in O(1) from arena slot counts and pre-seeds
-    /// canonical builtin types (`1..=18`) in [`Self::type_pool`].
+    /// canonical builtin types (`1..=17`) in [`Self::type_pool`].
     pub fn from_counts(counts: TypedSideTableCounts) -> Self {
         Self {
             type_pool: TypePool::new(),
@@ -2327,7 +2323,6 @@ mod intern_index_tests {
             ((TypeKind::Int, 1, 32, 0), TypeId::I32),
             ((TypeKind::Int, 1, 64, 0), TypeId::I64),
             ((TypeKind::Int, 0, 0, 0), TypeId::ADDRESS),
-            ((TypeKind::Int, 1, 0, 0), TypeId::ISIZE),
             ((TypeKind::Float, 32, 0, 0), TypeId::F32),
             ((TypeKind::Float, 64, 0, 0), TypeId::F64),
             ((TypeKind::UntypedInt, 0, 0, 0), TypeId::UNTYPED_INT),
@@ -2342,7 +2337,7 @@ mod intern_index_tests {
         );
         // Non-canonical width integer still interns into the row table.
         let i128_ty = pool.intern(TypeKind::Int, 1, 128, 0);
-        assert_eq!(i128_ty.raw(), 19);
+        assert_eq!(i128_ty.raw(), TypeId::UNTYPED_FLOAT.raw() + 1);
         assert_eq!(pool.intern(TypeKind::Int, 1, 128, 0), i128_ty);
 
         // Hand-built pool with non-standard row ordering falls back safely to indexed interning.

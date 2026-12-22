@@ -9,7 +9,7 @@
 // downstream publication stages stay source-free and `check-boundary` stays green.
 
 // Provenance: `side_table.rs` mirrors the Omega-written `typed_syntax_side_table.omg`
-// layout (`TypeId` builtins `1..=18`, `TypeKind`, `TypeRefusalKind`, and `TypedMetrics`).
+// layout (`TypeId` builtins `1..=17`, `TypeKind`, `TypeRefusalKind`, and `TypedMetrics`).
 #![forbid(unsafe_code)]
 
 pub use crate as source_state;

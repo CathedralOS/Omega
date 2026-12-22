@@ -2131,7 +2131,6 @@ fn reflects_fixed_width_fields_independently_of_pointer_size() {
         (block, 16, 16),
         (flags, 32, 8),
         (TypeId::ADDRESS, 4, 4),
-        (TypeId::ISIZE, 4, 4),
         (packed, 3, 4),
         (TypeId::U64, 8, 8),
         (wide, 9, 16),

@@ -25,12 +25,10 @@ public const TYPE_I32: u32 = 11u32;
 public const TYPE_I64: u32 = 12u32;
 // address and landed address literals share the unsigned width-zero carrier.
 public const TYPE_ADDRESS: u32 = 13u32;
-public const TYPE_USIZE: u32 = TYPE_ADDRESS;
-public const TYPE_ISIZE: u32 = 14u32;
-public const TYPE_F32: u32 = 15u32;
-public const TYPE_F64: u32 = 16u32;
-public const TYPE_UNTYPED_INT: u32 = 17u32;
-public const TYPE_UNTYPED_FLOAT: u32 = 18u32;
+public const TYPE_F32: u32 = 14u32;
+public const TYPE_F64: u32 = 15u32;
+public const TYPE_UNTYPED_INT: u32 = 16u32;
+public const TYPE_UNTYPED_FLOAT: u32 = 17u32;
 
 // Canonical TypePool node kind tags.
 public const TY_KIND_UNIT: u8 = 1u8;

@@ -1614,8 +1614,7 @@ machine primitive_type_id(
         |targets|::bytes_eq(spelling, "i64") -> |types|::TYPE_I64,
         |targets|::bytes_eq(spelling, "f32") -> |types|::TYPE_F32,
         |targets|::bytes_eq(spelling, "f64") -> |types|::TYPE_F64,
-        |targets|::bytes_eq(spelling, "address") || |targets|::bytes_eq(spelling, "usize") -> |types|::TYPE_ADDRESS,
-        |targets|::bytes_eq(spelling, "isize") -> |types|::TYPE_ISIZE,
+        |targets|::bytes_eq(spelling, "address") -> |types|::TYPE_ADDRESS,
         |targets|::bytes_eq(spelling, "unit") -> |types|::TYPE_UNIT,
         |targets|::bytes_eq(spelling, "Never") -> |types|::TYPE_NEVER,
         _ -> |types|::TYPE_NONE

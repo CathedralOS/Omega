@@ -170,8 +170,6 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
         |rside|::name_equals(names, name_id, "Unit") -> |tside|::TYPE_UNIT,
-        |rside|::name_equals(names, name_id, "usize") -> |tside|::TYPE_U64,
-        |rside|::name_equals(names, name_id, "isize") -> |tside|::TYPE_I64,
         |rside|::name_equals(names, name_id, "AtomicBool") -> |tside|::TYPE_BOOL,
         |rside|::name_equals(names, name_id, "AtomicU8") -> |tside|::TYPE_U8,
         |rside|::name_equals(names, name_id, "AtomicU16") -> |tside|::TYPE_U16,

@@ -61,7 +61,6 @@ machine spelling(
         |types|::TYPE_F32 -> "f32",
         |types|::TYPE_F64 -> "f64",
         |types|::TYPE_ADDRESS -> "address",
-        |types|::TYPE_ISIZE -> "isize",
         |types|::TYPE_UNIT -> "unit",
         |types|::TYPE_NEVER -> "Never",
         _ -> ""

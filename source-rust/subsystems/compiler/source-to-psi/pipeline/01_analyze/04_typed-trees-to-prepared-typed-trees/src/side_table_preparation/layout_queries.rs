@@ -21,7 +21,7 @@ pub(super) fn geometry(
     } else {
         typed.applied_call_argument(expression_slot, 0)?
     };
-    if matches!(ty, TypeId::ADDRESS | TypeId::ISIZE) {
+    if ty == TypeId::ADDRESS {
         return Some(word(8));
     }
     let row = typed.type_pool.row(ty)?;
