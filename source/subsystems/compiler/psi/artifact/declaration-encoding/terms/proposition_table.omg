@@ -7,13 +7,13 @@ use declarations/places.omg;
 use terms/integer_values.omg as integers;
 use declarations/structural_fields.omg as canonical;
 use terms/terms_table_and_fields.omg as term_table;
-use {wire}/record_views.omg as views;
 
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public const TRUTH: u8 = 1;
 public const FALSEHOOD: u8 = 2;
 public const CASE_MEMBERSHIP: u8 = 13;
+public const IEEE_FIELD: u8 = 11;
 public const EQUAL: u8 = 4;
 public const LESS: u8 = 5;
 public const LESS_OR_EQUAL: u8 = 6;
@@ -29,6 +29,7 @@ public const DISJUNCTION: u8 = 10;
 // term ends at Statement.end. Only equal integer types have a packed
 // order carrier. Boolean equality has no integer order carrier.
 public data Operands [copy] {
+    comparison: u8;
     left: u64;
     right: u64;
     boolean: bool8;
@@ -938,7 +939,7 @@ public machine decode_proposition_row(
                         }
                     }
                 },
-                row_tag == 11u8 -> {
+                row_tag == IEEE_FIELD -> {
                     let comparison_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_comparison_kind(reader, bytes);
                     match comparison_result.status != |codec|::CODEC_OK {
                         true -> comparison_result.status,
@@ -947,10 +948,15 @@ public machine decode_proposition_row(
                             match format_result.status != |codec|::CODEC_OK {
                                 true -> format_result.status,
                                 false -> {
+                                    operands.comparison = comparison_result.value;
+                                    operands.left = reader.offset;
                                     let left_status: u8 = decode_canonical_structural_field_stream(reader, bytes, true);
                                     match left_status != |codec|::CODEC_OK {
                                         true -> left_status,
-                                        false -> decode_canonical_structural_field_stream(reader, bytes, true)
+                                        false -> {
+                                            operands.right = reader.offset;
+                                            decode_canonical_structural_field_stream(reader, bytes, true)
+                                        }
                                     }
                                 }
                             }
@@ -1044,114 +1050,6 @@ public machine decode_proposition_row(
                 },
                 row_tag == 30u8 -> |cpu_feature|::skip(reader, bytes),
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
-            }
-        }
-    }
-}
-
-// Both tables have already passed the canonical postorder stack check.
-// A standalone child starts numbering rows at zero. Compare every row's
-// tag and payload, excluding just its trailing proposition handles. Those
-// handles are uniquely determined by the checked order and operand counts.
-public machine matches_children(
-    bytes: @[u8],
-    parent: Statement,
-    first: u64,
-    expected: @[Statement]
-) -> bool8 {
-    transition {
-        parent.status != |codec|::CODEC_OK || parent.rows > |wire|::U32_MAX_U64 || first > parent.children || expected.length > parent.children - first -> false,
-        expected.length == 0 -> true,
-        parent.children > |term_table|::TERM_STACK_CAP || parent.end > bytes.length || parent.end < parent.children * 4 -> false,
-        _ -> {
-            mutable table: |term_table|::TermTableStack;
-            table.row_count = parent.rows as u32;
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: parent.start };
-            let handles: u64 = parent.end - parent.children * 4;
-            let skipped: bool8 = match first == 0 {
-                true -> true,
-                false -> {
-                    // The previous child's root is the last row before this child.
-                    mutable prev: |wire|::WireReader = |wire|::WireReader { offset: parent.end - (parent.children - first + 1) * 4 };
-                    let last: |wire|::ReadU32Result = |wire|::read_u32(@mutable prev, bytes);
-                    last.status == |codec|::CODEC_OK && rows(bytes, @mutable reader, @mutable table, (last.value as u64) + 1, false, 0, 0)
-                }
-            };
-            mutable ends: |wire|::WireReader = |wire|::WireReader { offset: parent.end - (parent.children - first) * 4 };
-            skipped && children(bytes, @mutable reader, @mutable table, @mutable ends, expected, 0) && reader.offset <= handles
-        }
-    }
-
-    machine children(
-        bytes: @[u8],
-        reader: @mutable |wire|::WireReader,
-        table: @mutable |term_table|::TermTableStack,
-        ends: @mutable |wire|::WireReader,
-        expected: @[Statement],
-        index: u64
-    ) -> bool8
-        requires index <= expected.length
-        terminates by expected.length - index {
-        transition index < expected.length {
-            false -> true,
-            true -> {
-                let item: Statement = expected[index];
-                // A valid statement may also be a proper prefix of a larger
-                // subtree. Require its last row to be the selected child root.
-                let last: |wire|::ReadU32Result = |wire|::read_u32(ends, bytes);
-                transition {
-                    last.status != |codec|::CODEC_OK || item.status != |codec|::CODEC_OK || item.rows == 0 -> false,
-                    (table.current_row as u64) >(last.value as u64) || item.rows != (last.value as u64) + 1 - (table.current_row as u64) -> false,
-                    !rows(bytes, reader, table, item.rows, true, item.start, item.end) -> false,
-                    _ -> children(bytes, reader, table, ends, expected, index + 1)
-                }
-            }
-        }
-    }
-
-    machine rows(
-        bytes: @[u8],
-        reader: @mutable |wire|::WireReader,
-        table: @mutable |term_table|::TermTableStack,
-        remaining: u64,
-        compare: bool8,
-        pos: u64,
-        end: u64
-    ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
-            true -> pos == end,
-            false -> {
-                let start: u64 = reader.offset;
-                let live: u64 = table.len;
-                mutable operands: Operands;
-                let status: u8 = decode_proposition_row(reader, bytes, table, @mutable operands);
-                let stop: u64 = reader.offset;
-                let base: u64 = table.len;
-                transition {
-                    status != |codec|::CODEC_OK || stop < start || base > live || live > |term_table|::TERM_STACK_CAP -> false,
-                    |term_table|::term_table_push_row(table) != |codec|::CODEC_OK -> false,
-                    !compare -> rows(bytes, reader, table, remaining - 1, false, 0, 0),
-                    _ -> {
-                        let size: u64 = stop - start;
-                        let refs: u64 = (live - base) * 4;
-                        transition refs <= size && pos <= end && end <= bytes.length && size <= end - pos {
-                            false -> false,
-                            true -> {
-                                let payload: u64 = size - refs;
-                                let span: |views|::FieldSpan = |views|::FieldSpan { offset: start, length: payload };
-                                transition pos <= bytes.length && payload <= bytes.length - pos && |views|::view_bytes_equal(
-                                        bytes,
-                                        span,
-                                        @bytes[pos..pos + payload]
-                                    ) {
-                                    false -> false,
-                                    true -> rows(bytes, reader, table, remaining - 1, true, pos + size, end)
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }

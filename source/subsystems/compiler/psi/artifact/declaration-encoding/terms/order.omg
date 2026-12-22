@@ -1,0 +1,365 @@
+// Canonical clause order uses checking-identity bytes, including the
+// little-endian row count. It is separate from semantic crash guard order.
+use wire.omg as w;
+use declarations/structural_fields.omg as field;
+use error.omg as err;
+use terms/terms_table_and_fields.omg as table;
+use terms/proposition_table.omg as prop;
+
+const BEFORE: u8 = 1;
+const SAME: u8 = 2;
+const AFTER: u8 = 3;
+const INVALID: u8 = 4;
+
+data Clause [copy] {
+    first: u32;
+    count: u32;
+    start: u64;
+    end: u64;
+    tag: u8;
+}
+
+machine compare_bytes(
+    a: @[u8],
+    b: @[u8],
+    pos: u64
+) -> u8
+    requires pos <= a.length && pos <= b.length
+    terminates by a.length - pos {
+    transition {
+        pos == a.length && pos == b.length -> SAME,
+        pos == a.length -> BEFORE,
+        pos == b.length -> AFTER,
+        a[pos] < b[pos] -> BEFORE,
+        a[pos] > b[pos] -> AFTER,
+        _ -> compare_bytes(a, b, pos + 1)
+    }
+}
+
+machine compare_count(
+    a: u32,
+    b: u32
+) -> u8 {
+    mutable left: [u8; 4];
+    mutable right: [u8; 4];
+    mutable aw: |w|::WireWriter;
+    mutable bw: |w|::WireWriter;
+    transition {
+        a == b -> SAME,
+        |w|::write_u32(@mutable aw, @mutable left[..], a) != |err|::CODEC_OK -> INVALID,
+        |w|::write_u32(@mutable bw, @mutable right[..], b) != |err|::CODEC_OK -> INVALID,
+        _ -> compare_bytes(@left[..], @right[..], 0)
+    }
+}
+
+// Equal postorder row prefixes imply equal local child handles. As in
+// matches_children, skip only the trailing proposition handles. Embedded
+// scalar and integer tables have their own numbering and compare verbatim.
+machine precedes(
+    bytes: @[u8],
+    a: Clause,
+    b: Clause
+) -> bool8 {
+    let count: u8 = compare_count(a.count, b.count);
+    transition {
+        count != SAME -> count == BEFORE,
+        a.start >= a.end || b.start >= b.end || a.end > bytes.length || b.end > bytes.length -> false,
+        a.count == 1 -> compare_bytes(@bytes[a.start..a.end], @bytes[b.start..b.end], 0) == BEFORE,
+        a.first > 4294967295u32 - a.count -> false,
+        _ -> {
+            mutable reader: |w|::WireReader = |w|::WireReader { offset: a.start };
+            mutable stack: |table|::TermTableStack;
+            stack.current_row = a.first;
+            stack.row_count = a.first + a.count;
+            compare_rows(bytes, @mutable reader, @mutable stack, a.count as u64, a.end, true, b.start, b.end) == BEFORE
+        }
+    }
+}
+
+machine compare_rows(
+    bytes: @[u8],
+    reader: @mutable |w|::WireReader,
+    stack: @mutable |table|::TermTableStack,
+    remaining: u64,
+    end: u64,
+    compare: bool8,
+    other: u64,
+    limit: u64
+) -> u8
+    terminates by remaining {
+    transition {
+        remaining == 0 && other != limit -> INVALID,
+        remaining == 0 -> SAME,
+        _ -> {
+            let start: u64 = reader.offset;
+            let live: u64 = stack.len;
+            mutable operands: |prop|::Operands;
+            let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
+            let stop: u64 = reader.offset;
+            let base: u64 = stack.len;
+            transition {
+                status != |err|::CODEC_OK || base > live || live > |table|::TERM_STACK_CAP -> INVALID,
+                start > stop || stop > end || end > bytes.length || other > limit || limit > bytes.length -> INVALID,
+                (live - base) * 4 > stop - start -> INVALID,
+                |table|::term_table_push_row(stack) != |err|::CODEC_OK -> INVALID,
+                !compare -> compare_rows(bytes, reader, stack, remaining - 1, end, false, 0, 0),
+                _ -> {
+                    let payload: u64 = stop - start - (live - base) * 4;
+                    let comparison: u8 = match payload <= bytes.length - start {
+                        true -> compare_prefix(@bytes[start..start + payload], @bytes[other..limit]),
+                        false -> INVALID
+                    };
+                    transition {
+                        comparison != SAME -> comparison,
+                        stop - start > limit - other -> INVALID,
+                        _ -> compare_rows(bytes, reader, stack, remaining - 1, end, true, other + (stop - start), limit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_prefix(
+    payload: @[u8],
+    rest: @[u8]
+) -> u8 {
+    match payload.length <= rest.length {
+        true -> compare_bytes(payload, @rest[..payload.length], 0),
+        false -> compare_bytes(payload, rest, 0)
+    }
+}
+
+machine check_members(
+    bytes: @[u8],
+    roots: @[Clause],
+    index: u64,
+    tag: u8
+) -> u8
+    requires index <= roots.length
+    terminates by roots.length - index {
+    transition {
+        index == roots.length -> |err|::CODEC_OK,
+        roots[index].tag == tag && tag == |prop|::CONJUNCTION -> |err|::CODEC_ERR_NESTED_CONJUNCTION,
+        roots[index].tag == tag -> |err|::CODEC_ERR_NESTED_DISJUNCTION,
+        index > 0 && !precedes(bytes, roots[index - 1], roots[index]) -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
+        _ -> check_members(bytes, roots, index + 1, tag)
+    }
+}
+
+// Structural operands use the semantic field order. Compare numeric
+// identities and then the path, including proper prefixes.
+machine compare_paths(
+    bytes: @[u8],
+    left: @mutable |w|::WireReader,
+    right: @mutable |w|::WireReader,
+    a: u64,
+    b: u64
+) -> u8
+    terminates by a {
+    transition {
+        a == 0 && b == 0 -> SAME,
+        a == 0 -> BEFORE,
+        b == 0 -> AFTER,
+        _ -> {
+            let x: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(left, bytes);
+            let y: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(right, bytes);
+            transition {
+                x.status != |err|::CODEC_OK || y.status != |err|::CODEC_OK -> INVALID,
+                x.segment.tag < y.segment.tag -> BEFORE,
+                x.segment.tag > y.segment.tag -> AFTER,
+                x.segment.value < y.segment.value -> BEFORE,
+                x.segment.value > y.segment.value -> AFTER,
+                _ -> compare_paths(bytes, left, right, a - 1, b - 1)
+            }
+        }
+    }
+}
+
+machine compare_fields(
+    bytes: @[u8],
+    left: u64,
+    right: u64
+) -> u8 {
+    mutable x: |w|::WireReader = |w|::WireReader { offset: left };
+    mutable y: |w|::WireReader = |w|::WireReader { offset: right };
+    let a: |w|::ReadU64Result = |w|::read_id(@mutable x, bytes);
+    let b: |w|::ReadU64Result = |w|::read_id(@mutable y, bytes);
+    transition {
+        a.status != |err|::CODEC_OK || b.status != |err|::CODEC_OK -> INVALID,
+        a.value < b.value -> BEFORE,
+        a.value > b.value -> AFTER,
+        _ -> {
+            let m: |w|::ReadU64Result = |w|::read_bounded_count(@mutable x, bytes, 1);
+            let n: |w|::ReadU64Result = |w|::read_bounded_count(@mutable y, bytes, 1);
+            match m.status == |err|::CODEC_OK && n.status == |err|::CODEC_OK {
+                true -> compare_paths(bytes, @mutable x, @mutable y, m.value, n.value),
+                false -> INVALID
+            }
+        }
+    }
+}
+
+machine check_row(
+    bytes: @[u8],
+    tag: u8,
+    operands: |prop|::Operands,
+    end: u64,
+    children: @[Clause]
+) -> u8 {
+    transition tag == |prop|::CONJUNCTION || tag == |prop|::DISJUNCTION {
+        true -> check_members(bytes, children, 0, tag),
+        false -> {
+            let left: u64 = operands.left;
+            let right: u64 = operands.right;
+            let comparison: u8 = match {
+                left > right || right > end || end > bytes.length -> INVALID,
+                tag == |prop|::EQUAL -> compare_bytes(@bytes[left..right], @bytes[right..end], 0),
+                tag == |prop|::IEEE_FIELD && (operands.comparison == |field|::IEEE_CMP_EQUAL || operands.comparison == |field|::IEEE_CMP_NOT_EQUAL) ->
+                    compare_fields(@bytes[..end], left, right),
+                _ -> SAME
+            };
+            match {
+                comparison == BEFORE || comparison == SAME -> |err|::CODEC_OK,
+                comparison == AFTER -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
+                _ -> |err|::CODEC_ERR_MALFORMED_PROPOSITION
+            }
+        }
+    }
+}
+
+// Validate the clause order required at contract boundaries. Ordinary
+// decoding only checks framing, and can also read noncanonical claims.
+public machine validate(
+    bytes: @[u8],
+    statement: |prop|::Statement
+) -> u8 {
+    transition {
+        statement.status != |err|::CODEC_OK -> statement.status,
+        statement.rows == 0 || statement.rows > |w|::U32_MAX_U64 || statement.start >= statement.end || statement.end > bytes.length ->
+            |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        _ -> {
+            mutable roots: [Clause; |table|::TERM_STACK_CAP];
+            mutable stack: |table|::TermTableStack;
+            stack.row_count = statement.rows as u32;
+            mutable reader: |w|::WireReader = |w|::WireReader { offset: statement.start };
+            walk(@bytes[..statement.end], @mutable reader, @mutable stack, @mutable roots[..], statement.rows)
+        }
+    }
+}
+
+machine walk(
+    bytes: @[u8],
+    reader: @mutable |w|::WireReader,
+    stack: @mutable |table|::TermTableStack,
+    roots: @mutable [Clause],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition {
+        remaining == 0 && reader.offset != bytes.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+        remaining == 0 -> |table|::term_table_finish_single_root(stack),
+        reader.offset >= bytes.length -> |err|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            let row: u64 = reader.offset;
+            let tag: u8 = bytes[row];
+            let live: u64 = stack.len;
+            let current: u32 = stack.current_row;
+            mutable operands: |prop|::Operands;
+            let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
+            let base: u64 = stack.len;
+            transition {
+                status != |err|::CODEC_OK -> status,
+                base > live || live > roots.length || base >= roots.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                _ -> {
+                    let order: u8 = check_row(bytes, tag, operands, reader.offset, @roots[base..live]);
+                    let first: u32 = match base < live {
+                        true -> roots[base].first,
+                        false -> current
+                    };
+                    let start: u64 = match base < live {
+                        true -> roots[base].start,
+                        false -> row
+                    };
+                    let pushed: u8 = |table|::term_table_push_row(stack);
+                    transition {
+                        order != |err|::CODEC_OK -> order,
+                        pushed != |err|::CODEC_OK -> pushed,
+                        first > current || current == 4294967295u32 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
+                        _ -> {
+                            roots[base] = Clause {
+                                first: first,
+                                count: current + 1 - first,
+                                start: start,
+                                end: reader.offset,
+                                tag: tag
+                            };
+                            walk(bytes, reader, stack, roots, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both tables have already passed the canonical postorder stack check.
+// A standalone child starts numbering rows at zero. Compare every row's
+// tag and payload, excluding just its trailing proposition handles. Those
+// handles are uniquely determined by the checked order and operand counts.
+public machine matches_children(
+    bytes: @[u8],
+    parent: |prop|::Statement,
+    first: u64,
+    expected: @[|prop|::Statement]
+) -> bool8 {
+    transition {
+        parent.status != |err|::CODEC_OK || parent.rows > |w|::U32_MAX_U64 || first > parent.children || expected.length > parent.children - first -> false,
+        expected.length == 0 -> true,
+        parent.children > |table|::TERM_STACK_CAP || parent.end > bytes.length || parent.end < parent.children * 4 -> false,
+        _ -> {
+            mutable table: |table|::TermTableStack;
+            table.row_count = parent.rows as u32;
+            mutable reader: |w|::WireReader = |w|::WireReader { offset: parent.start };
+            let handles: u64 = parent.end - parent.children * 4;
+            let skipped: bool8 = match first == 0 {
+                true -> true,
+                false -> {
+                    // The previous child's root is the last row before this child.
+                    mutable prev: |w|::WireReader = |w|::WireReader { offset: parent.end - (parent.children - first + 1) * 4 };
+                    let last: |w|::ReadU32Result = |w|::read_u32(@mutable prev, bytes);
+                    last.status == |err|::CODEC_OK && compare_rows(bytes, @mutable reader, @mutable table, (last.value as u64) + 1, handles, false, 0, 0) == SAME
+                }
+            };
+            mutable ends: |w|::WireReader = |w|::WireReader { offset: parent.end - (parent.children - first) * 4 };
+            skipped && children(bytes, @mutable reader, @mutable table, @mutable ends, expected, 0) && reader.offset <= handles
+        }
+    }
+
+    machine children(
+        bytes: @[u8],
+        reader: @mutable |w|::WireReader,
+        table: @mutable |table|::TermTableStack,
+        ends: @mutable |w|::WireReader,
+        expected: @[|prop|::Statement],
+        index: u64
+    ) -> bool8
+        requires index <= expected.length
+        terminates by expected.length - index {
+        transition index < expected.length {
+            false -> true,
+            true -> {
+                let item: |prop|::Statement = expected[index];
+                // A valid statement may also be a proper prefix of a larger
+                // subtree. Require its last row to be the selected child root.
+                let last: |w|::ReadU32Result = |w|::read_u32(ends, bytes);
+                transition {
+                    last.status != |err|::CODEC_OK || item.status != |err|::CODEC_OK || item.rows == 0 -> false,
+                    (table.current_row as u64) >(last.value as u64) || item.rows != (last.value as u64) + 1 - (table.current_row as u64) -> false,
+                    compare_rows(bytes, reader, table, item.rows, bytes.length, true, item.start, item.end) != SAME -> false,
+                    _ -> children(bytes, reader, table, ends, expected, index + 1)
+                }
+            }
+        }
+    }
+}
