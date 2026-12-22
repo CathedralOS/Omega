@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/assumptions.omg;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/levels.omg as lv;
@@ -394,22 +395,6 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         }
     }
 
-    machine fill_u32(
-        buf: @mutable [u32],
-        val: u32,
-        idx: u64
-    )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
-            true -> {
-                buf[idx] = val;
-                fill_u32(buf, val, idx + 1u64)
-            },
-            _ -> {}
-        }
-    }
-
     machine fill_u64(
         buf: @mutable [u64],
         val: u64,
@@ -686,45 +671,56 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         seed_decls_and_consts(@mutable nodes[..], @mutable decls[..], 0u64);
         // Chain 35 FST wrappers above nodes[270] = CONST(269), so root is 305 (> 256).
         build_fst_chain(@mutable nodes[..], 271u64, 306u64);
-        let roots: [u32; 1] = [305u32];
+        let roots: [|assumptions|::Root; 1] = [|assumptions|::Root::Term { handle: 305u32 }];
 
         mutable seen_terms: [u64; 6];
         mutable seen_decls: [u64; 5];
-        mutable t_stack: [u32; 64];
-        mutable d_stack: [u32; 64];
+        mutable closure_work: [|assumptions|::Root; 128];
         fill_u64(@mutable seen_terms[..], 18446744073709551615u64, 0u64);
         fill_u64(@mutable seen_decls[..], 18446744073709551615u64, 0u64);
-        fill_u32(@mutable t_stack[..], 999999u32, 0u64);
-        fill_u32(@mutable d_stack[..], 999999u32, 0u64);
 
         // Assumptions: decl 0 (has_body=false) + odd decls 1, 3, ..., 269 => 1 + 135 = 136.
-        let cnt: u64 = |tw|::assumption_closure_count_slice(
+        let cnt: |assumptions|::Result = |assumptions|::count(
             @nodes[..],
             306u32,
             @decls[..],
+            |assumptions|::Prefix { .. },
             @roots[..],
             @mutable seen_terms[..],
             @mutable seen_decls[..],
-            @mutable t_stack[..],
-            @mutable d_stack[..],
+            @mutable closure_work[..],
             4096u64
         );
-        assert_true(cnt == 136u64);
+        assert_true(cnt.status == |tw|::KERNEL_OK && cnt.count == 136);
+
+        // The final 14 declarations and 49 terms each fit one dirty word.
+        let suffix: |assumptions|::Result = |assumptions|::count(
+            @nodes[..],
+            306,
+            @decls[..],
+            |assumptions|::Prefix { terms: 257, declarations: 256 },
+            @roots[..],
+            @mutable seen_terms[..1],
+            @mutable seen_decls[..1],
+            @mutable closure_work[..],
+            4096
+        );
+        assert_true(suffix.status == |tw|::KERNEL_OK && suffix.count == 7);
 
         // Fail-closed twin: undersized seen_decls bitset (256 < 270).
         mutable small_decls: [u64; 4];
-        let bad_cnt: u64 = |tw|::assumption_closure_count_slice(
+        let bad_cnt: |assumptions|::Result = |assumptions|::count(
             @nodes[..],
             306u32,
             @decls[..],
+            |assumptions|::Prefix { .. },
             @roots[..],
             @mutable seen_terms[..],
             @mutable small_decls[..],
-            @mutable t_stack[..],
-            @mutable d_stack[..],
+            @mutable closure_work[..],
             4096u64
         );
-        assert_true(bad_cnt == |tw|::ASSUMPTION_CLOSURE_ERR);
+        assert_true(bad_cnt.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
 
         machine seed_decls_and_consts(
             nodes: @mutable [|tw|::TermNode],
