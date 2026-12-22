@@ -463,16 +463,26 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     quads[1u64].lo.load_off = 0u32;
     quads[1u64].lo.store_off = 0u32;
 
-    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..12u64], @quads[0u64..3u64], |mode|::ARCH_X86_64, 100u32, 50u32);
+    mutable planned: [|co|::CopyBlockInst; 16] = insts;
+    mutable edits: [|co|::CopyEdit; 12];
+    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable planned[0u64..12u64],
+        @quads[0u64..3u64],
+        |mode|::ARCH_X86_64,
+        false,
+        100u32,
+        50u32,
+        @mutable edits[..]
+    );
     // 12 instructions compacted to 4: [0] Load256, [1] Store256, [2] Load128, [3] Store128.
     assert_eq_bool(res.changed, true);
     assert_eq_u64(res.oct_count, 1u64);
     assert_eq_u64(res.quad128_count, 1u64);
     assert_eq_u64(res.instruction_count, 4u64);
-    require_true(res.instructions[0u64].kind_tag == |co|::INST_PACKED_LOAD256 && res.instructions[0u64].provenance_mask == 15u64 && res.instructions[0u64].mem_access_bytes == 32u32
-        && res.instructions[1u64].kind_tag == |co|::INST_PACKED_STORE256 && res.instructions[1u64].provenance_mask == 240u64 && res.instructions[1u64].mem_access_bytes == 32u32
-        && res.instructions[2u64].kind_tag == |co|::INST_PACKED_LOAD128 && res.instructions[2u64].provenance_mask == 768u64 && res.instructions[2u64].mem_access_bytes == 16u32
-        && res.instructions[3u64].kind_tag == |co|::INST_PACKED_STORE128 && res.instructions[3u64].provenance_mask == 3072u64 && res.instructions[3u64].mem_access_bytes == 16u32);
+    require_true(planned[0u64].kind_tag == |co|::INST_PACKED_LOAD256 && planned[0u64].provenance_mask == 15u64 && planned[0u64].mem_access_bytes == 32u32
+        && planned[1u64].kind_tag == |co|::INST_PACKED_STORE256 && planned[1u64].provenance_mask == 240u64 && planned[1u64].mem_access_bytes == 32u32
+        && planned[2u64].kind_tag == |co|::INST_PACKED_LOAD128 && planned[2u64].provenance_mask == 768u64 && planned[2u64].mem_access_bytes == 16u32
+        && planned[3u64].kind_tag == |co|::INST_PACKED_STORE128 && planned[3u64].provenance_mask == 3072u64 && planned[3u64].mem_access_bytes == 16u32);
 
     // Check span hazard: inserting an impure instruction between load and store blocks oct pairing.
     mutable hazard_insts: [|co|::CopyBlockInst; 16] = insts;
@@ -770,40 +780,6 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         is_vec256: true
     };
     assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts[0u64..8u64], |mode|::ARCH_X86_64).matched, false);
-
-    // 4. plan_and_rewrite_copy_block skips rewrite cleanly when instruction_id would overflow u32.
-    mutable quads: [|co|::CopyQuad; 8];
-    quads[0u64] = |co|::CopyQuad {
-        lo: |ec|::CopyHalf {
-            load_idx: 0u64,
-            store_idx: 2u64,
-            src: make_copy_addr(1u32, 0u32),
-            dst: make_copy_addr(2u32, 0u32),
-            load_off: 0u32,
-            store_off: 0u32
-        },
-        hi: |ec|::CopyHalf {
-            load_idx: 1u64,
-            store_idx: 3u64,
-            src: make_copy_addr(1u32, 8u32),
-            dst: make_copy_addr(2u32, 8u32),
-            load_off: 8u32,
-            store_off: 8u32
-        },
-        load_ptr: 10u32,
-        store_ptr: 11u32,
-        is_vec256: false
-    };
-    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
-        @insts[0u64..4u64],
-        @quads[0u64..1u64],
-        |mode|::ARCH_X86_64,
-        4294967294u32,
-        50u32
-    );
-    assert_eq_bool(ov_res.changed, false);
-    assert_eq_u64(ov_res.quad128_count, 0u64);
-    assert_eq_u64(ov_res.instruction_count, 4u64);
 }
 
 public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
@@ -945,56 +921,34 @@ public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
         is_vec256: true
     };
 
-    mutable working: [|co|::CopyBlockInst; 72];
-    mutable octs: [|co|::CopyOct; 2];
-    mutable quad_used: [bool8; 2];
-    mutable inst_removed: [bool8; 72];
-    mutable inst_touched: [bool8; 72];
-    mutable out_insts: [|co|::CopyBlockInst; 72];
-    // Dirty scratch entries must be cleared by plan_and_rewrite_copy_block_into.
-    quad_used[0u64] = true;
-    quad_used[1u64] = true;
-    inst_removed[64u64] = true;
-    inst_touched[64u64] = true;
-
-    let res: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
-        @insts[..],
+    mutable edits: [|co|::CopyEdit; 72];
+    edits[64] = |co|::CopyEdit::Remove;
+    let ov: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
         @quads[..],
         |mode|::ARCH_X86_64,
-        200u32,
-        80u32,
-        @mutable working[..],
-        @mutable octs[..],
-        @mutable quad_used[..],
-        @mutable inst_removed[..],
-        @mutable inst_touched[..],
-        @mutable out_insts[..]
+        false,
+        200,
+        80,
+        @mutable edits[..71]
+    );
+    require_true(ov.overflow && !ov.changed && insts[64].kind_tag == |co|::INST_LOAD64);
+    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        200,
+        80,
+        @mutable edits[..]
     );
     assert_eq_bool(res.overflow, false);
     assert_eq_bool(res.changed, true);
     assert_eq_u64(res.oct_count, 1u64);
     assert_eq_u64(res.quad128_count, 0u64);
     assert_eq_u64(res.instruction_count, 66u64);
-    require_true(out_insts[64u64].kind_tag == |co|::INST_PACKED_LOAD256 && out_insts[64u64].provenance_mask == 15u64 && out_insts[64u64].mem_access_bytes == 32u32
-        && out_insts[65u64].kind_tag == |co|::INST_PACKED_STORE256 && out_insts[65u64].provenance_mask == 240u64 && out_insts[65u64].mem_access_bytes == 32u32);
-
-    // Undersized output buffer fails closed with overflow = true.
-    mutable small_out: [|co|::CopyBlockInst; 4];
-    let ov: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
-        @insts[..],
-        @quads[..],
-        |mode|::ARCH_X86_64,
-        200u32,
-        80u32,
-        @mutable working[..],
-        @mutable octs[..],
-        @mutable quad_used[..],
-        @mutable inst_removed[..],
-        @mutable inst_touched[..],
-        @mutable small_out[..]
-    );
-    assert_eq_bool(ov.overflow, true);
-    assert_eq_bool(ov.changed, false);
+    require_true(insts[64u64].kind_tag == |co|::INST_PACKED_LOAD256 && insts[64u64].provenance_mask == 15u64 && insts[64u64].mem_access_bytes == 32u32
+        && insts[65u64].kind_tag == |co|::INST_PACKED_STORE256 && insts[65u64].provenance_mask == 240u64 && insts[65u64].mem_access_bytes == 32u32);
 }
 
 // Mirrors Rust `#19232`: spill-referenced loaded vregs cannot be coalesced,
@@ -1055,50 +1009,131 @@ public machine test_external_coalescing_settlement_and_spill_guards()
         mem_access_bytes: 8u32
     };
     let quads: [|co|::CopyQuad; 1] = [|co|::CopyQuad { lo: |ec|::CopyHalf { load_idx: 0u64, store_idx: 2u64, src: make_copy_addr(1u32, 0u32), dst: make_copy_addr(2u32, 0u32), load_off: 0u32, store_off: 0u32 }, hi: |ec|::CopyHalf { load_idx: 1u64, store_idx: 3u64, src: make_copy_addr(1u32, 8u32), dst: make_copy_addr(2u32, 8u32), load_off: 8u32, store_off: 8u32 }, load_ptr: 10u32, store_ptr: 11u32, is_vec256: false }];
-    mutable working: [|co|::CopyBlockInst; 4];
-    mutable octs: [|co|::CopyOct; 1];
-    mutable quad_used: [bool8; 1];
-    mutable inst_removed: [bool8; 4];
-    mutable inst_touched: [bool8; 4];
-    mutable out_insts: [|co|::CopyBlockInst; 4];
-
-    let neg: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
-        @insts[..],
+    mutable edits: [|co|::CopyEdit; 4];
+    let neg: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         true,
-        100u32,
-        50u32,
-        @mutable working[..],
-        @mutable octs[..],
-        @mutable quad_used[..],
-        @mutable inst_removed[..],
-        @mutable inst_touched[..],
-        @mutable out_insts[..]
+        100,
+        50,
+        @mutable edits[..0]
     );
     assert_eq_bool(neg.overflow, false);
     assert_eq_bool(neg.changed, false);
     assert_eq_u64(neg.instruction_count, 4u64);
-    require_true(out_insts[0u64].kind_tag == |co|::INST_LOAD64 && out_insts[3u64].kind_tag == |co|::INST_STORE64);
+    require_true(insts[0u64].kind_tag == |co|::INST_LOAD64 && insts[3u64].kind_tag == |co|::INST_STORE64);
 
-    let pos: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into_guarded(
-        @insts[..],
+    // A valid copy needs two fresh instruction IDs and a temporary.
+    let exhausted: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
         @quads[..],
         |mode|::ARCH_X86_64,
         false,
-        100u32,
-        50u32,
-        @mutable working[..],
-        @mutable octs[..],
-        @mutable quad_used[..],
-        @mutable inst_removed[..],
-        @mutable inst_touched[..],
-        @mutable out_insts[..]
+        4294967294u32,
+        50,
+        @mutable edits[..]
     );
+    require_true(!exhausted.changed && !exhausted.overflow && exhausted.instruction_count == 4 && exhausted.next_instruction_id == 4294967294u32);
+    let no_temp: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        4294967295u32,
+        @mutable edits[..]
+    );
+    require_true(!no_temp.changed && no_temp.next_instruction_id == 100);
+
+    // A stale candidate must not consume a different instruction.
+    insts[3].kind_tag = |co|::INST_OTHER_IMPURE;
+    let stale: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        50,
+        @mutable edits[..]
+    );
+    require_true(!stale.changed && insts[3].kind_tag == |co|::INST_OTHER_IMPURE);
+    insts[3].kind_tag = |co|::INST_STORE64;
+    insts[3].val_vreg = 22;
+    let wrong_value: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        50,
+        @mutable edits[..]
+    );
+    require_true(!wrong_value.changed && insts[3].val_vreg == 22);
+    insts[3].val_vreg = 21;
+    mutable stale_quads: [|co|::CopyQuad; 1] = quads;
+    stale_quads[0].hi.src.offset = 16;
+    let gap: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @stale_quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        50,
+        @mutable edits[..]
+    );
+    require_true(!gap.changed && gap.next_instruction_id == 100);
+    let bad_arch: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@mutable insts[..], @quads[..], 255, false, 100, 50, @mutable edits[..]);
+    require_true(!bad_arch.changed && bad_arch.next_vreg_id == 50);
+    mutable blocked: [|co|::CopyBlockInst; 5] = [
+        insts[0],
+        |co|::CopyBlockInst { kind_tag: |co|::INST_OTHER_IMPURE, .. },
+        insts[1],
+        insts[2],
+        insts[3]
+    ];
+    mutable scratch: [|co|::CopyEdit; 5];
+    stale_quads = quads;
+    stale_quads[0].hi.load_idx = 2;
+    stale_quads[0].lo.store_idx = 3;
+    stale_quads[0].hi.store_idx = 4;
+    let hazard: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable blocked[..],
+        @stale_quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        50,
+        @mutable scratch[..]
+    );
+    require_true(!hazard.changed && blocked[0].kind_tag == |co|::INST_LOAD64);
+    mutable last_ids: [|co|::CopyBlockInst; 4] = insts;
+    let boundary: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable last_ids[..],
+        @quads[..],
+        |mode|::ARCH_X86_64,
+        false,
+        4294967293u32,
+        4294967294u32,
+        @mutable edits[..]
+    );
+    require_true(boundary.changed && boundary.next_instruction_id == 4294967295u32 && boundary.next_vreg_id == 4294967295u32);
+    let duplicate: [|co|::CopyQuad; 2] = [quads[0], quads[0]];
+    let pos: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(
+        @mutable insts[..],
+        @duplicate[..],
+        |mode|::ARCH_X86_64,
+        false,
+        100,
+        50,
+        @mutable edits[..]
+    );
+    require_true(pos.next_instruction_id == 102 && pos.next_vreg_id == 51);
     assert_eq_bool(pos.overflow, false);
     assert_eq_bool(pos.changed, true);
     assert_eq_u64(pos.quad128_count, 1u64);
     assert_eq_u64(pos.instruction_count, 2u64);
+    require_true(insts[0].def_vreg == 50 && insts[1].val_vreg == 50 && insts[0].mem_access_bytes == 16 && insts[1].mem_access_bytes == 16);
 }
 
 // Mirrors Rust `#18932` (`coalesce_packed_dest_copies_refuses_aliases_escapes_cross_block_and_case_edges`):
