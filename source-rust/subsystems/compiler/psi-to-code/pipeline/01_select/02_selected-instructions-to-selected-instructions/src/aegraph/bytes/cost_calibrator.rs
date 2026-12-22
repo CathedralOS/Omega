@@ -45,7 +45,7 @@ pub(crate) struct OpMeasurement {
     pub(crate) min_ns_per_op: f64, // Minimum across timed trials to filter OS scheduling jitter.
     pub(crate) avg_ns_per_op: f64, // Mean across timed trials.
     pub(crate) latency_cycles: f64, // Normalized against 1-cycle dependent 64-bit `add`.
-    pub(crate) recip_throughput_cycles: f64, // From 8-way independent stream loop, clamped >= 0.25.
+    pub(crate) cycles_per_issue: f64, // From 8-way independent stream loop, clamped >= 0.25.
     pub(crate) quantized: OpCost,  // Rounded into `IsaCostTable`'s Q4 fixed-point representation.
 }
 
@@ -120,11 +120,11 @@ impl HostCalibrationReport {
                 m.min_ns_per_op,
                 m.avg_ns_per_op,
                 m.latency_cycles,
-                m.recip_throughput_cycles,
+                m.cycles_per_issue,
                 m.quantized.latency,
-                m.quantized.recip_throughput_q4,
+                m.quantized.cycles_per_issue_quarter_cycles,
                 base.latency,
-                base.recip_throughput_q4,
+                base.cycles_per_issue_quarter_cycles,
             );
         }
         out
@@ -176,7 +176,7 @@ impl HostCalibrationReport {
             let _ = writeln!(
                 out,
                 "    table.{field} = OpCost::new({}, {});",
-                cost.latency, cost.recip_throughput_q4
+                cost.latency, cost.cycles_per_issue_quarter_cycles
             );
         }
         let _ = writeln!(out, "    table\n}};");
@@ -356,17 +356,17 @@ fn make_measurement(
     subtract_cycles: f64,
 ) -> OpMeasurement {
     let latency_cycles = ((min_ns_per_op / cycle_ns) - subtract_cycles).max(1.0);
-    let recip_throughput_cycles = (tput_min_ns_per_op / cycle_ns).max(0.25);
+    let cycles_per_issue = (tput_min_ns_per_op / cycle_ns).max(0.25);
     let quantized = OpCost::new(
         latency_cycles.round().clamp(1.0, 32.0) as u32,
-        (recip_throughput_cycles * 4.0).round().clamp(1.0, 32.0) as u16,
+        (cycles_per_issue * 4.0).round().clamp(1.0, 32.0) as u16,
     );
     OpMeasurement {
         name,
         min_ns_per_op,
         avg_ns_per_op,
         latency_cycles,
-        recip_throughput_cycles,
+        cycles_per_issue,
         quantized,
     }
 }
@@ -876,7 +876,7 @@ mod tests {
                 m.min_ns_per_op
             );
             assert!(
-                m.quantized.latency >= 1 && m.quantized.recip_throughput_q4 >= 1,
+                m.quantized.latency >= 1 && m.quantized.cycles_per_issue_quarter_cycles >= 1,
                 "{} quantized cost must be non-zero: {:?}",
                 m.name,
                 m.quantized

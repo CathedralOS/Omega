@@ -123,7 +123,7 @@ pub(crate) fn schedule_region_into_with_model(
     let mut ready_len = 0usize;
     let mut remaining_pressure = PortPressure::new();
     for (i, (&deg, insn)) in in_degree[..n].iter().zip(insns).enumerate() {
-        remaining_pressure.add_entry(model.entry(insn.sched_class));
+        remaining_pressure.add_entry(model.entry(insn.scheduling_class));
         if deg == 0 {
             ready[ready_len] = i as u8;
             ready_len += 1;
@@ -146,12 +146,16 @@ pub(crate) fn schedule_region_into_with_model(
         } else {
             let mut best_pos = 0usize;
             let candidate_key = |node: usize| {
-                let port_mask = model.entry(insns[node].sched_class).port_mask;
+                let execution_port_mask = model
+                    .entry(insns[node].scheduling_class)
+                    .execution_port_mask;
                 (
                     earliest[node].saturating_sub(cycle),
                     std::cmp::Reverse(height[node]),
-                    issued_pressure.min_port_for_mask_q12(port_mask),
-                    std::cmp::Reverse(remaining_pressure.max_port_for_mask_q12(port_mask)),
+                    issued_pressure.min_port_for_mask_twelfth_cycles(execution_port_mask),
+                    std::cmp::Reverse(
+                        remaining_pressure.max_port_for_mask_twelfth_cycles(execution_port_mask),
+                    ),
                     node,
                 )
             };
@@ -170,7 +174,7 @@ pub(crate) fn schedule_region_into_with_model(
         ready_len -= 1;
         ready[best_pos] = ready[ready_len];
 
-        let chosen_entry = model.entry(insns[chosen].sched_class);
+        let chosen_entry = model.entry(insns[chosen].scheduling_class);
         issued_pressure.add_entry(chosen_entry);
         remaining_pressure.sub_entry(chosen_entry);
 
@@ -228,7 +232,7 @@ fn mem_may_alias_across(a: MemLoc, b: MemLoc, modified_between: u128) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use selected_instructions::InstructionSchedClass;
+    use selected_instructions::InstructionSchedulingClass;
 
     #[test]
     fn port_tie_breaker_relieves_bottleneck_port_and_is_deterministic() {
@@ -242,17 +246,27 @@ mod tests {
             DecodedInsn::pure_classed(
                 1 << 32,
                 1 << 33,
-                InstructionSchedClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLane,
                 &skylake,
             ),
             DecodedInsn::pure_classed(
                 1 << 34,
                 1 << 35,
-                InstructionSchedClass::VecShuffleInLane,
+                InstructionSchedulingClass::VecShuffleInLane,
                 &skylake,
             ),
-            DecodedInsn::pure_classed(1 << 36, 1 << 37, InstructionSchedClass::VecSatAlu, &skylake),
-            DecodedInsn::pure_classed(1 << 38, 1 << 39, InstructionSchedClass::VecSatAlu, &skylake),
+            DecodedInsn::pure_classed(
+                1 << 36,
+                1 << 37,
+                InstructionSchedulingClass::VecSatAlu,
+                &skylake,
+            ),
+            DecodedInsn::pure_classed(
+                1 << 38,
+                1 << 39,
+                InstructionSchedulingClass::VecSatAlu,
+                &skylake,
+            ),
         ];
 
         let mut first_order = [0usize; MAX_SCHED_REGION];
@@ -280,9 +294,24 @@ mod tests {
 
         // Uniform port masks remain in original program order (no spurious reordering).
         let uniform = [
-            DecodedInsn::pure_classed(1 << 32, 1 << 33, InstructionSchedClass::VecIntAlu, &skylake),
-            DecodedInsn::pure_classed(1 << 34, 1 << 35, InstructionSchedClass::VecIntAlu, &skylake),
-            DecodedInsn::pure_classed(1 << 36, 1 << 37, InstructionSchedClass::VecIntAlu, &skylake),
+            DecodedInsn::pure_classed(
+                1 << 32,
+                1 << 33,
+                InstructionSchedulingClass::VecIntAlu,
+                &skylake,
+            ),
+            DecodedInsn::pure_classed(
+                1 << 34,
+                1 << 35,
+                InstructionSchedulingClass::VecIntAlu,
+                &skylake,
+            ),
+            DecodedInsn::pure_classed(
+                1 << 36,
+                1 << 37,
+                InstructionSchedulingClass::VecIntAlu,
+                &skylake,
+            ),
         ];
         let mut uniform_order = [0usize; MAX_SCHED_REGION];
         assert!(!schedule_region_into_with_model(

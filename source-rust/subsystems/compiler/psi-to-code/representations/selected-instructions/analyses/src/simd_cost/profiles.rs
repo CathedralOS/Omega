@@ -8,8 +8,10 @@
 // `wiki/benchmarks/simd_target_costs.md`. Arithmetic issue times round to quarter cycles,
 // while memory, execution-port, and dispatch ceilings divide whole groups by exact port rates.
 
-use super::{FrontendBudget, OpCost, PortMask, PortPressure, RegisterBudget, ScheduleEntry};
-use selected_instructions::{InstructionSchedClass, SelectedInstructionKind};
+use super::{
+    ExecutionPortMask, FrontendBudget, OpCost, PortPressure, RegisterBudget, ScheduleEntry,
+};
+use selected_instructions::{InstructionSchedulingClass, SelectedInstructionKind};
 use target::{Architecture, NativeTarget, ObjectFormat};
 
 /// Unified microarchitectural cost and execution-port model.
@@ -24,28 +26,37 @@ pub type MicroarchModel = SimdProfile;
 // - Arm Neoverse N2 (r0p3 SOG): V0..V1 = 0..1, LS0..LS2 = 2..4, INT0..INT2 = 5..7.
 // - RISC-V SiFive P600/P670 RVV: V0..V1 = 0..1, LS0..LS1 = 2..3, INT0..INT2 = 4..6.
 
-const P0: PortMask = PortMask::single(0);
-const P1: PortMask = PortMask::single(1);
-const P2: PortMask = PortMask::single(2);
-const P3: PortMask = PortMask::single(3);
-const P4: PortMask = PortMask::single(4);
-const P5: PortMask = PortMask::single(5);
-const P6: PortMask = PortMask::single(6);
-const P7: PortMask = PortMask::single(7);
-const P8: PortMask = PortMask::single(8);
-const P9: PortMask = PortMask::single(9);
-const P10: PortMask = PortMask::single(10);
-const P11: PortMask = PortMask::single(11);
+const P0: ExecutionPortMask = ExecutionPortMask::single(0);
+const P1: ExecutionPortMask = ExecutionPortMask::single(1);
+const P2: ExecutionPortMask = ExecutionPortMask::single(2);
+const P3: ExecutionPortMask = ExecutionPortMask::single(3);
+const P4: ExecutionPortMask = ExecutionPortMask::single(4);
+const P5: ExecutionPortMask = ExecutionPortMask::single(5);
+const P6: ExecutionPortMask = ExecutionPortMask::single(6);
+const P7: ExecutionPortMask = ExecutionPortMask::single(7);
+const P8: ExecutionPortMask = ExecutionPortMask::single(8);
+const P9: ExecutionPortMask = ExecutionPortMask::single(9);
+const P10: ExecutionPortMask = ExecutionPortMask::single(10);
+const P11: ExecutionPortMask = ExecutionPortMask::single(11);
 
-const fn mask2(a: PortMask, b: PortMask) -> PortMask {
+const fn mask2(a: ExecutionPortMask, b: ExecutionPortMask) -> ExecutionPortMask {
     a.union(b)
 }
 
-const fn mask3(a: PortMask, b: PortMask, c: PortMask) -> PortMask {
+const fn mask3(
+    a: ExecutionPortMask,
+    b: ExecutionPortMask,
+    c: ExecutionPortMask,
+) -> ExecutionPortMask {
     a.union(b).union(c)
 }
 
-const fn mask4(a: PortMask, b: PortMask, c: PortMask, d: PortMask) -> PortMask {
+const fn mask4(
+    a: ExecutionPortMask,
+    b: ExecutionPortMask,
+    c: ExecutionPortMask,
+    d: ExecutionPortMask,
+) -> ExecutionPortMask {
     a.union(b).union(c).union(d)
 }
 
@@ -96,11 +107,11 @@ pub struct SimdProfile {
     stores: u32,
     transfers: u32,
     dispatch: u32,
-    /// Single-source-of-truth per-`InstructionSchedClass` timing and execution-port table.
-    schedule: [ScheduleEntry; InstructionSchedClass::COUNT],
+    /// Single-source-of-truth per-`InstructionSchedulingClass` timing and execution-port table.
+    schedule: [ScheduleEntry; InstructionSchedulingClass::COUNT],
 }
 
-const fn zen4_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn zen4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // AMD Zen 4 SOG §§2.9.8, 2.10.2, 2.12 and uops.info ZEN4 measurements:
     // FP0..FP3 = P0..P3, AGU0..AGU2 = P4..P6, ALU0..ALU3 = P7..P10.
     let fp01 = mask2(P0, P1);
@@ -114,9 +125,9 @@ const fn zen4_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let alu01 = mask2(P7, P8);
     let alu1 = P8;
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove => ScheduleEntry::new(1, 1, 1, alu_all),
         Class::ScalarAlu => ScheduleEntry::new(1, 1, 1, alu_all),
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, alu01),
@@ -133,8 +144,8 @@ const fn zen4_entry(class: InstructionSchedClass) -> ScheduleEntry {
         Class::ScalarFpMul => ScheduleEntry::new(3, 2, 1, fp01),
         Class::ScalarFpFma => ScheduleEntry::new(4, 2, 1, fp01),
         Class::ScalarFpDiv => ScheduleEntry::new(11, 16, 1, P1),
-        Class::VecZero => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
-        Class::VecCopy => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::VecZero => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
+        Class::VecCopy => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::VecIntAlu => ScheduleEntry::new(1, 1, 1, fp_all),
         Class::VecSatAlu => ScheduleEntry::new(2, 2, 1, fp01),
         Class::VecShift => ScheduleEntry::new(1, 2, 1, fp12),
@@ -169,7 +180,7 @@ const fn zen4_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn skylake_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn skylake_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // uops.info SKL measurements:
     // P0=0, P1=1, P5=2 (shuffle bottleneck!), P6=3, P2=4, P3=5 (loads), P4=6 (store), P7=7.
     let p0 = P0;
@@ -184,9 +195,9 @@ const fn skylake_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let p23 = mask2(P4, P5);
     let p4 = P6;
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove => ScheduleEntry::new(1, 1, 1, p0156),
         Class::ScalarAlu => ScheduleEntry::new(1, 1, 1, p0156),
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, p15),
@@ -203,7 +214,7 @@ const fn skylake_entry(class: InstructionSchedClass) -> ScheduleEntry {
         Class::ScalarFpMul => ScheduleEntry::new(4, 2, 1, p01),
         Class::ScalarFpFma => ScheduleEntry::new(4, 2, 1, p01),
         Class::ScalarFpDiv => ScheduleEntry::new(11, 16, 1, p0),
-        Class::VecZero => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::VecZero => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::VecCopy => ScheduleEntry::new(1, 1, 1, p015),
         Class::VecIntAlu => ScheduleEntry::new(1, 1, 1, p015),
         Class::VecSatAlu => ScheduleEntry::new(1, 2, 1, p01),
@@ -239,7 +250,7 @@ const fn skylake_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn alder_lake_p_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn alder_lake_p_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // uops.info ADL-P measurements:
     // P0=0, P1=1, P5=2 (shuffle/narrow), P6=3, P10=4, P2/P3/P11=5..7 (3 loads), P4/P9=8..9 (2 stores).
     let p0 = P0;
@@ -253,7 +264,7 @@ const fn alder_lake_p_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let p_load = mask3(P5, P6, P7);
     let p_store = mask2(P8, P9);
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
         Class::ScalarAlu | Class::ScalarMove => ScheduleEntry::new(1, 1, 1, p_alu),
         Class::ScalarLoad => ScheduleEntry::new(4, 2, 1, p_load),
@@ -304,7 +315,7 @@ const fn alder_lake_p_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn apple_m4_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn apple_m4_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // Apple M4 measured bounds (wiki/benchmarks/simd_unroll_m4.md, simd_f32_m4.md):
     // V0..V3 = P0..P3 (4 full NEON/FP pipes incl. 4 shuffle pipes), LD0..LD2 = P4..P6,
     // ST0..ST1 = P7..P8, INT0..INT2 = P9..P11.
@@ -315,9 +326,9 @@ const fn apple_m4_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let int_all = mask3(P9, P10, P11);
     let int01 = mask2(P9, P10);
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove => ScheduleEntry::new(1, 1, 1, int_all),
         Class::ScalarAlu => ScheduleEntry::new(1, 1, 1, int_all),
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, int01),
@@ -370,7 +381,7 @@ const fn apple_m4_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn neoverse_v2_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn neoverse_v2_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // Arm Neoverse V2 r0p2 SOG, issue 3.0, tables 2-1, 3-13..16, 3-18:
     // V0..V3 = P0..P3 (4 ALU/FMA pipes; 2 mul/shift/narrow/widen/shuffle pipes on V0|V1),
     // LS0..LS2 = P4..P6 (3 loads, 2 stores on LS0|LS1), INT0..INT3 = P7..P10.
@@ -381,9 +392,9 @@ const fn neoverse_v2_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let int_all = mask4(P7, P8, P9, P10);
     let int01 = mask2(P7, P8);
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove => ScheduleEntry::new(1, 1, 1, int_all),
         Class::ScalarAlu => ScheduleEntry::new(1, 1, 1, int_all),
         Class::ScalarLea => ScheduleEntry::new(1, 2, 1, int01),
@@ -436,7 +447,7 @@ const fn neoverse_v2_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn neoverse_n2_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn neoverse_n2_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // Arm Neoverse N2 r0p3 SOG, issue 5.0:
     // V0..V1 = P0..P1 (2 ALU/FMA pipes; 1 mul/shift/narrow/widen/shuffle pipe on V0),
     // LS0..LS2 = P2..P4, INT0..INT2 = P5..P7.
@@ -446,9 +457,9 @@ const fn neoverse_n2_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let ls_store = mask2(P2, P3);
     let int_all = mask3(P5, P6, P7);
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove | Class::ScalarAlu | Class::ScalarShift => {
             ScheduleEntry::new(1, 2, 1, int_all)
         }
@@ -495,7 +506,7 @@ const fn neoverse_n2_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn riscv_rvv_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn riscv_rvv_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     // SiFive P600/P670 RVV 1.0: 2 vector ALU pipes (VEXQ0..1 = P0..P1),
     // 2 load / 1 store (P2..P3), 3 scalar int pipes (P4..P6).
     let v01 = mask2(P0, P1);
@@ -504,9 +515,9 @@ const fn riscv_rvv_entry(class: InstructionSchedClass) -> ScheduleEntry {
     let ls_store = P2;
     let int_all = mask3(P4, P5, P6);
 
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
-        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, PortMask::EMPTY),
+        Class::ZeroIdiom => ScheduleEntry::new(0, 1, 1, ExecutionPortMask::EMPTY),
         Class::ScalarMove | Class::ScalarAlu | Class::ScalarShift => {
             ScheduleEntry::new(1, 2, 1, int_all)
         }
@@ -554,9 +565,9 @@ const fn riscv_rvv_entry(class: InstructionSchedClass) -> ScheduleEntry {
     }
 }
 
-const fn generic_entry(class: InstructionSchedClass) -> ScheduleEntry {
+const fn generic_entry(class: InstructionSchedulingClass) -> ScheduleEntry {
     let base = apple_m4_entry(class);
-    use InstructionSchedClass as Class;
+    use InstructionSchedulingClass as Class;
     match class {
         Class::VecF32Alu => ScheduleEntry::new(2, 2, 1, mask2(P0, P1)),
         Class::VecF32Mul => ScheduleEntry::new(3, 2, 1, mask2(P0, P1)),
@@ -613,10 +624,10 @@ const fn generic_entry(class: InstructionSchedClass) -> ScheduleEntry {
 
 macro_rules! tabulate {
     ($classify:ident) => {{
-        let mut table = [ScheduleEntry::ZERO; InstructionSchedClass::COUNT];
+        let mut table = [ScheduleEntry::ZERO; InstructionSchedulingClass::COUNT];
         let mut index = 0;
-        while index < InstructionSchedClass::COUNT {
-            table[index] = $classify(InstructionSchedClass::ALL[index]);
+        while index < InstructionSchedulingClass::COUNT {
+            table[index] = $classify(InstructionSchedulingClass::ALL[index]);
             index += 1;
         }
         table
@@ -632,7 +643,7 @@ impl SimdProfile {
             issue_width: 10,
             hot_loop_op_limit: 192,
             hot_loop_byte_limit: 768,
-            excess_op_penalty_q4: 1,
+            excess_op_penalty_quarter_cycles: 1,
         },
         zero: OpCost::new(1, 1),
         copy: OpCost::new(1, 1),
@@ -683,7 +694,7 @@ impl SimdProfile {
             issue_width: 8,
             hot_loop_op_limit: 128,
             hot_loop_byte_limit: 512,
-            excess_op_penalty_q4: 1,
+            excess_op_penalty_quarter_cycles: 1,
         },
         zero: OpCost::new(2, 1),
         copy: OpCost::new(2, 1),
@@ -726,7 +737,7 @@ impl SimdProfile {
             issue_width: 5,
             hot_loop_op_limit: 96,
             hot_loop_byte_limit: 384,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         zero: OpCost::new(2, 2),
         copy: OpCost::new(2, 2),
@@ -774,7 +785,7 @@ impl SimdProfile {
             issue_width: 6,
             hot_loop_op_limit: 96,
             hot_loop_byte_limit: 512,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         zero: OpCost::new(0, 1),
         copy: OpCost::new(0, 1),
@@ -822,7 +833,7 @@ impl SimdProfile {
             issue_width: 4,
             hot_loop_op_limit: 64,
             hot_loop_byte_limit: 384,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         // VMOVAPS can take zero or one cycle on Intel.
         copy: OpCost::new(1, 1),
@@ -861,7 +872,7 @@ impl SimdProfile {
             issue_width: 6,
             hot_loop_op_limit: 80,
             hot_loop_byte_limit: 448,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         sse_mul_i32: Some(OpCost::new(10, 4)),
         f32_alu: OpCost::new(2, 2),
@@ -892,7 +903,7 @@ impl SimdProfile {
             issue_width: 4,
             hot_loop_op_limit: 64,
             hot_loop_byte_limit: 256,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         zero: OpCost::new(2, 2),
         copy: OpCost::new(2, 2),
@@ -942,7 +953,7 @@ impl SimdProfile {
             issue_width: 4,
             hot_loop_op_limit: 64,
             hot_loop_byte_limit: 256,
-            excess_op_penalty_q4: 2,
+            excess_op_penalty_quarter_cycles: 2,
         },
         shuffle_in_lane: OpCost::new(2, 4),
         permute_cross_lane: OpCost::new(3, 4),
@@ -969,21 +980,21 @@ impl SimdProfile {
 
     /// Look up the single-source-of-truth timing and execution-port entry for `class`.
     #[inline]
-    pub const fn entry(&self, class: InstructionSchedClass) -> ScheduleEntry {
+    pub const fn entry(&self, class: InstructionSchedulingClass) -> ScheduleEntry {
         self.schedule[class.index()]
     }
 
     /// Look up the timing and execution-port entry for a concrete `SelectedInstructionKind`.
     #[inline]
     pub const fn instruction_entry(&self, kind: SelectedInstructionKind) -> ScheduleEntry {
-        self.entry(kind.sched_class())
+        self.entry(kind.scheduling_class())
     }
 
     /// Bottleneck issue time in quarter-cycles for an accumulated `PortPressure` vector:
     /// `max(total_uops / issue_width, max_over_ports(port_pressure[p]))`.
     #[inline]
-    pub fn port_issue_q4(&self, pressure: &PortPressure) -> u32 {
-        pressure.bottleneck_issue_q4(self.frontend.issue_width)
+    pub fn port_issue_quarter_cycles(&self, pressure: &PortPressure) -> u32 {
+        pressure.bottleneck_issue_quarter_cycles(self.frontend.issue_width)
     }
 
     // Only an uninterrupted MLA-to-MLA accumulator chain gets the short
@@ -1005,7 +1016,12 @@ impl SimdProfile {
         }
     }
 
-    pub(crate) fn loop_issue_q4(&self, loads: u32, stores: u32, instructions: u32) -> u32 {
+    pub(crate) fn loop_issue_quarter_cycles(
+        &self,
+        loads: u32,
+        stores: u32,
+        instructions: u32,
+    ) -> u32 {
         loads
             .saturating_mul(4)
             .div_ceil(self.loads)
@@ -1020,7 +1036,7 @@ impl SimdProfile {
     }
 
     /// Quarter-cycles of shuffle/permute port pressure for `shuffles` independent ops.
-    pub const fn shuffle_issue_q4(&self, shuffles: u32) -> u32 {
+    pub const fn shuffle_issue_quarter_cycles(&self, shuffles: u32) -> u32 {
         let ports = if self.shuffle_ports == 0 {
             1
         } else {
@@ -1030,8 +1046,13 @@ impl SimdProfile {
     }
 
     /// Quarter-cycle penalty for a loop body exceeding the front-end op-cache or byte ceiling.
-    pub const fn frontend_penalty_q4(&self, decoded_ops: u32, encoded_bytes: u32) -> u32 {
-        self.frontend.penalty_q4(decoded_ops, encoded_bytes)
+    pub const fn frontend_penalty_quarter_cycles(
+        &self,
+        decoded_ops: u32,
+        encoded_bytes: u32,
+    ) -> u32 {
+        self.frontend
+            .penalty_quarter_cycles(decoded_ops, encoded_bytes)
     }
 }
 
@@ -1074,8 +1095,9 @@ mod tests {
                 assert_eq!(multiply.latency, latency);
                 assert_eq!(accumulate.latency, latency + profile.int_alu.latency);
                 assert_eq!(
-                    accumulate.recip_throughput_q4,
-                    multiply.recip_throughput_q4 + profile.int_alu.recip_throughput_q4
+                    accumulate.cycles_per_issue_quarter_cycles,
+                    multiply.cycles_per_issue_quarter_cycles
+                        + profile.int_alu.cycles_per_issue_quarter_cycles
                 );
             }
         }
@@ -1171,21 +1193,27 @@ mod tests {
             Some(OpCost::new(10, 4))
         );
         // Three Q loads in one cycle must not cost three quarter cycles.
-        assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 0, 3), 4);
-        assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 1, 4), 6);
+        assert_eq!(
+            SimdProfile::ARM64_NEOVERSE_V2.loop_issue_quarter_cycles(3, 0, 3),
+            4
+        );
+        assert_eq!(
+            SimdProfile::ARM64_NEOVERSE_V2.loop_issue_quarter_cycles(3, 1, 4),
+            6
+        );
         let zen4 = SimdProfile::X86_64_ZEN4;
-        assert_eq!(zen4.loop_issue_q4(0, 0, 6), 4);
-        assert_eq!(zen4.loop_issue_q4(3, 0, 3), 4);
-        assert_eq!(zen4.loop_issue_q4(2, 1, 3), 4);
-        assert_eq!(zen4.loop_issue_q4(0, 2, 2), 4);
-        assert_eq!(zen4.loop_issue_q4(3, 1, 4), 6);
+        assert_eq!(zen4.loop_issue_quarter_cycles(0, 0, 6), 4);
+        assert_eq!(zen4.loop_issue_quarter_cycles(3, 0, 3), 4);
+        assert_eq!(zen4.loop_issue_quarter_cycles(2, 1, 3), 4);
+        assert_eq!(zen4.loop_issue_quarter_cycles(0, 2, 2), 4);
+        assert_eq!(zen4.loop_issue_quarter_cycles(3, 1, 4), 6);
         let skylake = SimdProfile::X86_64_SKYLAKE;
         let alder_lake = SimdProfile::X86_64_ALDER_LAKE_P;
-        assert_eq!(skylake.loop_issue_q4(3, 0, 3), 6);
-        assert_eq!(skylake.loop_issue_q4(0, 2, 2), 8);
-        assert_eq!(alder_lake.loop_issue_q4(3, 2, 5), 5);
+        assert_eq!(skylake.loop_issue_quarter_cycles(3, 0, 3), 6);
+        assert_eq!(skylake.loop_issue_quarter_cycles(0, 2, 2), 8);
+        assert_eq!(alder_lake.loop_issue_quarter_cycles(3, 2, 5), 5);
         for intel in [skylake, alder_lake] {
-            assert_eq!(intel.loop_issue_q4(0, 0, 6), 6);
+            assert_eq!(intel.loop_issue_quarter_cycles(0, 0, 6), 6);
             assert_eq!(intel.loop_registers(false).vector_spill_cycles, 5);
             assert_eq!(intel.loop_registers(true).vector_spill_cycles, 6);
         }
@@ -1196,19 +1224,25 @@ mod tests {
         assert_eq!(zen4.loop_registers(true).vector_spill_cycles, 7);
         assert_eq!(zen4.loop_registers(false).vector_spill_cycles, 6);
         assert_eq!(
-            SimdProfile::X86_64_ZEN4.loop_issue_q4(u32::MAX, 0, 0),
+            SimdProfile::X86_64_ZEN4.loop_issue_quarter_cycles(u32::MAX, 0, 0),
             u32::MAX.div_ceil(3)
         );
         assert_eq!(
-            SimdProfile::X86_64_ZEN4.loop_issue_q4(0, u32::MAX, 0),
+            SimdProfile::X86_64_ZEN4.loop_issue_quarter_cycles(0, u32::MAX, 0),
             u32::MAX.div_ceil(2)
         );
         assert_eq!(
             SimdProfile::RISCV64_RVV.recurrent_mla_i32(),
             OpCost::new(6, 4)
         );
-        assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 0, 4), 4);
-        assert_eq!(SimdProfile::RISCV64_RVV.loop_issue_q4(2, 1, 4), 6);
+        assert_eq!(
+            SimdProfile::RISCV64_RVV.loop_issue_quarter_cycles(2, 0, 4),
+            4
+        );
+        assert_eq!(
+            SimdProfile::RISCV64_RVV.loop_issue_quarter_cycles(2, 1, 4),
+            6
+        );
     }
 
     #[test]
@@ -1218,20 +1252,20 @@ mod tests {
         let skylake = SimdProfile::X86_64_SKYLAKE;
 
         // Zen 4 has 2 shuffle ports vs Skylake's 1 and Apple M4's 4.
-        assert_eq!(zen4.shuffle_issue_q4(4), 8);
-        assert_eq!(skylake.shuffle_issue_q4(4), 16);
-        assert_eq!(m4.shuffle_issue_q4(4), 4);
+        assert_eq!(zen4.shuffle_issue_quarter_cycles(4), 8);
+        assert_eq!(skylake.shuffle_issue_quarter_cycles(4), 16);
+        assert_eq!(m4.shuffle_issue_quarter_cycles(4), 4);
 
         // Memory-form lane insert carries load latency on top of reg-form insert.
         assert!(zen4.lane_insert_mem.latency > zen4.lane_insert_reg.latency);
         assert!(m4.lane_insert_mem.latency > m4.lane_insert_reg.latency);
 
         // Frontend hot-loop budget: zero penalty inside limit, nonzero above.
-        assert_eq!(zen4.frontend_penalty_q4(96, 512), 0);
-        assert!(zen4.frontend_penalty_q4(112, 512) > 0);
-        assert!(zen4.frontend_penalty_q4(96, 600) > 0);
-        assert_eq!(m4.frontend_penalty_q4(128, 600), 0);
-        assert!(m4.frontend_penalty_q4(220, 800) > 0);
+        assert_eq!(zen4.frontend_penalty_quarter_cycles(96, 512), 0);
+        assert!(zen4.frontend_penalty_quarter_cycles(112, 512) > 0);
+        assert!(zen4.frontend_penalty_quarter_cycles(96, 600) > 0);
+        assert_eq!(m4.frontend_penalty_quarter_cycles(128, 600), 0);
+        assert!(m4.frontend_penalty_quarter_cycles(220, 800) > 0);
     }
 
     #[test]
@@ -1247,106 +1281,136 @@ mod tests {
             SimdProfile::GENERIC,
         ] {
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecZero).op_cost(),
+                profile.entry(InstructionSchedulingClass::VecZero).op_cost(),
                 profile.zero
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecCopy).op_cost(),
+                profile.entry(InstructionSchedulingClass::VecCopy).op_cost(),
                 profile.copy
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecIntAlu).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecIntAlu)
+                    .op_cost(),
                 profile.int_alu
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecSatAlu).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecSatAlu)
+                    .op_cost(),
                 profile.saturating_alu
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecShift).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecShift)
+                    .op_cost(),
                 profile.shift
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecMulI16).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecMulI16)
+                    .op_cost(),
                 profile.mul_i16
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecMulI32).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecMulI32)
+                    .op_cost(),
                 profile.mul_i32
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecMlaI16).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecMlaI16)
+                    .op_cost(),
                 profile.mla_i16
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecMlaI32).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecMlaI32)
+                    .op_cost(),
                 profile.mla_i32
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecF32Alu).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecF32Alu)
+                    .op_cost(),
                 profile.f32_alu
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecF64Alu).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecF64Alu)
+                    .op_cost(),
                 profile.f64_alu
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecF32Mul).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecF32Mul)
+                    .op_cost(),
                 profile.f32_mul
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecF64Mul).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecF64Mul)
+                    .op_cost(),
                 profile.f64_mul
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecFpFma).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecFpFma)
+                    .op_cost(),
                 profile.fp_fma
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecNarrow).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecNarrow)
+                    .op_cost(),
                 profile.narrow
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecWiden).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecWiden)
+                    .op_cost(),
                 profile.widen
             );
             assert_eq!(
-                profile.entry(InstructionSchedClass::VecWidenHigh).op_cost(),
+                profile
+                    .entry(InstructionSchedulingClass::VecWidenHigh)
+                    .op_cost(),
                 profile.widen_high
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecShuffleInLane)
+                    .entry(InstructionSchedulingClass::VecShuffleInLane)
                     .op_cost(),
                 profile.shuffle_in_lane
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecPermuteCrossLane)
+                    .entry(InstructionSchedulingClass::VecPermuteCrossLane)
                     .op_cost(),
                 profile.permute_cross_lane
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecLaneInsertReg)
+                    .entry(InstructionSchedulingClass::VecLaneInsertReg)
                     .op_cost(),
                 profile.lane_insert_reg
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecLaneInsertMem)
+                    .entry(InstructionSchedulingClass::VecLaneInsertMem)
                     .op_cost(),
                 profile.lane_insert_mem
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecLaneExtractReg)
+                    .entry(InstructionSchedulingClass::VecLaneExtractReg)
                     .op_cost(),
                 profile.lane_extract_reg
             );
             assert_eq!(
                 profile
-                    .entry(InstructionSchedClass::VecLaneExtractMem)
+                    .entry(InstructionSchedulingClass::VecLaneExtractMem)
                     .op_cost(),
                 profile.lane_extract_mem
             );
@@ -1363,43 +1427,50 @@ mod tests {
         // 4 independent in-lane shuffles (`vpshufb` / `tbl`):
         // Skylake saturates Port 5 (4.0 cycles = 16 q4), Zen 4 & Neoverse V2 use 2 pipes (8 q4),
         // Apple M4 uses all 4 vector pipes (4 q4).
-        let shuffle_q4 = |profile: &SimdProfile| {
+        let shuffle_quarter_cycles = |profile: &SimdProfile| {
             let mut pressure = PortPressure::new();
-            pressure.add_entry_repeated(profile.entry(InstructionSchedClass::VecShuffleInLane), 4);
-            profile.port_issue_q4(&pressure)
+            pressure.add_entry_repeated(
+                profile.entry(InstructionSchedulingClass::VecShuffleInLane),
+                4,
+            );
+            profile.port_issue_quarter_cycles(&pressure)
         };
-        assert_eq!(shuffle_q4(&skylake), 16);
-        assert_eq!(shuffle_q4(&zen4), 8);
-        assert_eq!(shuffle_q4(&v2), 8);
-        assert_eq!(shuffle_q4(&m4), 4);
+        assert_eq!(shuffle_quarter_cycles(&skylake), 16);
+        assert_eq!(shuffle_quarter_cycles(&zen4), 8);
+        assert_eq!(shuffle_quarter_cycles(&v2), 8);
+        assert_eq!(shuffle_quarter_cycles(&m4), 4);
 
         // On AMD Zen 4, `vpmullw` (FP0|FP3) and `vpshufb` (FP1|FP2) execute on completely
         // disjoint vector pipes: 2x mul + 2x shuffle completes in 1.0 cycle (4 q4), whereas
         // 4x mul contending on FP0|FP3 takes 2.0 cycles (8 q4).
         let mut zen4_disjoint = PortPressure::new();
-        zen4_disjoint.add_entry_repeated(zen4.entry(InstructionSchedClass::VecMulI16), 2);
-        zen4_disjoint.add_entry_repeated(zen4.entry(InstructionSchedClass::VecShuffleInLane), 2);
-        assert_eq!(zen4.port_issue_q4(&zen4_disjoint), 4);
+        zen4_disjoint.add_entry_repeated(zen4.entry(InstructionSchedulingClass::VecMulI16), 2);
+        zen4_disjoint
+            .add_entry_repeated(zen4.entry(InstructionSchedulingClass::VecShuffleInLane), 2);
+        assert_eq!(zen4.port_issue_quarter_cycles(&zen4_disjoint), 4);
 
         let mut zen4_contending = PortPressure::new();
-        zen4_contending.add_entry_repeated(zen4.entry(InstructionSchedClass::VecMulI16), 4);
-        assert_eq!(zen4.port_issue_q4(&zen4_contending), 8);
+        zen4_contending.add_entry_repeated(zen4.entry(InstructionSchedulingClass::VecMulI16), 4);
+        assert_eq!(zen4.port_issue_quarter_cycles(&zen4_contending), 8);
 
         // On Intel Skylake, the same 2x mul (P0|P1) + 2x shuffle (P5) kernel is bottlenecked
         // by Port 5 at 2.0 cycles (8 q4).
         let mut skylake_mixed = PortPressure::new();
-        skylake_mixed.add_entry_repeated(skylake.entry(InstructionSchedClass::VecMulI16), 2);
-        skylake_mixed.add_entry_repeated(skylake.entry(InstructionSchedClass::VecShuffleInLane), 2);
-        assert_eq!(skylake.port_issue_q4(&skylake_mixed), 8);
+        skylake_mixed.add_entry_repeated(skylake.entry(InstructionSchedulingClass::VecMulI16), 2);
+        skylake_mixed.add_entry_repeated(
+            skylake.entry(InstructionSchedulingClass::VecShuffleInLane),
+            2,
+        );
+        assert_eq!(skylake.port_issue_quarter_cycles(&skylake_mixed), 8);
 
         // Instruction-kind lookup routes through the same unified table.
         assert_eq!(
             zen4.instruction_entry(SelectedInstructionKind::PackedShuffleBytesU8x32Reg),
-            zen4.entry(InstructionSchedClass::VecShuffleInLane)
+            zen4.entry(InstructionSchedulingClass::VecShuffleInLane)
         );
         assert_eq!(
             zen4.instruction_entry(SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg),
-            zen4.entry(InstructionSchedClass::VecMlaI16)
+            zen4.entry(InstructionSchedulingClass::VecMlaI16)
         );
     }
 }

@@ -4,7 +4,7 @@
 // syscalls, and control flow are never reordered or paired.
 
 use selected_instruction_analyses::simd_cost::MicroarchModel;
-use selected_instructions::InstructionSchedClass;
+use selected_instructions::InstructionSchedulingClass;
 
 /// Compact physical register bitmask shared by AArch64 and x86-64 decoders.
 ///
@@ -54,7 +54,7 @@ pub(crate) struct DecodedInsn {
     pub writes: RegMask, // Physical registers and flags written by this instruction.
     pub mem: MemAccess, // Memory access classification; `Unknown` conservatively aliases all memory.
     pub latency: u16,   // Estimated issue-to-use latency in cycles for list scheduling.
-    pub sched_class: InstructionSchedClass, // Hardware execution/scheduling class for port-pressure modeling.
+    pub scheduling_class: InstructionSchedulingClass, // Hardware execution/scheduling class for port-pressure modeling.
     pub is_barrier: bool, // When true, neither side may reorder or pair across this instruction.
 }
 
@@ -64,7 +64,7 @@ impl DecodedInsn {
         writes: 0,
         mem: MemAccess::None,
         latency: 1,
-        sched_class: InstructionSchedClass::CallOrBarrier,
+        scheduling_class: InstructionSchedulingClass::CallOrBarrier,
         is_barrier: true,
     };
 
@@ -75,7 +75,7 @@ impl DecodedInsn {
             writes,
             mem: MemAccess::None,
             latency,
-            sched_class: InstructionSchedClass::ScalarAlu,
+            scheduling_class: InstructionSchedulingClass::ScalarAlu,
             is_barrier: false,
         }
     }
@@ -84,15 +84,15 @@ impl DecodedInsn {
     pub(crate) const fn pure_classed(
         reads: RegMask,
         writes: RegMask,
-        sched_class: InstructionSchedClass,
+        scheduling_class: InstructionSchedulingClass,
         model: &MicroarchModel,
     ) -> Self {
         Self {
             reads,
             writes,
             mem: MemAccess::None,
-            latency: model.entry(sched_class).latency_cycles,
-            sched_class,
+            latency: model.entry(scheduling_class).latency_cycles,
+            scheduling_class,
             is_barrier: false,
         }
     }
@@ -102,15 +102,15 @@ impl DecodedInsn {
         reads: RegMask,
         writes: RegMask,
         mem: MemAccess,
-        sched_class: InstructionSchedClass,
+        scheduling_class: InstructionSchedulingClass,
         model: &MicroarchModel,
     ) -> Self {
         Self {
             reads,
             writes,
             mem,
-            latency: model.entry(sched_class).latency_cycles,
-            sched_class,
+            latency: model.entry(scheduling_class).latency_cycles,
+            scheduling_class,
             is_barrier: false,
         }
     }
@@ -639,10 +639,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
             size: op.class.size_bytes(),
         };
         let class = match (op.is_load, op.class.is_gpr()) {
-            (true, true) => InstructionSchedClass::ScalarLoad,
-            (true, false) => InstructionSchedClass::VecLoad,
-            (false, true) => InstructionSchedClass::ScalarStore,
-            (false, false) => InstructionSchedClass::VecStore,
+            (true, true) => InstructionSchedulingClass::ScalarLoad,
+            (true, false) => InstructionSchedulingClass::VecLoad,
+            (false, true) => InstructionSchedulingClass::ScalarStore,
+            (false, false) => InstructionSchedulingClass::VecStore,
         };
         return if op.is_load {
             DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
@@ -672,7 +672,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
                 offset: imm12 * i64::from(size),
                 size,
             }),
-            InstructionSchedClass::ScalarLoad,
+            InstructionSchedulingClass::ScalarLoad,
             model,
         );
     }
@@ -693,10 +693,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
             let rt_mask = if is_gpr { gpr_or_zr(rt) } else { simd_reg(rt) };
             let rn_mask = gpr_or_sp(rn);
             let class = match (is_load, is_gpr) {
-                (true, true) => InstructionSchedClass::ScalarLoad,
-                (true, false) => InstructionSchedClass::VecLoad,
-                (false, true) => InstructionSchedClass::ScalarStore,
-                (false, false) => InstructionSchedClass::VecStore,
+                (true, true) => InstructionSchedulingClass::ScalarLoad,
+                (true, false) => InstructionSchedulingClass::VecLoad,
+                (false, true) => InstructionSchedulingClass::ScalarStore,
+                (false, false) => InstructionSchedulingClass::VecStore,
             };
             return if is_load {
                 DecodedInsn::memory_classed(
@@ -732,10 +732,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
             size: (op.class.stride_bytes() * 2) as u8,
         };
         let class = match (op.is_load, op.class.is_gpr()) {
-            (true, true) => InstructionSchedClass::ScalarLoad,
-            (true, false) => InstructionSchedClass::VecLoad,
-            (false, true) => InstructionSchedClass::ScalarStore,
-            (false, false) => InstructionSchedClass::VecStore,
+            (true, true) => InstructionSchedulingClass::ScalarLoad,
+            (true, false) => InstructionSchedulingClass::VecLoad,
+            (false, true) => InstructionSchedulingClass::ScalarStore,
+            (false, false) => InstructionSchedulingClass::VecStore,
         };
         return if op.is_load {
             DecodedInsn::memory_classed(rn_mask, rt_mask, MemAccess::Load(loc), class, model)
@@ -770,10 +770,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         };
         let rn_mask = gpr_or_sp(rn);
         let class = match (is_load, is_gpr) {
-            (true, true) => InstructionSchedClass::ScalarLoad,
-            (true, false) => InstructionSchedClass::VecLoad,
-            (false, true) => InstructionSchedClass::ScalarStore,
-            (false, false) => InstructionSchedClass::VecStore,
+            (true, true) => InstructionSchedulingClass::ScalarLoad,
+            (true, false) => InstructionSchedulingClass::VecLoad,
+            (false, true) => InstructionSchedulingClass::ScalarStore,
+            (false, false) => InstructionSchedulingClass::VecStore,
         };
         return if is_load {
             DecodedInsn::memory_classed(
@@ -815,10 +815,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         let rt_mask = if is_simd { simd_reg(rt) } else { gpr_or_zr(rt) };
         let addr_reads = gpr_or_sp(rn) | gpr_or_zr(rm);
         let class = match (is_load, is_simd) {
-            (true, false) => InstructionSchedClass::ScalarLoad,
-            (true, true) => InstructionSchedClass::VecLoad,
-            (false, false) => InstructionSchedClass::ScalarStore,
-            (false, true) => InstructionSchedClass::VecStore,
+            (true, false) => InstructionSchedulingClass::ScalarLoad,
+            (true, true) => InstructionSchedulingClass::VecLoad,
+            (false, false) => InstructionSchedulingClass::ScalarStore,
+            (false, true) => InstructionSchedulingClass::VecStore,
         };
         return if is_load {
             DecodedInsn::memory_classed(
@@ -852,7 +852,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_sp(rn),
             writes,
-            InstructionSchedClass::ScalarAlu,
+            InstructionSchedulingClass::ScalarAlu,
             model,
         );
     }
@@ -866,9 +866,9 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         let writes = gpr_or_zr(rd) | if sets_flags { REG_FLAGS } else { 0 };
         let is_shifted = ((word >> 10) & 0x3f) != 0;
         let class = if is_shifted {
-            InstructionSchedClass::ScalarShiftedAlu
+            InstructionSchedulingClass::ScalarShiftedAlu
         } else {
-            InstructionSchedClass::ScalarAlu
+            InstructionSchedulingClass::ScalarAlu
         };
         return DecodedInsn::pure_classed(gpr_or_zr(rn) | gpr_or_zr(rm), writes, class, model);
     }
@@ -883,7 +883,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_zr(rn) | gpr_or_zr(rm),
             writes,
-            InstructionSchedClass::ScalarAlu,
+            InstructionSchedulingClass::ScalarAlu,
             model,
         );
     }
@@ -901,7 +901,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_zr(rn),
             writes,
-            InstructionSchedClass::ScalarAlu,
+            InstructionSchedulingClass::ScalarAlu,
             model,
         );
     }
@@ -917,7 +917,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             reads,
             gpr_or_zr(rd),
-            InstructionSchedClass::ScalarMove,
+            InstructionSchedulingClass::ScalarMove,
             model,
         );
     }
@@ -934,7 +934,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             reads,
             gpr_or_zr(rd),
-            InstructionSchedClass::ScalarShift,
+            InstructionSchedulingClass::ScalarShift,
             model,
         );
     }
@@ -951,9 +951,9 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         let rn = (word >> 5) & 0x1f;
         let rm = (word >> 16) & 0x1f;
         let class = if opcode == 2 || opcode == 3 {
-            InstructionSchedClass::ScalarDiv
+            InstructionSchedulingClass::ScalarDiv
         } else {
-            InstructionSchedClass::ScalarShift
+            InstructionSchedulingClass::ScalarShift
         };
         return DecodedInsn::pure_classed(
             gpr_or_zr(rn) | gpr_or_zr(rm),
@@ -972,7 +972,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_zr(rn) | gpr_or_zr(rm) | gpr_or_zr(ra),
             gpr_or_zr(rd),
-            InstructionSchedClass::ScalarMadd,
+            InstructionSchedulingClass::ScalarMadd,
             model,
         );
     }
@@ -985,7 +985,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_zr(rn) | gpr_or_zr(rm) | REG_FLAGS,
             gpr_or_zr(rd),
-            InstructionSchedClass::ScalarSelect,
+            InstructionSchedulingClass::ScalarSelect,
             model,
         );
     }
@@ -997,9 +997,9 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         let rm = (word >> 16) & 0x1f;
         let opcode = (word >> 12) & 0xf;
         let class = match opcode {
-            0 | 8 => InstructionSchedClass::ScalarFpMul, // fmul / fnmul
-            1 => InstructionSchedClass::ScalarFpDiv,     // fdiv
-            _ => InstructionSchedClass::ScalarFpAlu,
+            0 | 8 => InstructionSchedulingClass::ScalarFpMul, // fmul / fnmul
+            1 => InstructionSchedulingClass::ScalarFpDiv,     // fdiv
+            _ => InstructionSchedulingClass::ScalarFpAlu,
         };
         return DecodedInsn::pure_classed(simd_reg(rn) | simd_reg(rm), simd_reg(rd), class, model);
     }
@@ -1013,7 +1013,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             simd_reg(rn) | simd_reg(rm) | simd_reg(ra),
             simd_reg(rd),
-            InstructionSchedClass::ScalarFpFma,
+            InstructionSchedulingClass::ScalarFpFma,
             model,
         );
     }
@@ -1027,7 +1027,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             reads,
             REG_FLAGS,
-            InstructionSchedClass::ScalarFpAlu,
+            InstructionSchedulingClass::ScalarFpAlu,
             model,
         );
     }
@@ -1040,7 +1040,7 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         return DecodedInsn::pure_classed(
             gpr_or_zr((word >> 5) & 31),
             simd_reg(word & 31),
-            InstructionSchedClass::VecGprTransfer,
+            InstructionSchedulingClass::VecGprTransfer,
             model,
         );
     }
@@ -1057,10 +1057,10 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         let is_accum =
             matches!(opcode, 0x0f | 0x12 | 0x19) || (opcode == 0x03 && u_bit && size != 0);
         let class = match opcode {
-            0x12 => InstructionSchedClass::VecMlaI32,
-            0x13 | 0x1b => InstructionSchedClass::VecMulI32,
-            0x19 => InstructionSchedClass::VecFpFma,
-            _ => InstructionSchedClass::VecIntAlu,
+            0x12 => InstructionSchedulingClass::VecMlaI32,
+            0x13 | 0x1b => InstructionSchedulingClass::VecMulI32,
+            0x19 => InstructionSchedulingClass::VecFpFma,
+            _ => InstructionSchedulingClass::VecIntAlu,
         };
         let reads = simd_reg(rn) | simd_reg(rm) | if is_accum { simd_reg(rd) } else { 0 };
         return DecodedInsn::pure_classed(reads, simd_reg(rd), class, model);

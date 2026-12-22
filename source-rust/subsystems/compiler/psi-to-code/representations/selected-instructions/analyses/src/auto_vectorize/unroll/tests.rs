@@ -21,14 +21,21 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
         reused_addresses: 0,
         loads: 2,
         arithmetic: 2,
-        arithmetic_q4: u32::from(SimdProfile::APPLE_M4.mul_i32.recip_throughput_q4)
-            + u32::from(SimdProfile::APPLE_M4.int_alu.recip_throughput_q4),
+        arithmetic_quarter_cycles: u32::from(
+            SimdProfile::APPLE_M4
+                .mul_i32
+                .cycles_per_issue_quarter_cycles,
+        ) + u32::from(
+            SimdProfile::APPLE_M4
+                .int_alu
+                .cycles_per_issue_quarter_cycles,
+        ),
         invariant_vectors: 1,
         peak_vectors: 2,
         live_gprs: 6,
         register_cutoff: false,
     };
-    for (vectors, paired, cycles_q4) in [
+    for (vectors, paired, quarter_cycles) in [
         (1, false, 4),
         (2, false, 7),
         (2, true, 6),
@@ -38,7 +45,7 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
         let layout = Layout::unroll(vectors, paired);
         let score = demand.cost(layout);
         eprintln!("{layout:?} -> {score:?}");
-        assert_eq!(score.cycles_q4, cycles_q4);
+        assert_eq!(score.quarter_cycles, quarter_cycles);
     }
     for (pairs, available, peak, expected) in [
         (true, 1, 2, 1),
@@ -82,7 +89,7 @@ fn reductions_price_independent_chains_at_equal_work() {
             reused_addresses: 0,
             loads,
             arithmetic: 1,
-            arithmetic_q4: u32::from(operation.recip_throughput_q4),
+            arithmetic_quarter_cycles: u32::from(operation.cycles_per_issue_quarter_cycles),
             reduction: Some(operation),
             invariant_vectors: broadcasts,
             peak_vectors: loads as u16,
@@ -92,7 +99,7 @@ fn reductions_price_independent_chains_at_equal_work() {
         for (vectors, expected) in [1, 2, 4].into_iter().zip(costs) {
             let choice = select(demand, vectors, true);
             let score = demand.cost(choice);
-            let equal_work = score.cycles_q4 * (4 / choice.vectors());
+            let equal_work = score.quarter_cycles * (4 / choice.vectors());
             eprintln!("{name} {choice:?} {score:?}, four vectors = {equal_work} quarter cycles");
             assert_eq!(u64::from(choice.vectors()), vectors);
             assert_eq!(choice.paired_transfers, vectors > 1);
@@ -134,7 +141,7 @@ fn neoverse_dot_products_forward_only_the_accumulator() {
             reused_addresses: 0,
             loads: 2,
             arithmetic: 1,
-            arithmetic_q4: u32::from(operation.recip_throughput_q4),
+            arithmetic_quarter_cycles: u32::from(operation.cycles_per_issue_quarter_cycles),
             reduction: Some(operation),
             invariant_vectors: 0,
             peak_vectors: 2,
@@ -146,7 +153,7 @@ fn neoverse_dot_products_forward_only_the_accumulator() {
         for (vectors, quarters) in [1, 2, 4].into_iter().zip(expected) {
             let choice = select(demand, vectors, true);
             assert_eq!(u64::from(choice.vectors()), vectors);
-            assert_eq!(demand.cost(choice).cycles_q4, quarters);
+            assert_eq!(demand.cost(choice).quarter_cycles, quarters);
         }
     }
 }
@@ -366,7 +373,7 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
             reused_addresses: 0,
             loads: 1,
             arithmetic: 1,
-            arithmetic_q4: u32::from(profile.int_alu.recip_throughput_q4),
+            arithmetic_quarter_cycles: u32::from(profile.int_alu.cycles_per_issue_quarter_cycles),
             invariant_vectors: budget - 12,
             peak_vectors: 3,
             live_gprs: 5,
@@ -379,7 +386,7 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
         let full = select(demand, 4, false);
         assert_eq!(full.vectors(), 4, "{profile:?}");
         assert_eq!(
-            extra.cost(full).cycles_q4 - demand.cost(full).cycles_q4,
+            extra.cost(full).quarter_cycles - demand.cost(full).quarter_cycles,
             4 * penalty
         );
         assert_eq!(select(extra, 4, false).vectors(), 2);
@@ -388,7 +395,10 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
                 wide: true,
                 ..extra
             };
-            assert_eq!(wide.cost(full).cycles_q4 - extra.cost(full).cycles_q4, 4);
+            assert_eq!(
+                wide.cost(full).quarter_cycles - extra.cost(full).quarter_cycles,
+                4
+            );
             assert_eq!(select(wide, 4, false).vectors(), 2);
         }
     }

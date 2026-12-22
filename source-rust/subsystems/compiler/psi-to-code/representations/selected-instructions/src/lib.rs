@@ -92,7 +92,7 @@ pub use instructions::{
     AccessorScalarForm, FloatResultPolicyForm, FloatResultPolicyKind, FrameSlotAccess,
     FrameSlotAccessKind, IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation,
     IeeeFloatBinaryOperation, IeeeFloatFormat, IeeeFloatIntegerCarrier, IeeeFloatRoundingDirection,
-    IeeeFloatToIntegerDomain, InstructionEffect, InstructionSchedClass, InstructionSlotRef,
+    IeeeFloatToIntegerDomain, InstructionEffect, InstructionSchedulingClass, InstructionSlotRef,
     IntegerWordExtension, MemoryEffect, PackedByteWidth, PackedDifferenceOp, PackedFloatReduceOp,
     PackedIntReduceOp, PackedShuffleFastPattern, RematerializationClass, SelectArmTransform,
     SelectI64Condition, SelectedCallTarget, SelectedImageAddressReference, SelectedInstruction,

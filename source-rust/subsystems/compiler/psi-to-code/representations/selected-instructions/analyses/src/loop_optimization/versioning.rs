@@ -29,13 +29,13 @@ use target::{CpuFeature, CpuFeaturePolicy};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VersioningCostBreakdown {
     /// Cached feature-bit load/test cost before loop entry (quarter-cycles).
-    pub probe_q4: u32,
+    pub probe_quarter_cycles: u32,
     /// Conditional dispatch branch cost (quarter-cycles).
-    pub dispatch_branch_q4: u32,
+    pub dispatch_branch_quarter_cycles: u32,
     /// One-time widened-loop setup (hoisted broadcasts, end-pointer calculation).
-    pub setup_q4: u32,
+    pub setup_quarter_cycles: u32,
     /// Path-sensitive exit boundary cost (e.g. `vzeroupper` on AVX2 exit path).
-    pub boundary_q4: u32,
+    pub boundary_quarter_cycles: u32,
 }
 
 impl VersioningCostBreakdown {
@@ -43,17 +43,17 @@ impl VersioningCostBreakdown {
     /// ~2 cycles cached probe + ~1 cycle branch + ~2 cycles setup + ~3 cycles `vzeroupper`
     /// = 8 cycles = 32 quarter-cycles.
     pub const X86_AVX2_DEFAULT: Self = Self {
-        probe_q4: 8,
-        dispatch_branch_q4: 4,
-        setup_q4: 8,
-        boundary_q4: 12,
+        probe_quarter_cycles: 8,
+        dispatch_branch_quarter_cycles: 4,
+        setup_quarter_cycles: 8,
+        boundary_quarter_cycles: 12,
     };
 
-    pub const fn total_overhead_q4(self) -> u32 {
-        self.probe_q4
-            .saturating_add(self.dispatch_branch_q4)
-            .saturating_add(self.setup_q4)
-            .saturating_add(self.boundary_q4)
+    pub const fn total_overhead_quarter_cycles(self) -> u32 {
+        self.probe_quarter_cycles
+            .saturating_add(self.dispatch_branch_quarter_cycles)
+            .saturating_add(self.setup_quarter_cycles)
+            .saturating_add(self.boundary_quarter_cycles)
     }
 }
 
@@ -87,18 +87,21 @@ pub enum VersioningDispatchPlan {
     RuntimeVersioned {
         feature: CpuFeature,
         minimum_groups: u64,
-        overhead_q4: u32,
-        savings_per_group_q4: u32,
+        overhead_quarter_cycles: u32,
+        savings_per_group_quarter_cycles: u32,
     },
     /// Do not widen or version this loop.
     Refused(VersioningRefusalReason),
 }
 
 impl VersioningDispatchPlan {
-    pub const fn dispatch_overhead_q4(self) -> u32 {
+    pub const fn dispatch_overhead_quarter_cycles(self) -> u32 {
         match self {
             Self::StaticGuaranteed | Self::ReusedDominatingGuard | Self::Refused(_) => 0,
-            Self::RuntimeVersioned { overhead_q4, .. } => overhead_q4,
+            Self::RuntimeVersioned {
+                overhead_quarter_cycles,
+                ..
+            } => overhead_quarter_cycles,
         }
     }
 
@@ -118,8 +121,8 @@ pub fn plan_loop_versioning(
     availability: &FeatureAvailability,
     loop_header: SelectedBlockId,
     required_feature: CpuFeature,
-    narrow_cycles_per_group_q4: u32,
-    wide_cycles_per_group_q4: u32,
+    narrow_quarter_cycles_per_group: u32,
+    wide_quarter_cycles_per_group: u32,
     wide_candidate_feasible: bool,
     known_trip_groups: Option<u64>,
     overhead: VersioningCostBreakdown,
@@ -141,8 +144,9 @@ pub fn plan_loop_versioning(
     }
 
     // 3. Require strictly positive per-group savings.
-    let savings_per_group_q4 = narrow_cycles_per_group_q4.saturating_sub(wide_cycles_per_group_q4);
-    if savings_per_group_q4 == 0 {
+    let savings_per_group_quarter_cycles =
+        narrow_quarter_cycles_per_group.saturating_sub(wide_quarter_cycles_per_group);
+    if savings_per_group_quarter_cycles == 0 {
         return VersioningDispatchPlan::Refused(VersioningRefusalReason::NonPositiveSavings);
     }
 
@@ -157,8 +161,9 @@ pub fn plan_loop_versioning(
     }
 
     // 6. Unguarded runtime loop -> break-even trip-count threshold.
-    let overhead_q4 = overhead.total_overhead_q4();
-    let minimum_groups = u64::from(overhead_q4.div_ceil(savings_per_group_q4)).max(1);
+    let overhead_quarter_cycles = overhead.total_overhead_quarter_cycles();
+    let minimum_groups =
+        u64::from(overhead_quarter_cycles.div_ceil(savings_per_group_quarter_cycles)).max(1);
     if let Some(known_groups) = known_trip_groups
         && known_groups < minimum_groups
     {
@@ -171,8 +176,8 @@ pub fn plan_loop_versioning(
     VersioningDispatchPlan::RuntimeVersioned {
         feature: required_feature,
         minimum_groups,
-        overhead_q4,
-        savings_per_group_q4,
+        overhead_quarter_cycles,
+        savings_per_group_quarter_cycles,
     }
 }
 
@@ -333,7 +338,7 @@ mod tests {
             VersioningCostBreakdown::X86_AVX2_DEFAULT,
         );
         assert_eq!(guarded_plan, VersioningDispatchPlan::ReusedDominatingGuard);
-        assert_eq!(guarded_plan.dispatch_overhead_q4(), 0);
+        assert_eq!(guarded_plan.dispatch_overhead_quarter_cycles(), 0);
         assert!(guarded_plan.allows_widening());
 
         // Unguarded bb2: overhead = 32 q4, savings = 40 - 24 = 16 q4/group -> min_groups = ceil(32/16) = 2.
@@ -371,11 +376,11 @@ mod tests {
             VersioningDispatchPlan::RuntimeVersioned {
                 feature: avx2,
                 minimum_groups: 2,
-                overhead_q4: 32,
-                savings_per_group_q4: 16,
+                overhead_quarter_cycles: 32,
+                savings_per_group_quarter_cycles: 16,
             }
         );
-        assert_eq!(runtime_plan.dispatch_overhead_q4(), 32);
+        assert_eq!(runtime_plan.dispatch_overhead_quarter_cycles(), 32);
     }
 
     #[test]

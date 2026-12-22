@@ -32,7 +32,7 @@ struct Tile {
     id: ENodeId,
     inputs: u16,  // Bitmask of topological class positions consumed by this tile.
     latency: u32, // Result latency in quarter-cycles (`cost.latency * 4`).
-    spacing: u32, // Reciprocal throughput in quarter-cycles (`recip_throughput_q4`).
+    spacing: u32, // Reciprocal throughput in quarter-cycles (`cycles_per_issue_quarter_cycles`).
     integer_product: bool, // True for `Mul`/`MulImm`/`Madd`, billed to the multiply budget.
     bytes: u32,   // Encoded byte size (`0` iff external live-in).
 }
@@ -364,7 +364,7 @@ fn compare(
                     ENode::Mul(..) | ENode::MulImm(..) | ENode::Madd { .. }
                 ),
                 latency: cost.latency * 4,
-                spacing: u32::from(cost.recip_throughput_q4),
+                spacing: u32::from(cost.cycles_per_issue_quarter_cycles),
             });
         }
         if bank == Some(RegFileClass::Vec128) {
@@ -452,7 +452,7 @@ pub(super) fn report(
                 for_throughput: throughput,
             } = optimal;
             eprintln!(
-                "DAG schedule compared latency_q4={} latency_min_q4={} throughput_q4={} throughput_min_q4={} bytes={} latency_bytes={} throughput_bytes={} peaks={:?} selected={:?} latency={:?} throughput={:?}",
+                "DAG schedule compared latency_quarter_cycles={} latency_min_quarter_cycles={} throughput_quarter_cycles={} throughput_min_quarter_cycles={} bytes={} latency_bytes={} throughput_bytes={} peaks={:?} selected={:?} latency={:?} throughput={:?}",
                 selected.latency.0,
                 latency.latency.0,
                 selected.throughput.0,

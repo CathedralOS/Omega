@@ -89,7 +89,7 @@ impl LoopShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LoopScore {
     /// Quarter-cycles per group iteration; primary sort key in `Ord`.
-    pub cycles_q4: u32,
+    pub quarter_cycles: u32,
     /// Static instruction count per group iteration; breaks throughput ties.
     pub instructions: u32,
 }
@@ -98,7 +98,7 @@ impl LoopScore {
     /// Scale a narrower group's score to twice the work for equal-work comparison.
     pub const fn twice(self) -> Self {
         Self {
-            cycles_q4: self.cycles_q4.saturating_mul(2),
+            quarter_cycles: self.quarter_cycles.saturating_mul(2),
             instructions: self.instructions.saturating_mul(2),
         }
     }
@@ -119,7 +119,7 @@ impl LoopCandidateEvaluation {
     pub const fn cycles_per_iteration_hundredths(self) -> u32 {
         let iterations = self.shape.iterations_per_group();
         let divisor = if iterations == 0 { 1 } else { iterations };
-        let scaled = (self.score.cycles_q4 as u64).saturating_mul(25);
+        let scaled = (self.score.quarter_cycles as u64).saturating_mul(25);
         let rounded = (scaled.saturating_add((divisor as u64) / 2)) / (divisor as u64);
         if rounded > u32::MAX as u64 {
             u32::MAX
@@ -146,8 +146,8 @@ pub struct LoopDemand {
     /// Widening transfers reusing a base+offset already computed in this group.
     pub reused_addresses: u32,
     pub arithmetic: u32,
-    /// Quarter-cycles (`4 * recip_throughput`) summed across one vector's DAG ops.
-    pub arithmetic_q4: u32,
+    /// Quarter-cycles (`4 * cycles_per_issue`) summed across one vector's DAG ops.
+    pub arithmetic_quarter_cycles: u32,
     pub reduction: Option<OpCost>,
     /// Broadcasts hoisted to the preheader occupying vector registers across the loop.
     pub invariant_vectors: u16,
@@ -215,18 +215,21 @@ impl LoopDemand {
             .saturating_sub(saved_extensions)
             .saturating_add(addresses)
             .saturating_add(3);
-        let arithmetic_pressure_q4 = self.arithmetic_q4.saturating_mul(width).saturating_sub(
-            saved_extensions.saturating_mul(u32::from(self.profile.widen.recip_throughput_q4)),
-        );
-        let pressure_q4 = self
+        let arithmetic_pressure_quarter_cycles = self
+            .arithmetic_quarter_cycles
+            .saturating_mul(width)
+            .saturating_sub(saved_extensions.saturating_mul(u32::from(
+                self.profile.widen.cycles_per_issue_quarter_cycles,
+            )));
+        let pressure_quarter_cycles = self
             .profile
             // Zen 4 issues two 256-bit halves but decodes one vector instruction.
-            .loop_issue_q4(
+            .loop_issue_quarter_cycles(
                 loads.saturating_mul(parts),
                 total_stores.saturating_mul(parts),
                 instructions,
             )
-            .max(arithmetic_pressure_q4.saturating_mul(parts));
+            .max(arithmetic_pressure_quarter_cycles.saturating_mul(parts));
         // Only the Arm cover needs an address scratch. x86-64 encodes
         // the scaled index directly. Both may need a group-sized cutoff.
         let gpr_pressure = self
@@ -247,7 +250,7 @@ impl LoopDemand {
             .saturating_mul(u16::try_from(width).unwrap_or(u16::MAX))
             .saturating_add(reduction_accumulators)
             .saturating_add(self.invariant_vectors);
-        let recurrence_q4 = self.reduction.map_or(4, |operation| {
+        let recurrence_quarter_cycles = self.reduction.map_or(4, |operation| {
             let group_iterations = shape.iterations_per_group().max(1);
             let accumulator_count = shape.accumulators.max(1);
             let serial_steps = group_iterations.div_ceil(accumulator_count);
@@ -258,21 +261,25 @@ impl LoopDemand {
 
         let spill_count = u32::from(gpr_pressure.saturating_sub(budget.gpr))
             .saturating_add(u32::from(vector_pressure.saturating_sub(budget.vector)));
-        let cycles_q4 =
-            budget.bottleneck_q4(recurrence_q4, pressure_q4, gpr_pressure, vector_pressure);
+        let quarter_cycles = budget.bottleneck_quarter_cycles(
+            recurrence_quarter_cycles,
+            pressure_quarter_cycles,
+            gpr_pressure,
+            vector_pressure,
+        );
         LoopCandidateEvaluation {
             shape,
             gpr_pressure,
             vector_pressure,
             spill_count,
             score: LoopScore {
-                cycles_q4,
+                quarter_cycles,
                 instructions,
             },
         }
     }
 
-    /// Return only the `(cycles_q4, instructions)` score for `shape`.
+    /// Return only the `(quarter_cycles, instructions)` score for `shape`.
     pub fn cost(self, shape: LoopShape) -> LoopScore {
         self.evaluate(shape).score
     }
@@ -350,9 +357,9 @@ fn is_better_candidate(
     let incumbent_iterations = u64::from(incumbent.shape.iterations_per_group().max(1));
 
     let candidate_cycles =
-        u64::from(candidate.score.cycles_q4).saturating_mul(incumbent_iterations);
+        u64::from(candidate.score.quarter_cycles).saturating_mul(incumbent_iterations);
     let incumbent_cycles =
-        u64::from(incumbent.score.cycles_q4).saturating_mul(candidate_iterations);
+        u64::from(incumbent.score.quarter_cycles).saturating_mul(candidate_iterations);
     if candidate_iterations > incumbent_iterations {
         // Widening to a larger expansion requires at least a 5% predicted cycle gain
         // (and must not regress total cycles).

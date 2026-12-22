@@ -1,6 +1,6 @@
 // Shared arithmetic, issue-port, and spill-cost models for counted-loop selection and the
 // selected-expression extractor. `OpCost` separates dependent-chain latency (whole cycles)
-// from independent issue rate (`recip_throughput_q4`, in quarter cycles) because rounding
+// from independent issue rate (`cycles_per_issue_quarter_cycles`, in quarter cycles) because rounding
 // every operation to whole cycles erases the difference between 1-wide and 4-wide vector
 // issue. `RegisterBudget` models GPR and vector register files as disjoint banks that cannot
 // borrow capacity from each other, adding L1 spill/reload round-trip cycles on top of
@@ -17,7 +17,7 @@
 
 mod port_model;
 mod profiles;
-pub use port_model::{PORT_COUNT, PortMask, PortPressure, ScheduleEntry};
+pub use port_model::{ExecutionPortMask, PORT_COUNT, PortPressure, ScheduleEntry};
 pub use profiles::{MicroarchModel, SimdProfile};
 
 /// Front-end decode, op-cache, and loop-body byte budgets for one CPU microarchitecture.
@@ -30,14 +30,14 @@ pub struct FrontendBudget {
     /// Hot-loop encoded byte ceiling before I-cache / op-cache line pressure penalty.
     pub hot_loop_byte_limit: u32,
     /// Penalty in quarter-cycles per excess decoded op above `hot_loop_op_limit`.
-    pub excess_op_penalty_q4: u32,
+    pub excess_op_penalty_quarter_cycles: u32,
 }
 
 impl FrontendBudget {
     /// Quarter-cycle penalty for a loop body exceeding the op-cache or byte budget.
-    pub const fn penalty_q4(self, decoded_ops: u32, encoded_bytes: u32) -> u32 {
+    pub const fn penalty_quarter_cycles(self, decoded_ops: u32, encoded_bytes: u32) -> u32 {
         let excess_ops = decoded_ops.saturating_sub(self.hot_loop_op_limit);
-        let op_penalty = excess_ops.saturating_mul(self.excess_op_penalty_q4);
+        let op_penalty = excess_ops.saturating_mul(self.excess_op_penalty_quarter_cycles);
         let excess_bytes = encoded_bytes.saturating_sub(self.hot_loop_byte_limit);
         // Charge 1 quarter-cycle per 16 excess bytes (one cache-fetch granule).
         let byte_penalty = excess_bytes.div_ceil(16);
@@ -50,7 +50,7 @@ pub struct OpCost {
     /// Cycles from a ready input to a usable result.
     pub latency: u32,
     /// Quarter cycles of issue bandwidth per independent operation.
-    pub recip_throughput_q4: u16,
+    pub cycles_per_issue_quarter_cycles: u16,
 }
 
 impl OpCost {
@@ -63,10 +63,10 @@ impl OpCost {
     pub const M4_VECTOR_MUL: Self = Self::new(3, 1);
     pub const M4_VECTOR_MLA: Self = Self::new(3, 1);
 
-    pub const fn new(latency: u32, recip_throughput_q4: u16) -> Self {
+    pub const fn new(latency: u32, cycles_per_issue_quarter_cycles: u16) -> Self {
         Self {
             latency,
-            recip_throughput_q4,
+            cycles_per_issue_quarter_cycles,
         }
     }
 }
@@ -100,15 +100,15 @@ impl RegisterBudget {
 
     /// Independent execution can overlap the critical path. A spilled value
     /// must still make a round trip through memory before its next use.
-    pub fn bottleneck_q4(
+    pub fn bottleneck_quarter_cycles(
         self,
-        critical_path_q4: u32,
-        port_pressure_q4: u32,
+        critical_path_quarter_cycles: u32,
+        port_pressure_quarter_cycles: u32,
         gpr: u16,
         vector: u16,
     ) -> u32 {
-        critical_path_q4
-            .max(port_pressure_q4)
+        critical_path_quarter_cycles
+            .max(port_pressure_quarter_cycles)
             .saturating_add(self.spill_cycles(gpr, vector).saturating_mul(4))
     }
 }
@@ -177,8 +177,12 @@ impl WasmSimd128 {
                 .broadcasts
                 .saturating_add(width as u16)
                 .saturating_add(self.peak_vectors);
-            let cycles =
-                Self::BUDGET.bottleneck_q4(8, issue, self.loads.saturating_add(4), vectors);
+            let cycles = Self::BUDGET.bottleneck_quarter_cycles(
+                8,
+                issue,
+                self.loads.saturating_add(4),
+                vectors,
+            );
             return (cycles, instructions);
         }
         // Two loads, one store, two simple ALU ops or one multiply per
@@ -195,7 +199,8 @@ impl WasmSimd128 {
         let vectors = self
             .broadcasts
             .saturating_add(self.peak_vectors.saturating_mul(width as u16));
-        let cycles = Self::BUDGET.bottleneck_q4(4, issue, self.loads.saturating_add(4), vectors);
+        let cycles =
+            Self::BUDGET.bottleneck_quarter_cycles(4, issue, self.loads.saturating_add(4), vectors);
         (cycles, instructions)
     }
 }

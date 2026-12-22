@@ -49,7 +49,7 @@ timeout 300 mbx test --release -p selected-instructions-to-selected-instructions
   --features dag-profile --lib schedule_oracle < /dev/null
 ```
 
-Count `DAG schedule compared` and `DAG schedule skipped` separately. Each line describes one static compiler visit. A function may be visited more than once. Compare each selected score with its own `_min_q4` field. A difference of four is one modeled cycle. The diagnostic prints the selected order and both witnesses without changing emitted code. Validate promising alternatives with separate timings for independent calls and calls that consume the previous result.
+Count `DAG schedule compared` and `DAG schedule skipped` separately. Each line describes one static compiler visit. A function may be visited more than once. Compare each selected score with its own `_min_quarter_cycles` field. A difference of four is one modeled cycle. The diagnostic prints the selected order and both witnesses without changing emitted code. Validate promising alternatives with separate timings for independent calls and calls that consume the previous result.
 
 ## Comparing Omega and NOLTIS on the same tiles
 
