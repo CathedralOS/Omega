@@ -1691,3 +1691,114 @@ mod owed_recheck_tests {
         assert!(products.settle_rechecks(TargetProfile::MacosArm64).is_ok());
     }
 }
+
+#[cfg(test)]
+mod parallel_open_tests {
+    use super::{ProjectInput, open_products};
+    use platform_custody::temporary_directory::TemporaryDirectory;
+    use std::path::Path;
+    use target::TargetProfile;
+
+    fn write_package(dir: &Path, build: &str, main: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("build.omg"), build).unwrap();
+        std::fs::write(dir.join("main.omg"), main).unwrap();
+    }
+
+    /// A root Build with a successor entry that forwards a frozen Build library
+    /// still pre-executes its sibling local-path Product dependencies in parallel
+    /// waves and forms handoffs in topological waves with identical commitments
+    /// across 1 and 4 workers.
+    #[test]
+    fn successor_build_with_forwarded_library_matches_sequential_across_workers() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        package_compilation::toolchain_library::configure(
+            &manifest.join("../../../source/library"),
+        )
+        .unwrap();
+        let scratch = TemporaryDirectory::create("successor-parallel-waves", false).unwrap();
+        let root = scratch.path().join("app");
+        write_package(
+            &root.join("helper"),
+            r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "helper" };
+}"#,
+            "public machine label() -> i32 { 1 }",
+        );
+        write_package(
+            &root.join("leaf"),
+            r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "leaf" };
+}"#,
+            "public machine base() -> i32 { 10 }",
+        );
+        write_package(
+            &root.join("left"),
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "left" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../leaf" }));
+}"#,
+            "use {leaf}/main.omg as leaf; public machine left_val() -> i32 { |leaf|::base() + 1 }",
+        );
+        write_package(
+            &root.join("right"),
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "right" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../leaf" }));
+}"#,
+            "use {leaf}/main.omg as leaf; public machine right_val() -> i32 { |leaf|::base() + 2 }",
+        );
+        write_package(
+            &root,
+            r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let helper: DependencyDescription = |dependency|::from_source(Source::Path { location: "helper" });
+    _ = |dependency|::add(builder, helper);
+    builder.product = BuildProduct::InterpretedBuild { entry: "product.omg" };
+}"#,
+            "use {left}/main.omg as left; use {right}/main.omg as right; public machine total() -> i32 { |left|::left_val() + |right|::right_val() }",
+        );
+        std::fs::write(
+            root.join("product.omg"),
+            r#"use {omega}/build/dependency.omg;
+use {helper}/main.omg as helper;
+machine build(builder: @mutable BuildPlan) {
+    _ = |helper|::label();
+    builder.product = BuildProduct::Package { name: "app" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "left" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "right" }));
+}"#,
+        )
+        .unwrap();
+
+        let target = TargetProfile::host_if_supported().unwrap();
+        let open = |workers: usize| {
+            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+            budget.run(|| {
+                let products = open_products(
+                    ProjectInput::File(&root.join("build.omg")),
+                    &[target],
+                    false,
+                    false,
+                    &scratch.path().join(format!("out-{workers}")),
+                    Default::default(),
+                )
+                .unwrap();
+                let planned = products.select(target).unwrap();
+                planned
+                    .package_inputs()
+                    .unwrap()
+                    .dependency_build_handoffs()
+                    .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        let sequential = open(1);
+        assert_eq!(sequential.len(), 4);
+        assert_eq!(open(4), sequential);
+        assert_eq!(open(16), sequential);
+    }
+}

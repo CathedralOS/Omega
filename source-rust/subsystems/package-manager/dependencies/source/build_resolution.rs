@@ -43,14 +43,57 @@ impl DeclaredBuildSource {
         self.custody.key().identity()
     }
 
+    fn is_empty_backing(backing: &project_build::build_execution::DependencyBacking) -> bool {
+        backing.frozen.is_none()
+            && backing.programs.is_empty()
+            && backing.directories.is_empty()
+            && backing.delegated_filesystem.is_none()
+            && backing.network.is_none()
+    }
+
     pub(crate) fn backings_are_empty(&self) -> bool {
-        self.backings.iter().all(|(_, backing)| {
-            backing.frozen.is_none()
-                && backing.programs.is_empty()
-                && backing.directories.is_empty()
-                && backing.delegated_filesystem.is_none()
-                && backing.network.is_none()
-        })
+        self.backings
+            .iter()
+            .all(|(_, backing)| Self::is_empty_backing(backing))
+    }
+
+    pub(crate) fn backing_for(
+        &self,
+        purpose: package_compilation::build_declarations::DependencyPurpose,
+        ordinal: usize,
+    ) -> Option<&project_build::build_execution::DependencyBacking> {
+        let key = (purpose, ordinal);
+        let first = self.backings.first()?;
+        match first.0.cmp(&key) {
+            std::cmp::Ordering::Equal => return Some(&first.1),
+            std::cmp::Ordering::Greater => return None,
+            std::cmp::Ordering::Less => {}
+        }
+        let last_index = self.backings.len() - 1;
+        if last_index == 0 {
+            return None;
+        }
+        match self.backings[last_index].0.cmp(&key) {
+            std::cmp::Ordering::Equal => return Some(&self.backings[last_index].1),
+            std::cmp::Ordering::Less => return None,
+            std::cmp::Ordering::Greater => {}
+        }
+        if last_index == 1 {
+            return None;
+        }
+        self.backings[1..last_index]
+            .binary_search_by_key(&key, |(entry, _)| *entry)
+            .ok()
+            .map(|offset| &self.backings[offset + 1].1)
+    }
+
+    pub(crate) fn has_non_empty_backing(
+        &self,
+        purpose: package_compilation::build_declarations::DependencyPurpose,
+        ordinal: usize,
+    ) -> bool {
+        self.backing_for(purpose, ordinal)
+            .is_some_and(|backing| !Self::is_empty_backing(backing))
     }
 
     pub(crate) fn build_entries(&self) -> &package_compilation::PackageBuildEntries {
@@ -130,29 +173,7 @@ impl PendingBuildSource {
         &self,
         from: &'a DeclaredBuildSource,
     ) -> Option<&'a project_build::build_execution::DependencyBacking> {
-        let key = (self.request.purpose(), self.request.dependency_index());
-        let first = from.backings.first()?;
-        match first.0.cmp(&key) {
-            std::cmp::Ordering::Equal => return Some(&first.1),
-            std::cmp::Ordering::Greater => return None,
-            std::cmp::Ordering::Less => {}
-        }
-        let last_index = from.backings.len() - 1;
-        if last_index == 0 {
-            return None;
-        }
-        match from.backings[last_index].0.cmp(&key) {
-            std::cmp::Ordering::Equal => return Some(&from.backings[last_index].1),
-            std::cmp::Ordering::Less => return None,
-            std::cmp::Ordering::Greater => {}
-        }
-        if last_index == 1 {
-            return None;
-        }
-        from.backings[1..last_index]
-            .binary_search_by_key(&key, |(entry, _)| *entry)
-            .ok()
-            .map(|offset| &from.backings[offset + 1].1)
+        from.backing_for(self.request.purpose(), self.request.dependency_index())
     }
 
     pub fn select(self, acquired: AcquiredBuildSource) -> Result<BuildSourceAcquisition, String> {

@@ -224,24 +224,36 @@ impl SourceHost<'_, '_> {
              ret: &project_build::build_execution::ReturnedBuild,
              seen: &mut SeenPathSet,
              out: &mut Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>| {
-                if !declared.backings_are_empty() {
-                    return;
-                }
                 let SourceLineage::ExternalLocal(lineage) = requester.lineage() else {
                     return;
                 };
+                let mut next_ordinal = [0usize; 2];
                 for request in ret.source_requests() {
-                    if seen.len() >= max_packages {
-                        break;
-                    }
                     let BuildRequest::Dependency {
-                        purpose: DependencyPurpose::Product,
-                        source: BuildDependencySource::Path(location),
-                        ..
+                        purpose, source, ..
                     } = request
                     else {
                         continue;
                     };
+                    let ordinal = &mut next_ordinal[usize::from(purpose.canonical_tag())];
+                    let request_ordinal = *ordinal;
+                    *ordinal += 1;
+                    if seen.len() >= max_packages {
+                        break;
+                    }
+                    if *purpose != DependencyPurpose::Product {
+                        continue;
+                    }
+                    let BuildDependencySource::Path(location) = source else {
+                        continue;
+                    };
+                    // Skip only the specific dependency registration that carries
+                    // a non-empty backing (such as a frozen successor library or
+                    // delegated resources); sibling local-path Product requests
+                    // remain eligible for parallel pre-execution.
+                    if declared.has_non_empty_backing(*purpose, request_ordinal) {
+                        continue;
+                    }
                     let Ok(candidate_root) =
                         external_local_dependency_root(lineage.canonical_absolute_path(), location)
                     else {
