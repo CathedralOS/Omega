@@ -243,6 +243,7 @@ data OmegaAliasResolution {
     case Unresolved;
     case Carrier(value: i32);
     case Callable(owner: i32);
+    case LayoutFamily(storage: i32, policy: i32);
     case Forward(target: i32, qualification: i32);
     case Visiting(previous: i32, qualification: i32);
 }
@@ -9616,7 +9617,9 @@ machine OmegaScalarCompiler::has_known_layout(@mutable self, index: i32) -> i32 
 }
 
 machine OmegaScalarCompiler::is_generic_template_row(@mutable self, row: OmegaDataSyntax) -> i32 {
-    return (row.static_parameter_count > row.lifetime_count) && (row.is_opaque == 0);
+    // Opaque templates need the same binder checks as records. layout_data
+    // keeps their storage unbound even for a closed application.
+    return row.static_parameter_count > row.lifetime_count;
 }
 
 machine OmegaScalarCompiler::is_concrete_record_template(@mutable self, index: i32) -> i32 {
