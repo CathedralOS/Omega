@@ -400,8 +400,29 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
             OmegaExpressionKind::Membership -> membership(row.payload0)
             OmegaExpressionKind::Path -> mut_record_field()
             OmegaExpressionKind::Projection -> mut_record_field()
+            OmegaExpressionKind::Indexed -> mut_indexed(self.parser.indexed_expressions[row.payload0])
             _ -> 0
         }
+    }
+    machine mut_indexed(irow: OmegaIndexedExpressionSyntax) {
+        transition self.predicate_preserved_at(state, before, irow.index, depth - 1) {
+            1 -> mut_indexed_kind()
+            _ -> 0
+        }
+    }
+    machine mut_indexed_kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::SliceRead ->
+                self.statement_preserves_place(state, before, self.value_payloads[expression], 0, 16)
+            OmegaCheckedValueKind::IndexedRead -> mut_indexed_plan(self.index_plans[expression])
+            OmegaCheckedValueKind::Unchecked -> mut_indexed_plan(self.index_plans[expression])
+            _ -> 0
+        }
+    }
+    machine mut_indexed_plan(plan: OmegaIndexPlan) {
+        return (plan.schema == 1) && (plan.owner_state == state) &&
+            (plan.parent_root >= 0) && (plan.parent_offset >= 0) && (plan.parent_extent > 0) &&
+            (self.statement_preserves_place(state, before, plan.parent_root, plan.parent_offset, plan.parent_extent) == 1);
     }
     // Membership observes just the tag. Do not require a multiword affine
     // payload to fit the eight-byte scalar field check below.
@@ -448,6 +469,13 @@ machine OmegaScalarCompiler::predicate_preserved_at(@mutable self, state: i32, b
     machine mut_record_field() {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Place -> place_check(self.place_roots[expression], self.place_offsets[expression])
+            OmegaCheckedValueKind::ProjectedRead -> mut_projected(self.parser.expressions[expression])
+            _ -> 0
+        }
+    }
+    machine mut_projected(prow: OmegaExpressionSyntax) {
+        transition prow.kind {
+            OmegaExpressionKind::Projection -> self.predicate_preserved_at(state, before, prow.payload0, depth - 1)
             _ -> 0
         }
     }
