@@ -192,7 +192,8 @@ machine bind_indices(
                 // the callee's own parameters refer to operand positions.
                 let bind: bool8 = match source {
                     Source::Call { callee,.. } ->
-                        symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(symbol - 1) as u64] == callee,
+                        |type_declarations|::lookup_symbol_kind(resolved, symbol) == |symbols|::KIND_PARAMETER && symbol > 0 && (symbol as u64) <= resolved.symbol_parent.length
+                            && resolved.symbol_parent[(symbol - 1) as u64] == callee,
                     Source::Payload { .. } -> true,
                     Source::Construction { .. } -> true
                 };

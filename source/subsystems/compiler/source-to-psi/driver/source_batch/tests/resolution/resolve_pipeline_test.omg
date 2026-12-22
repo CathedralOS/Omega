@@ -75,6 +75,29 @@ public machine test_call_keeps_the_address_and_length_of_an_unpacked_record()
     };
 }
 
+public machine test_computed_local_indices_survive_aliases_until_written()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let computed: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine take<n: u64>(x: R<n>) {} machine f(a: u64) { let n: u64 = match a > 0 { true -> a - 1u64, false -> 0u64 }; let alias: u64 = n; let r: R<n> = make::<n>(); take::<alias>(move r); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(computed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine f(a: u64) { let n: u64 = a / 2u64; let m: u64 = a / 3u64; let r: R<n> = make::<m>(); }";
+    reject(other, @mutable workspace);
+    let changed: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine f(a: u64) { mutable n: u64 = a / 2u64; let r: R<n> = make::<n>(); n = 0u64; let x: R<n> = move r; }";
+    reject(changed, @mutable workspace);
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap {
+        match |envelope|::parse_resolve_and_type_text(source, workspace) {
+            |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+            _ -> require_ok(false)
+        }
+    }
+}
+
 public machine test_written_indices_keep_their_carrier_and_binding()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
