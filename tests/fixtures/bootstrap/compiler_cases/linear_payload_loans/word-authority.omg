@@ -1,0 +1,7 @@
+domain i64::Ticket requires self != -1 access Issuer;
+data Outcome { case Ok(value: i64 in Ticket); case Empty; }
+
+machine main() -> u8 {
+    let input: Outcome = Outcome::Ok { value: 42i64 };
+    42
+}

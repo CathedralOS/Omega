@@ -1,0 +1,5 @@
+domain u64::Ticket requires self != 0 access Issuer;
+data Outcome { case Ok(value: i64 in Ticket); case Empty; }
+
+machine forward(input: @Outcome) -> u8 { 42 }
+machine main() -> u8 { 42 }
