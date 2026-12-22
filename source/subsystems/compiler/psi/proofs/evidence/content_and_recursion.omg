@@ -13,8 +13,10 @@ psi/proofs/evidence/content_and_recursion.omg:
   `TheoremParameterHeader`, `TheoremApplicationHeader`, `TheoremCitationHeader`.
 */
 
-public const CUSTODY_DERIVED: u8 = 0u8;
-public const CUSTODY_BOUNDARY: u8 = 1u8;
+public data Custody [copy] {
+    case Derived;
+    case Boundary;
+}
 
 public const RANK_STRUCTURAL_SUBTERM: u8 = 0u8;
 public const RANK_STRUCTURAL_SUBTERM_CYCLES: u8 = 1u8;
@@ -60,15 +62,9 @@ public data ContentConservationPair [copy] {
     right_root: u64;
 }
 
-public data ContentTransformationState {
-    conservation: ContentConservationPair;
-    inputs: [ContentClaimProjection; 16];
-    input_len: u32;
-    outputs: [ContentClaimProjection; 16];
-    output_len: u32;
-    custody_kind: u8;
-    addresses: [ContentBackingAddressTransport; 16];
-    address_len: u32;
+public data PlaceRemap [copy] {
+    old_root: u64;
+    new_root: u64;
 }
 
 machine cmp_u64(
@@ -168,28 +164,26 @@ machine canonicalize_conservation(
 }
 
 machine lookup_place_map_loop(
-    keys: @[u64],
-    vals: @[u64],
+    mapping: @[PlaceRemap],
     root: u64,
     idx: u64
 ) -> u64
-    requires idx <= keys.length
+    requires idx <= mapping.length
     reaches none
-    terminates by keys.length - idx {
-    match idx >= keys.length || idx >= vals.length {
+    terminates by mapping.length - idx {
+    match idx >= mapping.length {
         true -> root,
         _ ->
-            match keys[idx] == root {
-                true -> vals[idx],
-                _ -> lookup_place_map_loop(keys, vals, root, idx + 1u64)
+            match mapping[idx].old_root == root {
+                true -> mapping[idx].new_root,
+                _ -> lookup_place_map_loop(mapping, root, idx + 1u64)
             }
     }
 }
 
 machine map_projections_loop(
     projs: @mutable [ContentClaimProjection],
-    keys: @[u64],
-    vals: @[u64],
+    mapping: @[PlaceRemap],
     idx: u64
 )
     requires idx <= projs.length
@@ -199,8 +193,8 @@ machine map_projections_loop(
         true -> {},
         _ -> {
             let old_root: u64 = projs[idx].place_root;
-            projs[idx].place_root = lookup_place_map_loop(keys, vals, old_root, 0u64);
-            map_projections_loop(projs, keys, vals, idx + 1u64)
+            projs[idx].place_root = lookup_place_map_loop(mapping, old_root, 0u64);
+            map_projections_loop(projs, mapping, idx + 1u64)
         }
     }
 }
@@ -296,8 +290,7 @@ machine heapsort_projs(
 
 machine map_addrs_loop(
     addrs: @mutable [ContentBackingAddressTransport],
-    keys: @[u64],
-    vals: @[u64],
+    mapping: @[PlaceRemap],
     idx: u64
 )
     requires idx <= addrs.length
@@ -308,9 +301,9 @@ machine map_addrs_loop(
         _ -> {
             let in_r: u64 = addrs[idx].in_place_root;
             let out_r: u64 = addrs[idx].out_place_root;
-            addrs[idx].in_place_root = lookup_place_map_loop(keys, vals, in_r, 0u64);
-            addrs[idx].out_place_root = lookup_place_map_loop(keys, vals, out_r, 0u64);
-            map_addrs_loop(addrs, keys, vals, idx + 1u64)
+            addrs[idx].in_place_root = lookup_place_map_loop(mapping, in_r, 0u64);
+            addrs[idx].out_place_root = lookup_place_map_loop(mapping, out_r, 0u64);
+            map_addrs_loop(addrs, mapping, idx + 1u64)
         }
     }
 }
@@ -438,25 +431,24 @@ machine addrs_is_sorted(
     }
 }
 
-// Caller-owned slice variant of `content_derivation_map_places` removing the legacy
-// 16-entry fixed-array caps and upgrading sorting to O(N) sorted fast path + O(N log N) heapsort.
-public machine content_derivation_map_places_slice(
+// Remap every active row in place. A change of roots can reverse the
+// canonical order of either side of the proof and of boundary addresses.
+public machine content_derivation_map_places(
     conservation: @mutable ContentConservationPair,
-    custody_kind: u8,
+    custody: Custody,
     inputs: @mutable [ContentClaimProjection],
     outputs: @mutable [ContentClaimProjection],
     addresses: @mutable [ContentBackingAddressTransport],
-    keys: @[u64],
-    vals: @[u64]
+    mapping: @[PlaceRemap]
 )
     reaches none {
     let old_l: u64 = conservation.left_root;
     let old_r: u64 = conservation.right_root;
-    conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64);
-    conservation.right_root = lookup_place_map_loop(keys, vals, old_r, 0u64);
+    conservation.left_root = lookup_place_map_loop(mapping, old_l, 0u64);
+    conservation.right_root = lookup_place_map_loop(mapping, old_r, 0u64);
     $conservation = canonicalize_conservation($conservation);
-    map_projections_loop(inputs, keys, vals, 0u64);
-    map_projections_loop(outputs, keys, vals, 0u64);
+    map_projections_loop(inputs, mapping, 0u64);
+    map_projections_loop(outputs, mapping, 0u64);
     match inputs.length > 1u64 && !projs_is_sorted(@inputs[..], 1u64) {
         true -> heapsort_projs(inputs),
         _ -> {}
@@ -465,46 +457,16 @@ public machine content_derivation_map_places_slice(
         true -> heapsort_projs(outputs),
         _ -> {}
     };
-    match custody_kind == CUSTODY_BOUNDARY {
-        true -> {
-            map_addrs_loop(addresses, keys, vals, 0u64);
+    match custody {
+        Custody::Boundary -> {
+            map_addrs_loop(addresses, mapping, 0u64);
             match addresses.length > 1u64 && !addrs_is_sorted(@addresses[..], 1u64) {
                 true -> heapsort_addrs(addresses),
                 _ -> {}
             };
         },
-        _ -> {}
+        Custody::Derived -> {}
     };
-}
-
-// 1:1 with `content.rs::ContentTransformationDerivation::map_places` (in-place + canonical sort)
-public machine content_derivation_map_places(
-    st: @mutable ContentTransformationState,
-    keys: @[u64],
-    vals: @[u64]
-)
-    reaches none {
-    let in_len: u64 = match (st.input_len as u64) <= 16u64 {
-        true -> st.input_len as u64,
-        _ -> 16u64
-    };
-    let out_len: u64 = match (st.output_len as u64) <= 16u64 {
-        true -> st.output_len as u64,
-        _ -> 16u64
-    };
-    let addr_len: u64 = match (st.address_len as u64) <= 16u64 {
-        true -> st.address_len as u64,
-        _ -> 16u64
-    };
-    content_derivation_map_places_slice(
-        @mutable st.conservation,
-        st.custody_kind,
-        @mutable st.inputs[0u64..in_len],
-        @mutable st.outputs[0u64..out_len],
-        @mutable st.addresses[0u64..addr_len],
-        keys,
-        vals
-    );
 }
 
 // ---- evidence/operation_crash_contracts.rs ----
