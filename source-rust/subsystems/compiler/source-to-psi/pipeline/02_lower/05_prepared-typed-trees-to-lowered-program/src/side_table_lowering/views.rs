@@ -1559,15 +1559,49 @@ fn publish_access_lifecycles(
                 .structural_parameters
                 .first()
                 .ok_or_else(|| malformed("access lifecycle lost its extent parameter"))?;
+            let extent_record = context
+                .records
+                .get(extent_carrier)
+                .ok_or_else(|| malformed("access lifecycle extent carrier is absent"))?;
+            let StorageShape::Record(extent_fields) = &extent_record.shape else {
+                return Err(malformed("access lifecycle extent is not a record"));
+            };
             let (granted, vacant, resident) = if lifecycle.operation
                 == TerminalAccessLifecycleOperation::View
             {
-                let [granted] = storage_param.qualifications.as_slice() else {
+                let granted = if let [granted] = storage_param.qualifications.as_slice() {
+                    *granted
+                } else if let Some(region_field) = extent_fields
+                    .iter()
+                    .find(|field| field.identity == "region")
+                    && let Some(region_identity) =
+                        module.structural_type(extent_carrier).and_then(|decl| {
+                            let StructuralTypeShape::Record { fields, .. } = &decl.shape else {
+                                return None;
+                            };
+                            fields
+                                .iter()
+                                .find(|field| field.id == region_field.id)
+                                .map(|field| field.identity)
+                        })
+                {
+                    let (region_domains, _) = StructuralPathQualification::select(
+                        &storage_param.qualifications,
+                        &storage_param.projected_qualifications,
+                        &[StructuralPathSegment::Field(region_identity)],
+                    );
+                    let [granted] = region_domains.as_slice() else {
+                        return Err(malformed(
+                            "view lifecycle backing lost its unique Backed domain",
+                        ));
+                    };
+                    *granted
+                } else {
                     return Err(malformed(
                         "view lifecycle extent lost its unique Granted domain",
                     ));
                 };
-                (*granted, None, None)
+                (granted, None, None)
             } else {
                 let BoundaryMachineResult::Structural(result_decl) = &boundary_decl.result else {
                     return Err(malformed(
@@ -1631,23 +1665,14 @@ fn publish_access_lifecycles(
                     };
                 (*granted, vacant, resident)
             };
-            let extent_record = context
-                .records
-                .get(extent_carrier)
-                .ok_or_else(|| malformed("access lifecycle extent carrier is absent"))?;
-            let StorageShape::Record(extent_fields) = &extent_record.shape else {
-                return Err(malformed("access lifecycle extent is not a record"));
-            };
-            let (base_ordinal, length_ordinal) = context
-                .resolved
-                .extent_field_ordinals()
-                .ok_or_else(|| malformed("access lifecycle extent ordinals are absent"))?;
             let base = extent_fields
-                .get(base_ordinal as usize)
+                .iter()
+                .find(|field| field.identity == "base")
                 .ok_or_else(|| malformed("access lifecycle extent has no base field"))?
                 .id;
             let length = extent_fields
-                .get(length_ordinal as usize)
+                .iter()
+                .find(|field| field.identity == "length")
                 .ok_or_else(|| malformed("access lifecycle extent has no length field"))?
                 .id;
             if let Some(view) = matched_view {

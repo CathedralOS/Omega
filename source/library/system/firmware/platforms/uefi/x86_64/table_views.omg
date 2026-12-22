@@ -1,124 +1,124 @@
-// Domain-gated `Extent in Granted` and `|access|::view_extent` table-view
-// routes for `EfiSystemTable` embedded firmware pointers (`boot_services`,
-// `console_out`, `runtime_services`).
+// Domain-gated `BackedRange` (`Region in Backed`) and `|access|::view_backing`
+// table-view routes for `EfiSystemTable` embedded firmware pointers
+// (`boot_services`, `console_out`, `runtime_services`).
 //
 // Per `foreign_storage.md#freestanding-table-views`, raw pointer fields inside
 // `EfiSystemTable` grant no dereference or call authority. Instead:
-// 1. An explicitly admitted `EfiSystemTableExtents` provider issues a sealed
-//    `Extent in Granted` under `EfiSystemTableView::FirmwareArrival`, the live
+// 1. An explicitly admitted `EfiSystemTableBackings` provider issues a sealed
+//    `BackedRange` under `EfiSystemTableView::FirmwareArrival`, the live
 //    boot session (`@EfiBootSession in Active`), and non-null preconditions.
-// 2. Checked callers pass that extent to `view_boot_services_table`,
+// 2. Checked callers pass that backing to `view_boot_services_table`,
 //    `view_console_out_table`, or `view_runtime_services_table`, which project
-//    a read-only firmware table view through `|access|::view_extent` and a
+//    a read-only firmware table view through `|access|::view_backing` and a
 //    Build-selected `ResourceProfileSupply<EfiFirmwareTableRole>`, sealing the
 //    returned view with its provenance domain (`Efi*TableProvenance`).
 //    Post-exit physical-mode Runtime Services projection lives in
-//    `firmware/platforms/uefi/x86_64/handoff.omg`, gated on
+//    `firmware/platforms/uefi/x86_64/handoff_session.omg`, gated on
 //    `@EfiRuntimeServicesSession in PhysicalMode` up to `SetVirtualAddressMap`.
 
 use {omega}/language/core/memory/access.omg;
-use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/backing.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 use firmware/platforms/uefi/x86_64/tables.omg;
 use firmware/platforms/uefi/x86_64/session.omg;
 
-// Sealed extent domains for `EfiSystemTable` embedded table pointers.
+// Sealed backing domains for `EfiSystemTable` embedded table pointers.
 // `Issuance::Only` prevents ordinary code from minting these domains from raw
-// address bits or unrelated extents.
-public domain |extent|::Extent::EfiBootServicesTableExtent access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::boot_services_extent)>;
+// address bits or unrelated backings.
+public domain |backing|::BackedRange::EfiBootServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::boot_services_backing)>;
 
-public domain |extent|::Extent::EfiConsoleOutTableExtent access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::console_out_extent)>;
+public domain |backing|::BackedRange::EfiConsoleOutTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::console_out_backing)>;
 
-public domain |extent|::Extent::EfiRuntimeServicesTableExtent access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableExtents::runtime_services_extent)>;
+public domain |backing|::BackedRange::EfiRuntimeServicesTableBacking access |layout|::IssuedBy<|reflect|::callable(EfiSystemTableBackings::runtime_services_backing)>;
 
 // Explicitly admitted establishment routes that turn validated embedded pointer
-// fields of `EfiSystemTable in FirmwareArrival` into sealed `Extent in Granted`
+// fields of `EfiSystemTable in FirmwareArrival` into sealed `BackedRange`
 // values during the active boot phase and retire them when done.
-public boundary trait EfiSystemTableExtents {
-    machine boot_services_extent<'s, 'st>(
+public boundary trait EfiSystemTableBackings {
+    machine boot_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.boot_services != 0u64
-        ensures result in |extent|::Extent::Granted & EfiBootServicesTableExtent, embed(result.base) == embed(system_table.boot_services), result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
+        ensures result in EfiBootServicesTableBacking, embed(result.base) == embed(system_table.boot_services), result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
         reaches none
         crashes? Trap
         crashes? Abort;
 
-    machine console_out_extent<'s, 'st>(
+    machine console_out_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.console_out != 0u64
-        ensures result in |extent|::Extent::Granted & EfiConsoleOutTableExtent, embed(result.base) == embed(system_table.console_out), result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
+        ensures result in EfiConsoleOutTableBacking, embed(result.base) == embed(system_table.console_out), result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
         reaches none
         crashes? Trap
         crashes? Abort;
 
-    machine runtime_services_extent<'s, 'st>(
+    machine runtime_services_backing<'s, 'st>(
         session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
         system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-    ) -> |extent|::Extent
+    ) -> |backing|::BackedRange
         requires system_table.runtime_services != 0u64
-        ensures result in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent, embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
+        ensures result in EfiRuntimeServicesTableBacking, embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
         reaches none
         crashes? Trap
         crashes? Abort;
 
-    machine release_boot_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+    machine release_boot_services_backing(
+        storage: |backing|::BackedRange in EfiBootServicesTableBacking
     )
         reaches none;
 
-    machine release_console_out_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+    machine release_console_out_backing(
+        storage: |backing|::BackedRange in EfiConsoleOutTableBacking
     )
         reaches none;
 
-    machine release_runtime_services_extent(
-        storage: |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+    machine release_runtime_services_backing(
+        storage: |backing|::BackedRange in EfiRuntimeServicesTableBacking
     )
         reaches none;
 }
 
-public machine boot_services_extent<'s, 'st>(
+public machine boot_services_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+) -> |backing|::BackedRange in EfiBootServicesTableBacking
     requires system_table.boot_services != 0u64
     ensures embed(result.base) == embed(system_table.boot_services), result.length >= |tables|::EFI_BOOT_SERVICES_TABLE_BYTES
     reaches none
-    invokes EfiSystemTableExtents
+    invokes EfiSystemTableBackings
     crashes? Trap
     crashes? Abort {
-    EfiSystemTableExtents::boot_services_extent(session, system_table) as + |extent|::Extent::Granted + EfiBootServicesTableExtent
+    EfiSystemTableBackings::boot_services_backing(session, system_table) as + EfiBootServicesTableBacking
 }
 
-public machine console_out_extent<'s, 'st>(
+public machine console_out_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+) -> |backing|::BackedRange in EfiConsoleOutTableBacking
     requires system_table.console_out != 0u64
     ensures embed(result.base) == embed(system_table.console_out), result.length >= |tables|::EFI_TEXT_OUTPUT_PROTOCOL_BYTES
     reaches none
-    invokes EfiSystemTableExtents
+    invokes EfiSystemTableBackings
     crashes? Trap
     crashes? Abort {
-    EfiSystemTableExtents::console_out_extent(session, system_table) as + |extent|::Extent::Granted + EfiConsoleOutTableExtent
+    EfiSystemTableBackings::console_out_backing(session, system_table) as + EfiConsoleOutTableBacking
 }
 
-public machine runtime_services_extent<'s, 'st>(
+public machine runtime_services_backing<'s, 'st>(
     session: @'s |session|::EfiBootSession in |session|::EfiBootSession::Active,
     system_table: @'st |tables|::EfiSystemTable in |session|::FirmwareArrival
-) -> |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+) -> |backing|::BackedRange in EfiRuntimeServicesTableBacking
     requires system_table.runtime_services != 0u64
     ensures embed(result.base) == embed(system_table.runtime_services), result.length >= |tables|::EFI_RUNTIME_SERVICES_TABLE_BYTES
     reaches none
-    invokes EfiSystemTableExtents
+    invokes EfiSystemTableBackings
     crashes? Trap
     crashes? Abort {
-    EfiSystemTableExtents::runtime_services_extent(session, system_table) as + |extent|::Extent::Granted + EfiRuntimeServicesTableExtent
+    EfiSystemTableBackings::runtime_services_backing(session, system_table) as + EfiRuntimeServicesTableBacking
 }
 
 machine readonly_field_entry<'text>(
@@ -229,8 +229,8 @@ public EfiRuntimeServicesTableAccess satisfies |layout|::AccessPolicy {
 public domain |tables|::EfiRuntimeServicesFields::EfiRuntimeServicesFirmwareTable access EfiRuntimeServicesTableAccess;
 
 // Sealed provenance domains certifying that a firmware table view was projected
-// by its checked `view_*_table` wrapper over a sealed `Efi*TableExtent`, not by
-// calling `|access|::view_extent` directly on an unrelated `Extent in Granted`.
+// by its checked `view_*_table` wrapper over a sealed `Efi*TableBacking`, not by
+// calling `|access|::view_backing` directly on an unrelated `BackedRange`.
 public domain |tables|::EfiBootServicesFields::EfiBootServicesTableProvenance access |layout|::IssuedBy<|reflect|::callable(view_boot_services_table)>;
 
 public domain |tables|::EfiTextOutputProtocolFields::EfiTextOutputTableProvenance access |layout|::IssuedBy<|reflect|::callable(view_console_out_table)>;
@@ -238,13 +238,13 @@ public domain |tables|::EfiTextOutputProtocolFields::EfiTextOutputTableProvenanc
 public domain |tables|::EfiRuntimeServicesFields::EfiRuntimeServicesTableProvenance access |layout|::IssuedBy<|reflect|::callable(view_runtime_services_table)>;
 
 // Resource profile role and read-only firmware-table profile supply for
-// `|access|::view_extent`. Build selects `EfiFirmwareTableProfileSupply` (or a
+// `|access|::view_backing`. Build selects `EfiFirmwareTableProfileSupply` (or a
 // target-specific supply) for `ResourceProfileSupply<EfiFirmwareTableRole>`.
 public data EfiFirmwareTableRole {}
 
 public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<EfiFirmwareTableRole> {
     machine profile(
-        storage: @|extent|::Extent in |extent|::Extent::Granted
+        storage: @|backing|::BackedRange
     ) -> |layout|::ResourceProfile
         reaches none {
         let services: [u64; 32];
@@ -261,14 +261,14 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
     }
 }
 
-// Checked `|access|::view_extent` projection routes for the three embedded
+// Checked `|access|::view_backing` projection routes for the three embedded
 // `EfiSystemTable` firmware pointers. Each requires the matching sealed table
-// extent domain in addition to `Extent::Granted` and seals the returned view
-// with its provenance domain for `FunctionFieldBinding` dispatch.
+// backing domain and seals the returned view with its provenance domain for
+// `FunctionFieldBinding` dispatch.
 public machine view_boot_services_table<'storage>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiBootServicesTableExtent
+    storage: @'storage |backing|::BackedRange in EfiBootServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable & EfiBootServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_extent::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole>(storage as = |extent|::Extent::Granted - EfiBootServicesTableExtent) {
+    transition |access|::view_backing::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiBootServicesTableBacking) {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
                 view: view as = EfiBootServicesFirmwareTable + EfiBootServicesTableProvenance
@@ -278,9 +278,9 @@ public machine view_boot_services_table<'storage>(
 }
 
 public machine view_console_out_table<'storage>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiConsoleOutTableExtent
+    storage: @'storage |backing|::BackedRange in EfiConsoleOutTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable & EfiTextOutputTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_extent::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole>(storage as = |extent|::Extent::Granted - EfiConsoleOutTableExtent) {
+    transition |access|::view_backing::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole>(storage as - EfiConsoleOutTableBacking) {
         |layout|::AccessOutcome::Ready { view } -> |layout|::AccessOutcome::Ready {
                 view: view as = EfiTextOutputFirmwareTable + EfiTextOutputTableProvenance
             },
@@ -289,9 +289,9 @@ public machine view_console_out_table<'storage>(
 }
 
 public machine view_runtime_services_table<'storage>(
-    storage: @'storage |extent|::Extent in |extent|::Extent::Granted & EfiRuntimeServicesTableExtent
+    storage: @'storage |backing|::BackedRange in EfiRuntimeServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable & EfiRuntimeServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_extent::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole>(storage as = |extent|::Extent::Granted - EfiRuntimeServicesTableExtent) {
+    transition |access|::view_backing::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiRuntimeServicesTableBacking) {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
                 view: view as = EfiRuntimeServicesFirmwareTable + EfiRuntimeServicesTableProvenance

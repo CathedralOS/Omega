@@ -29,7 +29,7 @@ public const UEFI_OS_HANDOFF_EXHAUSTION_STATUS: u64 = EFI_INVALID_PARAMETER;
 // UEFI Memory Allocation Boot Services bound to `EfiBootServicesFields` via
 // `FunctionFieldBinding`. `this` must be a checked firmware table view produced
 // through `|table_views|::view_boot_services_table` over a sealed
-// `EfiBootServicesTableExtent`. `UefiBootServicesCalling` marks `this` as
+// `EfiBootServicesTableBacking`. `UefiBootServicesCalling` marks `this` as
 // dispatch-only so firmware receives only the remaining arguments.
 //
 // `ExitBootServices` is intentionally absent from this public trait: its raw

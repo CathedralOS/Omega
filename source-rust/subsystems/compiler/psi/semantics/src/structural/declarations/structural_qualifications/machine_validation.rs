@@ -327,7 +327,8 @@ pub(super) fn validate_change(
                     .access_policy
                     .as_ref()
                     .is_some_and(|plan| plan.issuance.as_ref().is_some_and(Vec::is_empty));
-                if membership == Some(false)
+                if (membership == Some(false)
+                    || (membership.is_none() && subject == DisplayedSubject::Referent))
                     && (!routes.is_empty() || explicitly_empty)
                     && excludes_machine(module, places.machine, routes)
                 {

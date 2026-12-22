@@ -109,7 +109,8 @@ pub use calls::program_launcher::{
 pub use descriptors::descriptor_results;
 pub use owned_sequence_bounds::closed_owned_sequence_bounds;
 pub use references::resident_references::{
-    resident_reference_plan, validate_resident_owner_fields,
+    backing_has_granted_domain, backing_range_region_field, resident_reference_plan,
+    validate_resident_owner_fields,
 };
 pub use storage::activation_storage;
 pub use storage::borrowed_storage;
