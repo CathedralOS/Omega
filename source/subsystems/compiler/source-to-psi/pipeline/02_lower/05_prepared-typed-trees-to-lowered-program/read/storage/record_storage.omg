@@ -546,9 +546,9 @@ public machine plain_storage(
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool8 = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
-        || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0 || (defaulting && application != 0 && definition.generics.type_parameters.count == 0
-        && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0 && definition.quotient.carrier.arena_index == 0
-        && definition.retired.count == 0;
+        || !defaulting || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0 || (defaulting && application != 0
+        && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
+        && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
     transition {
         !plain -> false,
         count == 0 ->
@@ -685,14 +685,16 @@ machine direct_field(
                         named(tables, resolved, typed, ref, ty, context) || lifetime_field(tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
                         |types|::closed_boolean_application(resolved, typed, ref, arguments.count, lifetime_arguments.count) || (arguments.count == 0
-                            && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context)),
+                            && lifetime_arguments.count > 0 && lifetime_field(tables, resolved, typed, ref, ty, context)) || (arguments.count > 0
+                            && lifetime_arguments.count == 0 && generic_data_field(resolved, typed, ref, ty, context)),
                     |references|::TypeReferenceNode::Constrained { .. } -> policy_field(policy_enabled, tables, resolved, typed, ref, ty, context),
                     |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                        let resolved_len: |types|::FixedArrayLength = |types|::array_length(@typed.pool, ty);
+                        let elem_kind: u8 = |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, ty));
+                        let array_ok: bool8 = context in FieldUse::Default || elem_kind == |types|::TY_KIND_ARRAY || elem_kind == |types|::TY_KIND_GENERIC_PARAM
+                            || resolved_len in |types|::FixedArrayLength::ConstParameter || |types|::scalar_array_extent(@typed.pool, ty) in |types|::FixedArrayLength::Literal;
                         transition depth > 0 && !(context in FieldUse::Payload) && element_type.generation == tables.text.sources[0].generation
-                                && same_extent(length, |types|::array_length(@typed.pool, ty)) && (context in FieldUse::Default || |types|::type_kind(
-                                @typed.pool,
-                                |types|::type_data_a(@typed.pool, ty)
-                            ) == |types|::TY_KIND_ARRAY || |types|::scalar_array_extent(@typed.pool, ty) in |types|::FixedArrayLength::Literal) {
+                                && same_extent(length, resolved_len, context) && array_ok {
                             false -> false,
                             true ->
                                 supported(
@@ -768,12 +770,28 @@ machine direct_field(
 
     machine same_extent(
         declared: |references|::FixedArrayLength,
-        resolved: |types|::FixedArrayLength
+        resolved: |types|::FixedArrayLength,
+        context: FieldUse
     ) -> bool8 {
         match (declared, resolved) {
             (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
+            (|references|::FixedArrayLength::ConstParameter { .. }, |types|::FixedArrayLength::ConstParameter { symbol }) ->
+                !(context in FieldUse::Default) && symbol != 0u32,
             _ -> false
         }
+    }
+
+    machine generic_data_field(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        reference: u64,
+        instance: u32,
+        context: FieldUse
+    ) -> bool8 {
+        let owner: u64 = |types|::type_data_a(@typed.pool, instance) as u64;
+        !(context in FieldUse::Default) && reference > 0 && reference <= resolved.type_syms.length && owner > 0 && owner <= resolved.symbol_count
+            && owner <= resolved.symbol_kind.length && resolved.symbol_kind[owner - 1] == |symbols|::KIND_DATA && resolved.type_syms[reference - 1] as u64 == owner
+            && |types|::valid_data_application(typed, instance)
     }
 
     machine lifetime_field(
@@ -809,7 +827,10 @@ machine direct_field(
                         let slot: u64 = symbol - 1;
                         transition {
                             slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
-                            resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE -> plain_scalar(@typed.pool, ty),
+                            resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
+                                plain_scalar(@typed.pool, ty) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
+                            !(context in FieldUse::Default) && resolved.symbol_kind[slot] == |symbols|::KIND_GENERIC_PARAM ->
+                                |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, ty) as u64 == symbol,
                             _ ->
                                 // Explicit records and case payloads share the
                                 // same root declaration and type identity checks.

@@ -2165,11 +2165,11 @@ machine supported_expressions(
                 |values|::ExpressionNode::Float { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } ->
-                    !|values|::has_application(application) || (index < resolved.expr_syms.length && names_kind(
+                    !|values|::has_application(application) || (index < resolved.expr_syms.length && (names_kind(
                         @resolved.symbol_kind[..],
                         resolved.expr_syms[index],
                         |rside|::KIND_MACHINE
-                    )),
+                    ) || names_kind(@resolved.symbol_kind[..], resolved.expr_syms[index], |rside|::KIND_VARIANT))),
                 |values|::ExpressionNode::Call { .. } -> true,
                 _ -> false
             };

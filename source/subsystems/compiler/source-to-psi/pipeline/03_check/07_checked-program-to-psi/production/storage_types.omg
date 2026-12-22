@@ -451,28 +451,79 @@ machine application_name(
     resolved: @|resolved_table|::Publication,
     typed: @|typed_table|::LoweredTypes,
     owner: u32,
-    argument: u32,
+    arg_count: u64,
     receiver: u32,
     map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     let start: u64 = input.name_len;
-    let integers: bool8 = |constants|::closed(resolved, typed, receiver);
-    let prefix: @[u8] = match argument == 0 && !integers {
+    let prefix: @[u8] = match arg_count == 0u64 {
         true -> "named(",
         false -> "generic("
     };
-    let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
-    let stored: bool8 = |applications|::stored_argument(@typed.pool, argument);
     transition {
-        argument != 0 && !stored && fixed_storage_scalar(argument) == 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
+        !all_arguments_known(resolved, typed, owner, receiver, 0u64, arg_count) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
-        stored && (!append(input, ",") || !append_stored(input, map, argument)) -> Name { full: true, .. },
-        argument != 0 && !stored && (!append(input, ",named(") || !argument_name(resolved, typed, argument, symbol, input) || !append(input, ")")) ->
-            Name { full: true, .. },
-        integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
+        !append_all_arguments(resolved, typed, owner, receiver, map, input, 0u64, arg_count) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
+    }
+
+    machine all_arguments_known(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        owner: u32,
+        receiver: u32,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let argument: u32 = |applications|::argument_at(typed, receiver, offset);
+                let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
+                let ok: bool8 = argument != 0u32 && (|applications|::is_integer_parameter(resolved, typed, owner, offset) || |applications|::stored_argument(
+                    @typed.pool,
+                    argument
+                ) || fixed_storage_scalar(argument) != 0u32 || |applications|::known_owner(resolved, symbol));
+                match ok {
+                    false -> false,
+                    true -> all_arguments_known(resolved, typed, owner, receiver, offset + 1u64, count)
+                }
+            }
+        }
+    }
+
+    machine append_all_arguments(
+        resolved: @|resolved_table|::Publication,
+        typed: @|typed_table|::LoweredTypes,
+        owner: u32,
+        receiver: u32,
+        map: @TypeMap,
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        offset: u64,
+        count: u64
+    ) -> bool8
+        requires offset <= count
+        terminates by count - offset {
+        transition offset == count {
+            true -> true,
+            false -> {
+                let argument: u32 = |applications|::argument_at(typed, receiver, offset);
+                let symbol: u32 = |typed_table|::type_data_a(@typed.pool, argument);
+                let wrote: bool8 = match {
+                    |applications|::is_integer_parameter(resolved, typed, owner, offset) -> |constants|::append_integer_argument(@typed.pool, argument, input),
+                    |applications|::stored_argument(@typed.pool, argument) -> append(input, ",") && append_stored(input, map, argument),
+                    _ -> append(input, ",named(") && argument_name(resolved, typed, argument, symbol, input) && append(input, ")")
+                };
+                match wrote {
+                    false -> false,
+                    true -> append_all_arguments(resolved, typed, owner, receiver, map, input, offset + 1u64, count)
+                }
+            }
+        }
     }
 
     machine append(
@@ -819,10 +870,16 @@ machine visit(
                 true -> Layout { .. },
                 false -> layout(program, owner)
             };
+            let field_count: u64 = row.end -| row.start;
+            let arg_count: u64 = match !sequence {
+                true -> |applications|::argument_count(resolved, typed, frame.ty),
+                false -> 0u64
+            };
             let i: u64 = row.start +| frame.next;
-            let argument: u32 = match !sequence && i == row.end {
-                true -> |applications|::type_argument(resolved, typed, frame.ty),
-                false -> 0
+            let in_args: bool8 = !sequence && frame.next >= field_count && frame.next - field_count < arg_count;
+            let argument: u32 = match in_args {
+                true -> |applications|::argument_at(typed, frame.ty, frame.next - field_count),
+                false -> 0u32
             };
             transition {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
@@ -919,6 +976,10 @@ machine visit(
                     Declaration::Unsupported,
                 row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
+                in_args && !|applications|::stored_argument(@typed.pool, argument) -> {
+                    map.pending[depth - 1].next = frame.next +| 1;
+                    visit(resolved, typed, program, map, input, depth, fuel - 1)
+                },
                 i < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
                     let child: u32 = match i < row.end && i < program.fields.length {
                         true -> |typed_table|::applied_field_type(typed, frame.ty, program.fields[i].symbol),
@@ -1059,11 +1120,11 @@ machine aggregate(
                 _ -> 0
             };
             let linear: bool8 = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
-            let argument: u32 = |applications|::type_argument(resolved, typed, receiver);
+            let arg_count: u64 = |applications|::argument_count(resolved, typed, receiver);
             let coordinate: bool8 = resolved.parameter_count[index] != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
                 || |applications|::installed_record(resolved, owner);
             let name: Name = match coordinate {
-                true -> application_name(resolved, typed, owner, argument, receiver, map, input),
+                true -> application_name(resolved, typed, owner, arg_count, receiver, map, input),
                 false -> push_name(resolved, owner, "root::", input)
             };
             mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {

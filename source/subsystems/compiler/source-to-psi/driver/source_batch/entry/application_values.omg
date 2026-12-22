@@ -18,7 +18,7 @@ machine local_scalar(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty)
+    boolean(typed, ty) || local_integer(typed, ty) || float_scalar(typed, ty) || ty == |tside|::TYPE_ADDRESS
 }
 
 // A 128-bit local uses a pooled carrier, with both words available to
@@ -155,7 +155,7 @@ machine scalar_field(
     typed: @|tside|::TypedSyntaxSideTable,
     ty: u32
 ) -> bool8 {
-    ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64 || scalar_referent(typed, ty)
+    ty == |tside|::TYPE_F32 || ty == |tside|::TYPE_F64 || ty == |tside|::TYPE_ADDRESS || scalar_referent(typed, ty)
 }
 
 machine shared_element(
