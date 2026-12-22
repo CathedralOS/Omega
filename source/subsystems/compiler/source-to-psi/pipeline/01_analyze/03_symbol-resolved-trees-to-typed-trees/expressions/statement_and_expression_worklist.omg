@@ -526,7 +526,12 @@ machine drain_expr_worklist(
                             match binding > 0 && binding <= typed.index_values.length && |tside|::is_int_type(@typed.pool, final_ty) {
                                 true -> {
                                     let saved: |tside|::IndexValue = |input_indices|::snapshot(@tables.expressions, resolved, work.handle, typed);
-                                    typed.index_values[binding - 1] = saved;
+                                    // Reuse a known origin for aliases. A computed value
+                                    // gets its own identity here and loses it on a write.
+                                    typed.index_values[binding - 1] = match saved in |tside|::IndexValue::Unknown {
+                                        true -> |tside|::IndexValue::Input { symbol: local_sym, position: 0 },
+                                        false -> saved
+                                    };
                                 },
                                 false -> {}
                             };

@@ -62,6 +62,69 @@ public machine test_parse_and_resolve_generics_and_match_bindings()
     require_ok(option_sym != |envelope|::STAGE02_SYMBOL_NONE && some_sym != |envelope|::STAGE02_SYMBOL_NONE);
 }
 
+public machine test_call_keeps_the_address_and_length_of_an_unpacked_record()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "data V {} data R<T, base: address, length: u64> [linear, erased] {} data G<T> [linear] { base: address; length: u64; region [erased]: R<T, base, length>; } machine take<T, base: address, length: u64>(x: R<T, base, length>) {} machine f(g: G<V>) { let { base, length, region as r } = move g; take::<V, base, length>(move r); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<base: address> {} data G { base: address; r: R<base>; } machine take<base: address>(x: R<base>) {} machine f(g: G, h: G) { let { base, r as first } = move g; let { base as second, r } = move h; take::<second>(move first); }";
+    match |envelope|::parse_resolve_and_type_text(other, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_computed_local_indices_survive_aliases_until_written()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let computed: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine take<n: u64>(x: R<n>) {} machine f(a: u64) { let n: u64 = match a > 0 { true -> a - 1u64, false -> 0u64 }; let alias: u64 = n; let r: R<n> = make::<n>(); take::<alias>(move r); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(computed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let other: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine f(a: u64) { let n: u64 = a / 2u64; let m: u64 = a / 3u64; let r: R<n> = make::<m>(); }";
+    reject(other, @mutable workspace);
+    let changed: @[u8] = "data R<n: u64> {} machine make<n: u64>() -> R<n> { R::<n> {} } machine f(a: u64) { mutable n: u64 = a / 2u64; let r: R<n> = make::<n>(); n = 0u64; let x: R<n> = move r; }";
+    reject(changed, @mutable workspace);
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap {
+        match |envelope|::parse_resolve_and_type_text(source, workspace) {
+            |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+            _ -> require_ok(false)
+        }
+    }
+}
+
+public machine test_written_indices_keep_their_carrier_and_binding()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage03Workspace;
+    let same: @[u8] = "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f<a: address, b: address>(r: R<a>) { take::<a>(move r); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(same, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    refuse(
+        "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f<a: address, b: address>(r: R<a>) { take::<b>(move r); }",
+        @mutable workspace
+    );
+    refuse(
+        "data R<base: address> {} machine take<base: address>(x: R<base>) {} machine f(a: address, b: u64, r: R<a>) { take::<b>(move r); }",
+        @mutable workspace
+    );
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap {
+        match |envelope|::parse_resolve_and_type_text(source, workspace) {
+            |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+            _ -> require_ok(false)
+        }
+    }
+}
+
 public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
     satisfies ResolvePipelineTests::run
     crashes? Trap {

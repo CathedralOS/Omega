@@ -642,8 +642,6 @@ machine lower_named_type(
         },
         kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, symbol) ->
             instance_type(tables, resolved, symbol, |rel|::PageHandleSpan { .. }, TYPE_PHASE_FINISH, stack, typed),
-        kind == |rside|::KIND_GENERIC_PARAM && carrier == |tside|::TYPE_U64 ->
-            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, symbol, 0, 0),
         _ -> named_argument(typed, kind, symbol, carrier)
     }
 }
@@ -656,6 +654,10 @@ public machine named_argument(
 ) -> u32 {
     let binding: u64 = symbol as u64;
     transition {
+        // A value binder names an index. Its integer carrier alone cannot
+        // distinguish two arguments with the same representation.
+        kind == |rside|::KIND_GENERIC_PARAM && |tside|::is_int_type(@typed.pool, carrier) ->
+            |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, symbol, 0, 0),
         kind == |rside|::KIND_FIELD && |tside|::is_int_type(@typed.pool, carrier) ->
             index_argument(typed, |tside|::IndexValue::Input { symbol: symbol, position: 0 }),
         (kind == |rside|::KIND_LOCAL || kind == |rside|::KIND_PARAMETER) && |tside|::is_int_type(@typed.pool, carrier) -> {
@@ -1012,7 +1014,10 @@ machine static_argument_type(
             let captured: |tside|::IndexValue = typed.index_values[id - 1];
             index_argument(typed, captured)
         },
-        false -> get_sym_type(typed, symbol)
+        false -> {
+            let carrier: u32 = get_sym_type(typed, symbol);
+            named_argument(typed, lookup_symbol_kind(resolved, symbol), symbol, carrier)
+        }
     }
 }
 
@@ -1182,7 +1187,14 @@ public machine check_type_bounds(
                             let parameter: u32 = typed.sym_types[binder - 1];
                             let required: u8 = binding_multiplicity(resolved.multiplicity[binder - 1]);
                             let actual: u8 = stored_multiplicity(resolved, @typed.pool, ty, typed.pool.count);
-                            transition |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
+                            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                            let indexed: bool8 = resolved.parameter_role[binder - 1] == |rside|::PARAMETER_VALUE && (kind == |tside|::TY_KIND_INPUT_INDEX
+                                || kind == |tside|::TY_KIND_GENERIC_PARAM);
+                            let carrier: u32 = match indexed {
+                                true -> get_sym_type(typed, |tside|::type_data_a(@typed.pool, ty)),
+                                false -> parameter
+                            };
+                            transition parameter == carrier && |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, parameter, ty),
                                 true -> check_type_bounds(resolved, owner, formals, instance, offset + 1, typed)
                             }

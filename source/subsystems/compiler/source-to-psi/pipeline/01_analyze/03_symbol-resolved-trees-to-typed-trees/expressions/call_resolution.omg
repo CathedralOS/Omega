@@ -549,7 +549,7 @@ machine direct_signature(
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || |rside|::overloaded(resolved, symbol) ->
             raw,
-        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_closed_extent(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
+        !resolved.generic_binders[owner - 1].plain_types && args.count > 0 && (args.count != resolved.type_parameters[owner - 1].count || !has_value_index(@tables.expressions, resolved, typed, args.start.arena_index as u64, args.count as u64)) ->
             raw,
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
@@ -577,7 +577,7 @@ machine direct_signature(
                     |tside|::TYPE_NONE
                 },
                 _ -> {
-                    match resolved.generic_binders[owner - 1].bounded {
+                    match resolved.generic_binders[owner - 1].bounded || !resolved.generic_binders[owner - 1].plain_types {
                         true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
                         false -> {}
                     };
@@ -610,7 +610,7 @@ machine direct_signature(
     }
 }
 
-machine has_closed_extent(
+machine has_value_index(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -622,21 +622,33 @@ machine has_closed_extent(
         false -> false,
         true -> {
             let id: u64 = resolved.static_syms[first - 1] as u64;
-            transition known_constant(resolved, typed, id) || (first <= expressions.static_count && first <= expressions.static_arguments.length
+            transition known_index(resolved, typed, id) || (first <= expressions.static_count && first <= expressions.static_arguments.length
                     && expressions.static_arguments[first - 1] in |exprs|::StaticMachineArgument::ConstLiteral) {
                 true -> true,
-                false -> has_closed_extent(expressions, resolved, typed, first + 1, remaining - 1)
+                false -> has_value_index(expressions, resolved, typed, first + 1, remaining - 1)
             }
         }
     }
 
-    machine known_constant(
+    machine known_index(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         id: u64
     ) -> bool8 {
         transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= typed.index_values.length {
-            true -> resolved.symbol_kind[id - 1] == |rside|::KIND_CONSTANT && typed.index_values[id - 1] in |tside|::IndexValue::Literal,
+            true -> {
+                let kind: u8 = resolved.symbol_kind[id - 1];
+                transition {
+                    kind == |rside|::KIND_GENERIC_PARAM ->
+                        resolved.parameter_role[id - 1] == |rside|::PARAMETER_VALUE && |tside|::is_int_type(
+                            @typed.pool,
+                            |type_declarations|::get_sym_type(typed, id as u32)
+                        ),
+                    kind == |rside|::KIND_CONSTANT -> typed.index_values[id - 1] in |tside|::IndexValue::Literal,
+                    kind == |rside|::KIND_PARAMETER || kind == |rside|::KIND_LOCAL -> !(typed.index_values[id - 1] in |tside|::IndexValue::Unknown),
+                    _ -> false
+                }
+            },
             false -> false
         }
     }
@@ -645,6 +657,8 @@ machine has_closed_extent(
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    callee: u32,
+    infer: bool8,
     arguments: |rel|::PageHandleSpan,
     parameter_start: u32,
     parameter_count: u32,
@@ -666,7 +680,7 @@ machine check_call_arguments(
             let parameter_end: u64 = parameter_base + count;
             transition argument_end <= (tables.expressions.handle_count as u64) && parameter_end <= (typed.pool.args_count as u64) && argument_base <= tables.expressions.expression_handles.length
                     && count <= tables.expressions.expression_handles.length - argument_base && parameter_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - parameter_base {
-                true -> check_arguments(tables, resolved, arguments, argument_base, parameter_base, 0, count, typed),
+                true -> check_arguments(tables, resolved, callee, infer, arguments, argument_base, parameter_base, 0, count, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0, 0)
             }
         }
@@ -675,6 +689,7 @@ machine check_call_arguments(
     machine accepts_generic_call_argument(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         pool: @|tside|::TypePool,
+        infer: bool8,
         formal: u32,
         actual: u32,
         depth: u64
@@ -689,7 +704,7 @@ machine check_call_arguments(
             _ -> {
                 let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, formal);
                 transition layout_carrier != |tside|::TYPE_NONE {
-                    true -> accepts_generic_call_argument(resolved, pool, layout_carrier, actual, depth - 1u64),
+                    true -> accepts_generic_call_argument(resolved, pool, infer, layout_carrier, actual, depth - 1u64),
                     false -> {
                         let fk: u8 = |tside|::type_kind(pool, formal);
                         let ak: u8 = |tside|::type_kind(pool, actual);
@@ -702,6 +717,7 @@ machine check_call_arguments(
                                         accepts_generic_call_argument(
                                             resolved,
                                             pool,
+                                            infer,
                                             |tside|::type_data_a(pool, formal),
                                             |tside|::type_data_a(pool, actual),
                                             depth - 1
@@ -720,6 +736,7 @@ machine check_call_arguments(
                                         accepts_generic_call_argument(
                                             resolved,
                                             pool,
+                                            infer,
                                             |tside|::type_data_a(pool, formal),
                                             |tside|::type_data_a(pool, actual),
                                             depth - 1
@@ -727,9 +744,16 @@ machine check_call_arguments(
                                 }
                             },
                             fk == |tside|::TY_KIND_SLICE && (ak == |tside|::TY_KIND_SLICE || ak == |tside|::TY_KIND_ARRAY) ->
-                                accepts_generic_call_argument(resolved, pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                                accepts_generic_call_argument(
+                                    resolved,
+                                    pool,
+                                    infer,
+                                    |tside|::type_data_a(pool, formal),
+                                    |tside|::type_data_a(pool, actual),
+                                    depth - 1
+                                ),
                             fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
-                                |compatibility|::compatible_application(pool, formal, actual),
+                                |compatibility|::compatible_application(pool, infer, formal, actual),
                             fk == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE ->
                                 |tside|::type_data_b(pool, formal) == |tside|::type_data_b(pool, actual),
                             _ -> false
@@ -743,6 +767,8 @@ machine check_call_arguments(
     machine check_arguments(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        callee: u32,
+        infer: bool8,
         arguments: |rel|::PageHandleSpan,
         argument_base: u64,
         parameter_base: u64,
@@ -760,12 +786,13 @@ machine check_call_arguments(
             true -> {
                 let argument: |rel|::PageHandle = tables.expressions.expression_handles[argument_base + offset];
                 let declared: u32 = typed.pool.args[parameter_base + offset];
-                let expected_type: u32 = |input_indices|::bind_result(@tables.expressions, resolved, arguments, declared, typed);
+                let expected_type: u32 = |input_indices|::bind_result(@tables.expressions, resolved, callee, arguments, declared, typed);
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = |destinations|::destination_type(tables, resolved, argument, expected_type, typed);
                 match (declared == expected_type || expected_type == argument_type) && accepts_generic_call_argument(
                         resolved,
                         @typed.pool,
+                        infer,
                         expected_type,
                         argument_type,
                         8u64
@@ -774,7 +801,7 @@ machine check_call_arguments(
                     false ->
                         |destinations|::reject_destination(@tables.expressions, argument, |tside|::TypeEvidence::Parameter, expected_type, argument_type, typed)
                 };
-                check_arguments(tables, resolved, arguments, argument_base, parameter_base, offset + 1u64, count, typed)
+                check_arguments(tables, resolved, callee, infer, arguments, argument_base, parameter_base, offset + 1u64, count, typed)
             },
             false -> {}
         }

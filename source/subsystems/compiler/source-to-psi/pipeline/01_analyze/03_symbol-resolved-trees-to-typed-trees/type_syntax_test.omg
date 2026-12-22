@@ -1128,7 +1128,7 @@ public machine test_captured_input_index()
     require_ok(|tside|::append_type_arg(@mutable typed.pool, formal));
     let declared: u32 = |type_declarations|::finish_instance(owner, start, 1, @mutable typed);
     let operands: |rel|::PageHandleSpan = make_span(0, 2);
-    let result: u32 = |input_indices|::bind_result(@tables.expressions, @resolved, operands, declared, @mutable typed);
+    let result: u32 = |input_indices|::bind_result(@tables.expressions, @resolved, callee, operands, declared, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && result != declared && result != 0);
     let first: u64 = |tside|::type_data_b(@typed.pool, result) as u64;
     require_ok(first < typed.pool.args.length && typed.pool.args[first] == expected);
@@ -1144,7 +1144,7 @@ public machine test_captured_input_index()
     require_ok(!|input_indices|::unused_input(@tables.expressions, @resolved, callee, callee, 1));
     |input_indices|::invalidate(@resolved, make_handle(1), @mutable typed);
     require_ok(|type_declarations|::index_argument(@mutable typed, saved) == expected);
-    require_ok(|input_indices|::bind_result(@tables.expressions, @resolved, operands, declared, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(|input_indices|::bind_result(@tables.expressions, @resolved, callee, operands, declared, @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
 
