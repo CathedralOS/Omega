@@ -3,21 +3,22 @@
 // `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/`
 // `{arithmetic.rs, core.rs, compare.rs, clamp.rs, mul.rs, pow2.rs}` and `order/`.
 //
+use {psi_mathematical_term_arena}/prefix.omg;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
+use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 use {psi_mathematical_term_arena}/levels.omg as lv;
 
 public const ARITH_STATUS_OK: u8 = 0u8;
 public const ARITH_STATUS_ARENA_FULL: u8 = 1u8;
 public const ARITH_STATUS_DECL_FULL: u8 = 2u8;
-public const ARITH_STATUS_MISSING_LAYER: u8 = 3u8;
 public const ARITH_STATUS_INVALID_HANDLE: u8 = 4u8;
 public const ARITH_STATUS_ASSUMPTION_FOUND: u8 = 5u8;
 public const ARITH_STATUS_SHAPE_MISMATCH: u8 = 6u8;
 public const ARITH_STATUS_UNBOUND_REFERENCE: u8 = 7u8;
-public const ARITH_STATUS_INVALID_ORDER: u8 = 8u8;
 public const ARITH_STATUS_STACK_OVERFLOW: u8 = 9u8;
 
-public const INTEGER_WORK_STACK_CAPACITY: u64 = 128u64;
+public const ARITH_STATUS_STEP_CEILING: u8 = 10u8;
+public const ARITH_STATUS_OVERFLOW: u8 = 11u8;
 public const U32_MAXIMUM: u32 = 4294967295u32;
 public const U64_MAXIMUM: u64 = 18446744073709551615u64;
 public const INTEGER_ASSUMPTION_ERR: u64 = U64_MAXIMUM;
@@ -77,6 +78,7 @@ public data ProofDeclaration [copy] {
 }
 
 public data IntegerProofState {
+    shift_steps: u64;
     term_count: u64;
     declaration_count: u64;
     status: u8;
@@ -293,12 +295,6 @@ public data IntegerTheory [copy] {
     pow2_laws: IntegerPow2Laws;
 }
 
-public data PiStripResult [copy] {
-    valid: bool8;
-    binder_count: u8;
-    conclusion_term: u32;
-}
-
 public data VerificationReport [copy] {
     status: u8;
     checked_declarations: u64;
@@ -316,11 +312,6 @@ public data KernelIntValue [copy] {
 public data KernelIntResult [copy] {
     ok: bool8;
     value: KernelIntValue;
-}
-
-data RebuildNodeResult [copy] {
-    ok: bool8;
-    next_value_depth: u64;
 }
 
 // --- Arena Initialization & Low-Level Term Node Operations ---
@@ -354,8 +345,10 @@ public machine complete(
 }
 
 public machine integer_arena_init(
-    arena: @mutable IntegerProofState
+    arena: @mutable IntegerProofState,
+    shift_steps: u64
 ) {
+    arena.shift_steps = shift_steps;
     arena.term_count = 0u64;
     arena.declaration_count = 0u64;
     arena.status = ARITH_STATUS_OK;
@@ -718,355 +711,59 @@ public machine term_box_elim(
     arena_push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX_ELIM, payload: 0u32, c0: motive_term, c1: body_term, c2: scrutinee_term, c3: 0u32 })
 }
 
-// --- Explicit-Stack De Bruijn Term Shifter (Strictly Tail-Recursive) ---
-
-machine shift_leaf_term(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    current_handle: u32,
-    current_node: |tw|::TermNode,
-    current_cutoff: u32,
-    shift_amount: u32
-) -> u32 {
-    match current_node.tag == |tw|::TERM_VARIABLE && current_node.payload >= current_cutoff {
-        true ->
-            match current_node.payload <= U32_MAXIMUM - shift_amount {
-                true -> term_variable(arena, terms, current_node.payload + shift_amount),
-                false -> {
-                    arena.status = ARITH_STATUS_INVALID_HANDLE;
-                    current_handle
-                }
-            },
-        false -> current_handle
-    }
-}
-
-machine push_shift_children(
-    current_node: |tw|::TermNode,
-    current_cutoff: u32,
-    child_count: u64,
-    work_kind: @mutable [u8],
-    work_handle: @mutable [u32],
-    work_cutoff: @mutable [u32],
-    base_depth: u64
-) -> u64
-    requires child_count >= 1u64 && child_count <= 4u64
-    requires work_kind.length >= 4u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
-    requires base_depth <= work_kind.length - 4u64
-    ensures result <= work_kind.length {
-    let binder_inc: u32 = |tw|::term_child_binders(current_node.tag, 1u64);
-    let slot_one_cutoff: u32 = match binder_inc > 0u32 && current_cutoff < U32_MAXIMUM {
-        true -> current_cutoff + 1u32,
-        false -> current_cutoff
-    };
-    match child_count {
-        1u64 -> {
-            work_kind[base_depth] = 0u8;
-            work_handle[base_depth] = current_node.c0;
-            work_cutoff[base_depth] = current_cutoff;
-            base_depth + 1u64
-        },
-        2u64 -> {
-            work_kind[base_depth] = 0u8;
-            work_handle[base_depth] = current_node.c1;
-            work_cutoff[base_depth] = slot_one_cutoff;
-            work_kind[base_depth + 1u64] = 0u8;
-            work_handle[base_depth + 1u64] = current_node.c0;
-            work_cutoff[base_depth + 1u64] = current_cutoff;
-            base_depth + 2u64
-        },
-        3u64 -> {
-            work_kind[base_depth] = 0u8;
-            work_handle[base_depth] = current_node.c2;
-            work_cutoff[base_depth] = current_cutoff;
-            work_kind[base_depth + 1u64] = 0u8;
-            work_handle[base_depth + 1u64] = current_node.c1;
-            work_cutoff[base_depth + 1u64] = slot_one_cutoff;
-            work_kind[base_depth + 2u64] = 0u8;
-            work_handle[base_depth + 2u64] = current_node.c0;
-            work_cutoff[base_depth + 2u64] = current_cutoff;
-            base_depth + 3u64
-        },
-        _ -> {
-            work_kind[base_depth] = 0u8;
-            work_handle[base_depth] = current_node.c3;
-            work_cutoff[base_depth] = current_cutoff;
-            work_kind[base_depth + 1u64] = 0u8;
-            work_handle[base_depth + 1u64] = current_node.c2;
-            work_cutoff[base_depth + 1u64] = current_cutoff;
-            work_kind[base_depth + 2u64] = 0u8;
-            work_handle[base_depth + 2u64] = current_node.c1;
-            work_cutoff[base_depth + 2u64] = slot_one_cutoff;
-            work_kind[base_depth + 3u64] = 0u8;
-            work_handle[base_depth + 3u64] = current_node.c0;
-            work_cutoff[base_depth + 3u64] = current_cutoff;
-            base_depth + 4u64
-        }
-    }
-}
-
-machine rebuild_shifted_node(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    original_handle: u32,
-    original_node: |tw|::TermNode,
-    value_stack: @mutable [u32],
-    value_depth: u64
-) -> RebuildNodeResult
-    requires value_depth <= value_stack.length
-    ensures result.next_value_depth <= value_stack.length {
-    let child_count: u64 = |tw|::term_child_count(original_node.tag);
-    match child_count >= 1u64 && value_depth >= child_count {
-        false -> RebuildNodeResult { ok: false, next_value_depth: value_depth },
-        true -> {
-            let base_slot: u64 = value_depth - child_count;
-            let new_first: u32 = value_stack[base_slot];
-            let new_second: u32 = match child_count >= 2u64 {
-                true -> {
-                    let s1: u64 = base_slot + 1u64;
-                    match s1 < value_stack.length {
-                        true -> value_stack[s1],
-                        false -> original_node.c1
-                    }
-                },
-                false -> original_node.c1
-            };
-            let new_third: u32 = match child_count >= 3u64 {
-                true -> {
-                    let s2: u64 = base_slot + 2u64;
-                    match s2 < value_stack.length {
-                        true -> value_stack[s2],
-                        false -> original_node.c2
-                    }
-                },
-                false -> original_node.c2
-            };
-            let new_fourth: u32 = match child_count >= 4u64 {
-                true -> value_stack[base_slot + 3u64],
-                false -> original_node.c3
-            };
-            let unchanged: bool8 = new_first == original_node.c0 && new_second == original_node.c1 && new_third == original_node.c2 && new_fourth == original_node.c3;
-            match unchanged {
-                true -> {
-                    value_stack[base_slot] = original_handle;
-                    RebuildNodeResult { ok: true, next_value_depth: base_slot + 1u64 }
-                },
-                false -> {
-                    let rebuilt_handle: u32 = arena_push_term(
-                        arena,
-                        terms,
-                        |tw|::TermNode {
-                            tag: original_node.tag,
-                            payload: original_node.payload,
-                            c0: new_first,
-                            c1: new_second,
-                            c2: new_third,
-                            c3: new_fourth
-                        }
-                    );
-                    value_stack[base_slot] = rebuilt_handle;
-                    RebuildNodeResult { ok: true, next_value_depth: base_slot + 1u64 }
-                }
-            }
-        }
-    }
-}
-
-machine shift_term_step(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    shift_amount: u32,
-    work_kind: @mutable [u8],
-    work_handle: @mutable [u32],
-    work_cutoff: @mutable [u32],
-    work_depth: u64,
-    value_stack: @mutable [u32],
-    value_depth: u64,
-    remaining_steps: u64
-) -> u32
-    requires work_kind.length >= 5u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length
-    requires work_depth <= work_kind.length
-    requires value_depth <= value_stack.length
-    terminates by remaining_steps {
-    transition work_depth == 0u64 {
-        true ->
-            match value_depth > 0u64 {
-                true -> value_stack[value_depth - 1u64],
-                false -> 0u32
-            },
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> {
-                    arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                    0u32
-                },
-                false -> {
-                    let next_work_depth: u64 = work_depth - 1u64;
-                    let step_kind: u8 = work_kind[next_work_depth];
-                    let current_handle: u32 = work_handle[next_work_depth];
-                    let current_cutoff: u32 = work_cutoff[next_work_depth];
-                    let handle_index: u64 = current_handle as u64;
-                    let live_term_count: u64 = arena.term_count;
-                    transition handle_index < live_term_count && handle_index < terms.length {
-                        false -> {
-                            arena.status = ARITH_STATUS_INVALID_HANDLE;
-                            0u32
-                        },
-                        true -> {
-                            let current_node: |tw|::TermNode = terms[handle_index];
-                            transition step_kind == 0u8 {
-                                true -> {
-                                    let child_count: u64 = |tw|::term_child_count(current_node.tag);
-                                    transition child_count == 0u64 {
-                                        true -> {
-                                            let shifted_leaf: u32 = shift_leaf_term(arena, terms, current_handle, current_node, current_cutoff, shift_amount);
-                                            transition value_depth < value_stack.length {
-                                                true -> {
-                                                    value_stack[value_depth] = shifted_leaf;
-                                                    shift_term_step(
-                                                        arena,
-                                                        terms,
-                                                        shift_amount,
-                                                        work_kind,
-                                                        work_handle,
-                                                        work_cutoff,
-                                                        next_work_depth,
-                                                        value_stack,
-                                                        value_depth + 1u64,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
-                                                false -> {
-                                                    arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                                                    0u32
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition next_work_depth <= work_kind.length - 5u64 {
-                                                true -> {
-                                                    work_kind[next_work_depth] = 1u8;
-                                                    work_handle[next_work_depth] = current_handle;
-                                                    work_cutoff[next_work_depth] = current_cutoff;
-                                                    let pushed_depth: u64 = push_shift_children(
-                                                        current_node,
-                                                        current_cutoff,
-                                                        child_count,
-                                                        work_kind,
-                                                        work_handle,
-                                                        work_cutoff,
-                                                        next_work_depth + 1u64
-                                                    );
-                                                    shift_term_step(
-                                                        arena,
-                                                        terms,
-                                                        shift_amount,
-                                                        work_kind,
-                                                        work_handle,
-                                                        work_cutoff,
-                                                        pushed_depth,
-                                                        value_stack,
-                                                        value_depth,
-                                                        remaining_steps - 1u64
-                                                    )
-                                                },
-                                                false -> {
-                                                    arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                                                    0u32
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    let rebuilt: RebuildNodeResult = rebuild_shifted_node(arena, terms, current_handle, current_node, value_stack, value_depth);
-                                    transition rebuilt.ok {
-                                        true ->
-                                            shift_term_step(
-                                                arena,
-                                                terms,
-                                                shift_amount,
-                                                work_kind,
-                                                work_handle,
-                                                work_cutoff,
-                                                next_work_depth,
-                                                value_stack,
-                                                rebuilt.next_value_depth,
-                                                remaining_steps - 1u64
-                                            ),
-                                        false -> {
-                                            arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                                            0u32
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine term_shift_slice(
-    arena: @mutable IntegerProofState,
-    terms: @mutable [|tw|::TermNode],
-    root_term: u32,
-    shift_cutoff: u32,
-    shift_amount: u32,
-    work_kind: @mutable [u8],
-    work_handle: @mutable [u32],
-    work_cutoff: @mutable [u32],
-    value_stack: @mutable [u32],
-    step_budget: u64
-) -> u32 {
-    transition {
-        arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
-        (root_term as u64) >= arena.term_count || (root_term as u64) >= terms.length -> {
-            arena.status = ARITH_STATUS_INVALID_HANDLE;
-            U32_MAXIMUM
-        },
-        shift_amount == 0u32 -> root_term,
-        _ ->
-            match work_kind.length >= 5u64 && work_handle.length == work_kind.length && work_cutoff.length == work_kind.length && value_stack.length > 0u64 {
-                false -> {
-                    arena.status = ARITH_STATUS_STACK_OVERFLOW;
-                    0u32
-                },
-                true -> {
-                    work_kind[0u64] = 0u8;
-                    work_handle[0u64] = root_term;
-                    work_cutoff[0u64] = shift_cutoff;
-                    shift_term_step(arena, terms, shift_amount, work_kind, work_handle, work_cutoff, 1u64, value_stack, 0u64, step_budget)
-                }
-            }
+machine arithmetic_status(
+    status: u8
+) -> u8 {
+    match status {
+        |tw|::KERNEL_ERR_ARENA_FULL -> ARITH_STATUS_ARENA_FULL,
+        |tw|::KERNEL_ERR_STACK_OVERFLOW -> ARITH_STATUS_STACK_OVERFLOW,
+        |tw|::KERNEL_ERR_STEP_CEILING -> ARITH_STATUS_STEP_CEILING,
+        |tw|::KERNEL_ERR_OVERFLOW -> ARITH_STATUS_OVERFLOW,
+        |tw|::KERNEL_ERR_UNBOUND_REFERENCE -> ARITH_STATUS_UNBOUND_REFERENCE,
+        _ -> ARITH_STATUS_INVALID_HANDLE
     }
 }
 
 public machine term_shift(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     root_term: u32,
     shift_cutoff: u32,
     shift_amount: u32
 ) -> u32 {
-    mutable work_kind: [u8; 128];
-    mutable work_handle: [u32; 128];
-    mutable work_cutoff: [u32; 128];
-    mutable value_stack: [u32; 128];
-    term_shift_slice(
-        arena,
-        terms,
-        root_term,
-        shift_cutoff,
-        shift_amount,
-        @mutable work_kind[..],
-        @mutable work_handle[..],
-        @mutable work_cutoff[..],
-        @mutable value_stack[..],
-        8192u64
-    )
+    transition {
+        arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
+        arena.term_count >(U32_MAXIMUM as u64) -> {
+            arena.status = ARITH_STATUS_INVALID_HANDLE;
+            U32_MAXIMUM
+        },
+        _ -> {
+            mutable summaries: [|tw|::TermSummary; 0];
+            let shifted: |tw|::TermOpResult = |tw|::remap_term(
+                @summaries[..],
+                terms,
+                arena.term_count as u32,
+                root_term,
+                shift_cutoff,
+                |tw|::Remapping::Shift { amount: shift_amount },
+                memo,
+                work,
+                arena.shift_steps
+            );
+            transition shifted.status == |tw|::KERNEL_OK {
+                true -> {
+                    arena.term_count = shifted.next_len as u64;
+                    shifted.handle
+                },
+                false -> {
+                    arena.status = arithmetic_status(shifted.status);
+                    U32_MAXIMUM
+                }
+            }
+        }
+    }
 }
 
 // --- High-Level Proof Combinators (`arrow`, `ascribe`, `tagged_sum`, `sym`, `trans`, `cong`, `transport`, `two_disc`) ---
@@ -1074,22 +771,26 @@ public machine term_shift(
 public machine term_arrow(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     domain_term: u32,
     codomain_term: u32
 ) -> u32 {
-    let shifted_codomain: u32 = term_shift(arena, terms, codomain_term, 0u32, 1u32);
+    let shifted_codomain: u32 = term_shift(arena, terms, memo, work, codomain_term, 0u32, 1u32);
     term_pi(arena, terms, domain_term, shifted_codomain)
 }
 
 public machine term_arrow2(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     first_domain: u32,
     second_domain: u32,
     codomain_term: u32
 ) -> u32 {
-    let inner_arrow: u32 = term_arrow(arena, terms, second_domain, codomain_term);
-    term_arrow(arena, terms, first_domain, inner_arrow)
+    let inner_arrow: u32 = term_arrow(arena, terms, memo, work, second_domain, codomain_term);
+    term_arrow(arena, terms, memo, work, first_domain, inner_arrow)
 }
 
 public machine term_pi2(
@@ -1140,14 +841,16 @@ public machine term_ascribe(
 public machine term_tagged_sum(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     zero_type: u32,
     one_type: u32
 ) -> u32 {
     let two_type: u32 = term_two(arena, terms);
     let type_zero: u32 = term_sort_type(arena, terms, TYPE_ZERO);
     let case_motive: u32 = term_lambda(arena, terms, two_type, type_zero);
-    let shifted_zero: u32 = term_shift(arena, terms, zero_type, 0u32, 1u32);
-    let shifted_one: u32 = term_shift(arena, terms, one_type, 0u32, 1u32);
+    let shifted_zero: u32 = term_shift(arena, terms, memo, work, zero_type, 0u32, 1u32);
+    let shifted_one: u32 = term_shift(arena, terms, memo, work, one_type, 0u32, 1u32);
     let tag_variable: u32 = term_variable(arena, terms, 0u32);
     let payload_family: u32 = term_case_two(arena, terms, case_motive, shifted_zero, shifted_one, tag_variable);
     term_sigma(arena, terms, two_type, payload_family)
@@ -1157,17 +860,19 @@ public machine term_tagged_sum(
 public machine proof_sym(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     carrier_type: u32,
     left_term: u32,
     right_term: u32,
     equality_proof: u32
 ) -> u32 {
-    let carrier_shift_one: u32 = term_shift(arena, terms, carrier_type, 0u32, 1u32);
-    let left_shift_one: u32 = term_shift(arena, terms, left_term, 0u32, 1u32);
+    let carrier_shift_one: u32 = term_shift(arena, terms, memo, work, carrier_type, 0u32, 1u32);
+    let left_shift_one: u32 = term_shift(arena, terms, memo, work, left_term, 0u32, 1u32);
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, carrier_shift_one, left_shift_one, inner_var_zero);
-    let carrier_shift_two: u32 = term_shift(arena, terms, carrier_type, 0u32, 2u32);
-    let left_shift_two: u32 = term_shift(arena, terms, left_term, 0u32, 2u32);
+    let carrier_shift_two: u32 = term_shift(arena, terms, memo, work, carrier_type, 0u32, 2u32);
+    let left_shift_two: u32 = term_shift(arena, terms, memo, work, left_term, 0u32, 2u32);
     let inner_var_one: u32 = term_variable(arena, terms, 1u32);
     let reversed_id: u32 = term_id(arena, terms, carrier_shift_two, inner_var_one, left_shift_two);
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, reversed_id);
@@ -1180,6 +885,8 @@ public machine proof_sym(
 public machine proof_trans(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     carrier_type: u32,
     first_term: u32,
     middle_term: u32,
@@ -1187,12 +894,12 @@ public machine proof_trans(
     first_equality: u32,
     second_equality: u32
 ) -> u32 {
-    let carrier_shift_one: u32 = term_shift(arena, terms, carrier_type, 0u32, 1u32);
-    let middle_shift_one: u32 = term_shift(arena, terms, middle_term, 0u32, 1u32);
+    let carrier_shift_one: u32 = term_shift(arena, terms, memo, work, carrier_type, 0u32, 1u32);
+    let middle_shift_one: u32 = term_shift(arena, terms, memo, work, middle_term, 0u32, 1u32);
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, carrier_shift_one, middle_shift_one, inner_var_zero);
-    let carrier_shift_two: u32 = term_shift(arena, terms, carrier_type, 0u32, 2u32);
-    let first_shift_two: u32 = term_shift(arena, terms, first_term, 0u32, 2u32);
+    let carrier_shift_two: u32 = term_shift(arena, terms, memo, work, carrier_type, 0u32, 2u32);
+    let first_shift_two: u32 = term_shift(arena, terms, memo, work, first_term, 0u32, 2u32);
     let inner_var_one: u32 = term_variable(arena, terms, 1u32);
     let target_id: u32 = term_id(arena, terms, carrier_shift_two, first_shift_two, inner_var_one);
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, target_id);
@@ -1204,6 +911,8 @@ public machine proof_trans(
 public machine proof_cong(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     argument_type: u32,
     result_type: u32,
     function_term: u32,
@@ -1212,13 +921,13 @@ public machine proof_cong(
     equality_proof: u32
 ) -> u32 {
     let applied_from: u32 = term_apply(arena, terms, function_term, from_term);
-    let arg_shift_one: u32 = term_shift(arena, terms, argument_type, 0u32, 1u32);
-    let from_shift_one: u32 = term_shift(arena, terms, from_term, 0u32, 1u32);
+    let arg_shift_one: u32 = term_shift(arena, terms, memo, work, argument_type, 0u32, 1u32);
+    let from_shift_one: u32 = term_shift(arena, terms, memo, work, from_term, 0u32, 1u32);
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, arg_shift_one, from_shift_one, inner_var_zero);
-    let result_shift_two: u32 = term_shift(arena, terms, result_type, 0u32, 2u32);
-    let applied_from_shift_two: u32 = term_shift(arena, terms, applied_from, 0u32, 2u32);
-    let function_shift_two: u32 = term_shift(arena, terms, function_term, 0u32, 2u32);
+    let result_shift_two: u32 = term_shift(arena, terms, memo, work, result_type, 0u32, 2u32);
+    let applied_from_shift_two: u32 = term_shift(arena, terms, memo, work, applied_from, 0u32, 2u32);
+    let function_shift_two: u32 = term_shift(arena, terms, memo, work, function_term, 0u32, 2u32);
     let inner_var_one: u32 = term_variable(arena, terms, 1u32);
     let applied_var: u32 = term_apply(arena, terms, function_shift_two, inner_var_one);
     let target_id: u32 = term_id(arena, terms, result_shift_two, applied_from_shift_two, applied_var);
@@ -1232,6 +941,8 @@ public machine proof_cong(
 public machine proof_transport(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     carrier_type: u32,
     predicate_term: u32,
     from_term: u32,
@@ -1239,11 +950,11 @@ public machine proof_transport(
     equality_proof: u32,
     witness_term: u32
 ) -> u32 {
-    let carrier_shift_one: u32 = term_shift(arena, terms, carrier_type, 0u32, 1u32);
-    let from_shift_one: u32 = term_shift(arena, terms, from_term, 0u32, 1u32);
+    let carrier_shift_one: u32 = term_shift(arena, terms, memo, work, carrier_type, 0u32, 1u32);
+    let from_shift_one: u32 = term_shift(arena, terms, memo, work, from_term, 0u32, 1u32);
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, carrier_shift_one, from_shift_one, inner_var_zero);
-    let predicate_shift_two: u32 = term_shift(arena, terms, predicate_term, 0u32, 2u32);
+    let predicate_shift_two: u32 = term_shift(arena, terms, memo, work, predicate_term, 0u32, 2u32);
     let inner_var_one: u32 = term_variable(arena, terms, 1u32);
     let applied_predicate: u32 = term_apply(arena, terms, predicate_shift_two, inner_var_one);
     let inner_motive: u32 = term_lambda(arena, terms, path_domain, applied_predicate);
@@ -1255,6 +966,8 @@ public machine proof_transport(
 public machine proof_two_disc(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     left_is_one: bool8,
     goal_type: u32,
     equality_proof: u32
@@ -1272,7 +985,7 @@ public machine proof_two_disc(
     };
     let inner_var_zero: u32 = term_variable(arena, terms, 0u32);
     let path_domain: u32 = term_id(arena, terms, two_type, left_endpoint, inner_var_zero);
-    let goal_shift_two: u32 = term_shift(arena, terms, goal_type, 0u32, 2u32);
+    let goal_shift_two: u32 = term_shift(arena, terms, memo, work, goal_type, 0u32, 2u32);
     let self_id: u32 = term_id(arena, terms, two_type, left_endpoint, left_endpoint);
     let type_zero: u32 = term_sort_type(arena, terms, TYPE_ZERO);
     let case_motive: u32 = term_lambda(arena, terms, two_type, type_zero);
@@ -1360,6 +1073,8 @@ public machine wrap_lambdas(
 public machine ensure_integer_core(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [ProofDeclaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
@@ -1369,13 +1084,15 @@ public machine ensure_integer_core(
             arena.status = ARITH_STATUS_INVALID_HANDLE;
             false
         },
-        _ -> available(arena, terms, decls, theory)
+        _ -> available(arena, terms, memo, work, decls, theory)
     }
 }
 
 machine available(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     decls: @mutable [ProofDeclaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
@@ -1415,7 +1132,7 @@ machine available(
                     conclusion_kind: CONCLUSION_VALUE_TYPE
                 }
             );
-            let nat_to_nat: u32 = term_arrow(arena, terms, nat_term, nat_term);
+            let nat_to_nat: u32 = term_arrow(arena, terms, memo, work, nat_term, nat_term);
             let nat_succ_decl: u32 = arena_push_declaration(
                 arena,
                 decls,
@@ -1431,7 +1148,7 @@ machine available(
                 }
             );
             let motive_sort: u32 = term_sort_type(arena, terms, MOTIVE_LEVEL);
-            let nat_rec_type: u32 = build_nat_rec_type(arena, terms, nat_term, nat_zero_decl, nat_succ_decl, motive_sort);
+            let nat_rec_type: u32 = build_nat_rec_type(arena, terms, memo, work, nat_term, nat_zero_decl, nat_succ_decl, motive_sort);
             let nat_rec_decl: u32 = arena_push_declaration(
                 arena,
                 decls,
@@ -1463,7 +1180,7 @@ machine available(
                 }
             );
             let int_term: u32 = term_constant_zero(arena, terms, int_decl);
-            let nat_to_int: u32 = term_arrow(arena, terms, nat_term, int_term);
+            let nat_to_int: u32 = term_arrow(arena, terms, memo, work, nat_term, int_term);
             let int_nonneg_decl: u32 = arena_push_declaration(
                 arena,
                 decls,
@@ -1492,7 +1209,7 @@ machine available(
                     conclusion_kind: CONCLUSION_VALUE_TYPE
                 }
             );
-            let int_rec_type: u32 = build_int_rec_type(arena, terms, nat_term, int_term, int_nonneg_decl, int_negsucc_decl, motive_sort);
+            let int_rec_type: u32 = build_int_rec_type(arena, terms, memo, work, nat_term, int_term, int_nonneg_decl, int_negsucc_decl, motive_sort);
             let int_rec_decl: u32 = arena_push_declaration(
                 arena,
                 decls,
@@ -1509,7 +1226,7 @@ machine available(
             );
 
             // 3-4. nat_add, nat_double, nat_mul
-            let nat_binop_type: u32 = term_arrow(arena, terms, nat_term, nat_to_nat);
+            let nat_binop_type: u32 = term_arrow(arena, terms, memo, work, nat_term, nat_to_nat);
             let nat_add_body: u32 = build_nat_add_body(arena, terms, nat_term, nat_to_nat, nat_succ_decl, nat_rec_decl);
             let nat_add_decl: u32 = push_checked_definition(arena, decls, nat_binop_type, nat_add_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
 
@@ -1535,7 +1252,7 @@ machine available(
             let int_neg_two_decl: u32 = push_checked_definition(arena, decls, int_term, int_neg_two_body, LAYER_INTEGER_CORE, 0u8, CONCLUSION_VALUE_TYPE);
 
             // 6-8. int_succ, int_pred, int_neg
-            let int_to_int: u32 = term_arrow(arena, terms, int_term, int_term);
+            let int_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, int_term);
             let int_succ_body: u32 = build_int_succ_body(
                 arena,
                 terms,
@@ -1579,8 +1296,8 @@ machine available(
             let int_neg_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_neg_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
 
             // 9-12. int_add_nat, int_sub_nat, int_add, int_sub
-            let int_nat_to_int: u32 = term_arrow(arena, terms, int_term, nat_to_int);
-            let int_binop_type: u32 = term_arrow(arena, terms, int_term, int_to_int);
+            let int_nat_to_int: u32 = term_arrow(arena, terms, memo, work, int_term, nat_to_int);
+            let int_binop_type: u32 = term_arrow(arena, terms, memo, work, int_term, int_to_int);
             let int_add_nat_body: u32 = build_int_iter_nat_body(arena, terms, nat_term, int_term, nat_rec_decl, int_succ_decl);
             let int_add_nat_decl: u32 = push_checked_definition(arena, decls, int_nat_to_int, int_add_nat_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
 
@@ -1629,7 +1346,7 @@ machine available(
             let int_odd_decl: u32 = push_checked_definition(arena, decls, int_to_int, int_odd_body, LAYER_INTEGER_CORE, 1u8, CONCLUSION_VALUE_TYPE);
 
             // 17-18. int_le, int_lt : Int -> Int -> Type 0
-            let int_rel_type: u32 = term_arrow2(arena, terms, int_term, int_term, type_zero);
+            let int_rel_type: u32 = term_arrow2(arena, terms, memo, work, int_term, int_term, type_zero);
             let int_le_body: u32 = build_int_le_body(arena, terms, nat_term, int_term, int_nonneg_decl, int_add_decl);
             let int_le_decl: u32 = push_checked_definition(arena, decls, int_rel_type, int_le_body, LAYER_INTEGER_CORE, 2u8, CONCLUSION_VALUE_TYPE);
 
@@ -1680,12 +1397,14 @@ machine available(
 machine build_nat_rec_type(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     nat_term: u32,
     nat_zero_decl: u32,
     nat_succ_decl: u32,
     motive_sort: u32
 ) -> u32 {
-    let motive_type: u32 = term_arrow(arena, terms, nat_term, motive_sort);
+    let motive_type: u32 = term_arrow(arena, terms, memo, work, nat_term, motive_sort);
     let motive_at_one: u32 = term_variable(arena, terms, 0u32);
     let zero_term: u32 = term_constant_zero(arena, terms, nat_zero_decl);
     let zero_case: u32 = term_apply(arena, terms, motive_at_one, zero_term);
@@ -1694,24 +1413,26 @@ machine build_nat_rec_type(
     let ih_type: u32 = term_apply(arena, terms, motive_at_two, step_nat_var);
     let succ_nat: u32 = term_apply1(arena, terms, nat_succ_decl, step_nat_var);
     let succ_motive: u32 = term_apply(arena, terms, motive_at_two, succ_nat);
-    let succ_step: u32 = term_arrow(arena, terms, ih_type, succ_motive);
+    let succ_step: u32 = term_arrow(arena, terms, memo, work, ih_type, succ_motive);
     let succ_case: u32 = term_pi(arena, terms, nat_term, succ_step);
     let target_body: u32 = term_apply(arena, terms, motive_at_two, step_nat_var);
     let target_pi: u32 = term_pi(arena, terms, nat_term, target_body);
-    let tail_arrow: u32 = term_arrow2(arena, terms, zero_case, succ_case, target_pi);
+    let tail_arrow: u32 = term_arrow2(arena, terms, memo, work, zero_case, succ_case, target_pi);
     term_pi(arena, terms, motive_type, tail_arrow)
 }
 
 machine build_int_rec_type(
     arena: @mutable IntegerProofState,
     terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
     nat_term: u32,
     int_term: u32,
     int_nonneg_decl: u32,
     int_negsucc_decl: u32,
     motive_sort: u32
 ) -> u32 {
-    let motive_type: u32 = term_arrow(arena, terms, int_term, motive_sort);
+    let motive_type: u32 = term_arrow(arena, terms, memo, work, int_term, motive_sort);
     let motive_at_two: u32 = term_variable(arena, terms, 1u32);
     let index_var: u32 = term_variable(arena, terms, 0u32);
     let nonneg_val: u32 = term_apply1(arena, terms, int_nonneg_decl, index_var);
@@ -1722,7 +1443,7 @@ machine build_int_rec_type(
     let negsucc_case: u32 = term_pi(arena, terms, nat_term, negsucc_app);
     let target_app: u32 = term_apply(arena, terms, motive_at_two, index_var);
     let target_pi: u32 = term_pi(arena, terms, int_term, target_app);
-    let tail_arrow: u32 = term_arrow2(arena, terms, nonneg_case, negsucc_case, target_pi);
+    let tail_arrow: u32 = term_arrow2(arena, terms, memo, work, nonneg_case, negsucc_case, target_pi);
     term_pi(arena, terms, motive_type, tail_arrow)
 }
 
@@ -2044,206 +1765,6 @@ machine build_int_lt_body(
 
 // Structural checks on the declared types and the dependencies of their bodies.
 
-machine push_eq_children(
-    left_node: |tw|::TermNode,
-    right_node: |tw|::TermNode,
-    child_count: u64,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
-    base_depth: u64
-) -> u64
-    requires child_count >= 1u64 && child_count <= 4u64
-    requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
-    requires base_depth <= left_stack.length - 4u64
-    ensures result <= left_stack.length {
-    match child_count {
-        1u64 -> {
-            left_stack[base_depth] = left_node.c0;
-            right_stack[base_depth] = right_node.c0;
-            base_depth + 1u64
-        },
-        2u64 -> {
-            left_stack[base_depth] = left_node.c0;
-            right_stack[base_depth] = right_node.c0;
-            left_stack[base_depth + 1u64] = left_node.c1;
-            right_stack[base_depth + 1u64] = right_node.c1;
-            base_depth + 2u64
-        },
-        3u64 -> {
-            left_stack[base_depth] = left_node.c0;
-            right_stack[base_depth] = right_node.c0;
-            left_stack[base_depth + 1u64] = left_node.c1;
-            right_stack[base_depth + 1u64] = right_node.c1;
-            left_stack[base_depth + 2u64] = left_node.c2;
-            right_stack[base_depth + 2u64] = right_node.c2;
-            base_depth + 3u64
-        },
-        _ -> {
-            left_stack[base_depth] = left_node.c0;
-            right_stack[base_depth] = right_node.c0;
-            left_stack[base_depth + 1u64] = left_node.c1;
-            right_stack[base_depth + 1u64] = right_node.c1;
-            left_stack[base_depth + 2u64] = left_node.c2;
-            right_stack[base_depth + 2u64] = right_node.c2;
-            left_stack[base_depth + 3u64] = left_node.c3;
-            right_stack[base_depth + 3u64] = right_node.c3;
-            base_depth + 4u64
-        }
-    }
-}
-
-machine struct_eq_step(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
-    stack_depth: u64,
-    remaining_steps: u64
-) -> bool8
-    requires left_stack.length >= 4u64 && right_stack.length == left_stack.length
-    requires stack_depth <= left_stack.length
-    terminates by remaining_steps {
-    transition stack_depth == 0u64 {
-        true -> true,
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> false,
-                false -> {
-                    let next_depth: u64 = stack_depth - 1u64;
-                    let left_handle: u32 = left_stack[next_depth];
-                    let right_handle: u32 = right_stack[next_depth];
-                    let left_index: u64 = left_handle as u64;
-                    let right_index: u64 = right_handle as u64;
-                    transition left_index < arena.term_count && left_index < terms.length && right_index < arena.term_count && right_index < terms.length {
-                        false -> false,
-                        true -> {
-                            let left_node: |tw|::TermNode = terms[left_index];
-                            let right_node: |tw|::TermNode = terms[right_index];
-                            let valid_tags: bool8 = left_node.tag != |tw|::TERM_DUMMY && left_node.tag <= |tw|::TERM_CONSTANT && right_node.tag != |tw|::TERM_DUMMY
-                                && right_node.tag <= |tw|::TERM_CONSTANT;
-                            let head_match: bool8 = valid_tags && left_node.tag == right_node.tag && left_node.payload == right_node.payload;
-                            let const_levels_match: bool8 = match left_node.tag == |tw|::TERM_CONSTANT || left_node.tag == |tw|::TERM_SORT {
-                                true -> left_node.c0 == right_node.c0 && left_node.c1 == right_node.c1,
-                                false -> true
-                            };
-                            transition head_match && const_levels_match {
-                                false -> false,
-                                true -> {
-                                    let child_count: u64 = |tw|::term_child_count(left_node.tag);
-                                    transition child_count == 0u64 {
-                                        true -> struct_eq_step(arena, terms, left_stack, right_stack, next_depth, remaining_steps - 1u64),
-                                        false -> {
-                                            transition next_depth <= left_stack.length - 4u64 {
-                                                true -> {
-                                                    let pushed_depth: u64 = push_eq_children(
-                                                        left_node,
-                                                        right_node,
-                                                        child_count,
-                                                        left_stack,
-                                                        right_stack,
-                                                        next_depth
-                                                    );
-                                                    struct_eq_step(arena, terms, left_stack, right_stack, pushed_depth, remaining_steps - 1u64)
-                                                },
-                                                false -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine terms_structurally_equal_slice(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    left_root: u32,
-    right_root: u32,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
-    step_budget: u64
-) -> bool8 {
-    match left_stack.length >= 4u64 && right_stack.length == left_stack.length {
-        false -> false,
-        true -> {
-            left_stack[0u64] = left_root;
-            right_stack[0u64] = right_root;
-            struct_eq_step(arena, terms, left_stack, right_stack, 1u64, step_budget)
-        }
-    }
-}
-
-public machine terms_structurally_equal(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    left_root: u32,
-    right_root: u32
-) -> bool8 {
-    mutable left_stack: [u32; 128];
-    mutable right_stack: [u32; 128];
-    terms_structurally_equal_slice(arena, terms, left_root, right_root, @mutable left_stack[..], @mutable right_stack[..], 4096u64)
-}
-
-machine peel_pi_step(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    current_term: u32,
-    binder_count: u8,
-    remaining_steps: u64
-) -> PiStripResult
-    terminates by remaining_steps {
-    let term_index: u64 = current_term as u64;
-    transition term_index < arena.term_count && term_index < terms.length {
-        false -> PiStripResult {
-                valid: false,
-                binder_count: binder_count,
-                conclusion_term: current_term
-            },
-        true -> {
-            let current_node: |tw|::TermNode = terms[term_index];
-            transition current_node.tag == |tw|::TERM_PI {
-                false -> PiStripResult {
-                        valid: true,
-                        binder_count: binder_count,
-                        conclusion_term: current_term
-                    },
-                true -> {
-                    transition remaining_steps > 0u64 && binder_count < 255u8 {
-                        true -> peel_pi_step(arena, terms, current_node.c1, binder_count + 1u8, remaining_steps - 1u64),
-                        false -> PiStripResult {
-                                valid: false,
-                                binder_count: binder_count,
-                                conclusion_term: current_term
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine peel_pi_binders_with_limit(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    root_term: u32,
-    max_binders: u64
-) -> PiStripResult {
-    peel_pi_step(arena, terms, root_term, 0u8, max_binders)
-}
-
-public machine peel_pi_binders(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    root_term: u32
-) -> PiStripResult {
-    peel_pi_binders_with_limit(arena, terms, root_term, 64u64)
-}
-
 public machine classify_conclusion_term(
     arena: @IntegerProofState,
     terms: @[|tw|::TermNode],
@@ -2309,203 +1830,6 @@ public machine classify_conclusion_term(
         },
         _ -> CONCLUSION_GENERIC
     }
-}
-
-machine push_closed_children(
-    current_node: |tw|::TermNode,
-    current_depth: u32,
-    child_count: u64,
-    term_stack: @mutable [u32],
-    depth_stack: @mutable [u32],
-    base_depth: u64
-) -> u64
-    requires child_count >= 1u64 && child_count <= 4u64
-    requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
-    requires base_depth <= term_stack.length - 4u64
-    ensures result <= term_stack.length {
-    let binder_inc: u32 = |tw|::term_child_binders(current_node.tag, 1u64);
-    let slot_one_depth: u32 = match binder_inc > 0u32 && current_depth < U32_MAXIMUM {
-        true -> current_depth + 1u32,
-        false -> current_depth
-    };
-    match child_count {
-        1u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            depth_stack[base_depth] = current_depth;
-            base_depth + 1u64
-        },
-        2u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            depth_stack[base_depth] = current_depth;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            depth_stack[base_depth + 1u64] = slot_one_depth;
-            base_depth + 2u64
-        },
-        3u64 -> {
-            term_stack[base_depth] = current_node.c0;
-            depth_stack[base_depth] = current_depth;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            depth_stack[base_depth + 1u64] = slot_one_depth;
-            term_stack[base_depth + 2u64] = current_node.c2;
-            depth_stack[base_depth + 2u64] = current_depth;
-            base_depth + 3u64
-        },
-        _ -> {
-            term_stack[base_depth] = current_node.c0;
-            depth_stack[base_depth] = current_depth;
-            term_stack[base_depth + 1u64] = current_node.c1;
-            depth_stack[base_depth + 1u64] = slot_one_depth;
-            term_stack[base_depth + 2u64] = current_node.c2;
-            depth_stack[base_depth + 2u64] = current_depth;
-            term_stack[base_depth + 3u64] = current_node.c3;
-            depth_stack[base_depth + 3u64] = current_depth;
-            base_depth + 4u64
-        }
-    }
-}
-
-machine verify_closed_step(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    declaration_limit: u32,
-    term_stack: @mutable [u32],
-    depth_stack: @mutable [u32],
-    stack_depth: u64,
-    remaining_steps: u64
-) -> u8
-    requires term_stack.length >= 4u64 && depth_stack.length == term_stack.length
-    requires stack_depth <= term_stack.length
-    terminates by remaining_steps {
-    transition stack_depth == 0u64 {
-        true -> ARITH_STATUS_OK,
-        false -> {
-            transition remaining_steps == 0u64 {
-                true -> ARITH_STATUS_STACK_OVERFLOW,
-                false -> {
-                    let next_depth: u64 = stack_depth - 1u64;
-                    let current_handle: u32 = term_stack[next_depth];
-                    let current_binder_depth: u32 = depth_stack[next_depth];
-                    let handle_index: u64 = current_handle as u64;
-                    transition handle_index < arena.term_count && handle_index < terms.length {
-                        false -> ARITH_STATUS_INVALID_HANDLE,
-                        true -> {
-                            let current_node: |tw|::TermNode = terms[handle_index];
-                            transition current_node.tag == |tw|::TERM_DUMMY || current_node.tag > |tw|::TERM_CONSTANT {
-                                true -> ARITH_STATUS_INVALID_HANDLE,
-                                false -> {
-                                    transition current_node.tag == |tw|::TERM_VARIABLE {
-                                        true -> {
-                                            transition current_node.payload < current_binder_depth {
-                                                true ->
-                                                    verify_closed_step(
-                                                        arena,
-                                                        terms,
-                                                        declaration_limit,
-                                                        term_stack,
-                                                        depth_stack,
-                                                        next_depth,
-                                                        remaining_steps - 1u64
-                                                    ),
-                                                false -> ARITH_STATUS_UNBOUND_REFERENCE
-                                            }
-                                        },
-                                        false -> {
-                                            transition current_node.tag == |tw|::TERM_CONSTANT {
-                                                true -> {
-                                                    transition current_node.payload < declaration_limit {
-                                                        true ->
-                                                            verify_closed_step(
-                                                                arena,
-                                                                terms,
-                                                                declaration_limit,
-                                                                term_stack,
-                                                                depth_stack,
-                                                                next_depth,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        false -> ARITH_STATUS_INVALID_ORDER
-                                                    }
-                                                },
-                                                false -> {
-                                                    let child_count: u64 = |tw|::term_child_count(current_node.tag);
-                                                    transition child_count == 0u64 {
-                                                        true ->
-                                                            verify_closed_step(
-                                                                arena,
-                                                                terms,
-                                                                declaration_limit,
-                                                                term_stack,
-                                                                depth_stack,
-                                                                next_depth,
-                                                                remaining_steps - 1u64
-                                                            ),
-                                                        false -> {
-                                                            transition next_depth <= term_stack.length - 4u64 {
-                                                                true -> {
-                                                                    let pushed_depth: u64 = push_closed_children(
-                                                                        current_node,
-                                                                        current_binder_depth,
-                                                                        child_count,
-                                                                        term_stack,
-                                                                        depth_stack,
-                                                                        next_depth
-                                                                    );
-                                                                    verify_closed_step(
-                                                                        arena,
-                                                                        terms,
-                                                                        declaration_limit,
-                                                                        term_stack,
-                                                                        depth_stack,
-                                                                        pushed_depth,
-                                                                        remaining_steps - 1u64
-                                                                    )
-                                                                },
-                                                                false -> ARITH_STATUS_STACK_OVERFLOW
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine verify_term_closed_before_slice(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    root_term: u32,
-    declaration_limit: u32,
-    term_stack: @mutable [u32],
-    depth_stack: @mutable [u32],
-    step_budget: u64
-) -> u8 {
-    match term_stack.length >= 4u64 && depth_stack.length == term_stack.length {
-        false -> ARITH_STATUS_STACK_OVERFLOW,
-        true -> {
-            term_stack[0u64] = root_term;
-            depth_stack[0u64] = 0u32;
-            verify_closed_step(arena, terms, declaration_limit, term_stack, depth_stack, 1u64, step_budget)
-        }
-    }
-}
-
-public machine verify_term_closed_before(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    root_term: u32,
-    declaration_limit: u32
-) -> u8 {
-    mutable term_stack: [u32; 128];
-    mutable depth_stack: [u32; 128];
-    verify_term_closed_before_slice(arena, terms, root_term, declaration_limit, @mutable term_stack[..], @mutable depth_stack[..], 4096u64)
 }
 
 machine push_term_children_only(
@@ -2818,228 +2142,91 @@ public machine count_reachable_assumptions_slice(
     }
 }
 
-machine verify_signature_step(
+machine check_declaration(
+    arena: @IntegerProofState,
+    terms: @[|tw|::TermNode],
+    decl: ProofDeclaration,
+    index: u32,
+    core: IntegerCore,
+    work: @mutable [|prefix|::PendingTerm],
+    steps: u64
+) -> u8 {
+    transition {
+        decl.kind == PROOF_DECL_ASSUMPTION -> ARITH_STATUS_ASSUMPTION_FOUND,
+        decl.kind > PROOF_DECL_ASSUMPTION || (decl.kind == PROOF_DECL_DEFINITION && !decl.has_body) -> ARITH_STATUS_SHAPE_MISMATCH,
+        _ -> {
+            let ty: u8 = |prefix|::verify_term_closed_before(terms, arena.term_count, decl.type_term, index, work, steps);
+            let body: u8 = match ty == |tw|::KERNEL_OK && decl.has_body {
+                true -> |prefix|::verify_term_closed_before(terms, arena.term_count, decl.body_term, index, work, steps),
+                false -> ty
+            };
+            transition body == |tw|::KERNEL_OK {
+                false -> arithmetic_status(body),
+                true -> {
+                    let stripped: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, arena.term_count, decl.type_term);
+                    match stripped.valid && stripped.binder_count == (decl.expected_binder_count as u64) && classify_conclusion_term(
+                            arena,
+                            terms,
+                            core,
+                            stripped.conclusion_term
+                        ) == decl.conclusion_kind {
+                        true -> ARITH_STATUS_OK,
+                        false -> ARITH_STATUS_SHAPE_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_theorem_signature(
     arena: @IntegerProofState,
     terms: @[|tw|::TermNode],
     decls: @[ProofDeclaration],
-    core_table: IntegerCore,
-    declaration_index: u64,
-    total_declarations: u64,
-    term_stack: @mutable [u32],
-    depth_stack: @mutable [u32],
-    term_step_budget: u64,
-    max_pi_binders: u64
-) -> VerificationReport
-    requires total_declarations <= decls.length && total_declarations <= (U32_MAXIMUM as u64)
-    requires declaration_index <= total_declarations
-    terminates by total_declarations - declaration_index {
-    transition declaration_index == total_declarations {
-        true -> VerificationReport {
-                status: ARITH_STATUS_OK,
-                checked_declarations: total_declarations,
-                assumption_count: 0u64,
-                failing_declaration: 0u32
-            },
-        false -> {
-            let decl_record: ProofDeclaration = decls[declaration_index];
-            let decl_id: u32 = declaration_index as u32;
-            transition decl_record.kind == PROOF_DECL_ASSUMPTION {
-                true ->
-                    VerificationReport {
-                        status: ARITH_STATUS_ASSUMPTION_FOUND,
-                        checked_declarations: declaration_index,
-                        assumption_count: 1u64,
-                        failing_declaration: decl_id
-                    },
-                false -> {
-                    let invalid_decl_shape: bool8 = decl_record.kind > PROOF_DECL_ASSUMPTION || (decl_record.kind == PROOF_DECL_DEFINITION && !decl_record.has_body);
-                    transition invalid_decl_shape {
-                        true ->
-                            VerificationReport {
-                                status: ARITH_STATUS_SHAPE_MISMATCH,
-                                checked_declarations: declaration_index,
-                                assumption_count: 0u64,
-                                failing_declaration: decl_id
-                            },
-                        false -> {
-                            let type_status: u8 = verify_term_closed_before_slice(
-                                arena,
-                                terms,
-                                decl_record.type_term,
-                                decl_id,
-                                term_stack,
-                                depth_stack,
-                                term_step_budget
-                            );
-                            transition type_status != ARITH_STATUS_OK {
-                                true ->
-                                    VerificationReport {
-                                        status: type_status,
-                                        checked_declarations: declaration_index,
-                                        assumption_count: 0u64,
-                                        failing_declaration: decl_id
-                                    },
-                                false -> {
-                                    let body_status: u8 = match decl_record.has_body {
-                                        true ->
-                                            verify_term_closed_before_slice(
-                                                arena,
-                                                terms,
-                                                decl_record.body_term,
-                                                decl_id,
-                                                term_stack,
-                                                depth_stack,
-                                                term_step_budget
-                                            ),
-                                        false -> ARITH_STATUS_OK
-                                    };
-                                    transition body_status != ARITH_STATUS_OK {
-                                        true ->
-                                            VerificationReport {
-                                                status: body_status,
-                                                checked_declarations: declaration_index,
-                                                assumption_count: 0u64,
-                                                failing_declaration: decl_id
-                                            },
-                                        false -> {
-                                            let stripped: PiStripResult = peel_pi_binders_with_limit(arena, terms, decl_record.type_term, max_pi_binders);
-                                            let conclusion_tag: u8 = classify_conclusion_term(arena, terms, core_table, stripped.conclusion_term);
-                                            let shape_ok: bool8 = stripped.valid && stripped.binder_count == decl_record.expected_binder_count
-                                                && conclusion_tag == decl_record.conclusion_kind;
-                                            transition shape_ok {
-                                                false ->
-                                                    VerificationReport {
-                                                        status: ARITH_STATUS_SHAPE_MISMATCH,
-                                                        checked_declarations: declaration_index,
-                                                        assumption_count: 0u64,
-                                                        failing_declaration: decl_id
-                                                    },
-                                                true ->
-                                                    verify_signature_step(
-                                                        arena,
-                                                        terms,
-                                                        decls,
-                                                        core_table,
-                                                        declaration_index + 1u64,
-                                                        total_declarations,
-                                                        term_stack,
-                                                        depth_stack,
-                                                        term_step_budget,
-                                                        max_pi_binders
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
+    core: IntegerCore,
+    work: @mutable [|prefix|::PendingTerm],
+    steps: u64
+) -> VerificationReport {
+    let count: u64 = arena.declaration_count;
+    transition {
+        arena.status != ARITH_STATUS_OK -> VerificationReport { status: arena.status, .. },
+        count > decls.length || count >(U32_MAXIMUM as u64) -> VerificationReport { status: ARITH_STATUS_DECL_FULL, .. },
+        arena.term_count > terms.length -> VerificationReport { status: ARITH_STATUS_INVALID_HANDLE, .. },
+        _ -> walk(arena, terms, @decls[..count], core, work, steps, 0)
+    }
+
+    machine walk(
+        arena: @IntegerProofState,
+        terms: @[|tw|::TermNode],
+        decls: @[ProofDeclaration],
+        core: IntegerCore,
+        work: @mutable [|prefix|::PendingTerm],
+        steps: u64,
+        cursor: u64
+    ) -> VerificationReport
+        requires decls.length <= 4294967295u64
+        requires cursor <= decls.length
+        terminates by decls.length - cursor {
+        transition cursor == decls.length {
+            true -> VerificationReport { status: ARITH_STATUS_OK, checked_declarations: cursor, .. },
+            false -> {
+                let status: u8 = check_declaration(arena, terms, decls[cursor], cursor as u32, core, work, steps);
+                transition status == ARITH_STATUS_OK {
+                    true -> walk(arena, terms, decls, core, work, steps, cursor + 1),
+                    false ->
+                        VerificationReport {
+                            status: status,
+                            checked_declarations: cursor,
+                            failing_declaration: cursor as u32,
+                            assumption_count: match status == ARITH_STATUS_ASSUMPTION_FOUND {
+                                true -> 1u64,
+                                false -> 0u64
                             }
                         }
-                    }
                 }
             }
         }
     }
-}
-
-// Verifies every declaration in `arena` over caller-owned term/depth stacks has
-// zero assumptions, closed de Bruijn terms, acyclic declaration ordering, and
-// matching Pi arity + conclusion shape.
-public machine verify_theorem_signature_slice(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    core_table: IntegerCore,
-    term_stack: @mutable [u32],
-    depth_stack: @mutable [u32],
-    term_step_budget: u64,
-    max_pi_binders: u64
-) -> VerificationReport {
-    match arena.status != ARITH_STATUS_OK {
-        true -> VerificationReport {
-                status: arena.status,
-                checked_declarations: 0u64,
-                assumption_count: 0u64,
-                failing_declaration: 0u32
-            },
-        false ->
-            match term_stack.length < 4u64 || depth_stack.length != term_stack.length {
-                true ->
-                    VerificationReport {
-                        status: ARITH_STATUS_STACK_OVERFLOW,
-                        checked_declarations: 0u64,
-                        assumption_count: 0u64,
-                        failing_declaration: 0u32
-                    },
-                false -> {
-                    let total_declarations: u64 = arena.declaration_count;
-                    match total_declarations <= decls.length && total_declarations <= (U32_MAXIMUM as u64) {
-                        true ->
-                            verify_signature_step(
-                                arena,
-                                terms,
-                                decls,
-                                core_table,
-                                0u64,
-                                total_declarations,
-                                term_stack,
-                                depth_stack,
-                                term_step_budget,
-                                max_pi_binders
-                            ),
-                        false ->
-                            VerificationReport {
-                                status: ARITH_STATUS_DECL_FULL,
-                                checked_declarations: 0u64,
-                                assumption_count: 0u64,
-                                failing_declaration: 0u32
-                            }
-                    }
-                }
-            }
-    }
-}
-
-public machine verify_declaration_against_expected_type_slice(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    declaration_index: u32,
-    expected_type_term: u32,
-    left_stack: @mutable [u32],
-    right_stack: @mutable [u32],
-    step_budget: u64
-) -> bool8 {
-    let slot_index: u64 = declaration_index as u64;
-    match arena.status == ARITH_STATUS_OK && slot_index < arena.declaration_count && slot_index < decls.length {
-        false -> false,
-        true -> {
-            let decl_record: ProofDeclaration = decls[slot_index];
-            match decl_record.kind >= PROOF_DECL_ASSUMPTION {
-                true -> false,
-                false -> terms_structurally_equal_slice(arena, terms, decl_record.type_term, expected_type_term, left_stack, right_stack, step_budget)
-            }
-        }
-    }
-}
-
-public machine verify_declaration_against_expected_type(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[ProofDeclaration],
-    declaration_index: u32,
-    expected_type_term: u32
-) -> bool8 {
-    mutable left_stack: [u32; 128];
-    mutable right_stack: [u32; 128];
-    verify_declaration_against_expected_type_slice(
-        arena,
-        terms,
-        decls,
-        declaration_index,
-        expected_type_term,
-        @mutable left_stack[..],
-        @mutable right_stack[..],
-        4096u64
-    )
 }
 
 // --- Exact Executable `KernelIntValue` Semantics (`NonNeg Nat | NegSucc Nat`) ---
