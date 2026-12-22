@@ -843,11 +843,12 @@ machine direct_field(
                                 plain_scalar(@typed.pool, ty) || (!(context in FieldUse::Default) && ty == |types|::TYPE_ADDRESS),
                             !(context in FieldUse::Default) && resolved.symbol_kind[slot] == |symbols|::KIND_GENERIC_PARAM ->
                                 |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, ty) as u64 == symbol,
-                            _ ->
-                                // Explicit records and case payloads share the
-                                // same root declaration and type identity checks.
-                                (context in FieldUse::Default || resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL) && resolved.symbol_kind[slot] == |symbols|::KIND_DATA
-                                    && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) as u64 == symbol
+                            _ -> {
+                                let target: u64 = |symbols|::named_declaration(resolved, symbol as u32) as u64;
+                                target > 0 && target <= resolved.symbol_kind.length && target <= resolved.symbol_parent.length && (context in FieldUse::Default
+                                    || resolved.symbol_parent[target -1] == |symbols|::ROOT_SYMBOL) && resolved.symbol_kind[target -1] == |symbols|::KIND_DATA
+                                    && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) as u64 == target
+                            }
                         }
                     }
                 }
