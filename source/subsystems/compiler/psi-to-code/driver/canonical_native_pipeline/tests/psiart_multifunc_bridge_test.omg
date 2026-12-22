@@ -1056,34 +1056,12 @@ public machine test_native_direct_calls_across_eighteen_machines(
     crashes? Trap {
     // Every helper is reachable. Seventeen calls exercise both the function
     // inventory and the independent call-site patch table.
-    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
-    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
-    add_machine(@mutable bufs.publish_input, 0, "root::main");
-    add_machine(@mutable bufs.publish_input, 1, "root::helper1");
-    add_machine(@mutable bufs.publish_input, 2, "root::helper2");
-    add_machine(@mutable bufs.publish_input, 3, "root::helper3");
-    add_machine(@mutable bufs.publish_input, 4, "root::helper4");
-    add_machine(@mutable bufs.publish_input, 5, "root::helper5");
-    add_machine(@mutable bufs.publish_input, 6, "root::helper6");
-    add_machine(@mutable bufs.publish_input, 7, "root::helper7");
-    add_machine(@mutable bufs.publish_input, 8, "root::helper8");
-    add_machine(@mutable bufs.publish_input, 9, "root::helper9");
-    add_machine(@mutable bufs.publish_input, 10, "root::helper10");
-    add_machine(@mutable bufs.publish_input, 11, "root::helper11");
-    add_machine(@mutable bufs.publish_input, 12, "root::helper12");
-    add_machine(@mutable bufs.publish_input, 13, "root::helper13");
-    add_machine(@mutable bufs.publish_input, 14, "root::helper14");
-    add_machine(@mutable bufs.publish_input, 15, "root::helper15");
-    add_machine(@mutable bufs.publish_input, 16, "root::helper16");
-    add_machine(@mutable bufs.publish_input, 17, "root::helper17");
+    direct_call_chain(@mutable bufs.publish_input, 18);
     // Cross the boundary in both directions without creating a cycle.
     // 1 -> 17 -> 2 -> ... -> 16 -> 18
     bufs.publish_input.ops[0].callee = 17;
     bufs.publish_input.ops[16].callee = 2;
     bufs.publish_input.ops[15].callee = 18;
-    bufs.publish_input.machine_count = 18;
-    bufs.publish_input.blocks.count = 18;
-    bufs.publish_input.op_count = 18;
     mutable artifact: [u8; 65536];
     let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -1206,73 +1184,182 @@ public machine test_native_direct_calls_across_eighteen_machines(
             }
         }
     }
+}
 
-    // Read the signed rel32 from the published ELF, including negative displacements.
-    machine check_call(
+machine direct_call_chain(
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    count: u64
+)
+    requires count > 0 && count <= 1000
+    crashes? Trap {
+    |canonical_publish|::reset_publish_input(input);
+    require_ok(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
+    input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    input.machine_count = count;
+    input.blocks.count = count;
+    input.op_count = count;
+    add_machines(input, count);
+
+    machine add_machines(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        remaining: u64
+    )
+        requires remaining <= 1000
+        terminates by remaining
+        crashes? Trap {
+        transition {
+            remaining == 0 -> {},
+            remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
+                crash Trap;
+            },
+            _ -> {
+                let index: u64 = remaining - 1;
+                mutable name: [u8; 10] = "root::f000";
+                name[7] = (48 + index / 100) as u8;
+                name[8] = (48 + index / 10 % 10) as u8;
+                name[9] = (48 + index % 10) as u8;
+                let start: u64 = |canonical_publish|::push_name_bytes(input, @name[..]);
+                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
+                mutable key: [u8; 32];
+                key[0] = 1;
+                input.machines[index] = |canonical_publish|::PublishedMachineSpec {
+                    package_key: key,
+                    promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+                    id: index + 1,
+                    name_start: start,
+                    name_len: 10,
+                    first_block: index,
+                    block_count: 1,
+                    entry_block: 1,
+                    result: value,
+                    ..
+                };
+                input.blocks.rows[index] = |scalar_body|::ScalarBlock {
+                    id: 1,
+                    first_op: index,
+                    op_count: 1,
+                    exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
+                    ..
+                };
+                match remaining < input.machine_count {
+                    true -> {
+                        input.ops[index] = |scalar_body|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar_body|::SCALAR_CALL,
+                            callee: index + 2,
+                            ..
+                        };
+                    },
+                    false -> {
+                        input.ops[index] = |scalar_body|::ScalarOperation {
+                            id: 1,
+                            result: value,
+                            kind: |scalar_body|::INTEGER_CONSTANT,
+                            constant: 42,
+                            ..
+                        };
+                    }
+                };
+                add_machines(input, remaining - 1)
+            }
+        }
+    }
+}
+
+// The last machine and the call to it both fall outside the old directory.
+public machine test_publish_and_emit_257_reachable_machines(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap {
+    check_chain_image(bufs, 257);
+}
+
+public machine test_full_machine_directory_and_overflow(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap {
+    // Each machine needs its own identities in addition to the shared result type.
+    check_chain_image(bufs, |canonical_publish|::CANONICAL_MAX_MACHINES);
+    bufs.publish_input.machine_count = bufs.publish_input.machines.length + 1;
+    mutable artifact: [u8; 1048576];
+    let rejected: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable artifact[..]
+    );
+    require_ok(!rejected.ok && rejected.written == 0);
+}
+
+machine check_chain_image(
+    bufs: @mutable PsiartMultifuncTestBufs,
+    count: u64
+)
+    requires count > 0 && count <= 1000
+    crashes? Trap {
+    direct_call_chain(@mutable bufs.publish_input, count);
+    mutable artifact: [u8; 1048576];
+    let publication: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable artifact[..]
+    );
+    require_ok(publication.ok && publication.written > 0 && publication.written <= artifact.length);
+    let image: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
+        @artifact[..publication.written],
+        |psiart_bridge|::saved_psi_request(|target_profile_mod|::PROFILE_LINUX_X64),
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..],
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection
+    );
+    require_ok(image.admitted && image.machine_count == count && image.text_byte_length > 0);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == count - 1);
+    check_chain(bufs, image, count - 1);
+
+    machine check_chain(
         bufs: @PsiartMultifuncTestBufs,
         image: |driver|::CanonicalNativeResult,
-        caller: u64,
-        callee: u64
+        remaining: u64
     )
-        requires caller <= 16 && callee <= 17
+        terminates by remaining
         crashes? Trap {
-        let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
-        let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
-        require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
-        let at: u64 = image.text_file_offset + patch;
-        require_ok(at <= 65532);
-        let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
-        require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
-    }
-
-    machine add_machine(
-        input: @mutable |canonical_publish|::CanonicalPublishInput,
-        index: u64,
-        name: @[u8]
-    )
-        requires index <= 17 {
-        let start: u64 = |canonical_publish|::push_name_bytes(input, name);
-        let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: |scalar_body|::unsigned_type(64) };
-        mutable key: [u8; 32];
-        key[0] = 1;
-        input.machines[index] = |canonical_publish|::PublishedMachineSpec {
-            package_key: key,
-            promises: |canonical_publish|::ScalarPromises { termination: true, .. },
-            id: index + 1,
-            name_start: start,
-            name_len: name.length,
-            first_block: index,
-            block_count: 1,
-            entry_block: 1,
-            result: value,
-            ..
-        };
-        input.blocks.rows[index] = |scalar_body|::ScalarBlock {
-            id: 1,
-            first_op: index,
-            op_count: 1,
-            exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
-            ..
-        };
-        transition index < 17 {
-            true -> {
-                input.ops[index] = |scalar_body|::ScalarOperation {
-                    id: 1,
-                    result: value,
-                    kind: |scalar_body|::SCALAR_CALL,
-                    callee: index + 2,
-                    ..
-                };
-            },
+        transition remaining == 0 {
+            true -> {},
             false -> {
-                input.ops[index] = |scalar_body|::ScalarOperation {
-                    id: 1,
-                    result: value,
-                    kind: |scalar_body|::INTEGER_CONSTANT,
-                    constant: 42,
-                    ..
-                };
+                check_call(bufs, image, remaining - 1, remaining);
+                check_chain(bufs, image, remaining - 1)
             }
+        }
+    }
+}
+
+// Read the signed rel32 from the published ELF, including negative displacements.
+machine check_call(
+    bufs: @PsiartMultifuncTestBufs,
+    image: |driver|::CanonicalNativeResult,
+    caller: u64,
+    callee: u64
+)
+    crashes? Trap {
+    transition {
+        caller >= bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets.length -> {
+            crash Trap;
+        },
+        callee >= bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets.length -> {
+            crash Trap;
+        },
+        _ -> {
+            let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.call_patch_offsets[caller];
+            let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.function_offsets[callee];
+            require_ok(image.text_byte_length >= 4 && patch <= image.text_byte_length - 4 && target < image.text_byte_length);
+            require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
+            let at: u64 = image.text_file_offset + patch;
+            require_ok(at <= 65532);
+            let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+            require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
         }
     }
 }

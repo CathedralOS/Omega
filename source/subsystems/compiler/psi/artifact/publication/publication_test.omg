@@ -94,11 +94,12 @@ public machine test_provenance_replay(
     satisfies PublicationTests::run
     crashes? Trap {
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
+    let overflow: u64 = |mp|::PROV_MAX_MACHINES + 1;
     |rw|::rw_init(@mutable bufs.writer, limits);
-    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], 257).code == |rlim|::REC_OK);
-    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], 257, false));
-    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], 257).code == |rlim|::REC_OK);
-    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], 257, true));
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow, false));
+    require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow).code == |rlim|::REC_OK);
+    require_true(write_rows(@mutable bufs.writer, @mutable bufs.wire_a[..], overflow, true));
     let length: u64 = bufs.writer.pos;
     require_true(|rr|::rr_init(@mutable bufs.reader, length, limits).code == |rlim|::REC_OK);
     require_true(|mp|::prov_read(@mutable bufs.reader, @bufs.wire_a[..], @mutable bufs.prov_a).code == |rlim|::REC_ERR_BUFFER_CAP);
@@ -116,7 +117,7 @@ public machine test_provenance_replay(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            |rw|::rw_write_nonzero_u64(writer, bytes, 258 -% remaining).code != |rlim|::REC_OK -> false,
+            |rw|::rw_write_nonzero_u64(writer, bytes, |mp|::PROV_MAX_MACHINES + 2 -% remaining).code != |rlim|::REC_OK -> false,
             callers && |rw|::rw_write_nonzero_u64(writer, bytes, 1).code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_str(writer, bytes, "run").code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_u8(writer, bytes, 0).code != |rlim|::REC_OK -> false,
@@ -149,9 +150,10 @@ public machine test_provenance_replay_validation(
     check(bufs, "\x01\x01\0\0\0\0\0\0\0\x01\x61\x01\x01\x02\x83", |rlim|::REC_ERR_TRUNCATED);
     check(bufs, "\x01\x01\0\0\0\0\0\0\0\x01\xff\0\0", |rlim|::REC_ERR_INVALID_UTF8);
     check(bufs, "\0\x01\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", |rlim|::REC_ERR_ZERO_NONZERO);
-    // The reader accepts an overlong count. Inspection must see the shorter
-    // canonical spelling so the full record comparison can reject the input.
-    check(bufs, "\x80\0\0", |rlim|::REC_OK);
+    // Refuse an overlong machine count before replay writes any rows.
+    check(bufs, "\x80\0\0", |rlim|::REC_ERR_NONCANONICAL_VARINT);
+    require_true(bufs.writer.pos == 0);
+    check(bufs, "\0\0", |rlim|::REC_OK);
     require_true(bufs.writer.pos == 2 && bufs.wire_b[0] == 0 && bufs.wire_b[1] == 0);
 
     machine check(
@@ -730,7 +732,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         machine_index: u64,
         machine_count: u64
     ) -> bool8
-        requires machine_index <= machine_count && machine_count <= 256u64
+        requires machine_index <= machine_count && machine_count <= |mp|::PROV_MAX_MACHINES
         terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true ->
@@ -747,7 +749,7 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         caller_index: u64,
         caller_count: u64
     ) -> bool8
-        requires caller_index <= caller_count && caller_count <= 256u64
+        requires caller_index <= caller_count && caller_count <= |mp|::PROV_MAX_CALLERS
         terminates by caller_count - caller_index {
         transition caller_index < caller_count {
             true ->

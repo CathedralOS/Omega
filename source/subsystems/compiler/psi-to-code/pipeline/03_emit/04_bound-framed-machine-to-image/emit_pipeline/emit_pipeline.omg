@@ -26,7 +26,8 @@ public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 
 // Two outgoing edges per block plus the transfer from the prologue.
 const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
-public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = 256;
+// Calls and stack walks span every batch in the admitted program.
+public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = |publication|::MAX_PROGRAM_FUNCTIONS;
 public const DEFAULT_CALL_PATCH_CAPACITY: u64 = 1024;
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 

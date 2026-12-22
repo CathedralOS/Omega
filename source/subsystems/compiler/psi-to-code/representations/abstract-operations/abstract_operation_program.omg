@@ -232,15 +232,13 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_OBLIGATION: u32 = 14u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
-// Keep the directory small enough to materialize both input and output
-// in the interpreter. Blocks and operations have independent budgets.
-public const MAX_ABSTRACT_FUNCTIONS: u64 = 256u64;
+public const MAX_ABSTRACT_FUNCTIONS: u64 = |publication|::MAX_PROGRAM_FUNCTIONS;
 // Dense function-local definitions include both scalar producers and
 // the addresses used to materialize their storage. Zero means absent.
 public const MAX_ABSTRACT_VREGS: u64 = 2049u64;
 // Instructions share a flat program table. Value identifiers restart in each function.
 public const MAX_ABSTRACT_OPERATIONS: u64 = 8192u64;
-public const MAX_ABSTRACT_BLOCKS: u64 = 2048u64;
+public const MAX_ABSTRACT_BLOCKS: u64 = |publication|::MAX_PROGRAM_BLOCKS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
 
 public data AdmittedCallingPolicyInput [copy] {

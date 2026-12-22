@@ -1,6 +1,12 @@
 use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {function_identity}/function_identity.omg as fi;
 
+// Every admitted function owns at least its entry block. Keep the function
+// directory large enough for a program of single-block functions, including
+// the image offsets and call targets retained across batches.
+public const MAX_PROGRAM_BLOCKS: u64 = 2048u64;
+public const MAX_PROGRAM_FUNCTIONS: u64 = MAX_PROGRAM_BLOCKS;
+
 // Scalar inspection has already selected the entry and checked any
 // installed calling policy against its own schema and ABI signatures.
 // A portable program has no target contract (contract_entry is zero).
