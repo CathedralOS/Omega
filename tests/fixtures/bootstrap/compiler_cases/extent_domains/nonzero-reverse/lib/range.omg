@@ -1,0 +1,7 @@
+public data Allocation
+    requires 0 != self.base {
+    base: address;
+    length: u64;
+}
+
+public machine test() -> u8 { 42 }

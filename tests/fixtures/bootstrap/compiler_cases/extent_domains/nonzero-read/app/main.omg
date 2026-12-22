@@ -1,0 +1,5 @@
+use {lib}/range.omg;
+
+machine read(x: @|range|::Allocation) -> u64 { x.length }
+
+machine main() -> u8 { |range|::test() }
