@@ -120,13 +120,6 @@ public data ClosureResult [copy] {
     ok: bool8;
     complete: bool8;
     node_count: u64;
-    node_domains: [u64; 32];
-}
-
-public data ClosureSliceResult [copy] {
-    ok: bool8;
-    complete: bool8;
-    node_count: u64;
 }
 
 public data ContentIndependentResult [copy] {
@@ -142,7 +135,7 @@ data WalkCounters [copy] {
     complete: bool8;
 }
 
-machine push_pending_rev_slice_step(
+machine push_pending_rev_step(
     required: @[u64],
     start: u64,
     remaining: u64,
@@ -170,14 +163,14 @@ machine push_pending_rev_slice_step(
                     pending_dom[pending_length] = domain;
                     pending_done[pending_length] = false;
                     counters.pending_len = pending_length + 1u64;
-                    push_pending_rev_slice_step(required, start, next_remaining, pending_dom, pending_done, pending_cap, counters)
+                    push_pending_rev_step(required, start, next_remaining, pending_dom, pending_done, pending_cap, counters)
                 }
             }
         }
     }
 }
 
-machine walk_slice_step(
+machine walk_step(
     rows: @[|q|::StructuralDomainDecl],
     rows_len: u64,
     required_pool: @[u64],
@@ -234,7 +227,7 @@ machine walk_slice_step(
                                         true -> {
                                             visited[visited_length] = domain;
                                             counters.visited_len = visited_length + 1u64;
-                                            walk_slice_step(
+                                            walk_step(
                                                 rows,
                                                 rows_len,
                                                 required_pool,
@@ -263,7 +256,7 @@ machine walk_slice_step(
                 false -> {
                     transition contains_u64_step(pruned, 0u64, pruned_len, domain) {
                         true ->
-                            walk_slice_step(
+                            walk_step(
                                 rows,
                                 rows_len,
                                 required_pool,
@@ -296,7 +289,7 @@ machine walk_slice_step(
                                                 true -> {
                                                     transition contains_u64_step(@visited[..], 0u64, visited_length, domain) {
                                                         true ->
-                                                            walk_slice_step(
+                                                            walk_step(
                                                                 rows,
                                                                 rows_len,
                                                                 required_pool,
@@ -340,7 +333,7 @@ machine walk_slice_step(
                                                                                     let next_sp: u64 = counters.pending_len;
                                                                                     transition next_sp <= pending_cap && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp {
                                                                                         true ->
-                                                                                            walk_slice_step(
+                                                                                            walk_step(
                                                                                                 rows,
                                                                                                 rows_len,
                                                                                                 required_pool,
@@ -378,7 +371,7 @@ machine walk_slice_step(
                                                                                                     transition required_length <= required_pool.length - required_start {
                                                                                                         false -> false,
                                                                                                         true -> {
-                                                                                                            transition push_pending_rev_slice_step(
+                                                                                                            transition push_pending_rev_step(
                                                                                                                     required_pool,
                                                                                                                     required_start,
                                                                                                                     required_length,
@@ -393,7 +386,7 @@ machine walk_slice_step(
                                                                                                                     transition next_sp <= pending_cap
                                                                                                                             && pending_stride * (rem_nodes - 1u64) + next_sp < pending_stride * rem_nodes + sp {
                                                                                                                         true ->
-                                                                                                                            walk_slice_step(
+                                                                                                                            walk_step(
                                                                                                                                 rows,
                                                                                                                                 rows_len,
                                                                                                                                 required_pool,
@@ -444,7 +437,7 @@ machine walk_slice_step(
     }
 }
 
-public machine domain_closure_slice(
+public machine domain_closure(
     root: |q|::StructuralDomainDecl,
     rows: @[|q|::StructuralDomainDecl],
     rows_len: u64,
@@ -456,7 +449,7 @@ public machine domain_closure_slice(
     active: @mutable [u64],
     visited: @mutable [u64],
     node_domains_out: @mutable [u64]
-) -> ClosureSliceResult
+) -> ClosureResult
     requires rows_len <= rows.length
     requires pruned_len <= pruned.length
     reaches none {
@@ -473,7 +466,7 @@ public machine domain_closure_slice(
         false -> av_cap
     };
     transition pending_cap == 0u64 || pending_cap > MAX_CLOSURE_PENDING || node_cap == 0u64 || node_cap > MAX_CLOSURE_NODES {
-        true -> ClosureSliceResult { ok: false, complete: false, node_count: 0u64 },
+        true -> ClosureResult { ok: false, complete: false, node_count: 0u64 },
         false -> {
             mutable counters: WalkCounters = WalkCounters {
                 pending_len: 1u64,
@@ -484,7 +477,7 @@ public machine domain_closure_slice(
             };
             pending_dom[0u64] = root.semantic_domain;
             pending_done[0u64] = false;
-            let ok: bool8 = walk_slice_step(
+            let ok: bool8 = walk_step(
                 rows,
                 rows_len,
                 required_pool,
@@ -503,7 +496,7 @@ public machine domain_closure_slice(
                 node_cap,
                 1u64
             );
-            ClosureSliceResult {
+            ClosureResult {
                 ok: ok,
                 complete: ok && counters.complete,
                 node_count: counters.nodes_len
@@ -512,150 +505,10 @@ public machine domain_closure_slice(
     }
 }
 
-public machine domain_closure(
-    root: |q|::StructuralDomainDecl,
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
-    required_pool: @[u64],
-    pruned: @[u64],
-    pruned_len: u64
-) -> ClosureResult
-    requires rows_len <= rows.length
-    requires pruned_len <= pruned.length
-    reaches none {
-    mutable pending_dom: [u64; 64];
-    mutable pending_done: [bool8; 64];
-    mutable active: [u64; 32];
-    mutable visited: [u64; 32];
-    mutable nodes: [u64; 32];
-    let res: ClosureSliceResult = domain_closure_slice(
-        root,
-        rows,
-        rows_len,
-        required_pool,
-        pruned,
-        pruned_len,
-        @mutable pending_dom[..],
-        @mutable pending_done[..],
-        @mutable active[..],
-        @mutable visited[..],
-        @mutable nodes[..]
-    );
-    ClosureResult {
-        ok: res.ok,
-        complete: res.complete,
-        node_count: res.node_count,
-        node_domains: nodes
-    }
-}
-
 machine domain_is_locally_content_independent(
     row: |q|::StructuralDomainDecl
 ) -> bool8 {
     row.complete_predicate_theory && row.has_truth_predicate && !row.has_byte_predicate && !row.has_content_projection
-}
-
-machine has_dup_id_inner(
-    rows: @[|q|::StructuralDomainDecl],
-    first_index: u64,
-    second_index: u64,
-    domain_count: u64
-) -> bool8
-    requires first_index < domain_count
-    requires second_index <= domain_count
-    requires domain_count <= rows.length
-    terminates by domain_count - second_index {
-    transition second_index == domain_count {
-        true -> false,
-        false -> {
-            transition rows[first_index].id == rows[second_index].id {
-                true -> true,
-                false -> has_dup_id_inner(rows, first_index, second_index + 1u64, domain_count)
-            }
-        }
-    }
-}
-
-machine has_dup_id_outer(
-    rows: @[|q|::StructuralDomainDecl],
-    first_index: u64,
-    domain_count: u64
-) -> bool8
-    requires first_index <= domain_count
-    requires domain_count <= rows.length
-    terminates by domain_count - first_index {
-    transition first_index == domain_count {
-        true -> false,
-        false -> {
-            transition has_dup_id_inner(rows, first_index, first_index + 1u64, domain_count) {
-                true -> true,
-                false -> has_dup_id_outer(rows, first_index + 1u64, domain_count)
-            }
-        }
-    }
-}
-
-machine all_closure_nodes_content_independent_step(
-    rows: @[|q|::StructuralDomainDecl],
-    rows_len: u64,
-    carrier: u64,
-    node_domains: @[u64],
-    node_index: u64,
-    node_count: u64
-) -> bool8
-    requires rows_len <= rows.length
-    requires node_index <= node_count
-    requires node_count <= node_domains.length
-    terminates by node_count - node_index {
-    transition node_index == node_count {
-        true -> true,
-        false -> {
-            let found: u64 = resolve_domain(rows, rows_len, node_domains[node_index], carrier);
-            transition found < rows_len {
-                false -> false,
-                true -> {
-                    transition domain_is_locally_content_independent(rows[found]) {
-                        false -> false,
-                        true -> all_closure_nodes_content_independent_step(rows, rows_len, carrier, node_domains, node_index + 1u64, node_count)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine collect_content_independent_step(
-    rows: @[|q|::StructuralDomainDecl],
-    domain_index: u64,
-    domain_count: u64,
-    required_pool: @[u64],
-    output_ids: @mutable [u64],
-    output_length: u64
-) -> u64
-    requires domain_index <= domain_count
-    requires domain_count <= rows.length
-    requires output_length <= output_ids.length
-    ensures result <= output_ids.length
-    terminates by domain_count - domain_index {
-    transition domain_index == domain_count {
-        true -> output_length,
-        false -> {
-            let row: |q|::StructuralDomainDecl = rows[domain_index];
-            mutable empty_pruned: [u64; 1];
-            let closure: ClosureResult = domain_closure(row, rows, domain_count, required_pool, @empty_pruned[..], 0u64);
-            let holds: bool8 = match closure.complete && closure.node_count <= 32u64 {
-                false -> false,
-                true -> all_closure_nodes_content_independent_step(rows, domain_count, row.carrier, @closure.node_domains[..], 0u64, closure.node_count)
-            };
-            transition holds && output_length < output_ids.length {
-                true -> {
-                    output_ids[output_length] = row.id;
-                    collect_content_independent_step(rows, domain_index + 1u64, domain_count, required_pool, output_ids, output_length + 1u64)
-                },
-                false -> collect_content_independent_step(rows, domain_index + 1u64, domain_count, required_pool, output_ids, output_length)
-            }
-        }
-    }
 }
 
 machine u64_slice_is_sorted(
@@ -789,34 +642,6 @@ machine rows_ids_strictly_ascending(
                 false -> false
             },
         false -> true
-    }
-}
-
-// Mirrors `StructuralDomainDeclaration::content_independent_memberships`.
-public machine content_independent_memberships(
-    rows: @[|q|::StructuralDomainDecl],
-    domain_count: u64,
-    required_pool: @[u64],
-    output_ids: @mutable [u64]
-) -> u64
-    requires domain_count <= rows.length {
-    transition domain_count == 0u64 {
-        true -> 0u64,
-        false -> {
-            transition domain_count == 1u64 || rows_ids_strictly_ascending(rows, 1u64, domain_count) {
-                true -> collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64),
-                false -> {
-                    transition has_dup_id_outer(rows, 0u64, domain_count) {
-                        true -> 0u64,
-                        false -> {
-                            let held_count: u64 = collect_content_independent_step(rows, 0u64, domain_count, required_pool, output_ids, 0u64);
-                            sort_u64_slice_if_unsorted(output_ids, held_count);
-                            held_count
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1007,10 +832,8 @@ machine find_unique_key(
     }
 }
 
-// Flat intrusive-`u32` Kahn topological solver mirroring Rust `requirements_satisfy` 1:1.
-// Unbounded by the legacy 32-node `domain_closure` limit; runs in O((V + E) log V)
-// over caller-supplied slices and fails closed with `REQ_SOLVE_ERR_CAPACITY` if any
-// scratch slice is undersized.
+// Propagate unsatisfied dependencies through the reverse edges. Caller-owned
+// storage bounds the graph. Report undersized buffers as a capacity error.
 public machine requirements_satisfy_u32(
     rows: @[|q|::StructuralDomainDecl],
     row_count: u64,
@@ -1476,9 +1299,8 @@ machine rows_have_duplicate_id_using_scratch(
     }
 }
 
-// Unbounded O((V + E) log V) content-independent membership solver over caller-owned slices,
-// backed by `requirements_satisfy_u32` (removes the legacy 32-node `domain_closure` ceiling).
-public machine content_independent_memberships_slice(
+// Resolve all domains together and return the qualifying IDs in canonical order.
+public machine content_independent_memberships(
     rows: @[|q|::StructuralDomainDecl],
     domain_count: u64,
     required_pool: @[u64],

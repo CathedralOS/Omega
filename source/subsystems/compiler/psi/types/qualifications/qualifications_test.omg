@@ -152,20 +152,106 @@ public machine requirement_closure_and_content_independence_test()
     mutable pruned_10: [u64; 1];
     pruned_10[0u64] = 10u64;
 
-    let cl_d3: |req|::ClosureResult = |req|::domain_closure(rows[2u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
-    let cl_d3_pruned: |req|::ClosureResult = |req|::domain_closure(rows[2u64], @rows[..], 6u64, @req_pool[..], @pruned_10[..], 1u64);
-    let cl_cycle: |req|::ClosureResult = |req|::domain_closure(rows[3u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
-    let cl_unsorted: |req|::ClosureResult = |req|::domain_closure(rows[5u64], @rows[..], 6u64, @req_pool[..], @empty_pruned[..], 0u64);
+    mutable pending_dom: [u64; 12];
+    mutable pending_done: [bool8; 12];
+    mutable active: [u64; 6];
+    mutable visited: [u64; 6];
+    mutable node_domains: [u64; 6];
 
-    mutable out_ids: [u64; 8];
-    let indep_count: u64 = |req|::content_independent_memberships(@rows[..], 6u64, @req_pool[..], @mutable out_ids[..]);
+    let cl_d3: |req|::ClosureResult = |req|::domain_closure(
+        rows[2u64],
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @empty_pruned[..],
+        0u64,
+        @mutable pending_dom[..],
+        @mutable pending_done[..],
+        @mutable active[..],
+        @mutable visited[..],
+        @mutable node_domains[..]
+    );
+    let cl_d3_pruned: |req|::ClosureResult = |req|::domain_closure(
+        rows[2u64],
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @pruned_10[..],
+        1u64,
+        @mutable pending_dom[..],
+        @mutable pending_done[..],
+        @mutable active[..],
+        @mutable visited[..],
+        @mutable node_domains[..]
+    );
+    let cl_cycle: |req|::ClosureResult = |req|::domain_closure(
+        rows[3u64],
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @empty_pruned[..],
+        0u64,
+        @mutable pending_dom[..],
+        @mutable pending_done[..],
+        @mutable active[..],
+        @mutable visited[..],
+        @mutable node_domains[..]
+    );
+    let cl_unsorted: |req|::ClosureResult = |req|::domain_closure(
+        rows[5u64],
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @empty_pruned[..],
+        0u64,
+        @mutable pending_dom[..],
+        @mutable pending_done[..],
+        @mutable active[..],
+        @mutable visited[..],
+        @mutable node_domains[..]
+    );
 
-    // Duplicate local domain id falls back from ascending fast path and rejects with 0.
+    mutable local_ok: [bool8; 6];
+    mutable key_index: [|req|::DomainKeyIndex; 6];
+    mutable remaining: [u32; 6];
+    mutable dep_head: [u32; 6];
+    mutable dep_nodes: [|req|::DependentEdgeNode; 7];
+    mutable pending: [u32; 6];
+    mutable answers: [bool8; 6];
+    mutable out_ids: [u64; 6];
+
+    let indep: |req|::ContentIndependentResult = |req|::content_independent_memberships(
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable out_ids[..]
+    );
+    require_true(indep.status == |req|::REQ_SOLVE_OK && indep.count == 2 && out_ids[0] == 1 && out_ids[1] == 2);
+
     rows[5u64].id = 1u64;
-    let dup_count: u64 = |req|::content_independent_memberships(@rows[..], 6u64, @req_pool[..], @mutable out_ids[..]);
-
+    let duplicate: |req|::ContentIndependentResult = |req|::content_independent_memberships(
+        @rows[..],
+        6u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable out_ids[..]
+    );
+    require_true(duplicate.status == |req|::REQ_SOLVE_OK && duplicate.count == 0);
     require_true(cl_d3.ok && cl_d3.complete && cl_d3.node_count == 3u64 && cl_d3_pruned.ok && cl_d3_pruned.complete && cl_d3_pruned.node_count == 2u64
-        && !cl_cycle.ok && !cl_unsorted.ok && indep_count == 2u64 && out_ids[0u64] == 1u64 && out_ids[1u64] == 2u64 && dup_count == 0u64);
+        && !cl_cycle.ok && !cl_unsorted.ok);
 }
 
 public machine scalar_ranges_test()
@@ -332,7 +418,7 @@ machine verify_all_true(
 public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed()
     satisfies PsiTypesQualificationsTests::run
     crashes? Trap {
-    // 72 domains: 64-node chain (exceeds legacy 32-node closure cap) + poison pair + 2-node cycle + dup pair + dependent + unsorted.
+    // 72 domains: 64-node chain + poison pair + 2-node cycle + dup pair + dependent + unsorted.
     mutable rows: [|q|::StructuralDomainDecl; 72];
     mutable req_pool: [u64; 80];
     mutable local_ok: [bool8; 72];
@@ -440,7 +526,7 @@ public machine test_requirements_satisfy_u32_chain_poison_cycle_and_fail_closed(
 public machine test_domain_closure_and_content_independent_unbounded_slices()
     satisfies PsiTypesQualificationsTests::run
     crashes? Trap {
-    // 64-node chain on carrier 1 + 2 non-content-independent tail nodes + 2-node cycle on carrier 2 = 68 domains (> legacy 32-node cap).
+    // 64-node chain on carrier 1 + 2 non-content-independent tail nodes + 2-node cycle on carrier 2 = 68 domains.
     mutable rows: [|q|::StructuralDomainDecl; 68];
     mutable req_pool: [u64; 80];
     mutable local_ok: [bool8; 68];
@@ -474,17 +560,13 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     mutable pruned_mid: [u64; 1];
     pruned_mid[0u64] = 20u64;
 
-    // Legacy 32-node domain_closure rejects the 64-node chain; slice API succeeds with all 64 nodes (> 32)!
-    let legacy_fail: |req|::ClosureResult = |req|::domain_closure(rows[63u64], @rows[..], 68u64, @req_pool[..], @empty_pruned[..], 0u64);
-    require_true(!legacy_fail.ok);
-
     mutable pending_dom: [u64; 128];
     mutable pending_done: [bool8; 128];
     mutable active: [u64; 72];
     mutable visited: [u64; 72];
     mutable node_domains: [u64; 72];
 
-    let cl_64: |req|::ClosureSliceResult = |req|::domain_closure_slice(
+    let cl_64: |req|::ClosureResult = |req|::domain_closure(
         rows[63u64],
         @rows[..],
         68u64,
@@ -500,7 +582,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     require_true(cl_64.ok && cl_64.complete && cl_64.node_count == 64u64 && node_domains[0u64] == 64u64 && node_domains[63u64] == 1u64);
 
     // Pruning node 20 stops traversal at 44 nodes (64 down to 21).
-    let cl_pruned: |req|::ClosureSliceResult = |req|::domain_closure_slice(
+    let cl_pruned: |req|::ClosureResult = |req|::domain_closure(
         rows[63u64],
         @rows[..],
         68u64,
@@ -516,7 +598,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     require_true(cl_pruned.ok && cl_pruned.complete && cl_pruned.node_count == 44u64);
 
     // Undersized node_domains_out (63) or pending_dom (63) fails closed!
-    let cl_small_nodes: |req|::ClosureSliceResult = |req|::domain_closure_slice(
+    let cl_small_nodes: |req|::ClosureResult = |req|::domain_closure(
         rows[63u64],
         @rows[..],
         68u64,
@@ -531,7 +613,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     );
     require_true(!cl_small_nodes.ok);
 
-    let cl_small_pend: |req|::ClosureSliceResult = |req|::domain_closure_slice(
+    let cl_small_pend: |req|::ClosureResult = |req|::domain_closure(
         rows[63u64],
         @rows[..],
         68u64,
@@ -546,7 +628,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     );
     require_true(!cl_small_pend.ok);
 
-    // O((V + E) log V) content_independent_memberships_slice returns all 64 chain nodes (> 32) and rejects poisoned + cyclic tail.
+    // O((V + E) log V) content_independent_memberships returns all 64 chain nodes and rejects poisoned + cyclic tail.
     mutable key_index: [|req|::DomainKeyIndex; 68];
     mutable remaining: [u32; 68];
     mutable dep_head: [u32; 68];
@@ -555,7 +637,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     mutable answers: [bool8; 68];
     mutable out_ids: [u64; 68];
 
-    let ci_ok: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let ci_ok: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rows[..],
         68u64,
         @req_pool[..],
@@ -571,7 +653,7 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     require_true(ci_ok.status == |req|::REQ_SOLVE_OK && ci_ok.count == 64u64 && out_ids[0u64] == 1u64 && out_ids[63u64] == 64u64);
 
     // Undersized output_ids fails closed with REQ_SOLVE_ERR_CAPACITY.
-    let ci_short_out: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let ci_short_out: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rows[..],
         68u64,
         @req_pool[..],
@@ -586,9 +668,9 @@ public machine test_domain_closure_and_content_independent_unbounded_slices()
     );
     require_true(ci_short_out.status == |req|::REQ_SOLVE_ERR_CAPACITY && ci_short_out.count == 63u64);
 
-    // Duplicate local domain id returns OK with count 0 (matching legacy semantics).
+    // Duplicate local domain id returns OK with count 0.
     rows[67u64].id = 1u64;
-    let ci_dup: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let ci_dup: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rows[..],
         68u64,
         @req_pool[..],
@@ -684,7 +766,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     mutable out_ids: [u64; 68];
 
     // Unsorted positive twin via entrypoint: O(V log V) dup check passes and output_ids are sorted 1..64.
-    let res_unsorted: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let res_unsorted: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rev_rows[..],
         68u64,
         @req_pool[..],
@@ -701,7 +783,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     require_true(verify_ascending_1_to_64(@out_ids[..], 0u64));
 
     // Undersized key_index on unsorted input fails closed with REQ_SOLVE_ERR_CAPACITY.
-    let res_small_keys: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let res_small_keys: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rev_rows[..],
         68u64,
         @req_pool[..],
@@ -718,7 +800,7 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
 
     // Unsorted duplicate-ID negative twin returns OK with count 0.
     rev_rows[10u64].id = 42u64;
-    let res_unsorted_dup: |req|::ContentIndependentResult = |req|::content_independent_memberships_slice(
+    let res_unsorted_dup: |req|::ContentIndependentResult = |req|::content_independent_memberships(
         @rev_rows[..],
         68u64,
         @req_pool[..],
@@ -733,23 +815,35 @@ public machine unsorted_content_independent_onlogn_and_entrypoints_test()
     );
     require_true(res_unsorted_dup.status == |req|::REQ_SOLVE_OK && res_unsorted_dup.count == 0u64);
 
-    // Legacy content_independent_memberships on unsorted rows also returns sorted IDs (1:1 with Rust oracle).
+    // The output holds exactly the three qualifying IDs.
     mutable small_unsorted: [|q|::StructuralDomainDecl; 3];
     small_unsorted[0u64] = base_domain(30u64, 30u64, 1u64);
     small_unsorted[1u64] = base_domain(10u64, 10u64, 1u64);
     small_unsorted[2u64] = base_domain(20u64, 20u64, 1u64);
     mutable small_out: [u64; 3];
-    let legacy_count: u64 = |req|::content_independent_memberships(@small_unsorted[..], 3u64, @req_pool[..], @mutable small_out[..]);
-    require_true(legacy_count == 3u64 && small_out[0u64] == 10u64 && small_out[1u64] == 20u64 && small_out[2u64] == 30u64);
+    let small: |req|::ContentIndependentResult = |req|::content_independent_memberships(
+        @small_unsorted[..],
+        3u64,
+        @req_pool[..],
+        @mutable local_ok[..],
+        @mutable key_index[..],
+        @mutable remaining[..],
+        @mutable dep_head[..],
+        @mutable dep_nodes[..],
+        @mutable pending[..],
+        @mutable answers[..],
+        @mutable small_out[..]
+    );
+    require_true(small.status == |req|::REQ_SOLVE_OK && small.count == 3u64 && small_out[0u64] == 10u64 && small_out[1u64] == 20u64 && small_out[2u64] == 30u64);
 
-    // Entrypoint wrapper for domain_closure_slice.
+    // Reuse the ascending rows for a full ordered closure.
     mutable empty_pruned: [u64; 1];
     mutable pending_dom: [u64; 128];
     mutable pending_done: [bool8; 128];
     mutable active: [u64; 72];
     mutable visited: [u64; 72];
     mutable node_domains: [u64; 72];
-    let cl_ep: |req|::ClosureSliceResult = |req|::domain_closure_slice(
+    let cl_ep: |req|::ClosureResult = |req|::domain_closure(
         asc_rows[63u64],
         @asc_rows[..],
         68u64,
