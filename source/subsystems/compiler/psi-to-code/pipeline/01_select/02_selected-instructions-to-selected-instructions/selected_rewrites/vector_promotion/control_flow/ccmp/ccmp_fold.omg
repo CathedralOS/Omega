@@ -4,6 +4,7 @@
 // `cleanup_dead_materialize_i64` from
 // `source-rust/.../src/selected_rewrites/vector_promotion/ccmp.rs`.
 
+use {native_selected_instructions}/conditions.omg;
 use ccmp_model.omg as cm;
 
 public data BlockFoldResult [copy] {
@@ -36,8 +37,8 @@ machine clear_chains_loop(
     terminates by buf.length - chain_index {
     let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
         inst_id: 0u64,
-        head_cond: |cm|::COND_NONE,
-        out_cond: |cm|::COND_NONE,
+        head_cond: |conditions|::NONE,
+        out_cond: |conditions|::NONE,
         uniform_op: |cm|::OP_NONE,
         chain_len: 0u64
     };
@@ -356,11 +357,11 @@ machine classify_bool_select(
     t_vreg: u64,
     f_vreg: u64
 ) -> SelectCand {
-    transition !|cm|::is_valid_cond(sel_cond) {
+    transition !|conditions|::valid(sel_cond) {
         true -> SelectCand {
                 valid: false,
                 op: |cm|::OP_NONE,
-                c2: |cm|::COND_NONE,
+                c2: |conditions|::NONE,
                 inner_vreg: 0u64,
                 const_vreg: 0u64
             },
@@ -377,10 +378,11 @@ machine classify_bool_select(
                     },
                 false -> {
                     transition tc == |cm|::CONST_NONE && fc == 1u8 {
-                        true -> SelectCand {
+                        true ->
+                            SelectCand {
                                 valid: true,
                                 op: |cm|::OP_OR,
-                                c2: |cm|::cond_invert(sel_cond),
+                                c2: |conditions|::encoding(sel_cond).inverse,
                                 inner_vreg: t_vreg,
                                 const_vreg: f_vreg
                             },
@@ -399,14 +401,14 @@ machine classify_bool_select(
                                             SelectCand {
                                                 valid: true,
                                                 op: |cm|::OP_AND,
-                                                c2: |cm|::cond_invert(sel_cond),
+                                                c2: |conditions|::encoding(sel_cond).inverse,
                                                 inner_vreg: f_vreg,
                                                 const_vreg: t_vreg
                                             },
                                         false -> SelectCand {
                                                 valid: false,
                                                 op: |cm|::OP_NONE,
-                                                c2: |cm|::COND_NONE,
+                                                c2: |conditions|::NONE,
                                                 inner_vreg: 0u64,
                                                 const_vreg: 0u64
                                             }
@@ -745,7 +747,7 @@ machine try_fold_select_at(
         true -> no_fold,
         false -> {
             let ins: |cm|::InstRec = insts[select_idx];
-            let sel_ok: bool8 = ins.kind == |cm|::INST_SELECT_I64 && |cm|::is_valid_cond(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
+            let sel_ok: bool8 = ins.kind == |cm|::INST_SELECT_I64 && |conditions|::valid(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
                 && ins.op1_access == |cm|::ACCESS_USE && ins.op2_access == |cm|::ACCESS_DEF && ins.reads_nzcv && !ins.writes_nzcv && ins.simple
                 && !|cm|::nzcv_live_after(insts, inst_count, select_idx, term_reads_nzcv);
             transition !sel_ok {
@@ -801,7 +803,7 @@ machine ccmp_cond_for_op(
     prev_cond: u8
 ) -> u8 {
     transition combine_op == |cm|::OP_OR {
-        true -> |cm|::cond_invert(prev_cond),
+        true -> |conditions|::encoding(prev_cond).inverse,
         false -> prev_cond
     }
 }
@@ -835,7 +837,7 @@ machine try_case_a_then_b(
         new_meta_len: meta_len
     };
     transition cmp2_idx >= insts.length || chain1.first_idx >= insts.length || select_idx >= insts.length || !|cm|::is_valid_combine_op(cand.op)
-            || !|cm|::is_valid_cond(cand.c2) || !|cm|::is_valid_cond(chain1.meta.head_cond) || !|cm|::is_valid_cond(chain1.meta.out_cond) || !meta_has_slot(
+            || !|conditions|::valid(cand.c2) || !|conditions|::valid(chain1.meta.head_cond) || !|conditions|::valid(chain1.meta.out_cond) || !meta_has_slot(
             metas,
             meta_len,
             sel_id

@@ -3,88 +3,11 @@
 // Mirrors:
 // - `selected_rewrites/vector_promotion/flag_reuse.rs`
 // - `selected_rewrites/vector_promotion/ccmp.rs`
-// SelectI64Condition codes:
-// 0 = Equal, 1 = NotEqual, 2 = U64LessThan, 3 = I64LessThan,
-// 4 = U64GreaterOrEqual, 5 = I64GreaterOrEqual, 6 = U64LessOrEqual,
-// 7 = I64LessOrEqual, 8 = U64GreaterThan, 9 = I64GreaterThan, 255 = None
-
-public machine invert_condition(
-    cond: u8
-) -> u8 {
-    match cond {
-        0u8 -> 1u8,
-        1u8 -> 0u8,
-        2u8 -> 4u8,
-        3u8 -> 5u8,
-        4u8 -> 2u8,
-        5u8 -> 3u8,
-        6u8 -> 8u8,
-        7u8 -> 9u8,
-        8u8 -> 6u8,
-        9u8 -> 7u8,
-        _ -> 255u8
-    }
-}
-
-public machine swap_operands_condition(
-    cond: u8
-) -> u8 {
-    match cond {
-        0u8 -> 0u8,
-        1u8 -> 1u8,
-        2u8 -> 8u8,
-        3u8 -> 9u8,
-        4u8 -> 6u8,
-        5u8 -> 7u8,
-        6u8 -> 4u8,
-        7u8 -> 5u8,
-        8u8 -> 2u8,
-        9u8 -> 3u8,
-        _ -> 255u8
-    }
-}
-
-public machine can_materialize_boolean(
-    cond: u8
-) -> bool8 {
-    match cond {
-        0u8 -> true,
-        2u8 -> true,
-        3u8 -> true,
-        6u8 -> true,
-        7u8 -> true,
-        _ -> false
-    }
-}
-
-// AArch64 NZCV 4-bit encodings (N=8, Z=4, C=2, V=1) that make `cond` true or false.
-public machine aarch64_nzcv_true(
-    cond: u8
-) -> u8 {
-    match cond {
-        0u8 -> 4u8,
-        1u8 -> 0u8,
-        2u8 -> 0u8,
-        3u8 -> 8u8,
-        4u8 -> 2u8,
-        5u8 -> 0u8,
-        6u8 -> 4u8,
-        7u8 -> 4u8,
-        8u8 -> 2u8,
-        9u8 -> 0u8,
-        _ -> 0u8
-    }
-}
-
-public machine aarch64_nzcv_false(
-    cond: u8
-) -> u8 {
-    aarch64_nzcv_true(invert_condition(cond))
-}
-
 // Instruction kind codes for flag_reuse block pass:
 // 0 = Other, 1 = CompareI64, 2 = CompareI64Imm, 3 = CompareI64Zero,
 // 4 = MaterializeI64, 5 = MaterializeBool, 6 = SelectI64, 7 = CopyI64
+use {selected_ccmp}/ccmp_model.omg as ccmp;
+use {native_selected_instructions}/conditions.omg;
 public data FlagReuseInst [copy] {
     kind: u8;
     cond: u8;
@@ -185,11 +108,11 @@ machine rewrite_select_targets(
                                     true ->
                                         match nonzero_is_true {
                                             true -> orig_cond,
-                                            false -> invert_condition(orig_cond)
+                                            false -> |conditions|::encoding(orig_cond).inverse
                                         },
                                     false ->
                                         match nonzero_is_true {
-                                            true -> invert_condition(orig_cond),
+                                            true -> |conditions|::encoding(orig_cond).inverse,
                                             false -> orig_cond
                                         }
                                 };
@@ -500,7 +423,7 @@ public machine fold_block_flag_reuse(
                                                                                 match tv == 0u8 && fv == 1u8 {
                                                                                     true -> {
                                                                                         bool_stamps[def_idx] = next_bool_gen;
-                                                                                        bool_conds[def_idx] = invert_condition(row.cond);
+                                                                                        bool_conds[def_idx] = |conditions|::encoding(row.cond).inverse;
                                                                                     },
                                                                                     false -> {}
                                                                                 }
@@ -661,11 +584,11 @@ public machine plan_ccmp_chain_fold(
         true ->
             match q.t_const_val == 1u8 {
                 true -> q.sel_cond,
-                false -> invert_condition(q.sel_cond)
+                false -> |conditions|::encoding(q.sel_cond).inverse
             },
         false ->
             match q.f_const_val == 1u8 {
-                true -> invert_condition(q.sel_cond),
+                true -> |conditions|::encoding(q.sel_cond).inverse,
                 false -> q.sel_cond
             }
     };
@@ -676,20 +599,20 @@ public machine plan_ccmp_chain_fold(
             // Try Case A: keep chain1 first, rewrite cmp2 -> ccmp
             let a_is_imm: bool8 = q.cmp2_kind == 3u8 || (q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64);
             let a_is_reg: bool8 = q.cmp2_kind == 1u8;
-            let a_swap: bool8 = a_is_reg && !can_materialize_boolean(c2) && can_materialize_boolean(swap_operands_condition(c2));
+            let a_swap: bool8 = a_is_reg && !|ccmp|::cond_can_materialize_boolean(c2) && |ccmp|::cond_can_materialize_boolean(|conditions|::encoding(c2).swapped);
             let eff_c2: u8 = match a_swap {
-                true -> swap_operands_condition(c2),
+                true -> |conditions|::encoding(c2).swapped,
                 false -> c2
             };
-            match (a_is_imm || a_is_reg) && can_materialize_boolean(eff_c2) {
+            match (a_is_imm || a_is_reg) && |ccmp|::cond_can_materialize_boolean(eff_c2) {
                 true -> {
                     let ccmp_cond: u8 = match op == 1u8 {
-                        true -> invert_condition(q.chain_out_cond),
+                        true -> |conditions|::encoding(q.chain_out_cond).inverse,
                         false -> q.chain_out_cond
                     };
                     let nzcv: u8 = match op == 1u8 {
-                        true -> aarch64_nzcv_true(eff_c2),
-                        false -> aarch64_nzcv_false(eff_c2)
+                        true -> |ccmp|::cond_aarch64_nzcv_true(eff_c2),
+                        false -> |ccmp|::cond_aarch64_nzcv_false(eff_c2)
                     };
                     let imm5: u8 = match q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64 {
                         true -> q.cmp2_imm as u8,
@@ -715,16 +638,16 @@ public machine plan_ccmp_chain_fold(
                     let uniform_ok: bool8 = q.chain_len == 1u32 || q.chain_uniform_op == op;
                     let b_is_imm: bool8 = q.head_cmp_kind == 3u8 || (q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64);
                     let b_is_reg: bool8 = q.head_cmp_kind == 1u8;
-                    match uniform_ok && q.cmp2_inputs_safe && q.span_flags_clean && (b_is_imm || b_is_reg) && can_materialize_boolean(q.chain_out_cond) {
+                    match uniform_ok && q.cmp2_inputs_safe && q.span_flags_clean && (b_is_imm || b_is_reg) && |ccmp|::cond_can_materialize_boolean(q.chain_out_cond) {
                         false -> empty_ccmp_plan(),
                         true -> {
                             let ccmp_cond: u8 = match op == 1u8 {
-                                true -> invert_condition(c2),
+                                true -> |conditions|::encoding(c2).inverse,
                                 false -> c2
                             };
                             let nzcv: u8 = match op == 1u8 {
-                                true -> aarch64_nzcv_true(q.chain_head_cond),
-                                false -> aarch64_nzcv_false(q.chain_head_cond)
+                                true -> |ccmp|::cond_aarch64_nzcv_true(q.chain_head_cond),
+                                false -> |ccmp|::cond_aarch64_nzcv_false(q.chain_head_cond)
                             };
                             let imm5: u8 = match q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64 {
                                 true -> q.head_cmp_imm as u8,

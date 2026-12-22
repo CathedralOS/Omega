@@ -3,6 +3,7 @@
 // 1:1 port of `fold_select_flag_reuse` from
 // `source-rust/.../src/selected_rewrites/vector_promotion/flag_reuse.rs`.
 
+use {native_selected_instructions}/conditions.omg;
 use flag_state.omg as fs;
 
 public data SelectTarget [copy] {
@@ -110,22 +111,22 @@ machine mapped_select_cond(
     orig_cond: u8,
     nonzero_is_true: bool8
 ) -> u8 {
-    transition sel_cond == |fs|::COND_NE {
+    transition sel_cond == |conditions|::NE {
         true -> {
             transition nonzero_is_true {
                 true -> orig_cond,
-                false -> |fs|::cond_invert(orig_cond)
+                false -> |conditions|::encoding(orig_cond).inverse
             }
         },
         false -> {
-            transition sel_cond == |fs|::COND_EQ {
+            transition sel_cond == |conditions|::EQ {
                 true -> {
                     transition nonzero_is_true {
-                        true -> |fs|::cond_invert(orig_cond),
+                        true -> |conditions|::encoding(orig_cond).inverse,
                         false -> orig_cond
                     }
                 },
-                false -> |fs|::COND_NONE
+                false -> |conditions|::NONE
             }
         }
     }
@@ -149,7 +150,7 @@ machine scan_flag_consumers_loop(
             transition cand.reads_nzcv {
                 true -> {
                     let mapped: u8 = select_mapped_if(cand, orig_cond, nonzero_is_true);
-                    transition mapped == |fs|::COND_NONE || t_len >= targets.length {
+                    transition mapped == |conditions|::NONE || t_len >= targets.length {
                         true -> ConsumerScan { can_fold: false, hit_flag_write: false, target_len: t_len },
                         false -> {
                             targets[t_len] = SelectTarget { inst_idx: scan_index, new_cond: mapped };
@@ -182,7 +183,7 @@ machine select_mapped_if(
 ) -> u8 {
     transition cand.kind == |fs|::INST_SELECT_I64 {
         true -> mapped_select_cond(cand.cond, orig_cond, nonzero_is_true),
-        false -> |fs|::COND_NONE
+        false -> |conditions|::NONE
     }
 }
 
@@ -192,17 +193,17 @@ machine eval_term_new_cond(
     nonzero_is_true: bool8
 ) -> u8 {
     transition term.has_operands || term.has_op_cont {
-        true -> |fs|::COND_NONE,
+        true -> |conditions|::NONE,
         false -> {
             let raw: u8 = term_raw_cond(term.kind, orig_cond, nonzero_is_true);
-            transition raw == |fs|::COND_NE || raw == |fs|::COND_EQ {
+            transition raw == |conditions|::NE || raw == |conditions|::EQ {
                 true -> raw,
                 false -> {
-                    let branchable_cmp: bool8 = raw == |fs|::COND_ULT || raw == |fs|::COND_ILT || raw == |fs|::COND_UGE || raw == |fs|::COND_IGE
-                        || raw == |fs|::COND_ULE || raw == |fs|::COND_UGT;
+                    let branchable_cmp: bool8 = raw == |conditions|::ULT || raw == |conditions|::ILT || raw == |conditions|::UGE || raw == |conditions|::IGE
+                        || raw == |conditions|::ULE || raw == |conditions|::UGT;
                     transition branchable_cmp && !term.has_case_dispatch_cont {
                         true -> raw,
-                        false -> |fs|::COND_NONE
+                        false -> |conditions|::NONE
                     }
                 }
             }
@@ -219,18 +220,18 @@ machine term_raw_cond(
         true -> {
             transition nonzero_is_true {
                 true -> orig_cond,
-                false -> |fs|::cond_invert(orig_cond)
+                false -> |conditions|::encoding(orig_cond).inverse
             }
         },
         false -> {
             transition kind == |fs|::TERM_CBR_ZERO {
                 true -> {
                     transition nonzero_is_true {
-                        true -> |fs|::cond_invert(orig_cond),
+                        true -> |conditions|::encoding(orig_cond).inverse,
                         false -> orig_cond
                     }
                 },
-                false -> |fs|::COND_NONE
+                false -> |conditions|::NONE
             }
         }
     }
@@ -291,7 +292,7 @@ machine rewrite_term_with_cond(
     term: |fs|::TermRec,
     new_cond: u8
 ) -> |fs|::TermRec {
-    transition new_cond == |fs|::COND_NONE {
+    transition new_cond == |conditions|::NONE {
         true -> term,
         false -> {
             let new_kind: u8 = term_kind_for_cond(new_cond);
@@ -313,10 +314,10 @@ machine rewrite_term_with_cond(
 machine term_kind_for_cond(
     c: u8
 ) -> u8 {
-    transition c == |fs|::COND_NE {
+    transition c == |conditions|::NE {
         true -> |fs|::TERM_CBR_NONZERO,
         false -> {
-            transition c == |fs|::COND_EQ {
+            transition c == |conditions|::EQ {
                 true -> |fs|::TERM_CBR_ZERO,
                 false -> |fs|::TERM_CBR_COND
             }
@@ -337,7 +338,7 @@ machine invalidate_vreg_on_write(
         false -> live_cmp,
         true -> {
             _ = set_u8_if(const_01, v, |fs|::CONST_NONE);
-            _ = set_u8_if(bool_producers, v, |fs|::COND_NONE);
+            _ = set_u8_if(bool_producers, v, |conditions|::NONE);
             transition |fs|::live_cmp_uses_vreg(live_cmp, v) {
                 true -> |fs|::live_cmp_none(),
                 false -> live_cmp
@@ -368,11 +369,11 @@ machine record_producer_state(
                 },
                 false -> {
                     transition ins.kind == |fs|::INST_MAT_BOOL && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF && ins.reads_nzcv
-                            && ins.cond <= |fs|::COND_IGT {
+                            && ins.cond <= |conditions|::IGT {
                         true -> set_u8_if(bool_producers, ins.op0, ins.cond),
                         false -> {
                             transition ins.kind == |fs|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |fs|::ACCESS_USE && ins.op1_access == |fs|::ACCESS_USE
-                                    && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |fs|::COND_IGT {
+                                    && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |conditions|::IGT {
                                 true -> {
                                     let t: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
                                     let f: u8 = get_u8_at(const_01, ins.op1, |fs|::CONST_NONE);
@@ -380,7 +381,7 @@ machine record_producer_state(
                                         true -> set_u8_if(bool_producers, ins.op2, ins.cond),
                                         false -> {
                                             transition t == 0u8 && f == 1u8 {
-                                                true -> set_u8_if(bool_producers, ins.op2, |fs|::cond_invert(ins.cond)),
+                                                true -> set_u8_if(bool_producers, ins.op2, |conditions|::encoding(ins.cond).inverse),
                                                 false -> 0u64
                                             }
                                         }
@@ -390,9 +391,9 @@ machine record_producer_state(
                                     transition (ins.kind == |fs|::INST_COPY_I64 || ins.kind == |fs|::INST_ZEXT_U8) && ins.op_count == 2u8 && ins.op0_access == |fs|::ACCESS_USE
                                             && ins.op1_access == |fs|::ACCESS_DEF {
                                         true -> {
-                                            let bp: u8 = get_u8_at(bool_producers, ins.op0, |fs|::COND_NONE);
+                                            let bp: u8 = get_u8_at(bool_producers, ins.op0, |conditions|::NONE);
                                             let c01: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
-                                            _ = set_u8_if_valid(bool_producers, ins.op1, bp, |fs|::COND_NONE);
+                                            _ = set_u8_if_valid(bool_producers, ins.op1, bp, |conditions|::NONE);
                                             set_u8_if_valid(const_01, ins.op1, c01, |fs|::CONST_NONE)
                                         },
                                         false -> 0u64
@@ -449,7 +450,7 @@ machine forward_scan_loop(
                     let ins: |fs|::InstRec = insts[inst_index];
                     let bcmp: |fs|::BoolCmpOperand = |fs|::extract_bool_compare_operand(ins, inst_index);
                     let orig_cond: u8 = get_orig_cond_if(bcmp.valid && !ins.has_mem_access, bool_producers, bcmp.vreg);
-                    transition orig_cond != |fs|::COND_NONE {
+                    transition orig_cond != |conditions|::NONE {
                         true -> {
                             let scan: ConsumerScan = scan_flag_consumers_loop(
                                 insts,
@@ -463,8 +464,8 @@ machine forward_scan_loop(
                             let succ_blocks: bool8 = !scan.hit_flag_write && |fs|::term_succ_reads_nzcv(st.term);
                             let need_term: bool8 = !scan.hit_flag_write && st.term.reads_nzcv;
                             let term_cond: u8 = eval_term_cond_if(scan.can_fold && !succ_blocks && need_term, st.term, orig_cond, bcmp.nonzero_is_true);
-                            let term_ok: bool8 = !need_term || term_cond != |fs|::COND_NONE;
-                            let do_fold: bool8 = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |fs|::COND_NONE);
+                            let term_ok: bool8 = !need_term || term_cond != |conditions|::NONE;
+                            let do_fold: bool8 = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |conditions|::NONE);
                             transition do_fold {
                                 true -> {
                                     _ = apply_select_targets_loop(insts, targets, scan.target_len, 0u64);
@@ -516,8 +517,8 @@ machine get_orig_cond_if(
     v: u64
 ) -> u8 {
     transition enabled {
-        true -> get_u8_at(bool_producers, v, |fs|::COND_NONE),
-        false -> |fs|::COND_NONE
+        true -> get_u8_at(bool_producers, v, |conditions|::NONE),
+        false -> |conditions|::NONE
     }
 }
 
@@ -529,7 +530,7 @@ machine eval_term_cond_if(
 ) -> u8 {
     transition need_term {
         true -> eval_term_new_cond(term, orig_cond, nonzero_is_true),
-        false -> |fs|::COND_NONE
+        false -> |conditions|::NONE
     }
 }
 
@@ -573,7 +574,7 @@ machine advance_nzcv_write(
 ) -> |fs|::LiveCompare {
     transition ins.writes_nzcv {
         true -> {
-            _ = clear_u8_val(bool_producers, |fs|::COND_NONE, 0u64);
+            _ = clear_u8_val(bool_producers, |conditions|::NONE, 0u64);
             cur_cmp
         },
         false -> prev_cmp
@@ -855,7 +856,7 @@ public machine fold_block_flag_reuse_guarded(
         true -> FoldResult { changed: false, kept_len: inst_count, term: term },
         false -> {
             _ = clear_u8_val(const_01, |fs|::CONST_NONE, 0u64);
-            _ = clear_u8_val(bool_producers, |fs|::COND_NONE, 0u64);
+            _ = clear_u8_val(bool_producers, |conditions|::NONE, 0u64);
             _ = clear_bool_limit(delete_flags, 0u64, inst_count);
             let st: PassState = forward_scan_loop(
                 0u64,

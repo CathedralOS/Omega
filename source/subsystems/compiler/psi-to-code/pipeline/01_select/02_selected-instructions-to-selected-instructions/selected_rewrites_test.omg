@@ -16,7 +16,6 @@ use {cleanup}/cleanup.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {encoded_scalar_specialization}/encoded_scalar_specialization.omg as encoded;
-use {flag_ccmp_addr_cse}/flag_reuse_and_ccmp.omg as flag_ccmp;
 use {if_convert}/arm_lowering_and_branch_extract.omg as if_convert;
 use {licm_and_slot_analysis}/licm.omg as dominators;
 use {licm}/licm.omg;
@@ -54,10 +53,7 @@ use {selected_aegraph_trial}/model/context.omg as trial_context;
 use {selected_aegraph_trial}/model/trial_model.omg as trial;
 use {selected_aegraph_trial}/passes/chain.omg as chains;
 use {selected_aegraph_trial}/passes/screen.omg;
-use {selected_ccmp}/ccmp_model.omg as ccmp;
-use {selected_constant_condition_rewrites}/constant_boolean.omg as booleans;
 use {selected_copy_and_extension_rewrites}/copied_call_operand.omg as copies;
-use {selected_flag_reuse}/flag_state.omg as flags;
 use {selected_literal_fold_rewrites}/rewrite/actions_and_rewrite.omg as literals;
 use {selected_pair_memory}/pair_model.omg as pairs;
 use {selected_strength_reduce}/analysis/range_and_shift.omg as sr_rs;
@@ -360,9 +356,6 @@ public machine test_address_and_condition_queries()
     require_ok(|cleanup_passes|::ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
     require_ok(|promotion|::is_specializable_inline_codec(8u64));
     require_ok(!|promotion|::is_specializable_inline_codec(3u64));
-    require_ok(|ccmp|::cond_invert(0u8) == 1u8);
-    require_ok(|flags|::cond_invert(0u8) == 1u8);
-    require_ok(|flag_ccmp|::aarch64_nzcv_true(0u8) == 4u8);
     require_ok(|dominators|::dominates_flat(@dom_bits[..], 0u64, 0u64));
     require_ok(|literals|::partition_point_u32(@sorted_u32[..], 20u32) == 1u64);
     require_ok(|immediates|::is_power_of_two_u64(64u64));
@@ -383,7 +376,6 @@ machine test_rewrite_predicates()
     require_ok(|blocks|::sym_unknown().kind == |blocks|::SYM_UNKNOWN);
     require_ok(check_ci_empty_lookup());
     require_ok(check_cln_empty_gpr());
-    require_ok(|booleans|::declared_bool_consumer(4u8));
     require_ok(!|copies|::declared_call_consumer(0u8));
     require_ok(|encoded|::const_bottom().state == |encoded|::LATTICE_BOTTOM);
     require_ok(check_ifc_empty_origin());
@@ -406,7 +398,6 @@ machine test_rewrite_predicates()
     require_ok(|strength|::decompose_mul_constant(3u64, 3u8, 3u8).kind != 0u8);
     require_ok(check_sp_empty_reach());
     require_ok(!|trial|::trial_spec_valid(2u8, 0u64));
-    require_ok(!|booleans|::declared_bool_consumer(0u8));
     require_ok(!check_po_discovery(0u64));
     require_ok(|strength|::decompose_mul_constant(13u64, 3u8, 3u8).kind == 0u8);
 }

@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use flag_ccmp_addr_cse_test.omg as ftest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "flag_ccmp_addr_cse" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../representations/selected-instructions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../ccmp" }));
     _ = builder.tests.group::<|ftest|::FlagCcmpAddrCseTests::run, |ftest|::run_flag_ccmp_addr_cse_test>();
 }

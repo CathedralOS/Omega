@@ -1,6 +1,7 @@
 // Stage 02 rewrites the selected program in place. The packed, surviving
 // instruction stream is the input to register allocation.
 
+use {native_selected_instructions}/conditions.omg;
 use function_registers.omg as fresh;
 use memory_values.omg as memory;
 use pack_selected_blocks.omg as packing;
@@ -9,7 +10,6 @@ use compare_flags.omg as flags;
 use available_comparisons.omg as available;
 use instruction_uses.omg as operands;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
-use {selected_constant_condition_rewrites}/constant_boolean.omg as boolean;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {address_mode_fold}/address_mode_fold.omg as addr_mode;
@@ -17,7 +17,6 @@ use {cleanup_passes}/cleanup_passes.omg as clean_pass;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {native_selected_instructions}/shifted_alu.omg;
 use {scalar_immediates}/bitwise_and_shift_folds.omg as scalar_imm;
-use {selected_ccmp}/ccmp_model.omg as ccmp_mod;
 use {native_machine_forms}/aarch64_logical_immediate.omg as a64_imm;
 use {strength_reduce_and_cleanup}/strength_reduce.omg as strength_red;
 
@@ -1392,84 +1391,6 @@ machine signed_rem_u64(
     }
 }
 
-machine eval_branch_condition(
-    branch_cond: u64,
-    lhs: u64,
-    rhs: u64
-) -> bool8 {
-    eval_mat_bool_condition(branch_cond_to_mat_bool_aux(branch_cond, false), lhs, rhs) != 0
-}
-
-machine eval_mat_bool_condition(
-    aux_kind: u8,
-    lhs: u64,
-    rhs: u64
-) -> u64 {
-    let consumer: u8 = match {
-        aux_kind == 0 || aux_kind == 5 -> |boolean|::SEM_MAT_BOOL_EQ,
-        aux_kind == 1 || aux_kind == 6 -> |boolean|::SEM_MAT_BOOL_I64_LT,
-        aux_kind == 2 || aux_kind == 7 -> |boolean|::SEM_MAT_BOOL_U64_LT,
-        aux_kind == 3 || aux_kind == 8 -> |boolean|::SEM_MAT_BOOL_I64_LE,
-        _ -> |boolean|::SEM_MAT_BOOL_U64_LE
-    };
-    let value: u64 = |boolean|::decided_boolean_value(consumer, lhs, rhs);
-    match aux_kind >= 5 {
-        true -> value ^ 1,
-        false -> value
-    }
-}
-
-machine invert_mat_bool_aux(
-    aux_kind: u8
-) -> u8 {
-    match aux_kind {
-        0u8 -> 5u8, // !EQ -> NE
-        1u8 -> 6u8, // !ILT -> IGE
-        2u8 -> 7u8, // !ULT -> UGE
-        3u8 -> 8u8, // !ILE -> IGT
-        4u8 -> 9u8, // !ULE -> UGT
-        5u8 -> 0u8, // !NE -> EQ
-        6u8 -> 1u8, // !IGE -> ILT
-        7u8 -> 2u8, // !UGE -> ULT
-        8u8 -> 3u8, // !IGT -> ILE
-        _ -> 4u8 // !UGT (9) -> ULE
-    }
-}
-
-machine branch_cond_to_mat_bool_aux(
-    branch_cond_kind: u64,
-    invert: bool8
-) -> u8 {
-    match invert {
-        false ->
-            match branch_cond_kind {
-                2u64 -> 5u8, // NE
-                3u64 -> 0u8, // EQ
-                4u64 -> 2u8, // ULT
-                5u64 -> 1u8, // ILT
-                6u64 -> 7u8, // UGE
-                7u64 -> 6u8, // IGE
-                8u64 -> 4u8, // ULE
-                9u64 -> 9u8, // UGT
-                10u64 -> 3u8, // ILE
-                _ -> 8u8 // IGT (11)
-            },
-        true ->
-            match branch_cond_kind {
-                2u64 -> 0u8, // !NE -> EQ
-                3u64 -> 5u8, // !EQ -> NE
-                4u64 -> 7u8, // !ULT -> UGE
-                5u64 -> 6u8, // !ILT -> IGE
-                6u64 -> 2u8, // !UGE -> ULT
-                7u64 -> 1u8, // !IGE -> ILT
-                8u64 -> 9u8, // !ULE -> UGT
-                9u64 -> 4u8, // !UGT -> ULE
-                10u64 -> 8u8, // !ILE -> IGT
-                _ -> 3u8 // !IGT -> ILE
-            }
-    }
-}
-
 machine eval_scalar_bit_op(
     aux: u8,
     width: u8,
@@ -1563,13 +1484,16 @@ machine try_fold_constant_or_self_cancel_flag_free(
         op == |selected_ir|::SEL_OP_MAT_BOOL && constants.rules.fold_booleans && constants.flags.known && inst.auxiliary_kind <= 9 ->
             ConstantFoldOutcome {
                 kind: 1u8,
-                value: eval_mat_bool_condition(inst.auxiliary_kind, constants.flags.left, constants.flags.right),
+                value: match |conditions|::evaluate(|conditions|::from_boolean(inst.auxiliary_kind), constants.flags.left, constants.flags.right) {
+                    true -> 1u64,
+                    false -> 0u64
+                },
                 copy_src: 0u64
             },
         constants.rules.scalar && op == |selected_ir|::SEL_OP_CSEL && inst.shift_amount == |selected_ir|::SEL_CSEL_PLAIN && inst.source_left_vreg == inst.source_right_vreg ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_CSEL && constants.rules.fold_booleans && constants.flags.known && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
-            match eval_branch_condition(inst.auxiliary_kind as u64, constants.flags.left, constants.flags.right) {
+            match |conditions|::evaluate(|conditions|::from_branch(inst.auxiliary_kind as u64), constants.flags.left, constants.flags.right) {
                 true -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
                 false ->
                     match {
@@ -1808,30 +1732,6 @@ machine try_fold_constant_or_self_cancel_flag_free(
         (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         _ -> none_res
-    }
-}
-
-machine is_valid_ccmp_cond(
-    branch_cond: u64
-) -> bool8 {
-    branch_cond >= 2u64 && branch_cond <= 11u64
-}
-
-machine to_ccmp_cond(
-    branch_cond: u64
-) -> u8 {
-    match branch_cond {
-        2u64 -> |ccmp_mod|::COND_NE,
-        3u64 -> |ccmp_mod|::COND_EQ,
-        4u64 -> |ccmp_mod|::COND_ULT,
-        5u64 -> |ccmp_mod|::COND_ILT,
-        6u64 -> |ccmp_mod|::COND_UGE,
-        7u64 -> |ccmp_mod|::COND_IGE,
-        8u64 -> |ccmp_mod|::COND_ULE,
-        9u64 -> |ccmp_mod|::COND_UGT,
-        10u64 -> |ccmp_mod|::COND_ILE,
-        11u64 -> |ccmp_mod|::COND_IGT,
-        _ -> |ccmp_mod|::COND_NE
     }
 }
 
@@ -3120,7 +3020,10 @@ machine rewrite_block_instructions_loop(
                                     program.instructions[cursor].source_left_vreg = 0u64;
                                     program.instructions[cursor].source_right_vreg = 0u64;
                                     program.instructions[cursor].immediate_value = 0u64;
-                                    program.instructions[cursor].auxiliary_kind = invert_mat_bool_aux(constants.live_mat_bool_aux);
+                                    program.instructions[cursor].auxiliary_kind = |conditions|::oriented(
+                                        |conditions|::from_boolean(constants.live_mat_bool_aux),
+                                        true
+                                    ).auxiliary;
                                     program.instructions[cursor].reads_flags = true;
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
@@ -3140,7 +3043,10 @@ machine rewrite_block_instructions_loop(
                             let is_bool_inv: bool8 = lhs_const && rhs_const && constants.values[csel_lhs] == 0u64 && constants.values[csel_rhs] == 1u64;
                             match is_bool_true || is_bool_inv {
                                 true -> {
-                                    let mb_aux: u8 = branch_cond_to_mat_bool_aux(program.instructions[cursor].auxiliary_kind as u64, is_bool_inv);
+                                    let mb_aux: u8 = |conditions|::oriented(
+                                        |conditions|::from_branch(program.instructions[cursor].auxiliary_kind as u64),
+                                        is_bool_inv
+                                    ).auxiliary;
                                     program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
                                     program.instructions[cursor].source_left_vreg = 0u64;
                                     program.instructions[cursor].source_right_vreg = 0u64;
@@ -3920,65 +3826,6 @@ machine compact_block(
     }
 }
 
-machine map_mat_bool_aux_to_branch_cond(
-    aux_kind: u8,
-    invert_branch: bool8
-) -> u64 {
-    match aux_kind {
-        0u8 ->
-            match invert_branch {
-                true -> 2u64, // !EQ -> NE
-                false -> 3u64 // EQ
-            },
-        1u8 ->
-            match invert_branch {
-                true -> 7u64, // !ILT -> IGE
-                false -> 5u64 // ILT
-            },
-        2u8 ->
-            match invert_branch {
-                true -> 6u64, // !ULT -> UGE
-                false -> 4u64 // ULT
-            },
-        3u8 ->
-            match invert_branch {
-                true -> 11u64, // !ILE -> IGT
-                false -> 10u64 // ILE
-            },
-        4u8 ->
-            match invert_branch {
-                true -> 9u64, // !ULE -> UGT
-                false -> 8u64 // ULE
-            },
-        5u8 ->
-            match invert_branch {
-                true -> 3u64, // !NE -> EQ
-                false -> 2u64 // NE
-            },
-        6u8 ->
-            match invert_branch {
-                true -> 5u64, // !IGE -> ILT
-                false -> 7u64 // IGE
-            },
-        7u8 ->
-            match invert_branch {
-                true -> 4u64, // !UGE -> ULT
-                false -> 6u64 // UGE
-            },
-        8u8 ->
-            match invert_branch {
-                true -> 10u64, // !IGT -> ILE
-                false -> 11u64 // IGT
-            },
-        9u8 ->
-            match invert_branch {
-                true -> 8u64, // !UGT -> ULE
-                false -> 9u64 // UGT
-            },
-        _ -> 0u64
-    }
-}
-
 machine prev_flag_writer_is_cmp(
     program: @|selected_ir|::SelectedInstructionProgram,
     start_pos: u64,
@@ -4021,15 +3868,15 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
             match is_cmp_pair {
                 false -> false,
                 true -> {
-                    let fused_cond: u64 = map_mat_bool_aux_to_branch_cond(last_inst.auxiliary_kind, term.branch_condition_kind == 3u64);
+                    let fused_cond: u64 = |conditions|::oriented(|conditions|::from_boolean(last_inst.auxiliary_kind), term.branch_condition_kind == 3u64).branch;
                     match fused_cond != 0u64 {
                         false -> false,
                         true -> {
                             program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
                             program.terminators[block_cursor].condition_vreg = 0u64;
                             program.terminators[block_cursor].branch_condition_kind = fused_cond;
-                            let ccmp_cond: u8 = to_ccmp_cond(fused_cond);
-                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                            let ccmp_cond: u8 = |conditions|::from_branch(fused_cond);
+                            program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_cond).inverse;
                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                             true
                         }
@@ -4087,12 +3934,13 @@ machine rewrite_blocks_loop(
                                 },
                                 false -> {}
                             };
-                            // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`,
+                            // Annotate conditional branch terminators with inverted condition from the selected condition encoding,
                             // or fold constant-condition `SEL_TERM_COND_BRANCH` / `SEL_TERM_TEST_BIT_BRANCH` directly into `SEL_TERM_JUMP`.
                             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                             let is_cond_branch: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
                             let is_test_bit_branch: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                            transition (is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind)) || (is_test_bit_branch && term.branch_condition_kind >= 128u64) {
+                            transition (is_cond_branch && !|conditions|::valid(|conditions|::from_branch(term.branch_condition_kind))) || (is_test_bit_branch
+                                    && term.branch_condition_kind >= 128u64) {
                                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION, block_cursor),
                                 false -> {
                                     let can_fold_const_branch: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
@@ -4101,7 +3949,7 @@ machine rewrite_blocks_loop(
                                     let can_fold_const_test_bit: bool8 = constants.rules.fold_branches && is_test_bit_branch && term.condition_vreg < MAX_REWRITE_VREGS
                                         && constants.known[term.condition_vreg];
                                     let can_fold_const_fused: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
-                                        && constants.flags.known && is_valid_ccmp_cond(term.branch_condition_kind);
+                                        && constants.flags.known && |conditions|::valid(|conditions|::from_branch(term.branch_condition_kind));
                                     match {
                                         can_fold_const_branch && term.condition_vreg < MAX_REWRITE_VREGS -> {
                                             let cond_val: u64 = constants.values[term.condition_vreg];
@@ -4146,8 +3994,8 @@ machine rewrite_blocks_loop(
                                             program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                         },
                                         can_fold_const_fused -> {
-                                            let branch_taken: bool8 = eval_branch_condition(
-                                                term.branch_condition_kind,
+                                            let branch_taken: bool8 = |conditions|::evaluate(
+                                                |conditions|::from_branch(term.branch_condition_kind),
                                                 constants.flags.left,
                                                 constants.flags.right
                                             );
@@ -4190,14 +4038,14 @@ machine rewrite_blocks_loop(
                                                                     program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                                                 },
                                                                 false -> {
-                                                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                                    let ccmp_cond: u8 = |conditions|::from_branch(term.branch_condition_kind);
+                                                                    program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_cond).inverse;
                                                                 }
                                                             };
                                                         },
                                                         false -> {
-                                                            let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                            let ccmp_cond: u8 = |conditions|::from_branch(term.branch_condition_kind);
+                                                            program.terminators[block_cursor].inverted_condition_code = |conditions|::encoding(ccmp_cond).inverse;
                                                         }
                                                     };
                                                 }
@@ -4922,7 +4770,7 @@ machine build_if_convert_select_inst(
                 opcode: |selected_ir|::SEL_OP_MAT_BOOL,
                 register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
                 destination_vreg: res_vreg,
-                auxiliary_kind: branch_cond_to_mat_bool_aux(branch_cond, bool_inverted),
+                auxiliary_kind: |conditions|::oriented(|conditions|::from_branch(branch_cond), bool_inverted).auxiliary,
                 reads_flags: true,
                 ..
             },

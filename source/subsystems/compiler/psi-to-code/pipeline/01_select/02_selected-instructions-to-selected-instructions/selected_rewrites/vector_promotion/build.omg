@@ -11,9 +11,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "addressing/pair-memory-and-cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "block-state" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/ccmp" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/flag-ccmp-addr-cse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/flag-reuse" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/if-convert" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar/encoded-scalar-specialization" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar/scalar-float-promotion" }));

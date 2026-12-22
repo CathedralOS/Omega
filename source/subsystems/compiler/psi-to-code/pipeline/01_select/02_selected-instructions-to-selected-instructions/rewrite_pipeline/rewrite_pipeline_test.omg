@@ -1,3 +1,4 @@
+use {native_selected_instructions}/conditions.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/arithmetic.omg;
@@ -1753,6 +1754,85 @@ public machine test_constant_flags_wait_for_late_predecessors(
                     ..
                 };
                 chain(program, slot + 1)
+            }
+        }
+    }
+}
+
+public machine test_selected_condition_encodings_and_constant_folds(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap {
+    // Expected results for u64::MAX against one distinguish signed order
+    // from unsigned order. Equal operands distinguish strict comparisons.
+    let unequal: [bool8; 10] = [
+        false,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false
+    ];
+    let equal: [bool8; 10] = [
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false
+    ];
+    let branch: [u64; 10] = [3, 2, 4, 5, 6, 7, 8, 10, 9, 11];
+    let auxiliary: [u8; 10] = [0, 5, 2, 1, 7, 6, 4, 3, 9, 8];
+    check(@unequal[..], @equal[..], @branch[..], @auxiliary[..], 0);
+    require_ok(|conditions|::from_boolean(10) == |conditions|::NONE);
+    require_ok(|conditions|::from_branch(1) == |conditions|::NONE && |conditions|::from_branch(12) == |conditions|::NONE);
+    require_ok(!|conditions|::evaluate(|conditions|::NONE, 1, 1));
+
+    // Exercise both consumer encodings at once with signed -1 < 1.
+    seed_comparison_diamond(@mutable bufs.selected_program);
+    bufs.selected_program.instructions[0].immediate_value = 18446744073709551615u64;
+    bufs.selected_program.instructions[1].immediate_value = 1;
+    bufs.selected_program.instructions[3].auxiliary_kind = 1;
+    bufs.selected_program.terminators[0].branch_condition_kind = 5;
+    let folds: |selections|::OptimizationSelections = |selections|::OptimizationSelections {
+        mask: |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD) | |catalog|::opt_bit(|catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD)
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program, folds) == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.terminators[0].terminator_kind == |selected_ir|::SEL_TERM_JUMP && bufs.selected_program.terminators[0].taken_target_block == 2);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3].immediate_value == 1);
+
+    machine check(
+        unequal: @[bool8],
+        equal: @[bool8],
+        branch: @[u64],
+        auxiliary: @[u8],
+        i: u64
+    )
+        crashes? Trap
+        requires unequal.length == 10 && equal.length == 10 && branch.length == 10 && auxiliary.length == 10 && i <= 10
+        terminates by 10 - i {
+        transition i < 10 {
+            false -> {},
+            true -> {
+                let code: u8 = i as u8;
+                let row: |conditions|::Encoding = |conditions|::encoding(code);
+                require_ok(row.branch == branch[i] && row.auxiliary == auxiliary[i]);
+                require_ok(|conditions|::from_branch(row.branch) == code && |conditions|::from_boolean(row.auxiliary) == code);
+                require_ok(|conditions|::encoding(row.inverse).inverse == code && |conditions|::encoding(row.swapped).swapped == code);
+                require_ok(|conditions|::evaluate(code, 18446744073709551615u64, 1) == unequal[i]);
+                require_ok(|conditions|::evaluate(code, 42, 42) == equal[i]);
+                require_ok(|conditions|::evaluate(row.inverse, 18446744073709551615u64, 1) != unequal[i]);
+                require_ok(|conditions|::evaluate(row.swapped, 1, 18446744073709551615u64) == unequal[i]);
+                check(unequal, equal, branch, auxiliary, i + 1)
             }
         }
     }

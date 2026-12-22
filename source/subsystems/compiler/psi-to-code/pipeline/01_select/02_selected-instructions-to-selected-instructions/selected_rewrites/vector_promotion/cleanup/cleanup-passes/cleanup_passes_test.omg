@@ -40,18 +40,9 @@ machine assert_eq_u8(
     require_true(actual == expected);
 }
 
-public machine test_select_conditions_tbl_bytes_and_range_overlap()
+public machine test_tbl_bytes_and_range_overlap()
     satisfies CleanupPassesTests::run
     crashes? Trap {
-    // Signed vs unsigned comparisons around -1 (u64::MAX) vs 1.
-    let neg1: u64 = |cp|::ALL_BITS_U64;
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_U64_LT, neg1, 1u64), false);
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_I64_LT, neg1, 1u64), true);
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_I64_GT, 1u64, neg1), true);
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_U64_GT, neg1, 1u64), true);
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_EQUAL, 42u64, 42u64), true);
-    assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_NOT_EQUAL, 42u64, 43u64), true);
-
     // x86 tbl byte sanitization: bytes < 16 or >= 128 are valid; 16..127 invalid.
     // 0x80_0f_00_ff_01_02_03_04 -> all bytes valid.
     assert_eq_bool(|cp|::bytes_already_valid_for_x86_tbl(0x800f00ff01020304u64), true);

@@ -1,6 +1,5 @@
 use address_cse.omg as acse;
 use flag_reuse_and_ccmp.omg as frc;
-use flag_ccmp_addr_cse_entrypoints.omg as entry;
 
 public trait FlagCcmpAddrCseTests {
     machine run()
@@ -1003,10 +1002,9 @@ public machine test_address_cse_entry_defs_and_structural_case_edge_roles()
     require_true(!|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_CASE_PARAMETER));
 }
 
-public machine test_wired_all_flag_ccmp_addr_cse_entrypoints()
+public machine test_address_cse_structural_and_parameter_edges()
     satisfies FlagCcmpAddrCseTests::run
     crashes? Trap {
-    require_true(|entry|::flag_ccmp_is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_STRUCTURAL));
-    require_true(!|entry|::flag_ccmp_is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_PARAMETER));
-    require_true(|entry|::flag_ccmp_invert_condition(0u8) == 1u8);
+    require_true(|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_STRUCTURAL));
+    require_true(!|acse|::is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_PARAMETER));
 }

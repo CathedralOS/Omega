@@ -17,17 +17,13 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-state" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/call-inlining" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/ccmp" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/cleanup-passes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/constant-condition-rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/copy-and-extension-rewrites" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/encoded-scalar-specialization" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/flag-ccmp-addr-cse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/flag-reuse" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/if-convert" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm-and-slot-analysis" }));
