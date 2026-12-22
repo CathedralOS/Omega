@@ -2672,7 +2672,14 @@ public machine suite_reach_tail_case(
             _ -> |helpers|::open_buffer_from_slice(external_binding_decls_bytes)
         };
         let has_other: bool8 = sub_index == 17u64 || sub_index == 18u64;
-        let is_inactive: bool8 = sub_index == 37u64;
+        // Warm both constructors with a valid, distinct target before a
+        // second valid binding, a changed alias or a malformed payload.
+        let call_open: @[u8] = match {
+            sub_index == 37 -> "} machine unused(builder:@mutable BuildPlan){Build::bind_native::<|files|::Files::path_open>(builder,",
+            sub_index == 2 || has_other || sub_index == 30 ->
+                "Build::bind_native::<|files|::Files::path_open>(builder,windows_arm64,|link|::ForeignBinding::DllImport{import:|link|::DllImport::PeByOrdinal{ordinal:1,library:\"files.dll\"}});Build::bind_native::<|files|::Files::path_open>(builder,",
+            _ -> "Build::bind_native::<|files|::Files::path_open>(builder,"
+        };
         let expects_ok: bool8 = sub_index < 8u64;
         let outcome: |suites|::DeploymentCase = finish_native_literal(
             name,
@@ -2681,7 +2688,7 @@ public machine suite_reach_tail_case(
             @schema_buffer,
             external_binding_decls_bytes,
             has_other,
-            is_inactive,
+            call_open,
             expects_ok,
             system_process_exit_bytes,
             process_exit_bytes,
@@ -2700,7 +2707,7 @@ public machine suite_reach_tail_case(
             schema_ref: @|buffer_lib|::ByteBuffer,
             orig_decl_bytes: @[u8],
             has_other: bool8,
-            is_inactive: bool8,
+            call_open: @[u8],
             expects_ok: bool8,
             system_process_exit_bytes: @[u8],
             process_exit_bytes: @[u8],
@@ -2721,10 +2728,6 @@ public machine suite_reach_tail_case(
                         false -> "use {omega}/language/core/process/external_binding.omg as link; use files.omg; "
                     };
                     let config_open: @[u8] = "use main.omg as main_file;use {omega}/language/core/process/process_exit.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder, alpha_bootstrap::ProgramEntry, |main_file|::entry_start);Build::select_provider::<|process_exit|::ProcessExit,|main_file|::NativeProcessExit>(builder,alpha_bootstrap);";
-                    let call_open: @[u8] = match is_inactive {
-                        true -> "} machine unused(builder:@mutable BuildPlan){Build::bind_native::<|files|::Files::path_open>(builder,",
-                        false -> "Build::bind_native::<|files|::Files::path_open>(builder,"
-                    };
                     let call_prefix: |buffer_lib|::ByteBuffer = compose_five_parts(imp_base, config_open, call_open, target_name, ",");
                     let full_call: |buffer_lib|::ByteBuffer = push_piece(push_piece(move call_prefix, @value_storage[0..value_reference.length]), ");}");
                     let full_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_call.run);
