@@ -966,7 +966,6 @@
 56 source/subsystems/compiler/psi/semantics/storage/activation/lease-park/activation_lease_park.omg
 92 source/subsystems/compiler/psi/semantics/storage/activation/program-launcher/program_launcher.omg
 88 source/subsystems/compiler/psi/semantics/storage/activation/step-resume/activation_step_resume.omg
-56 source/subsystems/compiler/psi/semantics/storage/activation/storage-entry/program_storage_entry.omg
 80 source/subsystems/compiler/psi/semantics/storage/activation/storage/activation_storage.omg
 128 source/subsystems/compiler/psi/semantics/storage/borrows/borrowed-result-leaves/borrowed_result_leaves.omg
 52 source/subsystems/compiler/psi/semantics/storage/borrows/native-borrows/native_borrows.omg

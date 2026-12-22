@@ -851,13 +851,20 @@ public machine test_execution_payloads()
     require_true(read_execution("\x0f\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x10\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(read_execution("\x12\x2a\0\0\0\0\0\0\0").status == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(read_execution("\x15\x00").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x15\x10").status == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(read_execution("\x17\x19").status == |codec|::CODEC_ERR_INVALID_TAG);
     let activation: |execution|::ReadResult = read_execution("\x0d\x0d");
     require_ok(activation.status);
     require_true(activation.value.operation == 13u8);
+    let core_res_init: |execution|::ReadResult = read_execution("\x15\x00");
+    require_ok(core_res_init.status);
+    require_true(core_res_init.value.tag == |execution|::CORE_RESIDENT && core_res_init.value.operation == 0u8);
     let core_res: |execution|::ReadResult = read_execution("\x15\x0c");
     require_ok(core_res.status);
-    require_true(core_res.value.tag == |execution|::CORE_RESIDENT && core_res.value.operation == 12u8)
+    require_true(core_res.value.tag == |execution|::CORE_RESIDENT && core_res.value.operation == 12u8);
+    let core_each: |execution|::ReadResult = read_execution("\x17\x18");
+    require_ok(core_each.status);
+    require_true(core_each.value.tag == |execution|::CORE_EACH && core_each.value.operation == 24u8)
 }
 
 machine read_execution(
@@ -875,12 +882,20 @@ public machine test_write_execution_payloads()
     check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_READ_BYTE,.. }, 19u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::ALPHA_CONSOLE_WRITE_BYTE,.. }, 20u8, 1);
     check_encoding(|execution|::Execution { tag: |execution|::HOSTED_PRIMITIVE, id: 42,.. }, 10u8, 10);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 0,.. }, 21u8, 2);
     check_encoding(|execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 12,.. }, 21u8, 2);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_RESIDENT, operation: 15,.. }, 21u8, 2);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_RESIDENT_PINNED_FIELD_MUT, id: 7, secondary_id: 19,.. }, 22u8, 17);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_EACH, operation: 0,.. }, 23u8, 2);
+    check_encoding(|execution|::Execution { tag: |execution|::CORE_EACH, operation: 24,.. }, 23u8, 2);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    mutable buffer: [u8; 10];
+    mutable buffer: [u8; 17];
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 19, id: 1,.. }) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 20, operation: 1,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
-    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 21,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 21, operation: 16,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 22, id: 0, secondary_id: 9,.. }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 22, id: 9, secondary_id: 0,.. }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 23, operation: 25,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 16, operation: 2,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 18, id: 17,.. }) == |codec|::CODEC_ERR_INVALID_TAG);
     require_true(|execution|::write(@mutable writer, @mutable buffer[..], |execution|::Execution { tag: 10,.. }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
@@ -894,12 +909,12 @@ machine check_encoding(
 )
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    mutable buffer: [u8; 10];
+    mutable buffer: [u8; 17];
     require_ok(|execution|::write(@mutable writer, @mutable buffer[..], value));
-    require_true(writer.offset == width && buffer[0] == tag && width <= 10);
+    require_true(writer.offset == width && buffer[0] == tag && width <= 17);
     let decoded: |execution|::ReadResult = read_execution(@buffer[..width]);
     require_ok(decoded.status);
-    require_true(decoded.value.tag == tag && decoded.value.operation == value.operation && decoded.value.id == value.id)
+    require_true(decoded.value.tag == tag && decoded.value.operation == value.operation && decoded.value.id == value.id && decoded.value.secondary_id == value.secondary_id)
 }
 
 public machine test_boundary_machines_catalog_positive_and_negative()
@@ -1228,9 +1243,9 @@ machine check_boundary_machines(
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
     write_byte_checked(@mutable buffer[..], intrinsic_reserved_offset, saved_reserved);
 
-    // Invalid execution tag 21
+    // Invalid execution tag 24
     let saved_exec: u8 = read_byte_checked(@buffer[..], execution_tag_offset);
-    write_byte_checked(@mutable buffer[..], execution_tag_offset, 21u8);
+    write_byte_checked(@mutable buffer[..], execution_tag_offset, 24u8);
     require_true(|catalog|::decode_boundary_machines_catalog(@buffer[0..total_bytes], 0u64, @mutable rows[..]).status == |codec|::CODEC_ERR_INVALID_TAG);
     write_byte_checked(@mutable buffer[..], execution_tag_offset, saved_exec);
 

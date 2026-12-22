@@ -43,6 +43,8 @@ public data CheckedBoundaryExecution [copy] {
     case HostedPrimitive(operation: u8, requirement: u64);
     case AccessView;
     case CoreResident(op: u8);
+    case CoreResidentPinnedFieldMut(owner: u64, field: u64);
+    case CoreEach(op: u8);
     case StaticInterruptInstall;
     case StaticInterruptContext;
     case StaticInterruptBeginCompletion;
@@ -223,7 +225,9 @@ public machine static_interrupt_operation(
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> INTERRUPT_OP_NONE,
         CheckedBoundaryExecution::AccessView -> INTERRUPT_OP_NONE,
-        CheckedBoundaryExecution::CoreResident { op as _op } -> INTERRUPT_OP_NONE
+        CheckedBoundaryExecution::CoreResident { op as _op } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> INTERRUPT_OP_NONE,
+        CheckedBoundaryExecution::CoreEach { op as _op } -> INTERRUPT_OP_NONE
     }
 }
 
@@ -238,6 +242,8 @@ public machine execution_compiler_owned(
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> true,
         CheckedBoundaryExecution::AccessView -> true,
         CheckedBoundaryExecution::CoreResident { op as _op } -> true,
+        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> true,
+        CheckedBoundaryExecution::CoreEach { op as _op } -> true,
         CheckedBoundaryExecution::StaticInterruptInstall -> true,
         CheckedBoundaryExecution::StaticInterruptContext -> true,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> true,
@@ -257,6 +263,8 @@ public machine execution_placement_operation(
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as _req } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::CoreResident { op as _op } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> PLACEMENT_OP_NONE,
+        CheckedBoundaryExecution::CoreEach { op as _op } -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptInstall -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptContext -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> PLACEMENT_OP_NONE,
@@ -277,6 +285,8 @@ machine execution_hosted_requirement(
         CheckedBoundaryExecution::OwnedActivation { op as _op } -> fallback,
         CheckedBoundaryExecution::AccessView -> fallback,
         CheckedBoundaryExecution::CoreResident { op as _op } -> fallback,
+        CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner as _owner, field as _field } -> fallback,
+        CheckedBoundaryExecution::CoreEach { op as _op } -> fallback,
         CheckedBoundaryExecution::StaticInterruptInstall -> fallback,
         CheckedBoundaryExecution::StaticInterruptContext -> fallback,
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> fallback,

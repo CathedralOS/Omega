@@ -83,6 +83,7 @@ public const RULE_ORDER_WEAKENING: u8 = 13;
 public const RULE_ORDER_ANTISYMMETRY: u8 = 16;
 public const RULE_LE_TRANSITIVITY: u8 = 20;
 public const RULE_STRICT_ORDER_TRANSITIVITY: u8 = 21;
+public const RULE_INTEGER_MATH_REMAINDER_ZERO: u8 = 35;
 
 // Non-premise fields that precede a proof node's conclusion.
 public const PAYLOAD_NONE: u8 = 0;
@@ -490,7 +491,7 @@ public machine proof_rule_layout(
             layout(PAYLOAD_NONE, 1),
         tag == RULE_PRIMITIVE -> layout(PAYLOAD_JUDGMENT, 0),
         tag == RULE_SEMANTIC_AXIOM || tag == RULE_ASSUMPTION -> layout(PAYLOAD_INDEX, 0),
-        tag == RULE_CONJUNCTION_INTRODUCTION || tag == 29 || tag == 30 -> layout(PAYLOAD_CHILD_COUNT, 0),
+        tag == RULE_CONJUNCTION_INTRODUCTION || tag == 29 || tag == 30 || tag == RULE_INTEGER_MATH_REMAINDER_ZERO -> layout(PAYLOAD_CHILD_COUNT, 0),
         tag == RULE_CONJUNCTION_ELIMINATION || tag == RULE_DISJUNCTION_INTRODUCTION -> layout(PAYLOAD_INDEX, 1),
         tag == RULE_IMPLICATION_ELIMINATION || tag == 11 || tag == RULE_ORDER_ANTISYMMETRY || tag == 17 || tag == 18 || tag == RULE_LE_TRANSITIVITY || tag == RULE_STRICT_ORDER_TRANSITIVITY || tag == 34 ->
             layout(PAYLOAD_NONE, 2),

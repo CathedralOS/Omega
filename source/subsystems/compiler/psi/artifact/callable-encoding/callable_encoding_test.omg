@@ -152,38 +152,8 @@ public machine test_machine_declaration_roundtrip_and_validation()
 
     // Zero contract commitment is refused.
     let zero_bytes: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let bad_decl: |md|::CheckedMachineDeclaration = |md|::CheckedMachineDeclaration {
         machine: 10u32,
@@ -244,19 +214,7 @@ public machine test_proof_formals_and_static_dispatch()
 
     // Unknown source tag (3) is rejected.
     let bad_tag_bytes: [u8; 13] = [
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        3u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8
+        1u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8
     ];
     let dec_bad: |ct|::DecodeProofFormalsResult = |ct|::decode_proof_formals(@bad_tag_bytes[..], 0u64, @mutable out_formals[..]);
     require_true(dec_bad.status == |md|::CALLABLE_ERR_INVALID_TAG);
@@ -339,47 +297,14 @@ public machine test_proof_rule_arities_and_primitive_judgments()
     require_true(|ec|::is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
     require_true(!|ec|::is_valid_primitive_judgment_tag(6u8));
     // Every rule's fixed premises, including the non-list child in tags 0 and 8.
-    let fixed: [u8; 35] = [
-        1,
-        1,
-        0,
-        0,
-        0,
-        0,
-        1,
-        1,
-        1,
-        1,
-        2,
-        2,
-        1,
-        1,
-        1,
-        1,
-        2,
-        2,
-        2,
-        3,
-        2,
-        2,
-        2,
-        1,
-        2,
-        2,
-        1,
-        0,
-        1,
-        0,
-        0,
-        1,
-        0,
-        0,
-        2
+    let fixed: [u8; 36] = [
+        1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2, 2, 2, 3, 2, 2, 2, 1, 2, 2, 1, 0, 1, 0, 0, 1, 0, 0, 2, 0
     ];
     check_layouts(@fixed[..], 0);
     require_true(|ec|::proof_rule_layout(2).payload == |ec|::PAYLOAD_JUDGMENT);
     require_true(|ec|::proof_rule_layout(5).payload == |ec|::PAYLOAD_CHILD_COUNT);
     require_true(|ec|::proof_rule_layout(31).payload == |ec|::PAYLOAD_COMPUTED_FLAG);
+    require_true(|ec|::proof_rule_layout(|ec|::RULE_INTEGER_MATH_REMAINDER_ZERO).payload == |ec|::PAYLOAD_CHILD_COUNT);
 
     // Reach parameter kinds validation (0..=5 valid, 6 rejected).
     let kinds_ok: [u8; 6] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8];
