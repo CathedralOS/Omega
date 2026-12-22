@@ -727,21 +727,40 @@ public machine test_inductive_head_match_and_iota_reduction()
     mutable head_args: [u32; 2];
     mutable visited: [bool8; 64];
     mutable pending: [u32; 64];
-    let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    mutable head_levels: [|lv|::LevelNode; 0];
+    mutable head_level_len: u32 = 0;
+    mutable head_visits: [|lv|::LevelVisit; 0];
+    mutable head_params: [|lv|::NormalParameter; 0];
+    mutable head_slots: [|rm|::RemapSlot; 0];
+    mutable head_work: [|tw|::RemapFrame; 0];
+    mutable head_budget: |tw|::Budget = |tw|::budget_default();
+    let head_decls: [|tw|::Declaration; 0] = [];
+    let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         list_v2.handle,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 1u32,
+            depth_after_params: 2u32,
+            level_arity: 0
+        },
         @idx_counts_0[..],
-        1u32,
-        2u32,
+        @mutable head_budget,
         @mutable out_idx[..],
         @mutable head_args[..],
         @mutable visited[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(ok_head.status == |ind|::IND_OK && ok_head.mutual_index == 0u32 && ok_head.index_count == 0u64);
 
@@ -760,21 +779,32 @@ public machine test_inductive_head_match_and_iota_reduction()
     );
     len = bad_indexed.next_len;
     let idx_counts_1: [u32; 1] = [1u32];
-    let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         bad_indexed.handle,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 1u32,
+            depth_after_params: 2u32,
+            level_arity: 0
+        },
         @idx_counts_1[..],
-        1u32,
-        2u32,
+        @mutable head_budget,
         @mutable out_idx[..],
         @mutable head_args[..],
         @mutable visited[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
     require_true(|ind|::contains_any_inductive_into(@arena[..], len, 63u32, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
@@ -5334,21 +5364,40 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     // Check the full spine of 40 parameters and 40 indices.
     let idx_counts: [u32; 1] = [40u32];
     mutable out_indices: [u32; 40] = zero_value::<[u32; 40]>();
-    let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    mutable head_levels: [|lv|::LevelNode; 0];
+    mutable head_level_len: u32 = 0;
+    mutable head_visits: [|lv|::LevelVisit; 0];
+    mutable head_params: [|lv|::NormalParameter; 0];
+    mutable head_slots: [|rm|::RemapSlot; 0];
+    mutable head_work: [|tw|::RemapFrame; 0];
+    mutable head_budget: |tw|::Budget = |tw|::budget_default();
+    let head_decls: [|tw|::Declaration; 0] = [];
+    let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         ok_head_term,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 40u32,
+            depth_after_params: 5u32,
+            level_arity: 0
+        },
         @idx_counts[..],
-        40u32,
-        5u32,
+        @mutable head_budget,
         @mutable out_indices[..],
         @mutable unw_args[..],
         @mutable seen[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(ok_res.status == |ind|::IND_OK && ok_res.mutual_index == 0u32 && ok_res.index_count == 40u64);
     require_true(out_indices[0u64] == clean_root && out_indices[39u64] == clean_root);
@@ -5372,59 +5421,92 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(r_bad_head.status == |tw|::KERNEL_OK);
     len = r_bad_head.next_len;
 
-    let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         r_bad_head.handle,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 40u32,
+            depth_after_params: 5u32,
+            level_arity: 0
+        },
         @idx_counts[..],
-        40u32,
-        5u32,
+        @mutable head_budget,
         @mutable out_indices[..],
         @mutable unw_args[..],
         @mutable seen[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(bad_pos_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
 
     // Negative twin 2: undersized `scratch_args` fails closed (`IND_ERR_WRONG_HEAD`),
     // and undersized `scratch_seen` fails closed (`IND_ERR_NON_STRICTLY_POSITIVE`).
-    let short_args_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    let short_args_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         ok_head_term,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 40u32,
+            depth_after_params: 5u32,
+            level_arity: 0
+        },
         @idx_counts[..],
-        40u32,
-        5u32,
+        @mutable head_budget,
         @mutable out_indices[..],
         @mutable unw_short[..],
         @mutable seen[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
 
-    let short_seen_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
-        @arena[..],
-        len,
+    let short_seen_res: |ind|::HeadCheckResult = |ind|::check_inductive_head(
+        @mutable arena[..],
+        @mutable len,
+        @mutable head_levels[..],
+        @mutable head_level_len,
+        @head_decls[..],
         ok_head_term,
-        10u32,
-        1u32,
-        true,
-        0u32,
+        |ind|::Head {
+            base: 10u32,
+            num_mutual: 1u32,
+            target: |ind|::Target::Member { index: 0u32 },
+            num_params: 40u32,
+            depth_after_params: 5u32,
+            level_arity: 0
+        },
         @idx_counts[..],
-        40u32,
-        5u32,
+        @mutable head_budget,
         @mutable out_indices[..],
         @mutable unw_args[..],
         @mutable tiny_seen[..],
-        @mutable pending[..]
+        @mutable pending[..],
+        @mutable head_visits[..],
+        @mutable head_params[..],
+        @mutable head_slots[..],
+        @mutable head_work[..],
+        256
     );
     require_true(short_seen_res.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
 
@@ -5475,6 +5557,22 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         num_minors: 1u32
     };
     mutable out_fields: [u32; 60] = zero_value::<[u32; 60]>();
+    let invalid_field: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_APPLY,
+            c0: r_ctor_mid.handle,
+            c1: |lv|::U32_MAX,
+            ..
+        }
+    );
+    require_true(invalid_field.status == |tw|::KERNEL_OK);
+    require_true(!|ind|::match_constructor(@arena[..], invalid_field.next_len, @ctors[..], rec, invalid_field.handle, @mutable out_fields[..]).matched);
+    // An invalid declared prefix cannot be clamped into a valid spine.
+    require_true(!|ind|::match_constructor(@arena[..], |lv|::U32_MAX, @ctors[..], rec, r_ctor_last.handle, @mutable out_fields[..]).matched);
+    require_true(!|ind|::unwind_app(@arena[..], |lv|::U32_MAX, ok_head_term, @mutable unw_args[..]).ok);
+    require_true(|ind|::contains_any_inductive_into(@arena[..], |lv|::U32_MAX, clean_root, 10, 1, @mutable seen[..], @mutable pending[..]));
     let matched_ok: |ind|::MatchCtorResult = |ind|::match_constructor(@arena[..], len, @ctors[..], rec, r_ctor_last.handle, @mutable out_fields[..]);
     require_true(matched_ok.matched && matched_ok.constructor_index == 3u32 && matched_ok.field_count == 60u64);
     require_true(out_fields[0u64] == clean_root && out_fields[59u64] == dirty_root);
@@ -6174,4 +6272,85 @@ public machine test_check_signature_through_universe_alias()
         @mutable params[..]
     );
     require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 2);
+}
+
+public machine test_head_instantiation_and_uniform_parameters()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable levels: [|lv|::LevelNode; 6];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: 2, right: 3, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 1, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[3] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 0, .. };
+    mutable arena: [|tw|::TermNode; 12];
+    arena[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 11, c0: 0, c1: 2, .. };
+    arena[1] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 2, .. };
+    arena[2] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0, .. };
+    arena[3] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 2, .. };
+    arena[4] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 3, c1: 2, .. };
+    arena[5] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 4, c1: 1, .. };
+    arena[6] = |tw|::TermNode { tag: |tw|::TERM_APPLY, c0: 0, c1: 5, .. };
+    mutable budget: |tw|::Budget = |tw|::Budget { remaining_steps: 1 };
+    let good: |ind|::HeadCheckResult = check(@mutable arena[..], @mutable levels[..], @mutable budget);
+    require_true(good.status == |ind|::IND_OK && good.mutual_index == 1 && budget.remaining_steps == 0);
+    let spent: |ind|::HeadCheckResult = check(@mutable arena[..], @mutable levels[..], @mutable budget);
+    require_true(spent.status == |ind|::IND_ERR_KERNEL && spent.kernel_status == |tw|::KERNEL_ERR_STEP_CEILING);
+    budget = |tw|::budget_default();
+    arena[0].c0 = 1;
+    let swapped: |ind|::HeadCheckResult = check(@mutable arena[..], @mutable levels[..], @mutable budget);
+    require_true(swapped.status == |ind|::IND_ERR_WRONG_HEAD);
+    arena[0].c0 = 0;
+    arena[0].c1 = 1;
+    let missing: |ind|::HeadCheckResult = check(@mutable arena[..], @mutable levels[..], @mutable budget);
+    require_true(missing.status == |ind|::IND_ERR_WRONG_HEAD);
+    arena[0].c1 = 2;
+    arena[1].payload = 1;
+    let wrong: |ind|::HeadCheckResult = check(@mutable arena[..], @mutable levels[..], @mutable budget);
+    require_true(wrong.status == |ind|::IND_ERR_PARAM_MISMATCH);
+
+    machine check(
+        arena: @mutable [|tw|::TermNode],
+        levels: @mutable [|lv|::LevelNode],
+        budget: @mutable |tw|::Budget
+    ) -> |ind|::HeadCheckResult {
+        mutable len: u32 = 7;
+        mutable level_len: u32 = 4;
+        let decls: [|tw|::Declaration; 0] = [];
+        let counts: [u32; 2] = [0, 0];
+        mutable indices: [u32; 0];
+        mutable args: [u32; 1];
+        mutable seen: [bool8; 12];
+        mutable pending: [u32; 12];
+        mutable visits: [|lv|::LevelVisit; 6];
+        mutable params: [|lv|::NormalParameter; 6];
+        mutable slots: [|rm|::RemapSlot; 12];
+        mutable work: [|tw|::RemapFrame; 12];
+        |ind|::check_inductive_head(
+            arena,
+            @mutable len,
+            levels,
+            @mutable level_len,
+            @decls[..],
+            6,
+            |ind|::Head {
+                base: 10,
+                num_mutual: 2,
+                target: |ind|::Target::Any,
+                level_arity: 2,
+                num_params: 1,
+                depth_after_params: 2
+            },
+            @counts[..],
+            budget,
+            @mutable indices[..],
+            @mutable args[..],
+            @mutable seen[..],
+            @mutable pending[..],
+            @mutable visits[..],
+            @mutable params[..],
+            @mutable slots[..],
+            @mutable work[..],
+            128
+        )
+    }
 }

@@ -540,7 +540,6 @@
 1 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/open_terms_and_order.omg
 3 source/subsystems/compiler/psi/semantics/proofs/bounded/kernel/kernel_decision_rules.omg
 8 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_tables.omg
-2 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
 1 source/subsystems/compiler/psi/semantics/proofs/membership_facts/promises/membership_promises.omg
 1 source/subsystems/compiler/psi/semantics/references/completion/reference_completion.omg
 1 source/subsystems/compiler/psi/semantics/references/ends/reference_ends.omg
