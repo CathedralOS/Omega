@@ -23,6 +23,8 @@ machine Main::main(@mutable self) {
     assert self.compiler.construction.active == 1;
     assert self.compiler.parser.machine_count == 16384;
     assert self.compiler.selected_machine == 16383;
+    assert self.compiler.supplier_name_count(source, self.compiler.construction.machines[16383].name,
+        OmegaDeclarationKind::Machine) == 1;
     self.compiler.index_product_declarations(source);
     assert self.compiler.names.active == 1;
     assert self.compiler.resolve_declaration(source, 24, 28, OmegaDeclarationKind::Machine) == 16383;
@@ -76,8 +78,8 @@ machine Main::provider_rows(@mutable self) {
 // directory. Resolve the provider first and report the unsupported binder
 // in the implementation's own syntax when checking the member.
 machine Main::provider_binders(@mutable self) {
-    let entry: @[u8] = "machine last() -> u8 { 42u8 }";
-    let source: @[u8] = "machine last() -> u8 { 42u8 }public boundary trait Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none; machine value()->u8 reaches none;} public First satisfies Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none{42} machine value()->u8 reaches none{42}}";
+    let entry: @[u8] = "data First = u8; machine last() -> u8 { 42u8 }";
+    let source: @[u8] = "data First = u8; machine last() -> u8 { 42u8 }public boundary trait Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none; machine value()->u8 reaches none;} public First satisfies Target {machine echo<const Count: u64>(v:@[u8; Count])->u8 reaches none{42} machine value()->u8 reaches none{42}}";
     // Selected suppliers are dependencies. Their bodies load on demand.
     self.compiler.parser.sources.single(entry.len);
     self.compiler.parser.sources.package_count = 2;
@@ -97,6 +99,12 @@ machine Main::provider_binders(@mutable self) {
     assert self.compiler.parser.machine_count == 3;
     assert self.compiler.construction.member_blocks[0].first == 1;
     assert self.compiler.construction.member_blocks[0].end == 3;
+    // A private alias in the entry file shares the supplier's spelling.
+    let name: OmegaRelativeSpan = self.compiler.construction.implementations[0].name;
+    assert self.compiler.supplier_name_count(source, name, OmegaDeclarationKind::Implementation) == 1;
+    assert self.compiler.supplier_name_count(source, name, OmegaDeclarationKind::Alias) == 0;
+    assert self.compiler.supplier_name_count(source, self.compiler.construction.aliases[0].name,
+        OmegaDeclarationKind::Alias) == 1;
     assert self.compiler.product_providers_ready() == 1;
     assert self.compiler.select_construction_unit_full(source, 1) == 1;
     assert self.compiler.linked_inline_binder(self.compiler.parser.machine_items[1]) == entry.len + 180;

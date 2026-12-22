@@ -29,22 +29,28 @@ machine OmegaScalarCompiler::toolchain_file_name(
     }
 }
 
-// Supplied names share a scope with ordinary declarations. Count resolution
-// candidates across files in that module, including private declarations.
+// A supplier conflicts with private and public declarations in its own file.
+// Construction has a closed directory. A Build may still be loading files,
+// so a uniqueness check there must not request another unit.
 machine OmegaScalarCompiler::supplier_name_count(
     @mutable self, source: @[u8], name: OmegaRelativeSpan, kind: OmegaDeclarationKind
 ) -> i32 {
-    transition true { true -> scan(self.parser.sources.unit_at(name.start), 0, 0) }
-    machine scan(unit: i32, index: i32, count: i32) {
-        transition index < self.declaration_count(kind) {
-            true -> candidate(unit, index, count, self.declaration_name(kind, index))
+    let unit: i32 = self.parser.sources.unit_at(name.start);
+    transition self.construction.active {
+        1 -> scan(unit, self.file_declaration_boundary(unit, kind, 0),
+            self.file_declaration_boundary(unit, kind, 1), 0)
+        _ -> scan(unit, 0, self.declaration_count(kind), 0)
+    }
+    machine scan(owner: i32, index: i32, end: i32, count: i32) {
+        transition index < end {
+            true -> candidate(owner, index, end, count, self.declaration_name(kind, index))
             _ -> count
         }
     }
-    machine candidate(unit: i32, index: i32, count: i32, other: OmegaRelativeSpan) {
+    machine candidate(owner: i32, index: i32, end: i32, count: i32, other: OmegaRelativeSpan) {
         let matches: i32 = (self.parser.sources.equal_name(source, name, other) == 1) &&
-            (unit == self.parser.sources.unit_at(other.start)) && (self.package_level_name(kind, index) == 1);
-        transition true { true -> scan(unit, index + 1, count + matches) }
+            (owner == self.parser.sources.unit_at(other.start)) && (self.package_level_name(kind, index) == 1);
+        transition true { true -> scan(owner, index + 1, end, count + matches) }
     }
 }
 
