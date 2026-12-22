@@ -2696,7 +2696,8 @@ machine OmegaScalarCompiler::check_value(
     machine joined_match_value(row: OmegaExpressionSyntax) {
         let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
         transition (before > 0) && (expected > 0) && (expected != 2) &&
-            (self.type_copy(source, expected) == 1) && (self.type_size(source, expected) > 0) {
+            ((self.type_copy(source, expected) == 1) || (self.affine_record(expected) == 1) ||
+             (self.affine_discardable_sum(expected) == 1)) && (self.type_size(source, expected) > 0) {
             true -> joined_match_prev(row, self.parser.statements[base + before - 1], self.parser.statements[base + before])
             _ -> unsupported(row.payload3)
         }

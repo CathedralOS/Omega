@@ -2,13 +2,24 @@
 // the same case. The scrutinee has one typed storage cell for the whole match.
 machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owner: i32, state: i32,
     before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
+    let match_effects: i32 = self.call_effects.count;
+    let match_moved: i32 = self.moved_count;
+    let ok: i32 = self.check_case_match_body(source, owner, state, before, expression, expected, row);
+    self.call_effects.unrewind_arm(match_effects, self.call_effects.count);
+    self.unrewind_moved_arm(match_moved, self.moved_count);
+    return ok;
+}
+
+machine OmegaScalarCompiler::check_case_match_body(@mutable self, source: @[u8], owner: i32, state: i32,
+    before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax) -> i32 {
     transition row.payload5 >= 0 {
         true -> self.check_tuple_case_match(source, owner, state, before, expression, expected, row)
         _ -> subject(self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2)))
     }
     machine subject(kind: i32) {
         transition (self.inhabited_sum(kind) == 1) &&
-            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0) ||
+             (self.affine_record(expected) == 1) || (self.affine_discardable_sum(expected) == 1)) {
             true -> checked(kind)
             _ -> wildcard_only(kind)
         }
@@ -16,7 +27,8 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     machine wildcard_only(kind: i32) {
         transition (row.payload1 >= 0) && (kind > 0) && (kind != 2) &&
             (self.type_copy(source, kind) == 1) &&
-            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+            ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0) ||
+             (self.affine_record(expected) == 1) || (self.affine_discardable_sum(expected) == 1)) {
             true -> checked_wildcard(kind)
             _ -> unsupported()
         }
@@ -107,18 +119,26 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
     }
     machine result_guarded_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard, first, count);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine result_guarded_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.restore_branch_scope(outer_guard, first, count);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine result_unguarded(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
@@ -128,15 +148,23 @@ machine OmegaScalarCompiler::check_case_match(@mutable self, source: @[u8], owne
         }
     }
     machine result_tail(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine result_plain(declaration: i32, index: i32, item: OmegaValueMatchArm, outer: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(declaration, item.next_arm) _ -> 0 }
     }
     machine fallback(declaration: i32) {
@@ -209,7 +237,8 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     let kind1: i32 = self.expression_type(source, owner, state, before, self.pattern_operand(row.payload2));
     let kind2: i32 = self.expression_type(source, owner, state, before, self.pattern_operand(row.payload5));
     transition (self.inhabited_sum(kind1) == 1) && (self.inhabited_sum(kind2) == 1) &&
-        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0) ||
+         (self.affine_record(expected) == 1) || (self.affine_discardable_sum(expected) == 1)) {
         true -> checked_first(kind1, kind2)
         _ -> self.check_tuple_scalar_match(source, owner, state, before, expression, expected, row, kind1, kind2)
     }
@@ -294,18 +323,26 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
     }
     machine result_guarded_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard, first, count);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
     machine result_guarded_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.restore_branch_scope(outer_guard, first, count);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
     machine result_unguarded(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
@@ -315,15 +352,23 @@ machine OmegaScalarCompiler::check_tuple_case_match(@mutable self, source: @[u8]
         }
     }
     machine result_tail(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32, prev_tail: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
     machine result_plain(decl1: i32, decl2: i32, item: OmegaValueMatchArm, outer: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.pattern_scope = outer;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(decl1, decl2, item.next_arm) _ -> 0 }
     }
     machine fallback(decl1: i32, decl2: i32) {
@@ -848,7 +893,8 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     before: i32, expression: i32, expected: i32, row: OmegaExpressionSyntax, kind1: i32, kind2: i32) -> i32 {
     transition (tuple_scalar_integer_kind(kind1) == 1) && (tuple_scalar_integer_kind(kind2) == 1) &&
         (row.payload1 >= 0) &&
-        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0)) {
+        ((self.type_copy(source, expected) == 1) || (omega_shared_slice_element(expected) > 0) ||
+         (self.affine_record(expected) == 1) || (self.affine_discardable_sum(expected) == 1)) {
         true -> check_first_subject()
         _ -> unsupported()
     }
@@ -934,16 +980,24 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
     }
     machine result_guarded_tail(item: OmegaValueMatchArm, prev_tail: i32,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
         self.restore_branch_scope(outer_guard, first, count);
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine result_guarded_plain(item: OmegaValueMatchArm,
         outer_guard: OmegaBranchFact, first: i32, count: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.restore_branch_scope(outer_guard, first, count);
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine result_unguarded(item: OmegaValueMatchArm, prev_tail: i32) {
@@ -953,16 +1007,22 @@ machine OmegaScalarCompiler::check_tuple_scalar_match(@mutable self, source: @[u
         }
     }
     machine result_tail(item: OmegaValueMatchArm, prev_tail: i32) {
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
         self.value_tail_expr = item.value;
         let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
         self.value_tail_expr = prev_tail;
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
         transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine result_plain(item: OmegaValueMatchArm) {
-        transition self.check_value(source, owner, state, before, item.value, expected) {
-            1 -> arm(item.next_arm)
-            _ -> 0
-        }
+        let arm_effects: i32 = self.call_effects.count;
+        let arm_moved: i32 = self.moved_count;
+        let ok: i32 = self.check_value(source, owner, state, before, item.value, expected);
+        self.call_effects.rewind_arm(arm_effects);
+        self.rewind_moved_arm(arm_moved);
+        transition ok { 1 -> arm(item.next_arm) _ -> 0 }
     }
     machine otherwise() {
         let prev_tail: i32 = self.value_tail_expr;
