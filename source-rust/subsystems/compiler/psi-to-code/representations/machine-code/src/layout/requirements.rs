@@ -2,10 +2,11 @@
 // so layout can place blocks without inspecting source operands or virtual-register defs.
 
 use selected_instructions::{
-    MachineAlternativeKey, MachineEncodedEffects, MachineSizeKnowledge, SelectedBlockId,
-    SelectedImageAddressReference, SelectedInstructionId,
+    MachineAlternative, SelectedBlockId, SelectedImageAddressReference, SelectedInstructionId,
 };
 use semantic_vocabulary::{BoundaryMachineId, EdgeId, MachineId};
+use std::ops::Deref;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodedLayoutRequirements {
@@ -173,16 +174,62 @@ pub struct EncodedAlternativeRequirement {
     pub instruction: SelectedInstructionId,
     pub alternative: EncodedAlternativeDeclaration,
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct EncodedAlternativeDeclaration {
-    pub key: MachineAlternativeKey,
-    pub size: MachineSizeKnowledge,
-    pub encoded: MachineEncodedEffects,
+    alternative: Arc<MachineAlternative>,
+}
+
+impl EncodedAlternativeDeclaration {
+    pub fn from_shared(alternative: Arc<MachineAlternative>) -> Self {
+        Self { alternative }
+    }
+}
+
+impl PartialEq for EncodedAlternativeDeclaration {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.alternative, &other.alternative)
+            || (self.alternative.key == other.alternative.key
+                && self.alternative.size == other.alternative.size
+                && self.alternative.encoded == other.alternative.encoded)
+    }
+}
+
+impl Deref for EncodedAlternativeDeclaration {
+    type Target = MachineAlternative;
+
+    fn deref(&self) -> &Self::Target {
+        &self.alternative
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_alternative_declaration_shares_storage_and_compares_fields() {
+        use selected_instructions::{
+            MachineAlternativeApplicability, MachineAlternativeFamily, MachineAlternativeKey,
+            MachineEncodedEffects, MachineLatencyKnowledge, MachineSizeKnowledge,
+        };
+        let base = MachineAlternative {
+            key: MachineAlternativeKey {
+                family: MachineAlternativeFamily::PrefetchRead,
+                variant: 0,
+            },
+            applicability: MachineAlternativeApplicability::Always,
+            size: MachineSizeKnowledge::ExactBytes(4),
+            latency: MachineLatencyKnowledge::StableBaselineUnavailable,
+            encoded: MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
+        };
+        let shared = Arc::new(base.clone());
+        let first = EncodedAlternativeDeclaration::from_shared(Arc::clone(&shared));
+        let second = EncodedAlternativeDeclaration::from_shared(Arc::new(base));
+        assert_eq!(first, second);
+        assert_eq!(first.key, second.key);
+        assert_eq!(first.size, second.size);
+        assert_eq!(first.encoded, second.encoded);
+    }
 
     fn empty_block(id: u32) -> EncodedLayoutBlock {
         EncodedLayoutBlock {
