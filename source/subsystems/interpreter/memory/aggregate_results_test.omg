@@ -243,3 +243,96 @@ public machine test_wrong_reply_cannot_materialize_a_partial_record(
     |fixtures|::require_ok(failed in |engine|::RecordStart::Finished && !bufs.vm.waiting.call.available && bufs.vm.next_root_id == 41);
     |fixtures|::require_ok(!|storage|::frame_get_place(@bufs.vm, 9).found && bufs.vm.cell_count == 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
 }
+
+public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies AggregateResultTests::run
+    terminates?
+    crashes? Trap {
+    // Machine IDs: sequential 1-based fast path, non-sequential fallback, and miss.
+    bufs.tables.machines[0].body.machine_id = 1u64;
+    bufs.tables.machines[1].body.machine_id = 2u64;
+    bufs.tables.machines[2].body.machine_id = 15u64;
+    let m1: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 1u64);
+    let m2: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 2u64);
+    let m15: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 15u64);
+    let m_miss: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 9u64);
+    |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
+
+    // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
+    bufs.vm.machine_block_starts[0] = 4u64;
+    bufs.vm.machine_block_counts[0] = 3u64;
+    bufs.vm.block_ids[4] = 1u64;
+    bufs.vm.block_offsets[4] = 100u64;
+    bufs.vm.block_ids[5] = 2u64;
+    bufs.vm.block_offsets[5] = 200u64;
+    bufs.vm.block_ids[6] = 9u64;
+    bufs.vm.block_offsets[6] = 900u64;
+    let b2: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 2u64);
+    let b9: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 9u64);
+    let b_miss: |storage|::OffsetLookupResult = |storage|::find_block_offset(@bufs.vm, 0u64, 5u64);
+    |fixtures|::require_ok(b2.found && b2.offset == 200u64 && b9.found && b9.offset == 900u64 && !b_miss.found);
+
+    // Structural rows: sequential fast path, non-sequential fallback, and miss.
+    bufs.tables.structural_types[0].header.type_id = 1u64;
+    bufs.tables.structural_types[1].header.type_id = 2u64;
+    bufs.tables.structural_types[2].header.type_id = 11u64;
+    let s2: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 2u64, 0u64);
+    let s11: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 11u64, 0u64);
+    let s_miss: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(@bufs.tables.structural_types[..3], 7u64, 0u64);
+    |fixtures|::require_ok(s2.found && s2.index == 1u64 && s11.found && s11.index == 2u64 && !s_miss.found);
+
+    // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];
+    // unindexed or non-sequential types fall back to [0..field_map_count].
+    bufs.vm.field_map_count = 4u64;
+    bufs.vm.field_owner_types[0] = 1u64;
+    bufs.vm.field_case_ids[0] = 0u64;
+    bufs.vm.field_identities[0] = 10u32;
+    bufs.vm.field_target_types[0] = 101u64;
+    bufs.vm.field_owner_types[1] = 2u64;
+    bufs.vm.field_case_ids[1] = 0u64;
+    bufs.vm.field_identities[1] = 20u32;
+    bufs.vm.field_target_types[1] = 202u64;
+    bufs.vm.field_owner_types[2] = 2u64;
+    bufs.vm.field_case_ids[2] = 0u64;
+    bufs.vm.field_identities[2] = 21u32;
+    bufs.vm.field_target_types[2] = 203u64;
+    bufs.vm.field_owner_types[3] = 11u64;
+    bufs.vm.field_case_ids[3] = 0u64;
+    bufs.vm.field_identities[3] = 30u32;
+    bufs.vm.field_target_types[3] = 303u64;
+
+    bufs.vm.structural_type_count = 2u64;
+    bufs.vm.zero_shapes[0] = |storage|::ZeroShape {
+        type_id: 1u64,
+        fields_start: 0u64,
+        fields_end: 1u64,
+        all_fields_end: 1u64,
+        ..
+    };
+    bufs.vm.zero_shapes[1] = |storage|::ZeroShape {
+        type_id: 2u64,
+        fields_start: 1u64,
+        fields_end: 2u64,
+        all_fields_end: 3u64,
+        ..
+    };
+    // Stale slot past structural_type_count must be ignored.
+    bufs.vm.zero_shapes[2] = |storage|::ZeroShape {
+        type_id: 3u64,
+        fields_start: 0u64,
+        fields_end: 0u64,
+        all_fields_end: 0u64,
+        ..
+    };
+
+    let r2: |storage|::FieldRange = |storage|::field_scan_range(@bufs.vm, 2u64);
+    let r11: |storage|::FieldRange = |storage|::field_scan_range(@bufs.vm, 11u64);
+    let r3: |storage|::FieldRange = |storage|::field_scan_range(@bufs.vm, 3u64);
+    |fixtures|::require_ok(r2.start == 1u64 && r2.end == 3u64);
+    |fixtures|::require_ok(r11.start == 0u64 && r11.end == 4u64);
+    |fixtures|::require_ok(r3.start == 0u64 && r3.end == 4u64);
+    |fixtures|::require_ok(|storage|::lookup_field_target_type(@bufs.vm, 2u64, |storage|::empty_path(), 21u32) == 203u64);
+    |fixtures|::require_ok(|storage|::lookup_field_target_type(@bufs.vm, 11u64, |storage|::empty_path(), 30u32) == 303u64);
+}

@@ -775,7 +775,11 @@ machine index_structural_types_loop(
             let s: u8 = match idx < vm.zero_shapes.length {
                 false -> INIT_ERR_CAPACITY,
                 true -> {
-                    vm.zero_shapes[idx] = |st|::ZeroShape { fields_start: vm.field_map_count, .. };
+                    vm.zero_shapes[idx] = |st|::ZeroShape {
+                        type_id: stypes[idx].header.type_id,
+                        fields_start: vm.field_map_count,
+                        ..
+                    };
                     let status: u8 = index_one_structural_type(semantic, stypes[idx], vm, idx);
                     match vm.zero_shapes[idx].case_id == 0u64 {
                         true -> {
@@ -784,6 +788,7 @@ machine index_structural_types_loop(
                         },
                         false -> {}
                     };
+                    vm.zero_shapes[idx].all_fields_end = vm.field_map_count;
                     status
                 }
             };
@@ -802,13 +807,12 @@ machine find_structural_row_loop(
 ) -> |st|::IndexLookupResult
     requires idx <= stypes.length
     terminates by stypes.length - idx {
-    transition idx >= stypes.length {
-        true -> |st|::IndexLookupResult { found: false, index: 0u64 },
-        false ->
-            match stypes[idx].header.type_id == type_id {
-                true -> |st|::IndexLookupResult { found: true, index: idx },
-                false -> find_structural_row_loop(stypes, type_id, idx + 1u64)
-            }
+    transition {
+        idx == 0u64 && type_id > 0u64 && type_id <= stypes.length && stypes[type_id - 1u64].header.type_id == type_id ->
+            |st|::IndexLookupResult { found: true, index: type_id - 1u64 },
+        idx >= stypes.length -> |st|::IndexLookupResult { found: false, index: 0u64 },
+        stypes[idx].header.type_id == type_id -> |st|::IndexLookupResult { found: true, index: idx },
+        _ -> find_structural_row_loop(stypes, type_id, idx + 1u64)
     }
 }
 
@@ -1793,6 +1797,7 @@ machine index_entry(
     begin_launch(vm);
     input.root_id = 0;
     vm.block_total = 0u64;
+    vm.structural_type_count = 0u64;
     vm.field_map_count = 0u64;
     vm.fields_resolved = false;
     vm.array_map_count = 0u64;
@@ -1869,6 +1874,7 @@ machine index_entry(
                                     transition st_idx_status == INIT_OK {
                                         false -> st_idx_status,
                                         true -> {
+                                            vm.structural_type_count = stypes.length;
                                             mutable seen: u64 = 0;
                                             let idx_status: u8 = index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64);
                                             transition idx_status == INIT_OK {
@@ -2498,21 +2504,23 @@ machine declared_field_slot(
     case_id: u64,
     field_id: u64
 ) -> u64 {
-    lookup(vm, owner_type, case_id, field_id, 0)
+    let range: |st|::FieldRange = |st|::field_scan_range(vm, owner_type);
+    lookup(vm, owner_type, case_id, field_id, range.start, range.end)
 
     machine lookup(
         vm: @|st|::InterpreterState,
         owner_type: u64,
         case_id: u64,
         field_id: u64,
-        index: u64
+        index: u64,
+        end: u64
     ) -> u64
-        requires index <= |st|::MAX_FIELD_MAP
-        terminates by |st|::MAX_FIELD_MAP - index {
+        requires index <= end && end <= |st|::MAX_FIELD_MAP
+        terminates by end - index {
         transition {
-            index >= |st|::MAX_FIELD_MAP || index >= vm.field_map_count -> |st|::MAX_FIELD_MAP,
+            index >= end || index >= vm.field_map_count -> |st|::MAX_FIELD_MAP,
             vm.field_owner_types[index] == owner_type && vm.field_case_ids[index] == case_id && vm.field_ids[index] == field_id -> index,
-            _ -> lookup(vm, owner_type, case_id, field_id, index + 1)
+            _ -> lookup(vm, owner_type, case_id, field_id, index + 1, end)
         }
     }
 }

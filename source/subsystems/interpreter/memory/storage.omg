@@ -149,8 +149,10 @@ public data LeafCell [copy] {
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
     shared_bytes: bool8;
+    type_id: u64;
     fields_start: u64;
     fields_end: u64;
+    all_fields_end: u64;
     payload_start: u64;
     case_id: u64;
 }
@@ -225,6 +227,7 @@ public data InterpreterState {
     block_offsets: [u64; MAX_BLOCKS_INDEXED];
     block_total: u64;
 
+    structural_type_count: u64;
     zero_shapes: [ZeroShape; |catalog|::MAX_STRUCTURAL_TYPES];
     field_owner_types: [u64; MAX_FIELD_MAP];
     field_case_ids: [u64; MAX_FIELD_MAP];
@@ -427,7 +430,10 @@ public machine find_machine_index(
     machines: @[|catalog|::MachineEntryRow],
     machine_id: u64
 ) -> IndexLookupResult {
-    find_machine_loop(machines, machine_id, 0u64)
+    transition machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].body.machine_id == machine_id {
+        true -> IndexLookupResult { found: true, index: machine_id - 1u64 },
+        false -> find_machine_loop(machines, machine_id, 0u64)
+    }
 }
 
 machine find_block_loop(
@@ -462,11 +468,49 @@ public machine find_block_offset(
                 false -> OffsetLookupResult { found: false, offset: 0u64 },
                 true -> {
                     let end: u64 = start + count;
-                    transition start <= end && end <= MAX_BLOCKS_INDEXED {
-                        true -> find_block_loop(vm, block_id, start, end),
-                        false -> OffsetLookupResult { found: false, offset: 0u64 }
+                    transition block_id > 0u64 && block_id <= count {
+                        true -> {
+                            let offset: u64 = block_id - 1u64;
+                            transition offset <= MAX_BLOCKS_INDEXED - start {
+                                true -> {
+                                    let direct: u64 = start + offset;
+                                    match direct < vm.block_ids.length && direct < vm.block_offsets.length && vm.block_ids[direct] == block_id {
+                                        true -> OffsetLookupResult { found: true, offset: vm.block_offsets[direct] },
+                                        false -> find_block_loop(vm, block_id, start, end)
+                                    }
+                                },
+                                false -> find_block_loop(vm, block_id, start, end)
+                            }
+                        },
+                        false -> find_block_loop(vm, block_id, start, end)
                     }
                 }
+            }
+        }
+    }
+}
+
+public data FieldRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public machine field_scan_range(
+    vm: @InterpreterState,
+    owner_type: u64
+) -> FieldRange
+    ensures result.start <= result.end && result.end <= MAX_FIELD_MAP {
+    let limit: u64 = match vm.field_map_count <= MAX_FIELD_MAP {
+        true -> vm.field_map_count,
+        false -> MAX_FIELD_MAP
+    };
+    transition owner_type > 0u64 && owner_type <= vm.structural_type_count && owner_type <= vm.zero_shapes.length {
+        false -> FieldRange { start: 0u64, end: limit },
+        true -> {
+            let shape: ZeroShape = vm.zero_shapes[owner_type - 1u64];
+            match shape.type_id == owner_type && shape.fields_start <= shape.all_fields_end && shape.all_fields_end <= limit {
+                true -> FieldRange { start: shape.fields_start, end: shape.all_fields_end },
+                false -> FieldRange { start: 0u64, end: limit }
             }
         }
     }
@@ -1662,15 +1706,16 @@ machine packed_layout_loop(
     vm: @InterpreterState,
     owner: u64,
     idx: u64,
+    end: u64,
     first: u64,
     size: u64,
     alignment: u64,
     depth: u64
 ) -> ScalarViewLayout
-    requires idx <= MAX_FIELD_MAP
-    terminates by MAX_FIELD_MAP - idx {
+    requires idx <= end && end <= MAX_FIELD_MAP
+    terminates by end - idx {
     transition {
-        idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || (size != 0u64 && vm.field_owner_types[idx] != owner) -> {
+        idx >= end || idx >= vm.field_map_count || (size != 0u64 && vm.field_owner_types[idx] != owner) -> {
             transition size == 0u64 || depth >= MAX_PATH_DEPTH || alignment == 0u64 || alignment > 8u64 || size % alignment != 0u64 {
                 true -> plain_layout(),
                 false -> {
@@ -1684,7 +1729,7 @@ machine packed_layout_loop(
                 }
             }
         },
-        vm.field_owner_types[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, idx + 1u64, 0u64, 1u64, 0u64),
+        vm.field_owner_types[idx] != owner -> packed_layout_loop(vm, owner, idx + 1u64, end, idx + 1u64, 0u64, 1u64, 0u64),
         _ -> {
             let width: u64 = vm.field_widths[idx];
             let child: ScalarViewLayout = vm.field_layouts[idx];
@@ -1700,6 +1745,7 @@ machine packed_layout_loop(
                         vm,
                         owner,
                         idx + 1u64,
+                        end,
                         first,
                         size + width,
                         match align > alignment {
@@ -1720,7 +1766,8 @@ public machine packed_record_layout(
     vm: @InterpreterState,
     owner: u64
 ) -> ScalarViewLayout {
-    packed_layout_loop(vm, owner, 0u64, 0u64, 0u64, 1u64, 0u64)
+    let range: FieldRange = field_scan_range(vm, owner);
+    packed_layout_loop(vm, owner, range.start, range.end, range.start, 0u64, 1u64, 0u64)
 }
 
 // Each descent consumes one array index. A valid cell path always
@@ -2119,7 +2166,10 @@ public machine lookup_field_target_type(
     let cnt: u64 = vm.field_map_count;
     transition cnt <= MAX_FIELD_MAP {
         false -> 0u64,
-        true -> lookup_field_target_loop(vm, owner_type_id, case_id, identity, 0u64, cnt)
+        true -> {
+            let range: FieldRange = field_scan_range(vm, owner_type_id);
+            lookup_field_target_loop(vm, owner_type_id, case_id, identity, range.start, range.end)
+        }
     }
 }
 
@@ -2207,7 +2257,8 @@ public machine staged_field_index(
                 home.kind != PLACE_HOME || home.path.len != 0 || home.root_id == 0 || home.root_id > vm.next_root_id -> MAX_FIELD_MAP,
                 _ -> {
                     let owner: u64 = parent_type(vm, home.type_id, parent, 0);
-                    let index: u64 = member(vm, owner, field_id, 0);
+                    let range: FieldRange = field_scan_range(vm, owner);
+                    let index: u64 = member(vm, owner, field_id, range.start, range.end);
                     transition {
                         owner == 0 || index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
                         vm.field_identities[index] == 0 -> MAX_FIELD_MAP,
@@ -2255,14 +2306,15 @@ public machine staged_field_index(
         vm: @InterpreterState,
         owner: u64,
         field_id: u64,
-        index: u64
+        index: u64,
+        end: u64
     ) -> u64
-        requires index <= MAX_FIELD_MAP
-        terminates by MAX_FIELD_MAP - index {
+        requires index <= end && end <= MAX_FIELD_MAP
+        terminates by end - index {
         transition {
-            index >= MAX_FIELD_MAP || index >= vm.field_map_count -> MAX_FIELD_MAP,
+            index >= end || index >= vm.field_map_count -> MAX_FIELD_MAP,
             vm.field_owner_types[index] == owner && vm.field_case_ids[index] == 0 && vm.field_ids[index] == field_id -> index,
-            _ -> member(vm, owner, field_id, index + 1)
+            _ -> member(vm, owner, field_id, index + 1, end)
         }
     }
 }
