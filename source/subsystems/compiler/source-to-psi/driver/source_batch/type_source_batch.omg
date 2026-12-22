@@ -1226,6 +1226,8 @@ public machine restore_binding(
     resolved.static_syms = saved.static_syms;
     resolved.type_syms = saved.type_syms;
     resolved.local_syms = saved.local_syms;
+    // The snapshot does not say how many of its rows are in use.
+    resolved.expression_extent = |rside|::ExpressionExtent::Unknown;
     resolved.result_owner = saved.result_owner;
     resolved.expr_syms = saved.expr_syms;
     resolved.call_routes = saved.call_routes;
