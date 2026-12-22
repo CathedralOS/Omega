@@ -456,3 +456,264 @@ public machine resolve_content_path(
             }
     }
 }
+
+// 1:1 mirror of Stage 05 `contracts/content.rs` generic `Measure::project` carrier matching
+// and recursive algebra-parameter resolution (`IntervalSet<Space>` / `Quantity<Unit>`).
+
+public data GenericCarrierMatchInput [copy] {
+    has_subject_name: bool8;
+    subject_name: u64;
+    has_target_name: bool8;
+    target_name: u64;
+    carrier_types_match: bool8;
+}
+
+public machine generic_carrier_base_matches(
+    input: GenericCarrierMatchInput
+) -> bool8 {
+    match input.has_subject_name && input.has_target_name && input.subject_name == input.target_name {
+        true -> true,
+        false -> input.carrier_types_match
+    }
+}
+
+public data AlgebraParamNode [copy] {
+    is_generic: bool8;
+    symbol_id: u64;
+    raw_name_id: u64;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data AlgebraParamResolveResult [copy] {
+    resolved: bool8;
+    head_id: u64;
+    substituted_count: u64;
+    leaf_count: u64;
+}
+
+machine find_type_param_index(
+    machine_type_params: @[u64],
+    raw_name_id: u64,
+    param_index: u64
+) -> u64
+    requires param_index <= machine_type_params.length
+    ensures result <= machine_type_params.length
+    terminates by machine_type_params.length - param_index {
+    transition param_index == machine_type_params.length {
+        true -> machine_type_params.length,
+        false ->
+            match machine_type_params[param_index] == raw_name_id {
+                true -> param_index,
+                false -> find_type_param_index(machine_type_params, raw_name_id, param_index + 1u64)
+            }
+    }
+}
+
+machine push_algebra_children(
+    arg_indices: @[u64],
+    work: @mutable [u64; 64],
+    cursor: u64,
+    end: u64,
+    top: u64
+) -> u64
+    requires cursor <= end && end <= arg_indices.length && top <= 64u64
+    ensures result <= 65u64
+    terminates by end - cursor {
+    transition {
+        cursor == end -> top,
+        top >= 64u64 -> 65u64,
+        _ -> {
+            work[top] = arg_indices[cursor];
+            push_algebra_children(arg_indices, work, cursor + 1u64, end, top + 1u64)
+        }
+    }
+}
+
+machine resolve_algebra_leaf(
+    raw_name_id: u64,
+    machine_type_params: @[u64],
+    concrete_carrier_args: @[u64]
+) -> AlgebraParamResolveResult {
+    transition raw_name_id == 0u64 {
+        true -> AlgebraParamResolveResult {
+                resolved: false,
+                head_id: 0u64,
+                substituted_count: 0u64,
+                leaf_count: 0u64
+            },
+        false -> {
+            let param_pos: u64 = find_type_param_index(machine_type_params, raw_name_id, 0u64);
+            match param_pos < machine_type_params.length && param_pos < concrete_carrier_args.length && concrete_carrier_args[param_pos] != 0u64 {
+                true -> AlgebraParamResolveResult {
+                        resolved: true,
+                        head_id: concrete_carrier_args[param_pos],
+                        substituted_count: 1u64,
+                        leaf_count: 1u64
+                    },
+                false -> AlgebraParamResolveResult {
+                        resolved: true,
+                        head_id: raw_name_id,
+                        substituted_count: 0u64,
+                        leaf_count: 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_algebra_work_loop(
+    nodes: @[AlgebraParamNode],
+    arg_indices: @[u64],
+    machine_type_params: @[u64],
+    concrete_carrier_args: @[u64],
+    work: @mutable [u64; 64],
+    top: u64,
+    root_head: u64,
+    sub_acc: u64,
+    leaf_acc: u64,
+    budget: u64
+) -> AlgebraParamResolveResult
+    requires top <= 64u64
+    terminates by budget {
+    let failed: AlgebraParamResolveResult = AlgebraParamResolveResult {
+        resolved: false,
+        head_id: 0u64,
+        substituted_count: 0u64,
+        leaf_count: 0u64
+    };
+    transition {
+        top == 0u64 -> AlgebraParamResolveResult {
+                resolved: true,
+                head_id: root_head,
+                substituted_count: sub_acc,
+                leaf_count: leaf_acc
+            },
+        budget == 0u64 -> failed,
+        _ -> {
+            let next_top: u64 = top - 1u64;
+            let node_index: u64 = work[next_top];
+            transition node_index >= nodes.length {
+                true -> failed,
+                false -> {
+                    let current: AlgebraParamNode = nodes[node_index];
+                    let resolved_head: u64 = match current.symbol_id != 0u64 {
+                        true -> current.symbol_id,
+                        false -> current.raw_name_id
+                    };
+                    transition {
+                        !current.is_generic -> {
+                            let leaf: AlgebraParamResolveResult = resolve_algebra_leaf(current.raw_name_id, machine_type_params, concrete_carrier_args);
+                            match leaf.resolved {
+                                false -> failed,
+                                true ->
+                                    resolve_algebra_work_loop(
+                                        nodes,
+                                        arg_indices,
+                                        machine_type_params,
+                                        concrete_carrier_args,
+                                        work,
+                                        next_top,
+                                        root_head,
+                                        sub_acc +| leaf.substituted_count,
+                                        leaf_acc +| leaf.leaf_count,
+                                        budget - 1u64
+                                    )
+                            }
+                        },
+                        resolved_head == 0u64 -> failed,
+                        current.arg_len == 0u64 ->
+                            resolve_algebra_work_loop(
+                                nodes,
+                                arg_indices,
+                                machine_type_params,
+                                concrete_carrier_args,
+                                work,
+                                next_top,
+                                root_head,
+                                sub_acc,
+                                leaf_acc +| 1u64,
+                                budget - 1u64
+                            ),
+                        current.arg_start > arg_indices.length || current.arg_len > arg_indices.length - current.arg_start -> failed,
+                        _ -> {
+                            let pushed_top: u64 = push_algebra_children(arg_indices, work, current.arg_start, current.arg_start + current.arg_len, next_top);
+                            transition pushed_top > 64u64 {
+                                true -> failed,
+                                false ->
+                                    resolve_algebra_work_loop(
+                                        nodes,
+                                        arg_indices,
+                                        machine_type_params,
+                                        concrete_carrier_args,
+                                        work,
+                                        pushed_top,
+                                        root_head,
+                                        sub_acc,
+                                        leaf_acc,
+                                        budget - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_algebra_parameter(
+    nodes: @[AlgebraParamNode],
+    arg_indices: @[u64],
+    root: u64,
+    machine_type_params: @[u64],
+    concrete_carrier_args: @[u64]
+) -> AlgebraParamResolveResult {
+    let failed: AlgebraParamResolveResult = AlgebraParamResolveResult {
+        resolved: false,
+        head_id: 0u64,
+        substituted_count: 0u64,
+        leaf_count: 0u64
+    };
+    transition root >= nodes.length {
+        true -> failed,
+        false -> {
+            let current: AlgebraParamNode = nodes[root];
+            let resolved_head: u64 = match current.symbol_id != 0u64 {
+                true -> current.symbol_id,
+                false -> current.raw_name_id
+            };
+            transition {
+                !current.is_generic -> resolve_algebra_leaf(current.raw_name_id, machine_type_params, concrete_carrier_args),
+                resolved_head == 0u64 -> failed,
+                current.arg_len == 0u64 -> AlgebraParamResolveResult {
+                        resolved: true,
+                        head_id: resolved_head,
+                        substituted_count: 0u64,
+                        leaf_count: 1u64
+                    },
+                current.arg_start > arg_indices.length || current.arg_len > arg_indices.length - current.arg_start -> failed,
+                _ -> {
+                    mutable work: [u64; 64];
+                    let pushed_top: u64 = push_algebra_children(arg_indices, @mutable work, current.arg_start, current.arg_start + current.arg_len, 0u64);
+                    transition pushed_top > 64u64 {
+                        true -> failed,
+                        false ->
+                            resolve_algebra_work_loop(
+                                nodes,
+                                arg_indices,
+                                machine_type_params,
+                                concrete_carrier_args,
+                                @mutable work,
+                                pushed_top,
+                                resolved_head,
+                                0u64,
+                                0u64,
+                                64u64
+                            )
+                    }
+                }
+            }
+        }
+    }
+}

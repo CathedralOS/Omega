@@ -100,3 +100,53 @@ public machine record_requires_explicit_disposal(
     requires records.length <= visiting.length {
     |bnd|::record_requires_explicit_disposal(records, child_edges, target_record_index, visiting)
 }
+
+public machine classify_core_primitive_execution(
+    primitive_kind: u8,
+    operation: u8,
+    has_pinned_field: bool8,
+    pinned_owner: u64,
+    pinned_field: u64
+) -> |bnd|::SealedPrimitiveExec {
+    |bnd|::classify_core_primitive_execution(primitive_kind, operation, has_pinned_field, pinned_owner, pinned_field)
+}
+
+public machine core_execution_allows_result_reference_sources(
+    execution: |bnd|::SealedPrimitiveExec
+) -> bool8 {
+    |bnd|::core_execution_allows_result_reference_sources(execution)
+}
+
+public machine core_execution_is_each_merge(
+    execution: |bnd|::SealedPrimitiveExec
+) -> bool8 {
+    |bnd|::core_execution_is_each_merge(execution)
+}
+
+public machine core_execution_suppresses_reference_outputs(
+    execution: |bnd|::SealedPrimitiveExec
+) -> bool8 {
+    |bnd|::core_execution_suppresses_reference_outputs(execution)
+}
+
+public machine validate_pinned_field_mut_target(
+    owner_is_record: bool8,
+    field_found: bool8,
+    field_is_erased: bool8,
+    field_type_matches: bool8
+) -> bool8 {
+    |bnd|::validate_pinned_field_mut_target(owner_is_record, field_found, field_is_erased, field_type_matches)
+}
+
+public machine dedup_constrained_arg_ref(
+    cache: @mutable [|bnd|::ConstrainedArgRefEntry],
+    count: u64,
+    carrier: u32,
+    domain: u32,
+    candidate_ref: u32,
+    has_constrained_descendant: bool8,
+    single_unarged_constraint: bool8
+) -> |bnd|::ConstrainedArgDedupResult
+    requires count <= cache.length {
+    |bnd|::dedup_constrained_arg_ref(cache, count, carrier, domain, candidate_ref, has_constrained_descendant, single_unarged_constraint)
+}

@@ -314,3 +314,201 @@ public machine test_conditions_content_joins_entrypoints_wiring()
     );
     assert_true(st.active && (st.block_id == 1u64));
 }
+
+public machine test_sibling_erased_value_index_and_check_block_invariant()
+    satisfies Stage05LowerConditionsContentJoinsTests::run
+    crashes? Trap {
+    let siblings: [|eq|::SiblingFieldRow; 3] = [
+        |eq|::SiblingFieldRow {
+            field_id: 10u64,
+            name_hash: 101u64,
+            scalar_kind: |eq|::SCALAR_KIND_ADDRESS,
+            is_erased: false,
+            has_case: false,
+            case_ordinal: 0u64,
+            is_value_parameter: false
+        },
+        |eq|::SiblingFieldRow {
+            field_id: 11u64,
+            name_hash: 202u64,
+            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            is_erased: true,
+            has_case: true,
+            case_ordinal: 2u64,
+            is_value_parameter: false
+        },
+        |eq|::SiblingFieldRow {
+            field_id: 12u64,
+            name_hash: 303u64,
+            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            is_erased: true,
+            has_case: true,
+            case_ordinal: 2u64,
+            is_value_parameter: true
+        }
+    ];
+    let consts: [|eq|::ConstBindingRow; 1] = [|eq|::ConstBindingRow { name_hash: 404u64, term_id: 77u64, scalar_kind: |eq|::SCALAR_KIND_INTEGER }];
+    // Positive twin: runtime sibling, erased sibling in matching case, and const fallback resolve.
+    let runtime_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        false,
+        0u64,
+        0u64,
+        101u64,
+        |eq|::SCALAR_KIND_ADDRESS
+    );
+    assert_true(runtime_hit.found && runtime_hit.from_sibling && !runtime_hit.from_erased_sibling && runtime_hit.field_id == 10u64);
+    let erased_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        true,
+        2u64,
+        55u64,
+        202u64,
+        |eq|::SCALAR_KIND_INTEGER
+    );
+    assert_true(erased_hit.found && erased_hit.from_erased_sibling && erased_hit.field_id == 11u64 && erased_hit.uses_case_segment && erased_hit.case_id == 55u64);
+    let const_hit: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        false,
+        0u64,
+        0u64,
+        404u64,
+        |eq|::SCALAR_KIND_INTEGER
+    );
+    assert_true(const_hit.found && !const_hit.from_sibling && const_hit.term_id == 77u64);
+
+    // Negative twin: wrong case, value-parameter erased field, or scalar mismatch fail closed.
+    let wrong_case: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        true,
+        1u64,
+        54u64,
+        202u64,
+        |eq|::SCALAR_KIND_INTEGER
+    );
+    let value_param_excluded: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        true,
+        2u64,
+        55u64,
+        303u64,
+        |eq|::SCALAR_KIND_INTEGER
+    );
+    let wrong_scalar: |eq|::ResolvedValueIndex = |entry|::resolve_sibling_value_index(
+        @siblings[..],
+        3u64,
+        @consts[..],
+        1u64,
+        false,
+        0u64,
+        0u64,
+        101u64,
+        |eq|::SCALAR_KIND_BOOLEAN
+    );
+    assert_true(!wrong_case.found && !value_param_excluded.found && !wrong_scalar.found);
+
+    // establish_value_index_invariant deduplicates shared scalar ValueIds and skips non-value-param erased fields.
+    let captured: [|eq|::ValueIndexTerm; 4] = [
+        |eq|::ValueIndexTerm {
+            field_id: 1u64,
+            scalar_kind: |eq|::SCALAR_KIND_ADDRESS,
+            is_value_parameter: true,
+            term_value_id: 90u64,
+            is_const: false
+        },
+        |eq|::ValueIndexTerm {
+            field_id: 2u64,
+            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            is_value_parameter: true,
+            term_value_id: 90u64,
+            is_const: false
+        },
+        |eq|::ValueIndexTerm {
+            field_id: 3u64,
+            scalar_kind: |eq|::SCALAR_KIND_BOOLEAN,
+            is_value_parameter: true,
+            term_value_id: 91u64,
+            is_const: true
+        },
+        |eq|::ValueIndexTerm {
+            field_id: 4u64,
+            scalar_kind: |eq|::SCALAR_KIND_INTEGER,
+            is_value_parameter: false,
+            term_value_id: 92u64,
+            is_const: false
+        }
+    ];
+    mutable scalar_params: [u64; 4];
+    mutable pred_fields: [u64; 4];
+    let plan: |eq|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
+        @captured[..],
+        4u64,
+        500u64,
+        600u64,
+        @mutable scalar_params[..],
+        @mutable pred_fields[..]
+    );
+    assert_true(plan.error_code == |eq|::VALUE_INDEX_OK && plan.emitted && plan.check_block_id == 500u64 && plan.checked_place_id == 600u64);
+    assert_true(plan.scalar_param_count == 1u64 && scalar_params[0u64] == 90u64 && plan.predicate_clause_count == 3u64);
+
+    // Negative twin: non-scalar value-index term refuses with VALUE_INDEX_ERR_NON_SCALAR.
+    let bad_captured: [|eq|::ValueIndexTerm; 1] = [|eq|::ValueIndexTerm { field_id: 9u64, scalar_kind: |eq|::SCALAR_KIND_OTHER, is_value_parameter: true, term_value_id: 99u64, is_const: false }];
+    let bad_plan: |eq|::ValueIndexCheckPlan = |entry|::establish_value_index_invariant(
+        @bad_captured[..],
+        1u64,
+        501u64,
+        601u64,
+        @mutable scalar_params[..],
+        @mutable pred_fields[..]
+    );
+    assert_true(bad_plan.error_code == |eq|::VALUE_INDEX_ERR_NON_SCALAR && !bad_plan.emitted);
+}
+
+public machine test_generic_measure_project_carrier_and_algebra_params()
+    satisfies Stage05LowerConditionsContentJoinsTests::run
+    crashes? Trap {
+    let region_subject: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+        name_hash: 700u64,
+        carrier_kind: |eq|::CARRIER_KIND_GENERIC_INSTANCE,
+        owner_symbol: 12u64,
+        generic_arg_count: 5u64
+    };
+    let region_domain_target: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+        name_hash: 700u64,
+        carrier_kind: |eq|::CARRIER_KIND_GENERIC_INSTANCE,
+        owner_symbol: 12u64,
+        generic_arg_count: 5u64
+    };
+    let foreign_target: |eq|::CarrierTypeDesc = |eq|::CarrierTypeDesc {
+        name_hash: 701u64,
+        carrier_kind: |eq|::CARRIER_KIND_DATA,
+        owner_symbol: 13u64,
+        generic_arg_count: 0u64
+    };
+    assert_true(|entry|::generic_carrier_base_matches(region_subject, region_domain_target));
+    assert_true(!|entry|::generic_carrier_base_matches(region_subject, foreign_target));
+
+    // Concrete algebra parameter substitution distinguishes PhysicalSpace vs VirtualSpace.
+    let machine_params: [u64; 2] = [1001u64, 1002u64];
+    let physical_args: [u64; 2] = [5001u64, 6001u64];
+    let virtual_args: [u64; 2] = [5002u64, 6001u64];
+    let phys_space: u64 = |eq|::resolve_generic_algebra_parameter(1001u64, @machine_params[..], @physical_args[..], 2u64);
+    let virt_space: u64 = |eq|::resolve_generic_algebra_parameter(1001u64, @machine_params[..], @virtual_args[..], 2u64);
+    let literal_space: u64 = |eq|::resolve_generic_algebra_parameter(9999u64, @machine_params[..], @physical_args[..], 2u64);
+    assert_true(phys_space == 5001u64 && virt_space == 5002u64 && phys_space != virt_space && literal_space == 9999u64);
+}

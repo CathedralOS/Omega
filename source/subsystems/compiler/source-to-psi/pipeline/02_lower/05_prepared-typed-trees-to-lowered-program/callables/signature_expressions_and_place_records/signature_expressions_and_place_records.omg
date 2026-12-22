@@ -54,3 +54,30 @@ public machine plan_record_clause_work(
 ) -> |r|::RecordClauseWorkStats {
     |r|::plan_record_clause_work(plan)
 }
+
+public machine custody_element_arg_index(
+    intrinsic_kind: u8
+) -> |r|::CustodyElementArgResult {
+    |r|::custody_element_arg_index(intrinsic_kind)
+}
+
+public machine record_has_erased_lifetimes(
+    is_borrowing_opaque: bool8,
+    own_regions: @[u64],
+    own_count: u64,
+    used_regions: @[u64],
+    used_count: u64,
+    intrinsic_kind: u8,
+    element_retains_borrowed: bool8
+) -> bool8 {
+    |r|::record_has_erased_lifetimes(is_borrowing_opaque, own_regions, own_count, used_regions, used_count, intrinsic_kind, element_retains_borrowed)
+}
+
+public machine is_erased_structural_field_preserved(
+    is_erased_field: bool8,
+    has_mathematical_type: bool8,
+    target_is_erased_data: bool8,
+    target_field_count: u64
+) -> bool8 {
+    |r|::is_erased_structural_field_preserved(is_erased_field, has_mathematical_type, target_is_erased_data, target_field_count)
+}

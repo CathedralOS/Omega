@@ -12,12 +12,14 @@ public const ACCESS_SHARED: u64 = 1u64;
 public const ACCESS_MUTABLE: u64 = 2u64;
 
 public const OP_VIEW: u64 = 0u64;
-public const OP_INITIALIZE: u64 = 1u64;
-public const OP_MOVE_OUT: u64 = 2u64;
-public const OP_RELOCATE: u64 = 3u64;
+public const OP_INVALID: u64 = 255u64;
 
 public const CONTENT_RESIDENT: u64 = 0u64;
-public const CONTENT_RUN: u64 = 1u64;
+
+public const BACKED_FIELD_OTHER: u8 = 0u8;
+public const BACKED_FIELD_BASE: u8 = 1u8;
+public const BACKED_FIELD_LENGTH: u8 = 2u8;
+public const BACKED_FIELD_REGION: u8 = 3u8;
 
 public data StructuralDeclRow [copy] {
     id: u64;
@@ -234,64 +236,163 @@ public machine validate_lifecycle_operation(
     content: u64,
     operation: u64
 ) -> LifecycleProfileResult {
-    match content == CONTENT_RESIDENT {
-        true ->
-            match operation == OP_VIEW {
-                true -> LifecycleProfileResult {
-                        status: PUB_OK,
-                        profile_param_index: 1u64,
-                        expected_type_params: 2u64
-                    },
-                false ->
-                    match operation == OP_INITIALIZE {
-                        true -> LifecycleProfileResult {
-                                status: PUB_OK,
-                                profile_param_index: 2u64,
-                                expected_type_params: 4u64
-                            },
-                        false ->
-                            match operation == OP_MOVE_OUT {
-                                true -> LifecycleProfileResult {
-                                        status: PUB_OK,
-                                        profile_param_index: 1u64,
-                                        expected_type_params: 4u64
-                                    },
-                                false -> LifecycleProfileResult {
-                                        status: PUB_FOREIGN,
-                                        profile_param_index: 0u64,
-                                        expected_type_params: 0u64
-                                    }
-                            }
-                    }
+    transition content == CONTENT_RESIDENT && operation == OP_VIEW {
+        true -> LifecycleProfileResult {
+                status: PUB_OK,
+                profile_param_index: 1u64,
+                expected_type_params: 2u64
             },
-        false ->
-            match operation == OP_INITIALIZE {
-                true -> LifecycleProfileResult {
-                        status: PUB_OK,
-                        profile_param_index: 2u64,
-                        expected_type_params: 3u64
-                    },
-                false ->
-                    match operation == OP_MOVE_OUT {
-                        true -> LifecycleProfileResult {
-                                status: PUB_OK,
-                                profile_param_index: 1u64,
-                                expected_type_params: 3u64
-                            },
-                        false ->
-                            match operation == OP_RELOCATE {
-                                true -> LifecycleProfileResult {
-                                        status: PUB_OK,
-                                        profile_param_index: 2u64,
-                                        expected_type_params: 4u64
-                                    },
-                                false -> LifecycleProfileResult {
-                                        status: PUB_FOREIGN,
-                                        profile_param_index: 0u64,
-                                        expected_type_params: 0u64
-                                    }
-                            }
-                    }
+        false -> LifecycleProfileResult {
+                status: PUB_FOREIGN,
+                profile_param_index: 0u64,
+                expected_type_params: 0u64
             }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool8 {
+    transition left.length != right.length {
+        true -> false,
+        false -> compare_bytes(left, right, 0u64)
+    }
+
+    machine compare_bytes(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires left.length == right.length && byte_index <= left.length
+        terminates by left.length - byte_index {
+        transition {
+            byte_index == left.length -> true,
+            left[byte_index] != right[byte_index] -> false,
+            _ -> compare_bytes(left, right, byte_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `declarations/signatures.rs`: only `view_backing_from_profile` and
+// `view_backing_mut_from_profile` are active AccessLifecycle operations.
+public machine classify_access_lifecycle_member_name(
+    member_name: @[u8]
+) -> u64 {
+    transition bytes_equal(member_name, "view_backing_from_profile") || bytes_equal(member_name, "view_backing_mut_from_profile") {
+        true -> OP_VIEW,
+        false -> OP_INVALID
+    }
+}
+
+public data BackedRangeFieldRow [copy] {
+    field_id: u64;
+    identity_kind: u8;
+}
+
+public data ProjectedQualRow [copy] {
+    field_id: u64;
+    domain_id: u64;
+}
+
+public data BackedRangeLifecycleResult [copy] {
+    status: u64;
+    granted_domain: u64;
+    base_field_id: u64;
+    length_field_id: u64;
+    used_region_projection: bool8;
+}
+
+machine find_backed_field_id(
+    fields: @[BackedRangeFieldRow],
+    target_kind: u8,
+    field_index: u64
+) -> u64
+    requires field_index <= fields.length
+    terminates by fields.length - field_index {
+    transition field_index == fields.length {
+        true -> 0u64,
+        false ->
+            match fields[field_index].identity_kind == target_kind {
+                true -> fields[field_index].field_id,
+                false -> find_backed_field_id(fields, target_kind, field_index + 1u64)
+            }
+    }
+}
+
+data UniqueDomainScan [copy] {
+    count: u64;
+    domain_id: u64;
+}
+
+machine scan_region_projected_quals(
+    projected_quals: @[ProjectedQualRow],
+    region_field_id: u64,
+    entry_index: u64,
+    found_count: u64,
+    found_domain: u64
+) -> UniqueDomainScan
+    requires entry_index <= projected_quals.length
+    terminates by projected_quals.length - entry_index {
+    transition entry_index == projected_quals.length {
+        true -> UniqueDomainScan { count: found_count, domain_id: found_domain },
+        false -> {
+            let entry: ProjectedQualRow = projected_quals[entry_index];
+            match entry.field_id == region_field_id && entry.domain_id != 0u64 {
+                false -> scan_region_projected_quals(projected_quals, region_field_id, entry_index + 1u64, found_count, found_domain),
+                true -> scan_region_projected_quals(projected_quals, region_field_id, entry_index + 1u64, found_count +| 1u64, entry.domain_id)
+            }
+        }
+    }
+}
+
+// Mirrors `views.rs::publish_access_lifecycles`: validates `BackedRange`
+// (`base`, `length`, and either a unique direct Granted domain or a unique
+// projected `Region::Backed` domain on its erased `region` field).
+public machine resolve_view_backing_lifecycle(
+    direct_quals: @[u64],
+    fields: @[BackedRangeFieldRow],
+    projected_quals: @[ProjectedQualRow]
+) -> BackedRangeLifecycleResult {
+    let invalid: BackedRangeLifecycleResult = BackedRangeLifecycleResult {
+        status: PUB_FOREIGN,
+        granted_domain: 0u64,
+        base_field_id: 0u64,
+        length_field_id: 0u64,
+        used_region_projection: false
+    };
+    let base_field: u64 = find_backed_field_id(fields, BACKED_FIELD_BASE, 0u64);
+    let length_field: u64 = find_backed_field_id(fields, BACKED_FIELD_LENGTH, 0u64);
+    transition {
+        base_field == 0u64 || length_field == 0u64 -> invalid,
+        direct_quals.length == 1u64 && direct_quals[0u64] != 0u64 ->
+            BackedRangeLifecycleResult {
+                status: PUB_OK,
+                granted_domain: direct_quals[0u64],
+                base_field_id: base_field,
+                length_field_id: length_field,
+                used_region_projection: false
+            },
+        direct_quals.length > 1u64 -> invalid,
+        _ -> {
+            let region_field: u64 = find_backed_field_id(fields, BACKED_FIELD_REGION, 0u64);
+            transition region_field == 0u64 {
+                true -> invalid,
+                false -> {
+                    let scan: UniqueDomainScan = scan_region_projected_quals(projected_quals, region_field, 0u64, 0u64, 0u64);
+                    transition scan.count == 1u64 {
+                        true ->
+                            BackedRangeLifecycleResult {
+                                status: PUB_OK,
+                                granted_domain: scan.domain_id,
+                                base_field_id: base_field,
+                                length_field_id: length_field,
+                                used_region_projection: true
+                            },
+                        false -> invalid
+                    }
+                }
+            }
+        }
     }
 }

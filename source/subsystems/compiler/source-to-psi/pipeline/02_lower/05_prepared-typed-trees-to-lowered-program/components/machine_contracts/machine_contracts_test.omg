@@ -459,3 +459,17 @@ public machine test_reference_projected_sum_case_membership_twins()
     });
     assert_true(bad_variant.status == |ct|::MC_REJECT);
 }
+
+public machine test_mutable_ref_preserves_value_indices_twins()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap {
+    // Positive twins: mutable and write-only references with an ensures place on a concrete record re-bind value indices.
+    assert_true(|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_MUTABLE, true, false));
+    assert_true(|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_WRITE_ONLY, true, false));
+
+    // Negative twins: shared borrows, non-references, missing ensures place, or rigid generic params do not re-bind.
+    assert_true(!|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_SHARED, true, false));
+    assert_true(!|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_NONE, true, false));
+    assert_true(!|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_MUTABLE, false, false));
+    assert_true(!|ct|::mutable_ref_preserves_value_indices(|ct|::ACCESS_MUTABLE, true, true));
+}

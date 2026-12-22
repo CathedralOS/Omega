@@ -479,10 +479,10 @@ public machine boundary_signature(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    let is_sealed_run: bool8 = |publication|::run_kind(@facts.publication.primitives, symbol) != |publication|::SEALED_RUN_NONE;
+    let is_sealed: bool8 = |publication|::is_sealed_primitive(@facts.publication.primitives, symbol);
     transition {
         id == 0 || id > MAX_SYMBOLS -> TYPE_NONE,
-        !is_sealed_run && (facts.boundary_owner[id - 1] == 0 || (facts.boundary_owner[id - 1] as u64) > MAX_SYMBOLS) -> TYPE_NONE,
+        !is_sealed && (facts.boundary_owner[id - 1] == 0 || (facts.boundary_owner[id - 1] as u64) > MAX_SYMBOLS) -> TYPE_NONE,
         _ -> {
             let signature: u32 = facts.sym_types[id - 1];
             let output: u32 = type_data_c(@facts.pool, signature);
@@ -515,10 +515,8 @@ public machine applied_boundary_signature(
                         ) == row.symbol && type_kind(@facts.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@facts.pool, row.signature) == type_data_b(
                             @facts.pool,
                             declared
-                        ) && ((|publication|::run_kind(@facts.publication.primitives, row.symbol) != |publication|::SEALED_RUN_NONE && type_data_c(
-                            @facts.pool,
-                            row.signature
-                        ) != TYPE_NONE) || type_data_c(@facts.pool, row.signature) == type_data_c(@facts.pool, declared)) {
+                        ) && ((|publication|::is_sealed_primitive(@facts.publication.primitives, row.symbol) && type_data_c(@facts.pool, row.signature) != TYPE_NONE)
+                            || type_data_c(@facts.pool, row.signature) == type_data_c(@facts.pool, declared)) {
                         true -> row.signature,
                         false -> TYPE_NONE
                     },

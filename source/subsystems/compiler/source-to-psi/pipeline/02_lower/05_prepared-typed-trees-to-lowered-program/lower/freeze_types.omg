@@ -2,6 +2,7 @@ use {lowered_program_names}/publication_facts.omg as publication;
 use {syntax_trees_text}/storage/relocation.omg as location;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {symbol_table}/resolved_syntax_side_table.omg as declarations;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_types.omg as frozen;
@@ -479,6 +480,53 @@ machine freeze_publication(
         resident_adopt_zeroed: resolved.primitives.run.resident_adopt_zeroed,
         resident_retire_plain: resolved.primitives.run.resident_retire_plain
     };
+    let has_resolved_sealed: bool8 = resolved.primitives.sealed_primitives.count > 0u64;
+    let sealed_count: u64 = match has_resolved_sealed {
+        true -> resolved.primitives.sealed_primitives.count,
+        false -> input.sealed_primitives.count
+    };
+    let clamped_sealed_count: u64 = match sealed_count <= output.publication.primitives.sealed_primitives.entries.length {
+        true -> sealed_count,
+        false -> output.publication.primitives.sealed_primitives.entries.length
+    };
+    output.publication.primitives.sealed_primitives.count = clamped_sealed_count;
+    match has_resolved_sealed {
+        true ->
+            freeze_sealed_primitives(
+                @resolved.primitives.sealed_primitives.entries[..],
+                @mutable output.publication.primitives.sealed_primitives.entries[..],
+                clamped_sealed_count
+            ),
+        false ->
+            freeze_sealed_primitives(
+                @input.sealed_primitives.entries[..],
+                @mutable output.publication.primitives.sealed_primitives.entries[..],
+                clamped_sealed_count
+            )
+    };
+    let use_resolved_decls: bool8 = resolved.primitives.intrinsic_decls.resident != 0u32 || resolved.primitives.intrinsic_decls.each_quantity != 0u32
+        || resolved.primitives.intrinsic_decls.each != 0u32 || resolved.primitives.intrinsic_decls.each_at != 0u32 || resolved.primitives.intrinsic_decls.sparse_each != 0u32
+        || resolved.primitives.intrinsic_decls.sparse_each_at != 0u32;
+    output.publication.primitives.intrinsic_decls = match use_resolved_decls {
+        true ->
+            |publication|::CoreIntrinsicDecls {
+                resident: resolved.primitives.intrinsic_decls.resident,
+                each_quantity: resolved.primitives.intrinsic_decls.each_quantity,
+                each: resolved.primitives.intrinsic_decls.each,
+                each_at: resolved.primitives.intrinsic_decls.each_at,
+                sparse_each: resolved.primitives.intrinsic_decls.sparse_each,
+                sparse_each_at: resolved.primitives.intrinsic_decls.sparse_each_at
+            },
+        false ->
+            |publication|::CoreIntrinsicDecls {
+                resident: input.intrinsic_decls.resident,
+                each_quantity: input.intrinsic_decls.each_quantity,
+                each: input.intrinsic_decls.each,
+                each_at: input.intrinsic_decls.each_at,
+                sparse_each: input.intrinsic_decls.sparse_each,
+                sparse_each_at: input.intrinsic_decls.sparse_each_at
+            }
+    };
     output.boundary_types.count = input.boundary_types.count;
     output.boundary_types.used = input.boundary_types.used;
     freeze_names(@resolved.names, @mutable output.publication.names) && freeze_names(@input.selection_names, @mutable output.selection_names)
@@ -491,6 +539,22 @@ machine freeze_publication(
         @mutable output.boundary_types.bytes[..],
         input.boundary_types.used
     )
+}
+
+machine freeze_sealed_primitives(
+    source: @[|primitives|::SealedPrimitiveEntry],
+    destination: @mutable [|publication|::SealedPrimitiveEntry],
+    remaining: u64
+)
+    terminates by remaining {
+    transition {
+        remaining == 0u64 || remaining > source.length || remaining > destination.length -> {},
+        _ -> {
+            let entry: |primitives|::SealedPrimitiveEntry = source[remaining - 1u64];
+            destination[remaining - 1u64] = |publication|::SealedPrimitiveEntry { symbol: entry.symbol, kind: entry.kind, op: entry.op };
+            freeze_sealed_primitives(source, destination, remaining - 1u64)
+        }
+    }
 }
 
 public machine freeze_names(

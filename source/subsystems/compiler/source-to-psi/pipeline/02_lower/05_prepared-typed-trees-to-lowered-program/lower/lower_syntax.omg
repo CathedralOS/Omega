@@ -993,6 +993,38 @@ machine append_call_args_from_span(
     }
 }
 
+machine constructor_matches_owner(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    constructor: u32,
+    owner: u32
+) -> bool8 {
+    transition {
+        constructor == 0u32 || constructor == owner -> true,
+        constructor > resolved.symbol_count || (constructor as u64) > resolved.symbol_kind.length -> false,
+        resolved.symbol_kind[(constructor - 1u32) as u64] == |rside|::KIND_TYPE_ALIAS -> {
+            let aliased_ty: u32 = get_sym_type(typed, constructor);
+            let aliased_kind: u8 = |tside|::type_kind(@typed.pool, aliased_ty);
+            (aliased_kind == |tside|::TY_KIND_DATA || aliased_kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(@typed.pool, aliased_ty) == owner
+        },
+        _ -> false
+    }
+}
+
+machine is_linear_erased_data_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    field_ty: u32
+) -> bool8 {
+    transition |tside|::is_erased_data_type(typed, field_ty) {
+        false -> false,
+        true -> {
+            let data_sym: u32 = |tside|::type_data_a(@typed.pool, field_ty);
+            data_sym > 0u32 && (data_sym as u64) <= resolved.multiplicity.length && resolved.multiplicity[(data_sym - 1u32) as u64] == |semantics|::MULTIPLICITY_LINEAR
+        }
+    }
+}
+
 // Authored operands have already run in source order. Use the field symbols
 // indexed in declaration order for storage, including explicit .. defaults.
 machine emit_literal(
@@ -1021,7 +1053,7 @@ machine emit_literal(
     };
     let limit: u64 = resolved.symbol_count as u64;
     transition {
-        owner == 0 || owner > resolved.symbol_count || limit > |rside|::MAX_SYMBOLS || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base || count > values.operands.length -> {
+        owner == 0 || owner > resolved.symbol_count || limit > |rside|::MAX_SYMBOLS || (!variant && !constructor_matches_owner(resolved, typed, constructor, owner)) || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base || count > values.operands.length -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
@@ -1248,18 +1280,20 @@ machine emit_literal(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
         requires slot < |rside|::MAX_SYMBOLS {
+        let field_ty: u32 = typed.sym_types[slot];
+        // Linear `[erased]` custody fields (Region / Each / BackedRange) can
+        // never be zero-defaulted or fabricated via `..`.
         // Payload handles belong to the declaring page, even when their
         // indices and generation happen to match the caller's page.
         transition {
-            slot >= typed.sym_types.length -> |lpir|::VALUE_NONE,
+            is_linear_erased_data_type(resolved, typed, field_ty) -> |lpir|::VALUE_NONE,
             variant -> {
-                let ty: u32 = typed.sym_types[slot];
-                transition |record_storage|::can_default_payload(typed, program, owner, (slot + 1) as u32, ty) {
-                    true -> zero_verified_field(typed, ty, block, program),
+                transition |record_storage|::can_default_payload(typed, program, owner, (slot + 1) as u32, field_ty) {
+                    true -> zero_verified_field(typed, field_ty, block, program),
                     false -> |lpir|::VALUE_NONE
                 }
             },
-            |lpir|::can_zero_record(program, owner) -> zero_verified_field(typed, typed.sym_types[slot], block, program),
+            |lpir|::can_zero_record(program, owner) -> zero_verified_field(typed, field_ty, block, program),
             _ -> {
                 let index: u64 = resolved.symbol_decl_index[slot] as u64;
                 let field: |decl|::DataField = match {
@@ -1270,9 +1304,10 @@ machine emit_literal(
                         },
                     _ -> |decl|::DataField { .. }
                 };
-                transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation {
+                let allow_erased_default: bool8 = !field.is_erased || |tside|::is_erased_data_type(typed, field_ty);
+                transition allow_erased_default && field.type_reference.generation == tables.text.sources[0].generation {
                     false -> |lpir|::VALUE_NONE,
-                    true -> declared_zero(tables, resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
+                    true -> declared_zero(tables, resolved, typed, field.type_reference, field_ty, block, program)
                 }
             }
         }
@@ -3853,6 +3888,7 @@ machine bind_domain_indices(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     block: u32,
+    domain: u32,
     first: u32,
     count: u32,
     offset: u32,
@@ -3872,12 +3908,16 @@ machine bind_domain_indices(
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
                     let binding: |tside|::DomainIndex = typed.domain_indices[slot];
+                    let binder: u32 = match binding.binder != 0u32 {
+                        true -> binding.binder,
+                        false -> |tside|::domain_index_param_symbol_at(typed, domain, offset)
+                    };
                     let index: u64 = binding.value.arena_index as u64;
-                    let destination: u32 = get_sym_type(typed, binding.binder);
+                    let destination: u32 = get_sym_type(typed, binder);
                     transition {
-                        index == 0 || destination == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
+                        index == 0 || destination == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binder),
                         index > tables.expressions.count || index > prepared.expr_const.length ->
-                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, binding.binder),
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, binder),
                         _ -> {
                             let constant: |pside|::ConstValue = prepared.expr_const[index - 1];
                             let scalar: bool8 = match |tside|::is_boolean_type(@typed.pool, destination) {
@@ -3887,14 +3927,14 @@ machine bind_domain_indices(
                                         || constant.kind == |pside|::CONST_INT)
                             };
                             match {
-                                !scalar -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binding.binder),
+                                !scalar -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, binder),
                                 used -> {
                                     let value: u32 = emit_const_value(program, block, destination, constant);
-                                    bind_predicate_value(binding.binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
+                                    bind_predicate_value(binder, value, WORK_INDEX_RETURN, |rel|::PageHandle { .. }, stack, values, program);
                                 },
                                 _ -> {}
                             };
-                            bind_domain_indices(tables, typed, prepared, block, first, count, offset + 1, used, stack, values, program)
+                            bind_domain_indices(tables, typed, prepared, block, domain, first, count, offset + 1, used, stack, values, program)
                         }
                     }
                 }
@@ -3972,6 +4012,7 @@ machine begin_membership(
                         typed,
                         prepared,
                         block,
+                        target,
                         work.aux_u32,
                         predicate.indices.count,
                         0,
@@ -4131,7 +4172,12 @@ machine expand_local(
         local.role == |semantics|::ROLE_RECORD_PATTERN -> {},
         _ -> {
             let symbol: u32 = |rside|::local_symbol(resolved, (statement.arena_index - 1) as u64);
-            let instance: u32 = instance_type(@values.substitutions, get_sym_type(typed, symbol), program);
+            let sym_ty: u32 = get_sym_type(typed, symbol);
+            let resolved_ty: u32 = match local.type_reference.arena_index == 0u32 && sym_ty == |tside|::TYPE_NONE && local.initial_value.arena_index != 0u32 {
+                true -> get_expr_type(typed, local.initial_value),
+                false -> sym_ty
+            };
+            let instance: u32 = instance_type(@values.substitutions, resolved_ty, program);
             let runtime: |policies|::RuntimeValueType = |policies|::lower_type(typed, instance);
             let carrier: u32 = runtime.carrier;
             let id: u32 = |lpir|::append_local(program, symbol, carrier, false, local.is_mutable);
@@ -5179,7 +5225,7 @@ machine lower_single_machine(
         // Check the declaration even if this generic has no applications.
         // An installed header is available to its own intrinsic reader. It
         // never supplies an empty implementation for OP_CALL.
-        declaration.bodyless && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length && resolved.installed_machine_header[(machine_sym - 1) as u64] -> {},
+        declaration.bodyless && (|tside|::is_sealed_primitive(typed, machine_sym) || (machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length && resolved.installed_machine_header[(machine_sym - 1) as u64])) -> {},
         declaration.bodyless || declaration.boundary ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),

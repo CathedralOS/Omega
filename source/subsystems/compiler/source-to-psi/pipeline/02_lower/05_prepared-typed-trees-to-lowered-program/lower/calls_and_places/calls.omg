@@ -822,3 +822,162 @@ public machine pack_static_callback_spans(
     scatter_callbacks_loop(owner_count, raw_owners, raw_sites, raw_params, raw_callees, raw_count, write_cursors, flat_sites, flat_params, flat_callees, 0u64);
     total_callbacks
 }
+
+// --- Body lowering: call-arg reference unwrapping, chained casts, aliases, ---
+// --- and unannotated destructuring qualification preservation.            ---
+
+public data RecordShapeRef [copy] {
+    record_id: u64;
+    is_reference: bool8;
+    referent_record_id: u64;
+}
+
+public data QualifiedRecordPair [copy] {
+    base_record_id: u64;
+    qualified_record_id: u64;
+}
+
+public data CallArgQualificationCheck [copy] {
+    mismatched: bool8;
+    missing_on_actual: bool8;
+    unexpected_on_actual: bool8;
+}
+
+// Mirrors Rust `bodies/calls.rs::unwrap_reference_record` lines 826-834.
+public machine unwrap_reference_record(
+    shapes: @[RecordShapeRef],
+    shape_count: u64,
+    record_id: u64
+) -> u64 {
+    scan_shapes(shapes, shape_count, record_id, 0u64)
+
+    machine scan_shapes(
+        shapes: @[RecordShapeRef],
+        shape_count: u64,
+        record_id: u64,
+        shape_index: u64
+    ) -> u64
+        requires shape_index <= shapes.length
+        terminates by shapes.length - shape_index {
+        transition {
+            shape_index >= shape_count || shape_index >= shapes.length -> record_id,
+            shapes[shape_index].record_id == record_id ->
+                match shapes[shape_index].is_reference {
+                    true -> shapes[shape_index].referent_record_id,
+                    false -> record_id
+                },
+            _ -> scan_shapes(shapes, shape_count, record_id, shape_index + 1u64)
+        }
+    }
+}
+
+// Mirrors Rust `bodies/calls.rs::base_record` over `qualified_record_bases`.
+public machine base_record_of(
+    pairs: @[QualifiedRecordPair],
+    pair_count: u64,
+    record_id: u64
+) -> u64 {
+    scan_pairs(pairs, pair_count, record_id, 0u64)
+
+    machine scan_pairs(
+        pairs: @[QualifiedRecordPair],
+        pair_count: u64,
+        record_id: u64,
+        pair_index: u64
+    ) -> u64
+        requires pair_index <= pairs.length
+        terminates by pairs.length - pair_index {
+        transition {
+            pair_index >= pair_count || pair_index >= pairs.length -> record_id,
+            pairs[pair_index].qualified_record_id == record_id -> pairs[pair_index].base_record_id,
+            _ -> scan_pairs(pairs, pair_count, record_id, pair_index + 1u64)
+        }
+    }
+}
+
+// Mirrors Rust `bodies/calls.rs` lines 826-880: unwraps reference wrappers on
+// both expected and actual records, compares canonical `qualified_record_bases`,
+// and detects domain-set mismatches on matching underlying carriers.
+public machine check_call_arg_record_qualification(
+    pushed_qualified_generic: bool8,
+    expected_record_id: u64,
+    expected_domain_mask: u64,
+    actual_record_id: u64,
+    actual_domain_mask: u64,
+    shapes: @[RecordShapeRef],
+    shape_count: u64,
+    pairs: @[QualifiedRecordPair],
+    pair_count: u64
+) -> CallArgQualificationCheck {
+    let expected_unwrapped: u64 = unwrap_reference_record(shapes, shape_count, expected_record_id);
+    let actual_unwrapped: u64 = unwrap_reference_record(shapes, shape_count, actual_record_id);
+    let expected_base: u64 = base_record_of(pairs, pair_count, expected_unwrapped);
+    let actual_base: u64 = base_record_of(pairs, pair_count, actual_unwrapped);
+    let same_base: bool8 = expected_base != 0u64 && expected_base == actual_base;
+    let mismatch: bool8 = !pushed_qualified_generic && same_base && expected_domain_mask != actual_domain_mask;
+    CallArgQualificationCheck {
+        mismatched: mismatch,
+        missing_on_actual: mismatch && actual_domain_mask == 0u64 && expected_domain_mask != 0u64,
+        unexpected_on_actual: mismatch && actual_domain_mask != 0u64 && expected_domain_mask == 0u64
+    }
+}
+
+public data CastTargetQualification [copy] {
+    inner_target_domain_mask: u64;
+    accept_coercion: bool8;
+}
+
+// Mirrors Rust `bodies/coercion.rs` lines 1035-1065: preserves any non-empty
+// qualification already produced by a chained inner record cast while keeping
+// an unqualified cast operand unqualified so requalification emits its edge.
+public machine resolve_chained_cast_qualification(
+    is_record: bool8,
+    existing_domain_mask: u64,
+    target_domain_mask: u64,
+    inner_domain_mask: u64,
+    inner_matches_target: bool8
+) -> CastTargetQualification {
+    let inner_target: u64 = match is_record && inner_domain_mask != 0u64 {
+        true -> inner_domain_mask,
+        false -> 0u64
+    };
+    let qualification_matches: bool8 = existing_domain_mask == 0u64 || existing_domain_mask == target_domain_mask;
+    CastTargetQualification {
+        inner_target_domain_mask: inner_target,
+        accept_coercion: inner_matches_target && qualification_matches
+    }
+}
+
+// Mirrors Rust `bodies/expressions.rs` lines 81-133: matches aliased
+// value-indexed constructors by resolved symbol before falling back to name,
+// and refuses explicit generic application on an indexed destination.
+public machine aliased_constructor_matches_destination(
+    destination_symbol: u64,
+    constructor_symbol: u64,
+    has_constructor_symbol: bool8,
+    destination_name_hash: u64,
+    constructor_name_hash: u64,
+    application_is_generic: bool8
+) -> bool8 {
+    transition {
+        application_is_generic || destination_symbol == 0u64 -> false,
+        has_constructor_symbol -> destination_symbol == constructor_symbol,
+        _ -> destination_name_hash != 0u64 && destination_name_hash == constructor_name_hash
+    }
+}
+
+// Mirrors Rust `bodies/statements.rs` lines 397-424: preserves qualified record
+// specialization on unannotated local destructuring bindings so
+// `EachAt<..., Resident in Live<Pinned>>` never aliases `Live<Movable>`.
+public machine unannotated_destructuring_adopts_actual(
+    has_type_annotation: bool8,
+    base_record_id: u64,
+    actual_record_id: u64,
+    actual_domain_mask: u64,
+    field_opening_present: bool8,
+    pairs: @[QualifiedRecordPair],
+    pair_count: u64
+) -> bool8 {
+    let specializes_qualified: bool8 = actual_record_id != base_record_id && base_record_id != 0u64 && base_record_of(pairs, pair_count, actual_record_id) == base_record_id;
+    !has_type_annotation && (specializes_qualified || actual_domain_mask != 0u64 || field_opening_present)
+}

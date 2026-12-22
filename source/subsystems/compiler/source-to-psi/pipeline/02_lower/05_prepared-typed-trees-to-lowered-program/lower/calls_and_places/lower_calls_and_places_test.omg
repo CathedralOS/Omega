@@ -685,3 +685,181 @@ public machine test_full_index_can_fall_back_to_the_stored_rows()
     assert_true(!|element_demands|::retain_element_demand(@mutable demands, @mutable ordered[..], @mutable slots[..0], duplicate));
     assert_true(ordered[17].root_id == 110u64);
 }
+
+public machine test_erased_custody_lifetimes_and_generic_record_cloning()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
+    // Positive twin: Resident (arg 2) and EachAt (arg 1) propagate has_erased_lifetimes
+    // when the element type retains borrowed storage, while plain scalar elements do not.
+    let resident_arg: |erased_fields|::ElementArgIndex = |erased_fields|::intrinsic_element_arg_index(|erased_fields|::INTRINSIC_DECL_RESIDENT);
+    let each_at_arg: |erased_fields|::ElementArgIndex = |erased_fields|::intrinsic_element_arg_index(|erased_fields|::INTRINSIC_DECL_EACH_AT);
+    let plain_arg: |erased_fields|::ElementArgIndex = |erased_fields|::intrinsic_element_arg_index(|erased_fields|::INTRINSIC_DECL_NONE);
+    assert_true(resident_arg.found && resident_arg.arg_index == 2u64);
+    assert_true(each_at_arg.found && each_at_arg.arg_index == 1u64);
+    assert_true(!plain_arg.found);
+
+    // Record 0: outer struct -> child 1 (Reference). Record 2: zero-length FixedArray -> child 1.
+    // Record 3: plain struct -> child 4 (PrimitiveScalar).
+    let rows: [|erased_fields|::RecordLifetimeRow; 5] = [
+        |erased_fields|::RecordLifetimeRow {
+            shape: |erased_fields|::SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            fixed_array_len_is_zero: false,
+            has_rigid_child: false,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |erased_fields|::RecordLifetimeRow {
+            shape: |erased_fields|::SHAPE_REFERENCE,
+            has_erased_lifetimes: false,
+            fixed_array_len_is_zero: false,
+            has_rigid_child: false,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |erased_fields|::RecordLifetimeRow {
+            shape: |erased_fields|::SHAPE_FIXED_ARRAY,
+            has_erased_lifetimes: false,
+            fixed_array_len_is_zero: true,
+            has_rigid_child: false,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |erased_fields|::RecordLifetimeRow {
+            shape: |erased_fields|::SHAPE_RECORD,
+            has_erased_lifetimes: false,
+            fixed_array_len_is_zero: false,
+            has_rigid_child: false,
+            child_start: 1u64,
+            child_count: 1u64
+        },
+        |erased_fields|::RecordLifetimeRow {
+            shape: |erased_fields|::SHAPE_PRIMITIVE_SCALAR,
+            has_erased_lifetimes: false,
+            fixed_array_len_is_zero: false,
+            has_rigid_child: false,
+            child_start: 0u64,
+            child_count: 0u64
+        }
+    ];
+    let children: [u64; 2] = [1u64, 4u64];
+    let borrows_nested: bool8 = |erased_fields|::element_arg_retains_borrowed_storage(@rows[..], @children[..], 0u64, false, false);
+    let zero_len_array: bool8 = |erased_fields|::element_arg_retains_borrowed_storage(@rows[..], @children[..], 2u64, false, false);
+    let plain_struct: bool8 = |erased_fields|::element_arg_retains_borrowed_storage(@rows[..], @children[..], 3u64, false, false);
+    let rigid_elem: bool8 = |erased_fields|::element_arg_retains_borrowed_storage(@rows[..], @children[..], 3u64, false, true);
+    assert_true(borrows_nested && !zero_len_array && !plain_struct && rigid_elem);
+
+    assert_true(|entry|::compute_record_has_erased_lifetimes(|erased_fields|::SHAPE_RECORD, false, |erased_fields|::INTRINSIC_DECL_RESIDENT, borrows_nested));
+    assert_true(!|entry|::compute_record_has_erased_lifetimes(|erased_fields|::SHAPE_BORROWING_OPAQUE, true, |erased_fields|::INTRINSIC_DECL_RESIDENT, true));
+    assert_true(!|entry|::compute_record_has_erased_lifetimes(|erased_fields|::SHAPE_RECORD, false, |erased_fields|::INTRINSIC_DECL_EACH_AT, plain_struct));
+
+    // Erased linear custody fields are preserved as structural fields and refused on `..` omission.
+    let region_class: u8 = |entry|::classify_erased_field(true, false, true);
+    let scalar_erased_class: u8 = |entry|::classify_erased_field(true, false, false);
+    assert_true(region_class == |erased_fields|::FIELD_CLASS_ERASED_STRUCTURAL);
+    assert_true(scalar_erased_class == |erased_fields|::FIELD_CLASS_ERASED_SCALAR);
+    assert_true(!|erased_fields|::omitted_erased_field_allowed(region_class, |erased_fields|::MULTIPLICITY_LINEAR, true, true));
+    assert_true(|erased_fields|::omitted_erased_field_allowed(region_class, |erased_fields|::MULTIPLICITY_UNRESTRICTED, true, true));
+    assert_true(!|erased_fields|::omitted_erased_field_allowed(scalar_erased_class, |erased_fields|::MULTIPLICITY_UNRESTRICTED, true, true));
+
+    // Phantom-qualified generic record cloning rebinds `erased_structural_fields` and records base link.
+    mutable erased_rows: [|erased_fields|::ErasedStructuralFieldRow; 4];
+    erased_rows[0u64] = |erased_fields|::ErasedStructuralFieldRow { record_id: 10u64, field_id: 100u64 };
+    mutable erased_count: u64 = 1u64;
+    mutable bases: [|erased_fields|::QualifiedRecordBase; 4];
+    mutable base_count: u64 = 0u64;
+    let remaps: [|erased_fields|::FieldIdRemap; 1] = [|erased_fields|::FieldIdRemap { old_field_id: 100u64, new_field_id: 200u64 }];
+    let no_clone: |erased_fields|::QualifyGenericRecordResult = |erased_fields|::qualify_generic_data_record(
+        10u64,
+        11u64,
+        1u64,
+        1u64,
+        false,
+        @remaps[..],
+        1u64,
+        @mutable erased_rows[..],
+        @mutable erased_count,
+        @mutable bases[..],
+        @mutable base_count
+    );
+    assert_true(!no_clone.cloned && no_clone.result_record_id == 10u64 && erased_count == 1u64);
+    let cloned: |erased_fields|::QualifyGenericRecordResult = |erased_fields|::qualify_generic_data_record(
+        10u64,
+        11u64,
+        1u64,
+        1u64,
+        true,
+        @remaps[..],
+        1u64,
+        @mutable erased_rows[..],
+        @mutable erased_count,
+        @mutable bases[..],
+        @mutable base_count
+    );
+    assert_true(cloned.cloned && cloned.result_record_id == 11u64 && cloned.remapped_erased_count == 1u64 && cloned.recorded_base_link);
+    assert_true(|erased_fields|::is_erased_structural_field(@erased_rows[..], erased_count, 11u64, 200u64));
+    assert_true(!|erased_fields|::is_erased_structural_field(@erased_rows[..], erased_count, 11u64, 100u64));
+    assert_true(|erased_fields|::resolve_qualified_record_base(@bases[..], base_count, 11u64) == 10u64);
+}
+
+public machine test_body_lowering_qualification_and_alias_fixes()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
+    let shapes: [|c|::RecordShapeRef; 2] = [
+        |c|::RecordShapeRef {
+            record_id: 30u64,
+            is_reference: true,
+            referent_record_id: 11u64
+        },
+        |c|::RecordShapeRef {
+            record_id: 31u64,
+            is_reference: true,
+            referent_record_id: 10u64
+        }
+    ];
+    let pairs: [|c|::QualifiedRecordPair; 1] = [|c|::QualifiedRecordPair { base_record_id: 10u64, qualified_record_id: 11u64 }];
+    // Positive twin: unwrapped matching bases with matching domains pass.
+    let ok_arg: |c|::CallArgQualificationCheck = |entry|::check_call_arg_record_qualification(
+        false,
+        30u64,
+        5u64,
+        31u64,
+        5u64,
+        @shapes[..],
+        2u64,
+        @pairs[..],
+        1u64
+    );
+    assert_true(!ok_arg.mismatched);
+    // Negative twin: unwrapped matching bases with missing domain on actual fail closed.
+    let bad_arg: |c|::CallArgQualificationCheck = |entry|::check_call_arg_record_qualification(
+        false,
+        30u64,
+        5u64,
+        31u64,
+        0u64,
+        @shapes[..],
+        2u64,
+        @pairs[..],
+        1u64
+    );
+    assert_true(bad_arg.mismatched && bad_arg.missing_on_actual && !bad_arg.unexpected_on_actual);
+
+    // Chained cast qualification preservation: inner record cast domain is preserved.
+    let chained: |c|::CastTargetQualification = |c|::resolve_chained_cast_qualification(true, 0u64, 7u64, 3u64, true);
+    assert_true(chained.inner_target_domain_mask == 3u64 && chained.accept_coercion);
+    // Negative twin: conflicting existing qualification rejects coercion.
+    let conflict: |c|::CastTargetQualification = |c|::resolve_chained_cast_qualification(true, 9u64, 7u64, 3u64, true);
+    assert_true(!conflict.accept_coercion);
+
+    // Aliased constructor symbol matching: resolved symbol matches even when alias name differs.
+    assert_true(|c|::aliased_constructor_matches_destination(42u64, 42u64, true, 100u64, 999u64, false));
+    // Negative twin: mismatched resolved symbol or explicit generic application refuses.
+    assert_true(!|c|::aliased_constructor_matches_destination(42u64, 43u64, true, 100u64, 100u64, false));
+    assert_true(!|c|::aliased_constructor_matches_destination(42u64, 42u64, true, 100u64, 100u64, true));
+
+    // Unannotated destructuring preserves qualified record specialization; annotated binding does not override.
+    assert_true(|c|::unannotated_destructuring_adopts_actual(false, 10u64, 11u64, 0u64, false, @pairs[..], 1u64));
+    assert_true(!|c|::unannotated_destructuring_adopts_actual(true, 10u64, 11u64, 0u64, false, @pairs[..], 1u64));
+    assert_true(!|c|::unannotated_destructuring_adopts_actual(false, 10u64, 99u64, 0u64, false, @pairs[..], 1u64));
+}

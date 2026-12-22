@@ -54,6 +54,19 @@ public const SEALED_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
 public const SEALED_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
 public const SEALED_RESIDENT_RETIRE_PLAIN: u8 = 13u8;
 
+public const PRIMITIVE_KIND_NONE: u8 = 0u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = 1u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 2u8;
+public const PRIMITIVE_KIND_CORE_EACH: u8 = 3u8;
+
+public const INTRINSIC_DECL_NONE: u8 = 0u8;
+public const INTRINSIC_DECL_RESIDENT: u8 = 1u8;
+public const INTRINSIC_DECL_EACH_QUANTITY: u8 = 2u8;
+public const INTRINSIC_DECL_EACH: u8 = 3u8;
+public const INTRINSIC_DECL_EACH_AT: u8 = 4u8;
+public const INTRINSIC_DECL_SPARSE_EACH: u8 = 5u8;
+public const INTRINSIC_DECL_SPARSE_EACH_AT: u8 = 6u8;
+
 public data RunPrimitives [copy] {
     resident_borrow_slice: u32;
     resident_borrow_slice_in: u32;
@@ -63,11 +76,99 @@ public data RunPrimitives [copy] {
     resident_retire_plain: u32;
 }
 
+public data SealedPrimitiveEntry [copy] {
+    symbol: u32;
+    kind: u8;
+    op: u8;
+}
+
+public data SealedPrimitiveMatch [copy] {
+    found: bool8;
+    kind: u8;
+    op: u8;
+}
+
+public data SealedPrimitiveTable [copy] {
+    entries: [SealedPrimitiveEntry; 80];
+    count: u64;
+}
+
+public data CoreIntrinsicDecls [copy] {
+    resident: u32;
+    each_quantity: u32;
+    each: u32;
+    each_at: u32;
+    sparse_each: u32;
+    sparse_each_at: u32;
+}
+
 public data Primitives [copy] {
     process_exit: Primitive;
     read_byte: Primitive;
     write_byte: Primitive;
     run: RunPrimitives;
+    sealed_primitives: SealedPrimitiveTable;
+    intrinsic_decls: CoreIntrinsicDecls;
+}
+
+public machine lookup_sealed_primitive(
+    bindings: @Primitives,
+    symbol: u32
+) -> SealedPrimitiveMatch {
+    transition symbol == 0u32 {
+        true -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+        false -> {
+            let raw_count: u64 = bindings.sealed_primitives.count;
+            let limit: u64 = match raw_count <= bindings.sealed_primitives.entries.length {
+                true -> raw_count,
+                false -> bindings.sealed_primitives.entries.length
+            };
+            scan(@bindings.sealed_primitives.entries[..], symbol, 0u64, limit)
+        }
+    }
+
+    machine scan(
+        entries: @[SealedPrimitiveEntry],
+        symbol: u32,
+        entry_index: u64,
+        limit: u64
+    ) -> SealedPrimitiveMatch
+        requires entry_index <= limit && limit <= entries.length
+        terminates by limit - entry_index {
+        transition entry_index < limit {
+            false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
+            true -> {
+                let entry: SealedPrimitiveEntry = entries[entry_index];
+                transition entry.symbol == symbol {
+                    true -> SealedPrimitiveMatch { found: true, kind: entry.kind, op: entry.op },
+                    false -> scan(entries, symbol, entry_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_intrinsic_decl(
+    bindings: @Primitives,
+    symbol: u32
+) -> u8 {
+    transition {
+        symbol == 0u32 -> INTRINSIC_DECL_NONE,
+        symbol == bindings.intrinsic_decls.resident -> INTRINSIC_DECL_RESIDENT,
+        symbol == bindings.intrinsic_decls.each_quantity -> INTRINSIC_DECL_EACH_QUANTITY,
+        symbol == bindings.intrinsic_decls.each -> INTRINSIC_DECL_EACH,
+        symbol == bindings.intrinsic_decls.each_at -> INTRINSIC_DECL_EACH_AT,
+        symbol == bindings.intrinsic_decls.sparse_each -> INTRINSIC_DECL_SPARSE_EACH,
+        symbol == bindings.intrinsic_decls.sparse_each_at -> INTRINSIC_DECL_SPARSE_EACH_AT,
+        _ -> INTRINSIC_DECL_NONE
+    }
+}
+
+public machine is_sealed_primitive(
+    bindings: @Primitives,
+    symbol: u32
+) -> bool8 {
+    run_kind(bindings, symbol) != SEALED_RUN_NONE || lookup_sealed_primitive(bindings, symbol).found
 }
 
 public machine run_kind(

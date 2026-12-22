@@ -55,3 +55,11 @@ public machine callback_subject_kind(
 ) -> u64 {
     |mc|::callback_subject_kind(param)
 }
+
+public machine mutable_ref_preserves_value_indices(
+    ref_access: u64,
+    has_ensures_place: bool8,
+    target_is_generic_param: bool8
+) -> bool8 {
+    |ct|::mutable_ref_preserves_value_indices(ref_access, has_ensures_place, target_is_generic_param)
+}

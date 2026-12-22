@@ -549,3 +549,230 @@ public machine record_requires_explicit_disposal(
         }
     }
 }
+
+// 1:1 mirror of Stage 05 `declare/boundaries.rs`, `boundary_methods.rs`, and
+// `boundary_specializations.rs`: full 16 CoreResident operations (0..=15),
+// CoreResidentPinnedFieldMut, full 25 CoreEach operations (0..=24), and
+// `constrained_arg_refs` canonicalization/deduplication.
+
+public const EXEC_FAMILY_NONE: u8 = 0u8;
+public const EXEC_FAMILY_CORE_RESIDENT: u8 = 1u8;
+public const EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 2u8;
+public const EXEC_FAMILY_CORE_EACH: u8 = 3u8;
+public const EXEC_FAMILY_ACCESS_VIEW: u8 = 4u8;
+public const EXEC_FAMILY_OWNED_ACTIVATION: u8 = 5u8;
+public const EXEC_FAMILY_PROVIDER: u8 = 6u8;
+
+public const CORE_RESIDENT_OP_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_OP_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_OP_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_OP_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_OP_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_OP_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_OP_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_OP_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_OP_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_OP_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_OP_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_OP_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_OP_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_OP_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_OP_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_OP_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_OP_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_OP_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_OP_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_OP_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_OP_EMPTY: u8 = 6u8;
+public const CORE_EACH_OP_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_OP_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_OP_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_OP_SPLIT: u8 = 10u8;
+public const CORE_EACH_OP_MERGE: u8 = 11u8;
+public const CORE_EACH_OP_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_OP_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_OP_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_OP_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_OP_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_OP_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_OP_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_OP_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_OP_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_OP_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_OP_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_OP_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public data SealedPrimitiveExec [copy] {
+    valid: bool8;
+    family: u8;
+    sub_op: u8;
+    pinned_owner: u64;
+    pinned_field: u64;
+}
+
+public machine classify_core_primitive_execution(
+    primitive_kind: u8,
+    operation: u8,
+    has_pinned_field: bool8,
+    pinned_owner: u64,
+    pinned_field: u64
+) -> SealedPrimitiveExec {
+    let invalid: SealedPrimitiveExec = SealedPrimitiveExec {
+        valid: false,
+        family: EXEC_FAMILY_NONE,
+        sub_op: 0u8,
+        pinned_owner: 0u64,
+        pinned_field: 0u64
+    };
+    transition {
+        primitive_kind == EXEC_FAMILY_CORE_RESIDENT && operation <= CORE_RESIDENT_OP_RELOCATE ->
+            SealedPrimitiveExec {
+                valid: true,
+                family: EXEC_FAMILY_CORE_RESIDENT,
+                sub_op: operation,
+                pinned_owner: 0u64,
+                pinned_field: 0u64
+            },
+        primitive_kind == EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT && has_pinned_field && pinned_owner != 0u64 && pinned_field != 0u64 ->
+            SealedPrimitiveExec {
+                valid: true,
+                family: EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT,
+                sub_op: 0u8,
+                pinned_owner: pinned_owner,
+                pinned_field: pinned_field
+            },
+        primitive_kind == EXEC_FAMILY_CORE_EACH && operation <= CORE_EACH_OP_SPARSE_BORROW_ONE_MUT ->
+            SealedPrimitiveExec {
+                valid: true,
+                family: EXEC_FAMILY_CORE_EACH,
+                sub_op: operation,
+                pinned_owner: 0u64,
+                pinned_field: 0u64
+            },
+        _ -> invalid
+    }
+}
+
+public machine core_execution_allows_result_reference_sources(
+    execution: SealedPrimitiveExec
+) -> bool8 {
+    transition {
+        !execution.valid -> false,
+        execution.family == EXEC_FAMILY_ACCESS_VIEW -> true,
+        execution.family == EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT -> execution.pinned_owner != 0u64 && execution.pinned_field != 0u64,
+        execution.family == EXEC_FAMILY_CORE_RESIDENT ->
+            execution.sub_op == CORE_RESIDENT_OP_BORROW_SHARED || execution.sub_op == CORE_RESIDENT_OP_BORROW_MUT || execution.sub_op == CORE_RESIDENT_OP_BORROW_PINNED_MUT
+                || execution.sub_op == CORE_RESIDENT_OP_PINNED_AS_REF || execution.sub_op == CORE_RESIDENT_OP_STACK_BACKING_OPEN || execution.sub_op == CORE_RESIDENT_OP_BORROW_SLICE
+                || execution.sub_op == CORE_RESIDENT_OP_BORROW_SLICE_MUT,
+        execution.family == EXEC_FAMILY_CORE_EACH ->
+            execution.sub_op == CORE_EACH_OP_BORROW_ONE || execution.sub_op == CORE_EACH_OP_BORROW_ONE_MUT || execution.sub_op == CORE_EACH_OP_SPARSE_BORROW_ONE
+                || execution.sub_op == CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        _ -> false
+    }
+}
+
+public machine core_execution_is_each_merge(
+    execution: SealedPrimitiveExec
+) -> bool8 {
+    execution.valid && execution.family == EXEC_FAMILY_CORE_EACH && (execution.sub_op == CORE_EACH_OP_MERGE_QUANTITY || execution.sub_op == CORE_EACH_OP_MERGE
+        || execution.sub_op == CORE_EACH_OP_SPARSE_MERGE)
+}
+
+public machine core_execution_suppresses_reference_outputs(
+    execution: SealedPrimitiveExec
+) -> bool8 {
+    transition {
+        !execution.valid -> false,
+        execution.family == EXEC_FAMILY_ACCESS_VIEW -> true,
+        execution.family == EXEC_FAMILY_CORE_RESIDENT_PINNED_FIELD_MUT -> true,
+        execution.family == EXEC_FAMILY_CORE_EACH -> execution.sub_op <= CORE_EACH_OP_SPARSE_BORROW_ONE_MUT,
+        execution.family == EXEC_FAMILY_CORE_RESIDENT ->
+            execution.sub_op == CORE_RESIDENT_OP_BORROW_SHARED || execution.sub_op == CORE_RESIDENT_OP_BORROW_MUT || execution.sub_op == CORE_RESIDENT_OP_BORROW_PINNED_MUT
+                || execution.sub_op == CORE_RESIDENT_OP_PINNED_AS_REF || execution.sub_op == CORE_RESIDENT_OP_STACK_BACKING_OPEN || execution.sub_op == CORE_RESIDENT_OP_BORROW_SLICE
+                || execution.sub_op == CORE_RESIDENT_OP_BORROW_SLICE_MUT || execution.sub_op == CORE_RESIDENT_OP_ADOPT_ZEROED || execution.sub_op == CORE_RESIDENT_OP_RETIRE_PLAIN,
+        _ -> false
+    }
+}
+
+public machine validate_pinned_field_mut_target(
+    owner_is_record: bool8,
+    field_found: bool8,
+    field_is_erased: bool8,
+    field_type_matches: bool8
+) -> bool8 {
+    owner_is_record && field_found && !field_is_erased && field_type_matches
+}
+
+public data ConstrainedArgRefEntry [copy] {
+    carrier: u32;
+    domain: u32;
+    canonical_ref: u32;
+}
+
+public data ConstrainedArgDedupResult [copy] {
+    canonical_ref: u32;
+    inserted: bool8;
+    count: u64;
+}
+
+machine find_constrained_arg_ref(
+    cache: @[ConstrainedArgRefEntry],
+    count: u64,
+    carrier: u32,
+    domain: u32,
+    entry_index: u64
+) -> u64
+    requires count <= cache.length && entry_index <= count
+    ensures result <= count
+    terminates by count - entry_index {
+    transition entry_index == count {
+        true -> count,
+        false ->
+            match cache[entry_index].carrier == carrier && cache[entry_index].domain == domain {
+                true -> entry_index,
+                false -> find_constrained_arg_ref(cache, count, carrier, domain, entry_index + 1u64)
+            }
+    }
+}
+
+public machine dedup_constrained_arg_ref(
+    cache: @mutable [ConstrainedArgRefEntry],
+    count: u64,
+    carrier: u32,
+    domain: u32,
+    candidate_ref: u32,
+    has_constrained_descendant: bool8,
+    single_unarged_constraint: bool8
+) -> ConstrainedArgDedupResult
+    requires count <= cache.length {
+    transition candidate_ref == 0u32 || carrier == 0u32 || domain == 0u32 || has_constrained_descendant || !single_unarged_constraint {
+        true -> ConstrainedArgDedupResult { canonical_ref: candidate_ref, inserted: false, count: count },
+        false -> {
+            let hit: u64 = find_constrained_arg_ref(@cache[..], count, carrier, domain, 0u64);
+            transition {
+                hit < count -> ConstrainedArgDedupResult {
+                        canonical_ref: cache[hit].canonical_ref,
+                        inserted: false,
+                        count: count
+                    },
+                count >= cache.length -> ConstrainedArgDedupResult { canonical_ref: candidate_ref, inserted: false, count: count },
+                _ -> {
+                    cache[count] = ConstrainedArgRefEntry {
+                        carrier: carrier,
+                        domain: domain,
+                        canonical_ref: candidate_ref
+                    };
+                    ConstrainedArgDedupResult {
+                        canonical_ref: candidate_ref,
+                        inserted: true,
+                        count: count + 1u64
+                    }
+                }
+            }
+        }
+    }
+}

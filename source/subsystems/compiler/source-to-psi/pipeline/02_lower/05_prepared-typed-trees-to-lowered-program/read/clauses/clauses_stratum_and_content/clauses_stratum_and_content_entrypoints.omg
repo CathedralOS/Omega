@@ -66,3 +66,19 @@ public machine is_proof_machine(
 ) -> bool8 {
     |ps|::is_proof_machine(machines, idx)
 }
+
+public machine generic_carrier_base_matches(
+    input: |cc|::GenericCarrierMatchInput
+) -> bool8 {
+    |cc|::generic_carrier_base_matches(input)
+}
+
+public machine resolve_algebra_parameter(
+    nodes: @[|cc|::AlgebraParamNode],
+    arg_indices: @[u64],
+    root: u64,
+    machine_type_params: @[u64],
+    concrete_carrier_args: @[u64]
+) -> |cc|::AlgebraParamResolveResult {
+    |cc|::resolve_algebra_parameter(nodes, arg_indices, root, machine_type_params, concrete_carrier_args)
+}

@@ -263,3 +263,52 @@ public machine classify_erased_binary_landing(
             }
     }
 }
+
+// Mirrors `side_table_lowering/bodies/coercion.rs`: keeps an unqualified cast
+// operand unqualified so `requalify` emits `StructuralQualificationChange`,
+// while preserving qualification already produced by a chained inner cast.
+public data CastInnerTargetResult [copy] {
+    preserve_inner_qual: bool8;
+    qualification_matches: bool8;
+}
+
+public machine plan_chained_cast_inner_target(
+    target_is_scalar: bool8,
+    target_is_record: bool8,
+    inner_is_record: bool8,
+    inner_has_qual: bool8,
+    existing_has_qual: bool8,
+    existing_qual_id: u64,
+    target_qual_id: u64
+) -> CastInnerTargetResult {
+    let preserve_inner: bool8 = !target_is_scalar && target_is_record && inner_is_record && inner_has_qual;
+    let qual_ok: bool8 = !existing_has_qual || existing_qual_id == target_qual_id;
+    CastInnerTargetResult {
+        preserve_inner_qual: preserve_inner,
+        qualification_matches: qual_ok
+    }
+}
+
+// Mirrors `side_table_lowering/bodies/expressions.rs`: matches aliased
+// constructors against value-indexed destination records by resolved symbol
+// (falling back to declaration name only when the constructor symbol is absent)
+// and rejects explicit generic application on value-indexed destination literals.
+public data ConstructorMatchInput [copy] {
+    has_dest_symbol: bool8;
+    dest_symbol: u64;
+    has_ctor_symbol: bool8;
+    ctor_symbol: u64;
+    dest_name_matches_ctor_name: bool8;
+    app_type_is_generic: bool8;
+}
+
+public machine constructor_matches_value_indexed_destination(
+    input: ConstructorMatchInput
+) -> bool8 {
+    transition {
+        input.app_type_is_generic -> false,
+        !input.has_dest_symbol -> false,
+        input.has_ctor_symbol -> input.dest_symbol == input.ctor_symbol,
+        _ -> input.dest_name_matches_ctor_name
+    }
+}

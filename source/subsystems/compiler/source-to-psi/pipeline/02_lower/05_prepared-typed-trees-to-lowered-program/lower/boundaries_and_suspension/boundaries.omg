@@ -113,3 +113,689 @@ public machine invoke_boundary_no_normal(
         }
     }
 }
+
+// --- CoreResident (16 ops), CoreResidentPinnedFieldMut, CoreEach (25 ops), ---
+// --- constrained_arg_refs deduplication, and erased/case boundary issuance ---
+
+public const PRIMITIVE_KIND_NONE: u8 = 0u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT: u8 = 1u8;
+public const PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT: u8 = 2u8;
+public const PRIMITIVE_KIND_CORE_EACH: u8 = 3u8;
+
+public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
+public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
+public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
+public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
+public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
+public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
+public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
+public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
+public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
+public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
+public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
+public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
+public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
+public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
+public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
+public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
+
+public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
+public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
+public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
+public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
+public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
+public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
+public const CORE_EACH_EMPTY: u8 = 6u8;
+public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
+public const CORE_EACH_FROM_ONE: u8 = 8u8;
+public const CORE_EACH_INTO_ONE: u8 = 9u8;
+public const CORE_EACH_SPLIT: u8 = 10u8;
+public const CORE_EACH_MERGE: u8 = 11u8;
+public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
+public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
+public const CORE_EACH_BORROW_ONE: u8 = 14u8;
+public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
+public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
+public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
+public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
+public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
+public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
+public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
+public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
+public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
+public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
+
+public const ACCESS_FOREIGN: u8 = 0u8;
+public const ACCESS_UNMAPPED: u8 = 1u8;
+public const ACCESS_READ_ONLY: u8 = 2u8;
+public const ACCESS_READ_WRITE: u8 = 3u8;
+
+public const REF_SHARED: u8 = 0u8;
+public const REF_MUTABLE: u8 = 1u8;
+public const REF_WRITE_ONLY: u8 = 2u8;
+
+public const RECORD_SHAPE_RECORD: u8 = 0u8;
+public const RECORD_SHAPE_SUM: u8 = 1u8;
+public const RECORD_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const RECORD_SHAPE_PRIMITIVE_SCALAR: u8 = 3u8;
+public const RECORD_SHAPE_REFERENCE: u8 = 4u8;
+public const RECORD_SHAPE_ELEMENT_VIEW: u8 = 5u8;
+public const RECORD_SHAPE_BYTE_VIEW: u8 = 6u8;
+public const RECORD_SHAPE_BORROWING_OPAQUE: u8 = 7u8;
+public const RECORD_SHAPE_OPAQUE: u8 = 8u8;
+public const RECORD_SHAPE_ATOMIC: u8 = 9u8;
+
+public const SCALAR_FIXED_INT: u8 = 1u8;
+public const SCALAR_ADDRESS: u8 = 2u8;
+public const SCALAR_BOOL_OR_FLOAT: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+public const SCALAR_OTHER: u8 = 5u8;
+
+public const CORE_OK: u64 = 0u64;
+public const CORE_ERR_INVALID_ACCESS: u64 = 1u64;
+public const CORE_ERR_NOT_ZERO_VALID: u64 = 2u64;
+public const CORE_ERR_NOT_PLAIN_VALUE: u64 = 3u64;
+public const CORE_ERR_INVALID_DESTROY_CONTEXT: u64 = 4u64;
+public const CORE_ERR_INVALID_PINNED_FIELD: u64 = 5u64;
+public const CORE_ERR_INVALID_EACH_OBLIGATION: u64 = 6u64;
+public const CORE_ERR_EACH_OBLIGATION_MISMATCH: u64 = 7u64;
+public const CORE_ERR_EACH_VALUE_INDEX_ARITY: u64 = 8u64;
+public const CORE_ERR_EACH_VALUE_INDEX_TYPE: u64 = 9u64;
+public const CORE_ERR_UNKNOWN_OP: u64 = 10u64;
+
+public const EACH_PATH_NONE: u8 = 0u8;
+public const EACH_PATH_DIRECT: u8 = 1u8;
+public const EACH_PATH_REFERENT: u8 = 2u8;
+public const EACH_PATH_SPLIT_ELEMENT: u8 = 3u8;
+
+// Mirrors Rust `validate_core_resident_access` (boundary_specializations.rs:274):
+// requires bundled `CoreRegion` `ReadOnly` or `ReadWrite` access; refuses
+// `Unmapped` and foreign access types.
+public machine validate_core_resident_access(
+    is_core_region: bool8,
+    access_kind: u8
+) -> u64 {
+    transition is_core_region && (access_kind == ACCESS_READ_ONLY || access_kind == ACCESS_READ_WRITE) {
+        true -> CORE_OK,
+        false -> CORE_ERR_INVALID_ACCESS
+    }
+}
+
+public data ResidentValueSpec [copy] {
+    is_linear: bool8;
+    has_cleanup: bool8;
+    has_erased_lifetimes: bool8;
+    has_requires: bool8;
+    has_erased_fields: bool8;
+    has_domain_qualification: bool8;
+    has_byte_predicate: bool8;
+    shape: u8;
+    scalar_kind: u8;
+    sum_zero_case_valid: bool8;
+    child_zero_valid: bool8;
+}
+
+machine scalar_is_zero_valid(
+    scalar_kind: u8,
+    allow_address_and_sum: bool8
+) -> bool8 {
+    transition {
+        scalar_kind == SCALAR_FIXED_INT || scalar_kind == SCALAR_BOOL_OR_FLOAT -> true,
+        scalar_kind == SCALAR_ADDRESS -> allow_address_and_sum,
+        _ -> false
+    }
+}
+
+// Mirrors Rust `validate_core_resident_zero_valid_value` & `record_is_zero_valid`.
+public machine validate_core_resident_zero_valid(
+    spec: ResidentValueSpec,
+    allow_address_and_sum: bool8
+) -> u64 {
+    let blocked_flags: bool8 = spec.is_linear || spec.has_cleanup || spec.has_erased_lifetimes || spec.has_requires || spec.has_erased_fields
+        || spec.has_domain_qualification || spec.has_byte_predicate;
+    transition blocked_flags {
+        true -> CORE_ERR_NOT_ZERO_VALID,
+        false -> {
+            let valid_shape: bool8 = match {
+                spec.shape == RECORD_SHAPE_PRIMITIVE_SCALAR -> scalar_is_zero_valid(spec.scalar_kind, allow_address_and_sum),
+                spec.shape == RECORD_SHAPE_RECORD || spec.shape == RECORD_SHAPE_FIXED_ARRAY -> spec.child_zero_valid,
+                spec.shape == RECORD_SHAPE_SUM -> spec.sum_zero_case_valid,
+                _ -> false
+            };
+            transition valid_shape {
+                true -> CORE_OK,
+                false -> CORE_ERR_NOT_ZERO_VALID
+            }
+        }
+    }
+}
+
+// Mirrors Rust `validate_core_resident_plain_value` (boundary_specializations.rs:504).
+public machine validate_core_resident_plain_value(
+    requires_explicit_disposal: bool8
+) -> u64 {
+    transition requires_explicit_disposal {
+        true -> CORE_ERR_NOT_PLAIN_VALUE,
+        false -> CORE_OK
+    }
+}
+
+public data DestroyContextNode [copy] {
+    shape: u8;
+    has_erased_lifetimes: bool8;
+    ref_access: u8;
+    child_start: u64;
+    child_count: u64;
+}
+
+const DESTROY_CTX_CAPACITY: u64 = 64u64;
+
+machine destroy_node_disallowed(
+    node: DestroyContextNode
+) -> bool8 {
+    transition {
+        node.has_erased_lifetimes -> true,
+        node.shape == RECORD_SHAPE_BORROWING_OPAQUE -> true,
+        node.shape == RECORD_SHAPE_REFERENCE -> node.ref_access != REF_SHARED,
+        node.shape == RECORD_SHAPE_ELEMENT_VIEW -> node.ref_access != REF_SHARED,
+        node.shape == RECORD_SHAPE_BYTE_VIEW -> node.ref_access == REF_MUTABLE || node.ref_access == REF_WRITE_ONLY,
+        _ -> false
+    }
+}
+
+// Mirrors Rust `validate_core_resident_destroy_context` (boundary_specializations.rs:545):
+// walks the `Context` structural graph and refuses any lifetime-bearing handle,
+// borrowing opaque, or mutable/write-only reference/slice/byte view.
+public machine validate_core_resident_destroy_context(
+    is_unit_or_scalar: bool8,
+    nodes: @[DestroyContextNode],
+    children: @[u64],
+    root_index: u64
+) -> u64 {
+    transition {
+        is_unit_or_scalar -> CORE_OK,
+        root_index >= nodes.length || nodes.length > DESTROY_CTX_CAPACITY -> CORE_ERR_INVALID_DESTROY_CONTEXT,
+        _ -> {
+            mutable pending: [u64; 64];
+            mutable visited: [bool8; 64];
+            pending[0u64] = root_index;
+            walk(nodes, children, @mutable pending[..], @mutable visited[..], 1u64, DESTROY_CTX_CAPACITY * 2u64)
+        }
+    }
+
+    machine push_children(
+        children: @[u64],
+        pending: @mutable [u64],
+        pending_count: u64,
+        child_start: u64,
+        child_offset: u64,
+        child_count: u64
+    ) -> u64
+        requires child_offset <= child_count
+        requires pending_count <= pending.length
+        ensures result <= pending.length
+        terminates by child_count - child_offset {
+        transition {
+            child_offset >= child_count -> pending_count,
+            child_start >= children.length || child_offset >= children.length - child_start -> pending_count,
+            pending_count >= pending.length -> pending_count,
+            _ -> {
+                pending[pending_count] = children[child_start + child_offset];
+                push_children(children, pending, pending_count + 1u64, child_start, child_offset + 1u64, child_count)
+            }
+        }
+    }
+
+    machine walk(
+        nodes: @[DestroyContextNode],
+        children: @[u64],
+        pending: @mutable [u64],
+        visited: @mutable [bool8],
+        pending_count: u64,
+        fuel: u64
+    ) -> u64
+        requires pending_count <= pending.length
+        requires visited.length == DESTROY_CTX_CAPACITY
+        terminates by fuel {
+        transition {
+            pending_count == 0u64 -> CORE_OK,
+            fuel == 0u64 -> CORE_ERR_INVALID_DESTROY_CONTEXT,
+            _ -> {
+                let next_count: u64 = pending_count - 1u64;
+                let node_index: u64 = pending[next_count];
+                transition {
+                    node_index >= nodes.length || node_index >= DESTROY_CTX_CAPACITY -> CORE_ERR_INVALID_DESTROY_CONTEXT,
+                    visited[node_index] -> walk(nodes, children, pending, visited, next_count, fuel - 1u64),
+                    _ -> {
+                        visited[node_index] = true;
+                        let node: DestroyContextNode = nodes[node_index];
+                        transition {
+                            destroy_node_disallowed(node) -> CORE_ERR_INVALID_DESTROY_CONTEXT,
+                            node.shape == RECORD_SHAPE_RECORD || node.shape == RECORD_SHAPE_SUM || node.shape == RECORD_SHAPE_FIXED_ARRAY -> {
+                                let pushed_count: u64 = push_children(children, pending, next_count, node.child_start, 0u64, node.child_count);
+                                walk(nodes, children, pending, visited, pushed_count, fuel - 1u64)
+                            },
+                            _ -> walk(nodes, children, pending, visited, next_count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data CoreResidentValidationInput [copy] {
+    access_is_core_region: bool8;
+    access_kind: u8;
+    value_spec: ResidentValueSpec;
+    requires_explicit_disposal: bool8;
+    destroy_context_is_unit_or_scalar: bool8;
+    destroy_context_root: u64;
+}
+
+// Exhaustive fail-closed validation dispatcher over all 16 CoreResident ops (0..=15).
+public machine validate_core_resident_op(
+    op: u8,
+    input: CoreResidentValidationInput,
+    destroy_nodes: @[DestroyContextNode],
+    destroy_children: @[u64]
+) -> u64 {
+    transition {
+        op == CORE_RESIDENT_BORROW_SHARED || op == CORE_RESIDENT_BORROW_SLICE || op == CORE_RESIDENT_RELOCATE ->
+            validate_core_resident_access(input.access_is_core_region, input.access_kind),
+        op == CORE_RESIDENT_ADOPT_ZEROED -> {
+            let access_err: u64 = validate_core_resident_access(input.access_is_core_region, input.access_kind);
+            transition access_err != CORE_OK {
+                true -> access_err,
+                false -> validate_core_resident_zero_valid(input.value_spec, true)
+            }
+        },
+        op == CORE_RESIDENT_ZERO_INITIALIZE -> validate_core_resident_zero_valid(input.value_spec, false),
+        op == CORE_RESIDENT_RETIRE_PLAIN -> {
+            let access_err: u64 = validate_core_resident_access(input.access_is_core_region, input.access_kind);
+            transition access_err != CORE_OK {
+                true -> access_err,
+                false -> validate_core_resident_plain_value(input.requires_explicit_disposal)
+            }
+        },
+        op == CORE_RESIDENT_DESTROY_TAKE ->
+            validate_core_resident_destroy_context(input.destroy_context_is_unit_or_scalar, destroy_nodes, destroy_children, input.destroy_context_root),
+        op == CORE_RESIDENT_INITIALIZE || op == CORE_RESIDENT_INITIALIZE_PINNED || op == CORE_RESIDENT_MOVE_OUT || op == CORE_RESIDENT_BORROW_MUT || op == CORE_RESIDENT_BORROW_PINNED_MUT || op == CORE_RESIDENT_PINNED_AS_REF || op == CORE_RESIDENT_STACK_BACKING_OPEN || op == CORE_RESIDENT_STACK_BACKING_CLOSE || op == CORE_RESIDENT_BORROW_SLICE_MUT ->
+            CORE_OK,
+        _ -> CORE_ERR_UNKNOWN_OP
+    }
+}
+
+public data PinnedFieldDescriptor [copy] {
+    owner_symbol: u64;
+    field_name_hash: u64;
+    field_id: u64;
+    field_type_id: u64;
+    is_erased: bool8;
+}
+
+public data PinnedFieldResolution [copy] {
+    error_code: u64;
+    value_record_id: u64;
+    field_id: u64;
+}
+
+// Mirrors Rust `resolve_pinned_field_mut_field` (boundary_specializations.rs:672):
+// verifies nominal Value owner matches `|reflect|::field(Owner::member)` target,
+// locates the non-erased field, and verifies exact Field type match.
+public machine resolve_pinned_field_mut_field(
+    value_record_id: u64,
+    value_owner_symbol: u64,
+    expected_field_type_id: u64,
+    reflect_owner_symbol: u64,
+    reflect_field_name_hash: u64,
+    fields: @[PinnedFieldDescriptor],
+    field_count: u64
+) -> PinnedFieldResolution {
+    let failed: PinnedFieldResolution = PinnedFieldResolution {
+        error_code: CORE_ERR_INVALID_PINNED_FIELD,
+        value_record_id: 0u64,
+        field_id: 0u64
+    };
+    transition value_record_id == 0u64 || value_owner_symbol == 0u64 || expected_field_type_id == 0u64 || reflect_owner_symbol != value_owner_symbol
+            || reflect_field_name_hash == 0u64 {
+        true -> failed,
+        false -> scan_fields(fields, field_count, value_record_id, value_owner_symbol, expected_field_type_id, reflect_field_name_hash, 0u64)
+    }
+
+    machine scan_fields(
+        fields: @[PinnedFieldDescriptor],
+        field_count: u64,
+        value_record_id: u64,
+        value_owner_symbol: u64,
+        expected_field_type_id: u64,
+        reflect_field_name_hash: u64,
+        field_index: u64
+    ) -> PinnedFieldResolution
+        requires field_index <= fields.length
+        terminates by fields.length - field_index {
+        transition field_index >= field_count || field_index >= fields.length {
+            true -> PinnedFieldResolution {
+                    error_code: CORE_ERR_INVALID_PINNED_FIELD,
+                    value_record_id: 0u64,
+                    field_id: 0u64
+                },
+            false -> {
+                let row: PinnedFieldDescriptor = fields[field_index];
+                transition row.owner_symbol == value_owner_symbol && row.field_name_hash == reflect_field_name_hash {
+                    true ->
+                        match !row.is_erased && row.field_type_id == expected_field_type_id && row.field_id != 0u64 {
+                            true -> PinnedFieldResolution {
+                                    error_code: CORE_OK,
+                                    value_record_id: value_record_id,
+                                    field_id: row.field_id
+                                },
+                            false -> PinnedFieldResolution {
+                                    error_code: CORE_ERR_INVALID_PINNED_FIELD,
+                                    value_record_id: 0u64,
+                                    field_id: 0u64
+                                }
+                        },
+                    false ->
+                        scan_fields(
+                            fields,
+                            field_count,
+                            value_record_id,
+                            value_owner_symbol,
+                            expected_field_type_id,
+                            reflect_field_name_hash,
+                            field_index + 1u64
+                        )
+                }
+            }
+        }
+    }
+}
+
+public data EachObligationSpec [copy] {
+    record_id: u64;
+    domain_mask: u64;
+    is_linear: bool8;
+    is_erased_structural: bool8;
+    value_index_count: u64;
+    vi0_scalar_kind: u8;
+    vi1_scalar_kind: u8;
+}
+
+public data CoreEachCheckResult [copy] {
+    error_code: u64;
+    constraint_count: u64;
+    push_to_requires: bool8;
+    path_kind: u8;
+}
+
+machine obligation_is_valid_erased_linear(
+    spec: EachObligationSpec
+) -> bool8 {
+    spec.record_id != 0u64 && spec.is_linear && spec.is_erased_structural
+}
+
+machine is_core_each_single_obligation_op(
+    op: u8
+) -> bool8 {
+    op == CORE_EACH_EMPTY_QUANTITY || op == CORE_EACH_RETIRE_EMPTY_QUANTITY || op == CORE_EACH_FROM_ONE_QUANTITY || op == CORE_EACH_INTO_ONE_QUANTITY
+        || op == CORE_EACH_SPLIT_QUANTITY || op == CORE_EACH_MERGE_QUANTITY || op == CORE_EACH_EMPTY || op == CORE_EACH_RETIRE_EMPTY || op == CORE_EACH_SPLIT
+        || op == CORE_EACH_MERGE || op == CORE_EACH_SPARSE_EMPTY || op == CORE_EACH_SPARSE_RETIRE_EMPTY || op == CORE_EACH_SPARSE_FROM_RANGE || op == CORE_EACH_SPARSE_INTO_RANGE
+        || op == CORE_EACH_SPARSE_MERGE
+}
+
+machine is_core_each_shift_op(
+    op: u8
+) -> bool8 {
+    op == CORE_EACH_SHIFT_LEFT || op == CORE_EACH_SHIFT_RIGHT
+}
+
+machine is_core_each_element_op(
+    op: u8
+) -> bool8 {
+    op == CORE_EACH_FROM_ONE || op == CORE_EACH_INTO_ONE || op == CORE_EACH_BORROW_ONE || op == CORE_EACH_BORROW_ONE_MUT || op == CORE_EACH_SPARSE_FROM_ONE
+        || op == CORE_EACH_SPARSE_SPLIT_ONE || op == CORE_EACH_SPARSE_BORROW_ONE || op == CORE_EACH_SPARSE_BORROW_ONE_MUT
+}
+
+// Exhaustive fail-closed validation and constraint planner over all 25 CoreEach ops (0..=24).
+// Mirrors Rust `validate_and_constrain_core_each` (boundary_specializations.rs:2118).
+public machine validate_and_constrain_core_each(
+    op: u8,
+    primary_obligation: EachObligationSpec,
+    secondary_obligation: EachObligationSpec,
+    base_scalar_kind: u8,
+    stride_scalar_kind: u8
+) -> CoreEachCheckResult {
+    transition {
+        is_core_each_single_obligation_op(op) ->
+            match obligation_is_valid_erased_linear(primary_obligation) {
+                true -> CoreEachCheckResult {
+                        error_code: CORE_OK,
+                        constraint_count: 0u64,
+                        push_to_requires: false,
+                        path_kind: EACH_PATH_NONE
+                    },
+                false ->
+                    CoreEachCheckResult {
+                        error_code: CORE_ERR_INVALID_EACH_OBLIGATION,
+                        constraint_count: 0u64,
+                        push_to_requires: false,
+                        path_kind: EACH_PATH_NONE
+                    }
+            },
+        is_core_each_shift_op(op) ->
+            match {
+                !obligation_is_valid_erased_linear(primary_obligation) || !obligation_is_valid_erased_linear(secondary_obligation) ->
+                    CoreEachCheckResult {
+                        error_code: CORE_ERR_INVALID_EACH_OBLIGATION,
+                        constraint_count: 0u64,
+                        push_to_requires: false,
+                        path_kind: EACH_PATH_NONE
+                    },
+                primary_obligation.record_id != secondary_obligation.record_id || primary_obligation.domain_mask != secondary_obligation.domain_mask ->
+                    CoreEachCheckResult {
+                        error_code: CORE_ERR_EACH_OBLIGATION_MISMATCH,
+                        constraint_count: 0u64,
+                        push_to_requires: false,
+                        path_kind: EACH_PATH_NONE
+                    },
+                _ -> CoreEachCheckResult {
+                        error_code: CORE_OK,
+                        constraint_count: 0u64,
+                        push_to_requires: false,
+                        path_kind: EACH_PATH_NONE
+                    }
+            },
+        is_core_each_element_op(op) -> validate_element_op(op, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind),
+        _ -> CoreEachCheckResult {
+                error_code: CORE_ERR_UNKNOWN_OP,
+                constraint_count: 0u64,
+                push_to_requires: false,
+                path_kind: EACH_PATH_NONE
+            }
+    }
+
+    machine validate_element_op(
+        op: u8,
+        base_ob: EachObligationSpec,
+        elem_ob: EachObligationSpec,
+        base_scalar_kind: u8,
+        stride_scalar_kind: u8
+    ) -> CoreEachCheckResult {
+        let vi0_valid: bool8 = (elem_ob.vi0_scalar_kind == SCALAR_FIXED_INT || elem_ob.vi0_scalar_kind == SCALAR_ADDRESS) && elem_ob.vi0_scalar_kind == base_scalar_kind;
+        let vi1_valid: bool8 = elem_ob.value_index_count < 2u64 || (elem_ob.vi1_scalar_kind == SCALAR_FIXED_INT && elem_ob.vi1_scalar_kind == stride_scalar_kind);
+        let push_to_requires: bool8 = op == CORE_EACH_FROM_ONE || op == CORE_EACH_SPARSE_FROM_ONE;
+        let path_kind: u8 = match {
+            op == CORE_EACH_FROM_ONE || op == CORE_EACH_SPARSE_FROM_ONE || op == CORE_EACH_INTO_ONE -> EACH_PATH_DIRECT,
+            op == CORE_EACH_SPARSE_SPLIT_ONE -> EACH_PATH_SPLIT_ELEMENT,
+            _ -> EACH_PATH_REFERENT
+        };
+        transition {
+            !obligation_is_valid_erased_linear(base_ob) || !obligation_is_valid_erased_linear(elem_ob) ->
+                CoreEachCheckResult {
+                    error_code: CORE_ERR_INVALID_EACH_OBLIGATION,
+                    constraint_count: 0u64,
+                    push_to_requires: false,
+                    path_kind: EACH_PATH_NONE
+                },
+            base_ob.record_id != elem_ob.record_id || base_ob.domain_mask != elem_ob.domain_mask ->
+                CoreEachCheckResult {
+                    error_code: CORE_ERR_EACH_OBLIGATION_MISMATCH,
+                    constraint_count: 0u64,
+                    push_to_requires: false,
+                    path_kind: EACH_PATH_NONE
+                },
+            elem_ob.value_index_count == 0u64 ->
+                CoreEachCheckResult {
+                    error_code: CORE_OK,
+                    constraint_count: 0u64,
+                    push_to_requires: false,
+                    path_kind: EACH_PATH_NONE
+                },
+            elem_ob.value_index_count > 2u64 ->
+                CoreEachCheckResult {
+                    error_code: CORE_ERR_EACH_VALUE_INDEX_ARITY,
+                    constraint_count: 0u64,
+                    push_to_requires: false,
+                    path_kind: EACH_PATH_NONE
+                },
+            !vi0_valid || !vi1_valid ->
+                CoreEachCheckResult {
+                    error_code: CORE_ERR_EACH_VALUE_INDEX_TYPE,
+                    constraint_count: 0u64,
+                    push_to_requires: false,
+                    path_kind: EACH_PATH_NONE
+                },
+            _ ->
+                CoreEachCheckResult {
+                    error_code: CORE_OK,
+                    constraint_count: elem_ob.value_index_count,
+                    push_to_requires: push_to_requires,
+                    path_kind: path_kind
+                }
+        }
+    }
+}
+
+public data ConstrainedArgRefEntry [copy] {
+    carrier_type_id: u64;
+    domain_symbol: u64;
+    canonical_ref_handle: u64;
+}
+
+// Mirrors Rust `3bd7384eb7` (`boundary_specializations.rs` lines 1495-1521):
+// deduplicates repeated domain-qualified generic boundary call-site arg refs
+// keyed by `(carrier_type_id, domain_symbol)` when non-nested and zero-arg.
+public machine canonicalize_constrained_arg_ref(
+    cache: @mutable [ConstrainedArgRefEntry],
+    cache_count: @mutable u64,
+    carrier_type_id: u64,
+    domain_symbol: u64,
+    ref_handle: u64,
+    has_nested_constraint: bool8,
+    constraint_arg_count: u64
+) -> u64 {
+    transition ref_handle == 0u64 || domain_symbol == 0u64 || has_nested_constraint || constraint_arg_count != 0u64 {
+        true -> ref_handle,
+        false -> {
+            let count: u64 = $cache_count;
+            let hit: u64 = find_cached(@cache[..], count, carrier_type_id, domain_symbol, 0u64);
+            transition hit != 0u64 {
+                true -> hit,
+                false -> {
+                    match count < cache.length {
+                        true -> {
+                            cache[count] = ConstrainedArgRefEntry {
+                                carrier_type_id: carrier_type_id,
+                                domain_symbol: domain_symbol,
+                                canonical_ref_handle: ref_handle
+                            };
+                            $cache_count = count + 1u64;
+                        },
+                        false -> {}
+                    };
+                    ref_handle
+                }
+            }
+        }
+    }
+
+    machine find_cached(
+        cache: @[ConstrainedArgRefEntry],
+        count: u64,
+        carrier_type_id: u64,
+        domain_symbol: u64,
+        entry_index: u64
+    ) -> u64
+        requires entry_index <= cache.length
+        terminates by cache.length - entry_index {
+        transition {
+            entry_index >= count || entry_index >= cache.length -> 0u64,
+            cache[entry_index].carrier_type_id == carrier_type_id && cache[entry_index].domain_symbol == domain_symbol ->
+                cache[entry_index].canonical_ref_handle,
+            _ -> find_cached(cache, count, carrier_type_id, domain_symbol, entry_index + 1u64)
+        }
+    }
+}
+
+public data IssuancePathStep [copy] {
+    is_case: bool8;
+    case_valid_on_current: bool8;
+    field_valid_on_current: bool8;
+    next_record_id: u64;
+    is_erased_structural_field: bool8;
+}
+
+// Mirrors Rust `access.rs::separate_boundary_grants` (`authorized_result_path`, lines 1525-1580):
+// authorizes bare `result`, enum case payloads, and `[erased]` structural fields
+// of `result` or selected case payloads; refuses runtime non-erased struct fields
+// outside a case payload and any invalid step or carrier mismatch.
+public machine authorized_boundary_result_path(
+    root_record_id: u64,
+    subject_carrier_id: u64,
+    domain_carrier_id: u64,
+    steps: @[IssuancePathStep],
+    step_count: u64
+) -> bool8 {
+    transition {
+        domain_carrier_id == 0u64 || domain_carrier_id != subject_carrier_id -> false,
+        step_count == 0u64 -> root_record_id == subject_carrier_id,
+        _ -> walk_steps(steps, step_count, root_record_id, subject_carrier_id, false, false, false, 0u64)
+    }
+
+    machine walk_steps(
+        steps: @[IssuancePathStep],
+        step_count: u64,
+        current_record: u64,
+        subject_carrier_id: u64,
+        has_active_case: bool8,
+        saw_case: bool8,
+        ended_at_erased: bool8,
+        step_index: u64
+    ) -> bool8
+        requires step_index <= steps.length
+        terminates by steps.length - step_index {
+        transition step_index >= step_count || step_index >= steps.length {
+            true -> current_record == subject_carrier_id && (ended_at_erased || saw_case),
+            false -> {
+                let step: IssuancePathStep = steps[step_index];
+                transition {
+                    step.is_case && !has_active_case && step.case_valid_on_current ->
+                        walk_steps(steps, step_count, current_record, subject_carrier_id, true, true, false, step_index + 1u64),
+                    !step.is_case && step.field_valid_on_current && step.next_record_id != 0u64 ->
+                        walk_steps(
+                            steps,
+                            step_count,
+                            step.next_record_id,
+                            subject_carrier_id,
+                            false,
+                            saw_case,
+                            step.is_erased_structural_field,
+                            step_index + 1u64
+                        ),
+                    _ -> false
+                }
+            }
+        }
+    }
+}

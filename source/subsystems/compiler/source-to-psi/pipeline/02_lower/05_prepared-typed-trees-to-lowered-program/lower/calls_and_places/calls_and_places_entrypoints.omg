@@ -39,3 +39,44 @@ public machine new_erased_field_index_table(
 ) -> |erased_fields|::ErasedFieldIndexTable {
     |erased_fields|::new_erased_field_index_table()
 }
+
+public machine compute_record_has_erased_lifetimes(
+    shape: u8,
+    data_has_unused_lifetime_param: bool8,
+    owner_intrinsic: u8,
+    element_retains_borrowed: bool8
+) -> bool8 {
+    |erased_fields|::compute_record_has_erased_lifetimes(shape, data_has_unused_lifetime_param, owner_intrinsic, element_retains_borrowed)
+}
+
+public machine classify_erased_field(
+    field_is_erased: bool8,
+    has_mathematical_type: bool8,
+    target_is_erased_data: bool8
+) -> u8 {
+    |erased_fields|::classify_erased_field(field_is_erased, has_mathematical_type, target_is_erased_data)
+}
+
+public machine check_call_arg_record_qualification(
+    pushed_qualified_generic: bool8,
+    expected_record_id: u64,
+    expected_domain_mask: u64,
+    actual_record_id: u64,
+    actual_domain_mask: u64,
+    shapes: @[|c|::RecordShapeRef],
+    shape_count: u64,
+    pairs: @[|c|::QualifiedRecordPair],
+    pair_count: u64
+) -> |c|::CallArgQualificationCheck {
+    |c|::check_call_arg_record_qualification(
+        pushed_qualified_generic,
+        expected_record_id,
+        expected_domain_mask,
+        actual_record_id,
+        actual_domain_mask,
+        shapes,
+        shape_count,
+        pairs,
+        pair_count
+    )
+}

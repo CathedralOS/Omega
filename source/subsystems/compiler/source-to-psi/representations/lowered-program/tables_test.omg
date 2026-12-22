@@ -4,6 +4,7 @@ use values/bindings.omg as bnd;
 use proofs/knowledge.omg as kn;
 use lowered_program_ir.omg as lpir;
 use lowered_program.omg as lpe;
+use publication_facts.omg as pub_facts;
 
 public data TablesTestBufs {
     mk: |kn|::MachineKnowledge;
@@ -792,4 +793,68 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
             }
         }
     }
+}
+
+public machine test_sealed_primitives_and_intrinsic_decls(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap {
+    |kn|::mk_init(@mutable bufs.mk);
+    mutable bindings: |pub_facts|::Primitives;
+    bindings.run.resident_adopt_zeroed = 40u32;
+    bindings.sealed_primitives.entries[0u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 101u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 0u8
+    };
+    bindings.sealed_primitives.entries[1u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 102u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        op: 0u8
+    };
+    bindings.sealed_primitives.entries[2u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 103u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_EACH,
+        op: 24u8
+    };
+    bindings.sealed_primitives.count = 3u64;
+    bindings.intrinsic_decls = |pub_facts|::CoreIntrinsicDecls {
+        resident: 201u32,
+        each_quantity: 202u32,
+        each: 203u32,
+        each_at: 204u32,
+        sparse_each: 205u32,
+        sparse_each_at: 206u32
+    };
+
+    // Positive twins: CoreResident, CoreResidentPinnedFieldMut, CoreEach, and legacy RunPrimitives.
+    let resident_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 101u32);
+    require_true(resident_hit.found && resident_hit.kind == |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT && resident_hit.op == 0u8);
+    let pinned_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 102u32);
+    require_true(pinned_hit.found && pinned_hit.kind == |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT && pinned_hit.op == 0u8);
+    let each_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 103u32);
+    require_true(each_hit.found && each_hit.kind == |pub_facts|::PRIMITIVE_KIND_CORE_EACH && each_hit.op == 24u8);
+    require_true(|pub_facts|::is_sealed_primitive(@bindings, 101u32));
+    require_true(|pub_facts|::is_sealed_primitive(@bindings, 102u32));
+    require_true(|pub_facts|::is_sealed_primitive(@bindings, 103u32));
+    require_true(|pub_facts|::is_sealed_primitive(@bindings, 40u32));
+
+    // Positive twins: all 6 core intrinsic data declarations resolve to exact tags.
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 201u32) == |pub_facts|::INTRINSIC_DECL_RESIDENT);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 202u32) == |pub_facts|::INTRINSIC_DECL_EACH_QUANTITY);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 203u32) == |pub_facts|::INTRINSIC_DECL_EACH);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 204u32) == |pub_facts|::INTRINSIC_DECL_EACH_AT);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 205u32) == |pub_facts|::INTRINSIC_DECL_SPARSE_EACH);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 206u32) == |pub_facts|::INTRINSIC_DECL_SPARSE_EACH_AT);
+
+    // Negative twins: zero and unindexed symbols fail closed.
+    let zero_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 0u32);
+    let missing_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 999u32);
+    require_true(!zero_hit.found && zero_hit.kind == |pub_facts|::PRIMITIVE_KIND_NONE);
+    require_true(!missing_hit.found && missing_hit.kind == |pub_facts|::PRIMITIVE_KIND_NONE);
+    require_true(!|pub_facts|::is_sealed_primitive(@bindings, 0u32));
+    require_true(!|pub_facts|::is_sealed_primitive(@bindings, 999u32));
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 0u32) == |pub_facts|::INTRINSIC_DECL_NONE);
+    require_true(|pub_facts|::lookup_intrinsic_decl(@bindings, 999u32) == |pub_facts|::INTRINSIC_DECL_NONE);
 }

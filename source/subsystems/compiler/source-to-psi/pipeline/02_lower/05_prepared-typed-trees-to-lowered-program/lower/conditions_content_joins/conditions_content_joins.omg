@@ -96,3 +96,45 @@ public machine incoming_read(
         writes_total
     )
 }
+
+public machine resolve_sibling_value_index(
+    siblings: @[|eq|::SiblingFieldRow],
+    sibling_count: u64,
+    const_bindings: @[|eq|::ConstBindingRow],
+    const_count: u64,
+    has_sibling_case: bool8,
+    sibling_case_ordinal: u64,
+    sibling_case_id: u64,
+    target_name_hash: u64,
+    expected_scalar_kind: u8
+) -> |eq|::ResolvedValueIndex {
+    |eq|::resolve_sibling_value_index(
+        siblings,
+        sibling_count,
+        const_bindings,
+        const_count,
+        has_sibling_case,
+        sibling_case_ordinal,
+        sibling_case_id,
+        target_name_hash,
+        expected_scalar_kind
+    )
+}
+
+public machine establish_value_index_invariant(
+    captured: @[|eq|::ValueIndexTerm],
+    captured_count: u64,
+    next_block_id: u64,
+    next_place_id: u64,
+    out_scalar_params: @mutable [u64],
+    out_predicate_fields: @mutable [u64]
+) -> |eq|::ValueIndexCheckPlan {
+    |eq|::establish_value_index_invariant(captured, captured_count, next_block_id, next_place_id, out_scalar_params, out_predicate_fields)
+}
+
+public machine generic_carrier_base_matches(
+    subject_inner: |eq|::CarrierTypeDesc,
+    domain_target: |eq|::CarrierTypeDesc
+) -> bool8 {
+    |eq|::generic_carrier_base_matches(subject_inner, domain_target)
+}

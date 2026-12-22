@@ -28,3 +28,64 @@ public machine publish_crossings(
 ) -> |suspension|::PublishCrossingsResult {
     |suspension|::publish_crossings(machines, machine_count)
 }
+
+public machine validate_core_resident_op(
+    op: u8,
+    input: |boundaries|::CoreResidentValidationInput,
+    destroy_nodes: @[|boundaries|::DestroyContextNode],
+    destroy_children: @[u64]
+) -> u64 {
+    |boundaries|::validate_core_resident_op(op, input, destroy_nodes, destroy_children)
+}
+
+public machine resolve_pinned_field_mut_field(
+    value_record_id: u64,
+    value_owner_symbol: u64,
+    expected_field_type_id: u64,
+    reflect_owner_symbol: u64,
+    reflect_field_name_hash: u64,
+    fields: @[|boundaries|::PinnedFieldDescriptor],
+    field_count: u64
+) -> |boundaries|::PinnedFieldResolution {
+    |boundaries|::resolve_pinned_field_mut_field(
+        value_record_id,
+        value_owner_symbol,
+        expected_field_type_id,
+        reflect_owner_symbol,
+        reflect_field_name_hash,
+        fields,
+        field_count
+    )
+}
+
+public machine validate_and_constrain_core_each(
+    op: u8,
+    primary_obligation: |boundaries|::EachObligationSpec,
+    secondary_obligation: |boundaries|::EachObligationSpec,
+    base_scalar_kind: u8,
+    stride_scalar_kind: u8
+) -> |boundaries|::CoreEachCheckResult {
+    |boundaries|::validate_and_constrain_core_each(op, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind)
+}
+
+public machine canonicalize_constrained_arg_ref(
+    cache: @mutable [|boundaries|::ConstrainedArgRefEntry],
+    cache_count: @mutable u64,
+    carrier_type_id: u64,
+    domain_symbol: u64,
+    ref_handle: u64,
+    has_nested_constraint: bool8,
+    constraint_arg_count: u64
+) -> u64 {
+    |boundaries|::canonicalize_constrained_arg_ref(cache, cache_count, carrier_type_id, domain_symbol, ref_handle, has_nested_constraint, constraint_arg_count)
+}
+
+public machine authorized_boundary_result_path(
+    root_record_id: u64,
+    subject_carrier_id: u64,
+    domain_carrier_id: u64,
+    steps: @[|boundaries|::IssuancePathStep],
+    step_count: u64
+) -> bool8 {
+    |boundaries|::authorized_boundary_result_path(root_record_id, subject_carrier_id, domain_carrier_id, steps, step_count)
+}
