@@ -1,3 +1,4 @@
+use proof_evidence/signature_prefixes.omg as prefixes;
 // Unit & parity tests for `signature_tables.omg` and `signature_and_proof_evidence.omg`.
 
 use proof_evidence/signature_and_proof_evidence.omg as spe;
@@ -545,15 +546,12 @@ machine fill_fst_chain_300(
     }
 }
 
-// Positive & fail-closed negative twins for `signature_and_proof_evidence` slice
-// operations scaling past the legacy 32-binding context cap, 63-root prefix cap,
-// and 256-term visited bitset cap.
-public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
+public machine test_evidence_context_and_signature_prefix_storage()
     satisfies SignatureTablesTests::run
     crashes? Trap {
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
-    // 1. Verify proof evidence with 40 context bindings (> legacy 32-binding cap).
+    // Verify proof evidence with 40 context bindings.
     mutable terms_v: [|tw|::TermNode; 128];
     mutable levels_v: [|lv|::LevelNode; 128];
     let decls_empty: [|tw|::Declaration; 0] = [];
@@ -588,12 +586,18 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     mutable scratch_frames: [|tc|::JudgmentFrame; 80];
     let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 4096u32 };
 
-    let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+    mutable verified: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
+    mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 3];
+    let no_meta: [|prefixes|::InductiveBlockMeta; 0] = [];
+    let ok_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @no_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @ctx40[..],
         1u32,
@@ -605,12 +609,15 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     assert_check(ok_ev.status == |spe|::PROOF_EVIDENCE_OK && ok_ev.failed_stage == |spe|::STAGE_NONE);
 
     // Negative twin: undersized 32-slot scratch_ctx fails closed at context binding 33.
-    let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+    let small_ctx_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @no_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @ctx40[..],
         1u32,
@@ -622,12 +629,15 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     assert_check(small_ctx_ev.status == |tc|::TYPE_ERR_STACK_OVERFLOW && small_ctx_ev.failed_stage == |spe|::STAGE_CONTEXT && small_ctx_ev.failed_index == 33u64);
 
     // Negative twin: out-of-scope variable (index 40 in 40-binding context) fails closed at STAGE_TERM.
-    let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence_slice(
+    let bad_var_ev: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms_v[..],
         3u32,
         @mutable levels_v[..],
         0u32,
         @decls_empty[..],
+        @no_meta[..],
+        @mutable verified,
+        @mutable prefix_nodes[..],
         0u32,
         @ctx40[..],
         2u32,
@@ -638,7 +648,7 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     );
     assert_check(bad_var_ev.status != |spe|::PROOF_EVIDENCE_OK && bad_var_ev.failed_stage == |spe|::STAGE_TERM);
 
-    // 2. Prefix trimming over 300 terms (> legacy 256-term visited cap) and 70 context roots (> legacy 63 cap).
+    // Trim a signature over 300 terms and 70 context roots.
     mutable terms300: [|tw|::TermNode; 300];
     terms300[0u64] = |tw|::TermNode {
         tag: |tw|::TERM_CONSTANT,
@@ -666,15 +676,15 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
         kind: |tw|::DECL_ORDINARY
     };
     let decls4: [|tw|::Declaration; 4] = [d_two, d_two, d_two, d_two];
-    let meta0: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
-    let ind_meta4: [|spe|::InductiveBlockMeta; 4] = [meta0, meta0, meta0, meta0];
+    let meta0: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
+    let ind_meta4: [|prefixes|::InductiveBlockMeta; 4] = [meta0, meta0, meta0, meta0];
 
     mutable ctx70: [u32; 70];
     fill_u32_const(@mutable ctx70[..], 1u32, 0u64);
     mutable pending: [u32; 96];
     mutable visited5: [u64; 5];
 
-    let trim_ok: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+    let trim_ok: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
@@ -687,7 +697,7 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     assert_check(trim_ok.status == |spe|::PROOF_EVIDENCE_OK && trim_ok.required_prefix == 3u64);
 
     // Negative twin: 4-word visited bitset (256 bits) fails closed for a 300-term arena.
-    let trim_small_vis: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+    let trim_small_vis: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],
@@ -700,7 +710,7 @@ public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     assert_check(trim_small_vis.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
 
     // Negative twin: pending slice of length 70 cannot fit 70 context roots + expected.
-    let trim_small_pend: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix_slice(
+    let trim_small_pend: |spe|::PrefixTrimResult = |spe|::proof_evidence_type_signature_prefix(
         @terms300[..],
         300u32,
         @decls4[..],

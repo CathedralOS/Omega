@@ -6,6 +6,7 @@
 // {signature.rs, proof_evidence/proof_evidence.rs, quotient/quotient.rs}` 1:1.
 
 use term/levels.omg as lv;
+use proof_evidence/signature_prefixes.omg as prefixes;
 use term/terms_and_whnf.omg as tw;
 use typing/typing_and_conversion.omg as tc;
 
@@ -56,12 +57,6 @@ public data PrefixTrimResult [copy] {
     required_prefix: u64;
 }
 
-public data InductiveBlockMeta [copy] {
-    num_mutual: u32;
-    mutual_index: u32;
-    num_constructors: u32;
-}
-
 public data QuotientFamily [copy] {
     carrier: u32;
     relation: u32;
@@ -79,12 +74,8 @@ public const STAGE_SIGNATURE: u8 = 1u8;
 public const STAGE_CONTEXT: u8 = 2u8;
 public const STAGE_TERM: u8 = 3u8;
 
-// Sequentially checks `decls[start_pos..decls.length]` against each
-// declaration's preceding checked prefix `decls[0..pos]` using caller-owned
-// `scratch_ctx` and `scratch_frames` slices (lifting the 32-binding and
-// 64-frame caps). Callers reusing a previously verified prefix pass
-// `start_pos = checked_prefix_len` so only newly added declarations are checked.
-public machine check_signature_from_slice(
+// Check the suffix after the already verified declaration prefix.
+public machine check_signature(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
@@ -233,60 +224,17 @@ public machine check_signature_from_slice(
     }
 }
 
-public machine check_signature_from(
+// The cache belongs to one batch in the same append-only term and level arenas.
+// A short table limits reuse only. Every uncached suffix is verified.
+public machine verify_mathematical_proof_evidence(
     terms: @mutable [|tw|::TermNode],
     term_len: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: u32,
     decls: @[|tw|::Declaration],
-    start_pos: u64,
-    budget: |tw|::Budget
-) -> SignatureCheckResult
-    requires start_pos <= decls.length {
-    mutable scratch_ctx: [u32; 32];
-    mutable scratch_frames: [|tc|::JudgmentFrame; 64];
-    check_signature_from_slice(terms, term_len, levels, level_len, decls, start_pos, budget, @mutable scratch_ctx[..], @mutable scratch_frames[..])
-}
-
-// Sequentially checks every declaration in `decls[0..decl_count]` against its
-// preceding checked prefix `decls[0..pos]` using caller-owned scratch slices.
-public machine check_signature_slice(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    budget: |tw|::Budget,
-    scratch_ctx: @mutable [u32],
-    scratch_frames: @mutable [|tc|::JudgmentFrame]
-) -> SignatureCheckResult {
-    check_signature_from_slice(terms, term_len, levels, level_len, decls, 0u64, budget, scratch_ctx, scratch_frames)
-}
-
-// Sequentially checks every declaration in `decls[0..decl_count]` against its
-// preceding checked prefix `decls[0..pos]`. Mirrors `signature.rs::check_from` 1:1.
-public machine check_signature(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    budget: |tw|::Budget
-) -> SignatureCheckResult {
-    check_signature_from(terms, term_len, levels, level_len, decls, 0u64, budget)
-}
-
-// Verifies a complete mathematical proof evidence record over caller-owned
-// `scratch_ctx` and `scratch_frames` slices (lifting the 32-binding context
-// and 64-frame caps), skipping the already verified signature prefix
-// `decls[0..checked_prefix_len]`.
-public machine verify_mathematical_proof_evidence_from_prefix_slice(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    checked_prefix_len: u64,
+    ind_meta: @[|prefixes|::InductiveBlockMeta],
+    cache: @mutable |prefixes|::SignaturePrefixTrie,
+    nodes: @mutable [|prefixes|::PrefixTrieNode],
     level_arity: u32,
     ctx: @[u32],
     term: u32,
@@ -295,19 +243,10 @@ public machine verify_mathematical_proof_evidence_from_prefix_slice(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length {
-    let sig: SignatureCheckResult = check_signature_from_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        checked_prefix_len,
-        budget,
-        scratch_ctx,
-        scratch_frames
-    );
-    match sig.status != PROOF_EVIDENCE_OK {
+    requires ind_meta.length == decls.length {
+    let hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(cache, nodes, decls, ind_meta);
+    let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, hit.prefix_len, budget, scratch_ctx, scratch_frames);
+    let result: ProofEvidenceVerificationResult = match sig.status != PROOF_EVIDENCE_OK {
         true ->
             ProofEvidenceVerificationResult {
                 status: sig.status,
@@ -333,7 +272,17 @@ public machine verify_mathematical_proof_evidence_from_prefix_slice(
                 scratch_ctx,
                 scratch_frames
             )
-    }
+    };
+    match result.status == PROOF_EVIDENCE_OK {
+        true -> {
+            cache.records_verified = cache.records_verified +% 1;
+            cache.decls_skipped = cache.decls_skipped +% hit.prefix_len;
+            cache.decls_checked = cache.decls_checked +% (decls.length - hit.prefix_len);
+            _ = |prefixes|::prefix_trie_insert_from(cache, nodes, decls, ind_meta, hit.node_index, hit.prefix_len);
+        },
+        false -> {}
+    };
+    result
 
     machine check_ctx(
         terms: @mutable [|tw|::TermNode],
@@ -489,94 +438,6 @@ public machine verify_mathematical_proof_evidence_from_prefix_slice(
     }
 }
 
-// Verifies a complete mathematical proof evidence record, skipping the already
-// verified signature prefix `decls[0..checked_prefix_len]`.
-public machine verify_mathematical_proof_evidence_from_prefix(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    checked_prefix_len: u64,
-    level_arity: u32,
-    ctx: @[u32],
-    term: u32,
-    expected: u32,
-    budget: |tw|::Budget
-) -> ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length && ctx.length <= 32u64 {
-    mutable scratch_ctx: [u32; 32];
-    mutable scratch_frames: [|tc|::JudgmentFrame; 64];
-    verify_mathematical_proof_evidence_from_prefix_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        checked_prefix_len,
-        level_arity,
-        ctx,
-        term,
-        expected,
-        budget,
-        @mutable scratch_ctx[..],
-        @mutable scratch_frames[..]
-    )
-}
-
-// Verifies a complete mathematical proof evidence record over caller-owned
-// `scratch_ctx` and `scratch_frames` slices.
-public machine verify_mathematical_proof_evidence_slice(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    level_arity: u32,
-    ctx: @[u32],
-    term: u32,
-    expected: u32,
-    budget: |tw|::Budget,
-    scratch_ctx: @mutable [u32],
-    scratch_frames: @mutable [|tc|::JudgmentFrame]
-) -> ProofEvidenceVerificationResult {
-    verify_mathematical_proof_evidence_from_prefix_slice(
-        terms,
-        term_len,
-        levels,
-        level_len,
-        decls,
-        0u64,
-        level_arity,
-        ctx,
-        term,
-        expected,
-        budget,
-        scratch_ctx,
-        scratch_frames
-    )
-}
-
-// Verifies a complete mathematical proof evidence record: checks the signature prefix,
-// checks every context binding `ctx[i]` forms a sort under `ctx[0..i]`,
-// checks `expected` forms a sort, and checks `term : expected`.
-// Mirrors `proof_evidence/proof_evidence.rs::verify_mathematical_proof_evidence` 1:1.
-public machine verify_mathematical_proof_evidence(
-    terms: @mutable [|tw|::TermNode],
-    term_len: u32,
-    levels: @mutable [|lv|::LevelNode],
-    level_len: u32,
-    decls: @[|tw|::Declaration],
-    level_arity: u32,
-    ctx: @[u32],
-    term: u32,
-    expected: u32,
-    budget: |tw|::Budget
-) -> ProofEvidenceVerificationResult
-    requires ctx.length <= 32u64 {
-    verify_mathematical_proof_evidence_from_prefix(terms, term_len, levels, level_len, decls, 0u64, level_arity, ctx, term, expected, budget)
-}
-
 // Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
 // `term`), expanding mutual inductive blocks intact, over caller-owned
@@ -584,11 +445,11 @@ public machine verify_mathematical_proof_evidence(
 // 128-entry stack, and 256-term visited caps). Fails closed on insufficient
 // scratch capacity.
 // Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
-public machine proof_evidence_type_signature_prefix_slice(
+public machine proof_evidence_type_signature_prefix(
     terms: @[|tw|::TermNode],
     term_len: u32,
     decls: @[|tw|::Declaration],
-    ind_meta: @[InductiveBlockMeta],
+    ind_meta: @[|prefixes|::InductiveBlockMeta],
     ctx: @[u32],
     expected: u32,
     pending: @mutable [u32],
@@ -688,7 +549,7 @@ public machine proof_evidence_type_signature_prefix_slice(
         terms: @[|tw|::TermNode],
         eff: u64,
         decls: @[|tw|::Declaration],
-        ind_meta: @[InductiveBlockMeta],
+        ind_meta: @[|prefixes|::InductiveBlockMeta],
         pending: @mutable [u32],
         pending_cap: u64,
         top: u64,
@@ -748,7 +609,7 @@ public machine proof_evidence_type_signature_prefix_slice(
                                                                         let req1: u64 = max_u64(required, di + 1u64);
                                                                         let req2: u64 = match row.kind == |tw|::DECL_INDUCTIVE {
                                                                             true -> {
-                                                                                let m: InductiveBlockMeta = ind_meta[di];
+                                                                                let m: |prefixes|::InductiveBlockMeta = ind_meta[di];
                                                                                 let mi: u64 = m.mutual_index as u64;
                                                                                 let base: u64 = match di >= mi {
                                                                                     true -> di - mi,
@@ -865,24 +726,6 @@ public machine proof_evidence_type_signature_prefix_slice(
             }
         }
     }
-}
-
-// Computes the minimal signature prefix length required by a proof term's
-// `ctx` and `expected` type (excluding private declarations only referenced by
-// `term`), expanding mutual inductive blocks intact.
-// Mirrors `proof_evidence/proof_evidence.rs::proof_evidence_type_signature_prefix` 1:1.
-public machine proof_evidence_type_signature_prefix(
-    terms: @[|tw|::TermNode],
-    term_len: u32,
-    decls: @[|tw|::Declaration],
-    ind_meta: @[InductiveBlockMeta],
-    ctx: @[u32],
-    expected: u32
-) -> PrefixTrimResult
-    requires ind_meta.length == decls.length && ctx.length <= 63u64 {
-    mutable pending: [u32; 128];
-    mutable visited: [u64; 4];
-    proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, @mutable pending[..], @mutable visited[..])
 }
 
 // Applies a quotient law `declaration` to `family.carrier`, `family.relation`,

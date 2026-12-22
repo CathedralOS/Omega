@@ -1,4 +1,5 @@
 use term/levels.omg as lv;
+use typing/typing_and_conversion.omg as tc;
 use term/terms_and_whnf.omg as tw;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use proof_evidence/signature_prefixes.omg as prefixes;
@@ -24,8 +25,8 @@ machine require_true(
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies SignaturePrefixTests::run
     crashes? Trap {
-    mutable terms: [|tw|::TermNode; 32];
-    mutable levels: [|lv|::LevelNode; 16];
+    mutable terms: [|tw|::TermNode; 96];
+    mutable levels: [|lv|::LevelNode; 64];
     // Level 0 = Constant(0), Level 1 = Constant(1)
     levels[0] = |lv|::LevelNode {
         tag: |lv|::LEVEL_CONSTANT,
@@ -105,86 +106,164 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
         kind: |tw|::DECL_ORDINARY
     };
 
-    let empty_decls: [|tw|::Declaration; 0] = [];
     let batch1: [|tw|::Declaration; 1] = [decl0];
     let batch2: [|tw|::Declaration; 2] = [decl0, decl1];
     let batch3: [|tw|::Declaration; 3] = [decl0, decl1, decl2];
     let bad_batch: [|tw|::Declaration; 2] = [decl0, bad_decl];
     let empty_ctx: [u32; 0] = [];
 
-    mutable prefix_cache: |prefixes|::ProofPrefixCache = |prefixes|::proof_prefix_cache_init();
+    mutable prefix_cache: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
+    mutable prefix_nodes: [|prefixes|::PrefixTrieNode; 5];
+    mutable scratch_ctx: [u32; 4];
+    mutable scratch_frames: [|tc|::JudgmentFrame; 16];
+    let ordinary: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { .. };
+    let metadata: [|prefixes|::InductiveBlockMeta; 3] = [ordinary, ordinary, ordinary];
 
     // Record 1: checks [decl0] (1 checked, 0 skipped).
-    let r1: |spe|::ProofEvidenceVerificationResult = |prefixes|::verify_proof_evidence_with_prefix_cache(
+    let r1: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         4u32,
         @mutable levels[..],
         2u32,
-        @empty_decls[..],
         @batch1[..],
+        @metadata[..1],
         @mutable prefix_cache,
+        @mutable prefix_nodes[..],
         0u32,
         @empty_ctx[..],
         3u32,
         2u32,
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
     );
     require_true(r1.status == |spe|::PROOF_EVIDENCE_OK);
-    require_true(prefix_cache.checked_prefix_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
+    require_true(prefix_cache.node_len == 1u64 && prefix_cache.decls_checked == 1u64 && prefix_cache.decls_skipped == 0u64);
 
     // Record 2: skips decl0, checks only decl1 (cumulative: 2 checked, 1 skipped).
-    let r2: |spe|::ProofEvidenceVerificationResult = |prefixes|::verify_proof_evidence_with_prefix_cache(
+    let r2: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         r1.next_term_len,
         @mutable levels[..],
         r1.next_level_len,
-        @batch1[..],
         @batch2[..],
+        @metadata[..2],
         @mutable prefix_cache,
+        @mutable prefix_nodes[..],
         0u32,
         @empty_ctx[..],
         3u32,
         2u32,
-        r1.budget
+        r1.budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
     );
     require_true(r2.status == |spe|::PROOF_EVIDENCE_OK);
-    require_true(prefix_cache.checked_prefix_len == 2u64 && prefix_cache.decls_checked == 2u64 && prefix_cache.decls_skipped == 1u64);
+    require_true(prefix_cache.node_len == 2u64 && prefix_cache.decls_checked == 2u64 && prefix_cache.decls_skipped == 1u64);
 
     // Record 3: skips [decl0, decl1], checks only decl2 (cumulative: 3 checked, 3 skipped).
-    let r3: |spe|::ProofEvidenceVerificationResult = |prefixes|::verify_proof_evidence_with_prefix_cache(
+    let r3: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         r2.next_term_len,
         @mutable levels[..],
         r2.next_level_len,
-        @batch2[..],
         @batch3[..],
+        @metadata[..3],
         @mutable prefix_cache,
+        @mutable prefix_nodes[..],
         0u32,
         @empty_ctx[..],
         3u32,
         2u32,
-        r2.budget
+        r2.budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
     );
     require_true(r3.status == |spe|::PROOF_EVIDENCE_OK);
-    require_true(prefix_cache.checked_prefix_len == 3u64 && prefix_cache.decls_checked == 3u64 && prefix_cache.decls_skipped == 3u64);
+    require_true(prefix_cache.node_len == 3u64 && prefix_cache.decls_checked == 3u64 && prefix_cache.decls_skipped == 3u64);
 
-    // Negative twin: diverging declaration at index 1 invalidates suffix and fails closed.
-    let r4: |spe|::ProofEvidenceVerificationResult = |prefixes|::verify_proof_evidence_with_prefix_cache(
+    // Revisit a shorter signature, then the original longer one.
+    // A batch remembers checked branches across intervening records.
+    let shorter: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
         @mutable terms[..],
         r3.next_term_len,
         @mutable levels[..],
         r3.next_level_len,
-        @batch3[..],
-        @bad_batch[..],
+        @batch1[..],
+        @metadata[..1],
         @mutable prefix_cache,
+        @mutable prefix_nodes[..],
+        0,
+        @empty_ctx[..],
+        3,
+        2,
+        r3.budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    );
+    require_true(shorter.status == |spe|::PROOF_EVIDENCE_OK);
+    let again: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable terms[..],
+        shorter.next_term_len,
+        @mutable levels[..],
+        shorter.next_level_len,
+        @batch3[..],
+        @metadata[..3],
+        @mutable prefix_cache,
+        @mutable prefix_nodes[..],
+        0,
+        @empty_ctx[..],
+        3,
+        2,
+        shorter.budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    );
+    require_true(again.status == |spe|::PROOF_EVIDENCE_OK);
+    require_true(prefix_cache.decls_checked == 3 && prefix_cache.decls_skipped == 7 && prefix_cache.records_verified == 5);
+
+    // Reject the divergent declaration without publishing its suffix.
+    let r4: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable terms[..],
+        again.next_term_len,
+        @mutable levels[..],
+        again.next_level_len,
+        @bad_batch[..],
+        @metadata[..2],
+        @mutable prefix_cache,
+        @mutable prefix_nodes[..],
         0u32,
         @empty_ctx[..],
         3u32,
         2u32,
-        r3.budget
+        again.budget,
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
     );
     require_true(r4.status != |spe|::PROOF_EVIDENCE_OK && r4.failed_stage == |spe|::STAGE_SIGNATURE && r4.failed_index == 1u64);
-    require_true(prefix_cache.checked_prefix_len == 1u64);
+    require_true(prefix_cache.node_len == 3 && prefix_cache.records_verified == 5 && prefix_cache.decls_checked == 3);
+
+    // A cache that cannot hold the checked tail still verifies the record.
+    mutable tiny: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
+    mutable one_node: [|prefixes|::PrefixTrieNode; 1];
+    let uncached: |spe|::ProofEvidenceVerificationResult = |spe|::verify_mathematical_proof_evidence(
+        @mutable terms[..],
+        again.next_term_len,
+        @mutable levels[..],
+        again.next_level_len,
+        @batch3[..],
+        @metadata[..],
+        @mutable tiny,
+        @mutable one_node[..],
+        0,
+        @empty_ctx[..],
+        3,
+        2,
+        |tw|::budget_default(),
+        @mutable scratch_ctx[..],
+        @mutable scratch_frames[..]
+    );
+    require_true(uncached.status == |spe|::PROOF_EVIDENCE_OK && tiny.decls_checked == 3 && tiny.node_len == 0);
 }
 
 public machine test_signature_prefix_trie_and_inductive_block_boundaries()
@@ -247,39 +326,27 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
         kind: |tw|::DECL_RECURSOR
     };
 
-    // 1. Safe common prefix trims at inductive-block boundaries.
-    let full_ind: [|tw|::Declaration; 4] = [ord0, ind0, ctor0, rec0];
-    let extended_ind: [|tw|::Declaration; 5] = [ord0, ind0, ctor0, rec0, ord1];
-    let trunc_ind: [|tw|::Declaration; 3] = [ord0, ind0, ctor0];
-    require_true(|prefixes|::signature_safe_common_prefix_len(@full_ind[..], 4u64, @extended_ind[..]) == 4u64);
-    require_true(|prefixes|::signature_safe_common_prefix_len(@full_ind[..], 4u64, @trunc_ind[..]) == 1u64);
-
-    let mutual_ind: [|tw|::Declaration; 4] = [ind0, ind1, ctor0, rec0];
-    let trunc_mutual: [|tw|::Declaration; 1] = [ind0];
-    require_true(|prefixes|::signature_safe_common_prefix_len(@mutual_ind[..], 4u64, @trunc_mutual[..]) == 0u64);
-
-    // 2. Flat SignaturePrefixTrie multi-branch prefix sharing + mutual inductive safety.
     mutable trie: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable trie_nodes: [|prefixes|::PrefixTrieNode; 32];
 
-    let m_ord: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
-    let m_ind0: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 0u32, num_constructors: 1u32 };
-    let m_ind1: |spe|::InductiveBlockMeta = |spe|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 1u32, num_constructors: 0u32 };
+    let m_ord: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 0u32, mutual_index: 0u32, num_constructors: 0u32 };
+    let m_ind0: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 0u32, num_constructors: 1u32 };
+    let m_ind1: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 2u32, mutual_index: 1u32, num_constructors: 0u32 };
 
     let sig_a: [|tw|::Declaration; 3] = [ord0, ord1, ord2];
-    let meta_a: [|spe|::InductiveBlockMeta; 3] = [m_ord, m_ord, m_ord];
+    let meta_a: [|prefixes|::InductiveBlockMeta; 3] = [m_ord, m_ord, m_ord];
     require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_a[..], @meta_a[..], |prefixes|::NO_TRIE_NODE, 0u64));
 
     let sig_b: [|tw|::Declaration; 3] = [ord0, ord1, ord3];
-    let hit_b: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..]);
+    let hit_b: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_b[..], @meta_a[..]);
     require_true(hit_b.found && hit_b.prefix_len == 2u64 && hit_b.owner_signature == 0u32);
     require_true(|prefixes|::prefix_trie_insert_from(@mutable trie, @mutable trie_nodes[..], @sig_b[..], @meta_a[..], hit_b.node_index, hit_b.prefix_len));
     require_true(trie.node_len == 4u64);
 
     // Insert [ord0, ind0, ind1, ctor0, rec0] sharing ord0.
     let sig_ind: [|tw|::Declaration; 5] = [ord0, ind0, ind1, ctor0, rec0];
-    let meta_ind: [|spe|::InductiveBlockMeta; 5] = [m_ord, m_ind0, m_ind1, m_ord, m_ord];
-    let hit_ind0: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..]);
+    let meta_ind: [|prefixes|::InductiveBlockMeta; 5] = [m_ord, m_ind0, m_ind1, m_ord, m_ord];
+    let hit_ind0: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..], @meta_ind[..]);
     require_true(hit_ind0.found && hit_ind0.prefix_len == 1u64);
     require_true(|prefixes|::prefix_trie_insert_from(
         @mutable trie,
@@ -293,18 +360,31 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     // Negative twin: truncated [ord0, ind0] and [ord0, ind0, ind1, ctor0] ONLY reuse [ord0] (len 1).
     let q_trunc1: [|tw|::Declaration; 2] = [ord0, ind0];
     let q_trunc2: [|tw|::Declaration; 4] = [ord0, ind0, ind1, ctor0];
-    let h_t1: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc1[..]);
-    let h_t2: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc2[..]);
+    let h_t1: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc1[..], @meta_ind[..2]);
+    let h_t2: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_trunc2[..], @meta_ind[..4]);
     require_true(h_t1.found && h_t1.prefix_len == 1u64);
     require_true(h_t2.found && h_t2.prefix_len == 1u64);
 
     // Positive twin: complete mutual inductive block + extension reuses all 5 decls!
     let q_full: [|tw|::Declaration; 6] = [ord0, ind0, ind1, ctor0, rec0, ord2];
-    let h_full: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_full[..]);
+    let meta_full: [|prefixes|::InductiveBlockMeta; 6] = [m_ord, m_ind0, m_ind1, m_ord, m_ord, m_ord];
+    let h_full: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @q_full[..], @meta_full[..]);
     require_true(h_full.found && h_full.prefix_len == 5u64);
 
-    // Negative twin: insufficient trie node capacity returns false cleanly.
+    let other_ind: [|prefixes|::InductiveBlockMeta; 5] = [m_ord, m_ind1, m_ind0, m_ord, m_ord];
+    let mismatch: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..], @other_ind[..]);
+    require_true(!mismatch.found);
+
+    // A different block shape with the same first declaration cannot
+    // share the checked inductive block.
+    let changed: |prefixes|::InductiveBlockMeta = |prefixes|::InductiveBlockMeta { num_mutual: 2, mutual_index: 0, num_constructors: 2 };
+    let changed_meta: [|prefixes|::InductiveBlockMeta; 5] = [m_ord, changed, m_ind1, m_ord, m_ord];
+    let changed_hit: |prefixes|::PrefixTrieLookup = |prefixes|::prefix_trie_find_longest(@trie, @trie_nodes[..], @sig_ind[..], @changed_meta[..]);
+    require_true(changed_hit.found && changed_hit.prefix_len == 1);
+
+    // Capacity refusal cannot publish a partial branch.
     mutable tiny_trie: |prefixes|::SignaturePrefixTrie = |prefixes|::prefix_trie_init();
     mutable tiny_nodes: [|prefixes|::PrefixTrieNode; 1];
     require_true(!|prefixes|::prefix_trie_insert_from(@mutable tiny_trie, @mutable tiny_nodes[..], @sig_a[..], @meta_a[..], |prefixes|::NO_TRIE_NODE, 0u64));
+    require_true(tiny_trie.node_len == 0 && tiny_trie.signature_count == 0 && tiny_trie.root_first_child == |prefixes|::NO_TRIE_NODE);
 }
