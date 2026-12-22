@@ -46,7 +46,7 @@ use {stage06_proof_search}/search_entrypoints.omg as s6_search_entry;
 use {stage06_publication}/publication_entrypoints.omg as s6_pub;
 use {stage06_reports}/reports.omg as s6_rep_entry;
 use {stage06_reports}/slow_check.omg as s6_reports;
-use {stage06_storage_loans}/loans.omg as s6_loans_entry;
+use {stage06_storage_loans}/conflicts.omg as s6_loan_conflicts;
 use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
 use {stage06_storage}/storage.omg as s6_storage;
 use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
@@ -376,7 +376,7 @@ public machine test_checker_proof_and_refusal_results()
     require_ok(|s6_rep_entry|::reports_watch_poll_interval_ms(1000u64) > 0u64);
 
     // storage/places/{loans,reaching}
-    require_ok(!|s6_loans_entry|::loans_access_is_exclusive(0u64));
+    require_ok(!|s6_loan_conflicts|::access_is_exclusive(0u64));
     let crossed: [bool8; 2] = [false, true];
     require_ok(|s6_reach_entry|::reaching_current_extent(0u64, @crossed[..]));
     require_ok(!|s6_reach_entry|::reaching_current_extent(1u64, @crossed[..]));

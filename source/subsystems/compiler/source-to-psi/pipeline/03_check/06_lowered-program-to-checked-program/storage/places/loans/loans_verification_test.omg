@@ -10,6 +10,8 @@ use conflicts.omg as conflicts_mod;
 use ancestry.omg as ancestry_mod;
 use sources_and_formation.omg as sources_formation_mod;
 use loans_verification.omg as verify_mod;
+use {psi_types_structural_queries}/fields.omg;
+use {psi_types_structural_queries}/queries.omg;
 
 public trait LoansVerificationTests {
     machine run()
@@ -448,51 +450,47 @@ public machine test_loan_region_respects_parent_and_can_govern_same_use()
     ));
 }
 
+machine decl(
+    id: u64,
+    shape: u8,
+    start: u64,
+    count: u64
+) -> |fields|::StructuralTypeDecl {
+    mutable row: |fields|::StructuralTypeDecl;
+    row.id = id;
+    row.shape_kind = shape;
+    row.fields_start = start;
+    row.fields_len = count;
+    row
+}
+
+machine member(
+    id: u64,
+    child: u64
+) -> |fields|::StructuralFieldDecl {
+    |fields|::StructuralFieldDecl {
+        id: id,
+        identity: 0,
+        erased: false,
+        field_type: |fields|::field_type_structural(child),
+        has_storage_override: false
+    }
+}
+
 public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     satisfies LoansVerificationTests::run
     crashes? Trap {
-    // Type graph:
-    //   type 1: scalar u64
-    //   type 2: sum (e.g. Option)
-    //   type 3: record { field 0 -> type 2 (sum) }
-    //   type 4: reference
-    //   type 5: record { field 0 -> type 4 (borrowed storage) }
-    let type_nodes: [|verify_mod|::StructuralTypeNode; 5] = [
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 1u64,
-            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 2u64,
-            shape_kind: |verify_mod|::SHAPE_SUM,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 3u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 0u64,
-            child_count: 1u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 4u64,
-            shape_kind: |verify_mod|::SHAPE_REFERENCE,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 5u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 1u64,
-            child_count: 1u64
-        }
+    let types: [|fields|::StructuralTypeDecl; 5] = [
+        decl(1, |fields|::SHAPE_PRIMITIVE_SCALAR, 0, 0),
+        decl(2, |fields|::SHAPE_SUM, 0, 0),
+        decl(3, |fields|::SHAPE_RECORD, 0, 1),
+        decl(4, |fields|::SHAPE_REFERENCE, 0, 0),
+        decl(5, |fields|::SHAPE_RECORD, 1, 1)
     ];
-    let type_children: [|verify_mod|::StructuralTypeChild; 2] = [
-        |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 2u64 },
-        |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 4u64 }
-    ];
+    let members: [|fields|::StructuralFieldDecl; 2] = [member(17, 2), member(19, 4)];
+    mutable cases: [|fields|::StructuralCaseDecl; 1];
+    mutable pending: [u64; 5];
+    mutable visited: [bool8; 5];
     let machine_params: [|verify_mod|::GraphMachineParam; 2] = [
         |verify_mod|::GraphMachineParam {
             structural_type: 1u64,
@@ -507,7 +505,7 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     ];
     let place_types: [u64; 1] = [1u64];
     let block_params: [|verify_mod|::GraphBlockParam; 1] = [|verify_mod|::GraphBlockParam { access: |conflicts_mod|::STRUCT_OWNED, structural_type: 1u64 }];
-    let write_fields: [u64; 1] = [0u64];
+    let write_fields: [u64; 1] = [17];
     let published_writes: [|verify_mod|::GraphPublishedWrite; 1] = [|verify_mod|::GraphPublishedWrite { write_ordinal: 0u64, boundary_param_kind: |verify_mod|::BOUNDARY_PARAM_STRUCTURAL, formal_position: 0u64, field_path_start: 0u64, field_path_count: 1u64 }];
     let operations: [|verify_mod|::GraphOperationSpec; 2] = [
         |verify_mod|::GraphOperationSpec {
@@ -554,7 +552,7 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         }
     ];
     // Machine 1: pure scalar (not demanded).
-    // Machine 2: calls Machine 3 which publishes a sum write on formal 0 field 0 (demanded!).
+    // Machine 2: calls Machine 3 which publishes a sum write on formal 0 field ID 17.
     // Machine 3: callee publishing sum write.
     let machines: [|verify_mod|::GraphMachineSpec; 3] = [
         |verify_mod|::GraphMachineSpec {
@@ -599,27 +597,53 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     ];
     let no_error: |verify_mod|::DescriptorGraphErrorSpec = |verify_mod|::empty_graph_error_spec();
 
-    // Transitive borrowed-storage detection on type 5 vs type 3.
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 5u64, @type_children[..], 5u64));
-    assert_true(!|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 5u64, @type_children[..], 3u64));
+    let nominal_calls: [|verify_mod|::NominalCallSpec; 1] = [|verify_mod|::NominalCallSpec { machine_identifier: 2u64, call_ordinal: 0u64, nominal_type: 5u64 }];
+    let schemas: [|verify_mod|::StaticSchemaSpec; 1] = [|verify_mod|::StaticSchemaSpec { machine_identifier: 2u64, requirement_address: 50u64 }];
+    let empty_analyses: |verify_mod|::CachedModuleAnalyses = |verify_mod|::CachedModuleAnalyses {
+        present: false,
+        module_identifier: 0,
+        cached_row_count: 0,
+        cached_error: no_error
+    };
+    assert_true(|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..],
+        5,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    assert_true(!|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..],
+        3,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
 
     // Positive twin 1: pure scalar machine 1 does not demand a reference graph.
     let res_undemanded: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         1u64,
+        empty_analyses,
         @machines[..],
-        3u64,
         @machine_params[..],
         @place_types[..],
         @blocks[..],
         @block_params[..],
         @operations[..],
-        2u64,
         @published_writes[..],
         @write_fields[..],
-        @type_nodes[..],
-        5u64,
-        @type_children[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @nominal_calls[..0],
+        @schemas[..0],
         12u64,
         no_error
     );
@@ -632,56 +656,50 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
         cached_row_count: 7u64,
         cached_error: no_error
     };
-    let nominal_calls: [|verify_mod|::NominalCallSpec; 1] = [|verify_mod|::NominalCallSpec { machine_identifier: 2u64, call_ordinal: 0u64, nominal_type: 5u64 }];
-    let schemas: [|verify_mod|::StaticSchemaSpec; 1] = [|verify_mod|::StaticSchemaSpec { machine_identifier: 2u64, requirement_address: 50u64 }];
-    let res_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph_with_generic_calls(
+    let res_reused: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
         cached,
         @machines[..],
-        3u64,
         @machine_params[..],
         @place_types[..],
         @blocks[..],
         @block_params[..],
         @operations[..],
-        2u64,
         @published_writes[..],
         @write_fields[..],
-        @type_nodes[..],
-        5u64,
-        @type_children[..],
-        @nominal_calls[..],
-        0u64,
-        @schemas[..],
-        0u64,
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @nominal_calls[..0],
+        @schemas[..0],
         12u64,
         no_error
     );
     assert_true(res_reused.status == |sources_formation_mod|::STATUS_OK && res_reused.demanded && res_reused.reused_analyses && res_reused.row_count == 7u64);
 
     // With scoped schema present, bypasses cached analyses and computes fresh rows.
-    let res_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph_with_generic_calls(
+    let res_fresh: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         2u64,
         cached,
         @machines[..],
-        3u64,
         @machine_params[..],
         @place_types[..],
         @blocks[..],
         @block_params[..],
         @operations[..],
-        2u64,
         @published_writes[..],
         @write_fields[..],
-        @type_nodes[..],
-        5u64,
-        @type_children[..],
-        @nominal_calls[..],
-        0u64,
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @nominal_calls[..0],
         @schemas[..],
-        1u64,
         12u64,
         no_error
     );
@@ -692,19 +710,22 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     let res_missing: |verify_mod|::ReferenceGraphResult = |verify_mod|::reference_graph(
         99u64,
         999u64,
+        empty_analyses,
         @machines[..],
-        3u64,
         @machine_params[..],
         @place_types[..],
         @blocks[..],
         @block_params[..],
         @operations[..],
-        2u64,
         @published_writes[..],
         @write_fields[..],
-        @type_nodes[..],
-        5u64,
-        @type_children[..],
+        @types[..],
+        @cases[..0],
+        @members[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @nominal_calls[..0],
+        @schemas[..0],
         12u64,
         no_error
     );
@@ -1712,112 +1733,93 @@ public machine test_verify_loans_returned_region_sparing_and_retained_earlier_lo
     assert_true(bad_span_summary.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
 }
 
-public machine test_structural_type_has_borrowed_storage_fails_closed_on_bad_span_and_budget()
+public machine test_sum_write_uses_live_unique_field_ids()
     satisfies LoansVerificationTests::run
     crashes? Trap {
-    // Type 1: valid scalar record with 1 child (type 2, SHAPE_SCALAR_OR_OPAQUE) -> false.
-    // Type 3: malformed record whose child_start..child_count exceeds type_children -> true (fail closed).
-    // Type 4 <-> Type 5: cyclic record pair exhausting the 64-step budget -> true (fail closed).
-    // Type 6: record with 65 scalar children overflowing the 64-slot worklist -> true (fail closed).
-    let type_nodes: [|verify_mod|::StructuralTypeNode; 6] = [
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 1u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 0u64,
-            child_count: 1u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 2u64,
-            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 3u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 60u64,
-            child_count: 10u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 4u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 1u64,
-            child_count: 1u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 5u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 2u64,
-            child_count: 1u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 6u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 3u64,
-            child_count: 65u64
-        }
+    mutable types: [|fields|::StructuralTypeDecl; 3] = [
+        decl(1, |fields|::SHAPE_RECORD, 0, 1),
+        decl(2, |fields|::SHAPE_MIXED, 1, 1),
+        decl(3, |fields|::SHAPE_SUM, 0, 0)
     ];
-    mutable type_children: [|verify_mod|::StructuralTypeChild; 68];
-    type_children[0u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 2u64 };
-    type_children[1u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 5u64 };
-    type_children[2u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 4u64 };
-
-    assert_true(!|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 1u64));
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 3u64));
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 4u64));
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 6u64));
+    mutable members: [|fields|::StructuralFieldDecl; 2] = [member(17, 2), member(19, 3)];
+    let path: [u64; 2] = [17, 19];
+    let zero: [u64; 1] = [0];
+    assert_true(|queries|::write_targets_sum(@types[..], @members[..], 1, @path[..]));
+    assert_true(|queries|::write_targets_sum(@types[..], @members[..], 1, @path[..1]));
+    assert_true(|queries|::write_targets_sum(@types[..], @members[..], 3, @path[..0]));
+    assert_true(!|queries|::write_targets_sum(@types[..], @members[..], 1, @path[..0]));
+    assert_true(!|queries|::write_targets_sum(@types[..], @members[..], 1, @zero[..]));
+    assert_true(!|queries|::write_targets_sum(@types[..], @members[..1], 1, @path[..]));
+    members[1].erased = true;
+    assert_true(!|queries|::write_targets_sum(@types[..], @members[..], 1, @path[..]));
+    members[1] = member(17, 2);
+    types[0].fields_len = 2;
+    assert_true(!|queries|::write_targets_sum(@types[..], @members[..], 1, @path[..1]));
 }
 
-machine fill_72_scalar_children(
-    children: @mutable [|verify_mod|::StructuralTypeChild],
-    index: u64
-)
-    requires children.length >= 72u64
-    requires index <= 72u64
-    terminates by 72u64 - index {
-    transition index < 72u64 {
-        false -> {},
-        true -> {
-            children[index] = |verify_mod|::StructuralTypeChild { field_ordinal: index, child_type_identifier: 2u64 };
-            fill_72_scalar_children(children, index + 1u64)
+public machine test_borrowed_storage_handles_cycles_wide_records_and_bad_spans()
+    satisfies LoansVerificationTests::run
+    crashes? Trap {
+    let types: [|fields|::StructuralTypeDecl; 3] = [
+        decl(1, |fields|::SHAPE_RECORD, 0, 72),
+        decl(2, |fields|::SHAPE_RECORD, 0, 1),
+        decl(3, |fields|::SHAPE_REFERENCE, 0, 0)
+    ];
+    mutable members: [|fields|::StructuralFieldDecl; 72];
+    mutable cases: [|fields|::StructuralCaseDecl; 1];
+    mutable pending: [u64; 3];
+    mutable visited: [bool8; 3];
+    fill(@mutable members[..], 0);
+    assert_true(!|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..],
+        1,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    assert_true(|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..71],
+        1,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+    assert_true(|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..],
+        1,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..0],
+        @mutable visited[..]
+    ));
+    members[71] = member(72, 3);
+    assert_true(|queries|::type_contains(
+        @types[..],
+        @cases[..0],
+        @members[..],
+        1,
+        |queries|::Query::BorrowedStorage,
+        @mutable pending[..],
+        @mutable visited[..]
+    ));
+
+    machine fill(
+        rows: @mutable [|fields|::StructuralFieldDecl],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index == rows.length {
+            true -> {},
+            false -> {
+                rows[index] = member(index + 1, 2);
+                fill(rows, index + 1)
+            }
         }
     }
-}
-
-public machine test_structural_type_has_borrowed_storage_into_beyond_64_children()
-    satisfies LoansVerificationTests::run
-    crashes? Trap {
-    let type_nodes: [|verify_mod|::StructuralTypeNode; 3] = [
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 1u64,
-            shape_kind: |verify_mod|::SHAPE_RECORD,
-            child_start: 0u64,
-            child_count: 72u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 2u64,
-            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
-            child_start: 0u64,
-            child_count: 0u64
-        },
-        |verify_mod|::StructuralTypeNode {
-            type_identifier: 3u64,
-            shape_kind: |verify_mod|::SHAPE_REFERENCE,
-            child_start: 0u64,
-            child_count: 0u64
-        }
-    ];
-    mutable type_children: [|verify_mod|::StructuralTypeChild; 72];
-    fill_72_scalar_children(@mutable type_children[..], 0u64);
-
-    mutable worklist128: [u64; 128];
-    assert_true(!|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable worklist128[..]));
-
-    // Empty worklist fails closed (true).
-    mutable empty_worklist: [u64; 0];
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable empty_worklist[..]));
-
-    // Reference at child 71 (beyond old 64-slot cap) is detected as borrowed storage.
-    type_children[71u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 71u64, child_type_identifier: 3u64 };
-    assert_true(|verify_mod|::structural_type_has_borrowed_storage_into(@type_nodes[..], 3u64, @type_children[..], 1u64, @mutable worklist128[..]));
 }

@@ -1383,6 +1383,7 @@ edge	stage06_obligations	stage06_obligation_checks	stage06_obligation_checks
 edge	stage06_publication	stage06_verdict_publication	stage06_verdict_publication
 edge	stage06_storage	stage06_storage_places	stage06_storage_places
 edge	stage06_storage_backing	compiler_foundation	compiler_foundation
+edge	stage06_storage_loans	psi_types_structural_queries	psi_types_structural_queries
 edge	stage06_storage_places	stage06_storage_backing	stage06_storage_backing
 edge	stage06_storage_places	stage06_storage_bindings	stage06_storage_bindings
 edge	stage06_storage_places	stage06_storage_establishment	stage06_storage_establishment
@@ -1868,6 +1869,7 @@ package	psi_target_layouts	source/subsystems/compiler/psi/execution-inputs/targe
 package	psi_tokens	source/subsystems/compiler/source-to-psi/representations/tokens
 package	psi_types_portable_propositions	source/subsystems/compiler/psi/types/portable-propositions
 package	psi_types_qualifications	source/subsystems/compiler/psi/types/qualifications
+package	psi_types_structural_queries	source/subsystems/compiler/psi/types/structural/queries
 package	psi_types_values	source/subsystems/compiler/psi/types/values
 package	psi_validated_placements	source/subsystems/compiler/psi/access/validated-placements
 package	psi_verify	source/subsystems/compiler/psi/verify
