@@ -819,24 +819,30 @@ machine permits_compiler_pair_part_two(
         true -> @file[owner.length..file.length],
         false -> @file[file.length..file.length]
     };
+    let review_syntax: bool8 = |byte_buffers|::slice_equal(consumer, "build/planning/package-review") && |byte_buffers|::slice_equal(
+        input,
+        "source-to-psi/representations/syntax-trees"
+    ) && (!has_imported || |byte_buffers|::slice_equal(tail, "/declaration-review/contract_operands.omg") || |byte_buffers|::slice_equal(
+        tail,
+        "/declaration-review/contract_operands_test.omg"
+    )) && reads_two(has_imported, imported, "expressions/values.omg", "storage/relocation.omg");
     let permits_publish_or_activation_field_wire: bool8 = (|byte_buffers|::slice_equal(consumer, "build/evaluation/activation") || |byte_buffers|::slice_equal(
         consumer,
         publish_path()
     )) && |byte_buffers|::slice_equal(input, "psi/artifact/wire/codecs/structural/field_wire") && reads_one(has_imported, imported, "structural_field_wire.omg");
-    (|byte_buffers|::slice_equal(consumer, host_results_path()) && |byte_buffers|::slice_equal(input, wire_path()) && (!has_imported || (|byte_buffers|::starts_with(
+    review_syntax || (|byte_buffers|::slice_equal(consumer, host_results_path()) && |byte_buffers|::slice_equal(input, wire_path()) && (!has_imported
+        || (|byte_buffers|::starts_with(file, owner) && (|byte_buffers|::slice_equal(tail, "/service_catalog.omg") || |byte_buffers|::slice_equal(
+        tail,
+        "/binding_tickets_test.omg"
+    )) && reads_one(has_imported, imported, services_path())))) || (|byte_buffers|::slice_equal(consumer, build_result_path()) && |byte_buffers|::slice_equal(
+        input,
+        wire_path()
+    ) && (!has_imported || (|byte_buffers|::starts_with(file, owner) && |byte_buffers|::slice_equal(tail, "/executed_bindings_test.omg") && fixture_one(
         file,
-        owner
-    ) && (|byte_buffers|::slice_equal(tail, "/service_catalog.omg") || |byte_buffers|::slice_equal(tail, "/binding_tickets_test.omg")) && reads_one(
         has_imported,
         imported,
         services_path()
-    )))) || (|byte_buffers|::slice_equal(consumer, build_result_path()) && |byte_buffers|::slice_equal(input, wire_path()) && (!has_imported || (|byte_buffers|::starts_with(
-        file,
-        owner
-    ) && |byte_buffers|::slice_equal(tail, "/executed_bindings_test.omg") && fixture_one(file, has_imported, imported, services_path())))) || (|byte_buffers|::slice_equal(
-        consumer,
-        "build/evaluation/activation"
-    ) && ((|byte_buffers|::slice_equal(input, wire_path()) && reads_two(
+    )))) || (|byte_buffers|::slice_equal(consumer, "build/evaluation/activation") && ((|byte_buffers|::slice_equal(input, wire_path()) && reads_two(
         has_imported,
         imported,
         "codecs/sections/structure/structural_catalog.omg",
