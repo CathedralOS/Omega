@@ -64,18 +64,20 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     walk_x86_features(0u64);
     walk_aarch64_features(0u64);
 
-    // Pin legacy digest tags and special source-case spelling (`Fma3` -> `"Fma"`).
-    let legacy_ok: bool8 = |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX) == 1u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_FMA3) == 2u8
+    // Check portable identity and source-case spelling (`Fma3` -> `"Fma"`).
+    let identity_ok: bool8 = |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX) == 1u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_FMA3) == 2u8
         && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_SSE2) == 3u8 && |cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_AVX512_VNNI) == 19u8
         && bytes_equal(|cpu_features|::x86_feature_source_case(|cpu_features|::X86_FEATURE_FMA3), "Fma") && bytes_equal(
         |cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_FMA3),
         "fma3"
     ) && bytes_equal(|cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_CMPXCHG16B), "cmpxchg16b") && !|cpu_features|::x86_feature_from_tag(0u8).found
-        && !|cpu_features|::x86_feature_from_tag(22u8).found && !|cpu_features|::aarch64_feature_from_tag(0u8).found && !|cpu_features|::aarch64_feature_from_tag(6u8).found
-        && !|cpu_features|::cpu_feature_from_tags(2u8, 1u8).found && !|cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_X86_64, "Fma3").found
-        && !|cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, "sse2").found;
+        && !|cpu_features|::x86_feature_from_tag(22u8).found && !|cpu_features|::x86_feature_from_tag(255u8).found && !|cpu_features|::aarch64_feature_from_tag(0u8).found
+        && !|cpu_features|::aarch64_feature_from_tag(6u8).found && !|cpu_features|::cpu_feature_from_tags(2u8, 1u8).found && !|cpu_features|::cpu_feature_from_source_case(
+        |cpu_features|::CPU_ARCH_X86_64,
+        "Fma3"
+    ).found && !|cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, "sse2").found;
 
-    require_true(legacy_ok);
+    require_true(identity_ok);
     require_true(|cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_BMI2) == 20u8);
     require_true(|cpu_features|::x86_feature_tag(|cpu_features|::X86_FEATURE_BMI1) == 21u8);
     require_true(bytes_equal(|cpu_features|::x86_feature_name(|cpu_features|::X86_FEATURE_BMI2), "bmi2"));
@@ -104,10 +106,13 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
                 let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_X86_64, source_case);
                 let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_X86_64, feature_name);
 
-                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && (feature_tag as u64) <= |cpu_features|::X86_FEATURE_COUNT
-                    && feature_bit != 0u32 && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code
-                    && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 0u8 && tags.feature_tag == feature_tag
-                    && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_X86_64 && roundtrip.value.feature == feature_code
+                match feature_tag >= 1u8 && feature_tag <= (|cpu_features|::X86_FEATURE_COUNT as u8) {
+                    true -> require_true(feature_bit == (1u32 << ((feature_tag - 1u8) as u32))),
+                    false -> require_true(false)
+                };
+                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && from_tag.found && from_tag.feature == feature_code
+                    && from_case.found && from_case.feature == feature_code && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 0u8
+                    && tags.feature_tag == feature_tag && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_X86_64 && roundtrip.value.feature == feature_code
                     && by_case.found && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code && bytes_equal(
                     |cpu_features|::cpu_feature_name(wrapped),
                     feature_name
