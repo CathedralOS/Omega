@@ -104,24 +104,39 @@ public machine test_level_folding_arity_and_instantiation()
     let arity: |lv|::LevelGraph = |lv|::index_level(@arena[..], len, expr.handle, @mutable level_visits[..]);
     require_true(arity.status == |lv|::LEVEL_OK && arity.arity == 3);
 
-    let args: [u32; 3] = [c2.handle, c3.handle, c5.handle];
-    mutable frames: [|lv|::InstantiationFrame; 2];
-    let invalid_args: [u32; 3] = [c2.handle, c3.handle, len];
+    // The input contains consecutive constant levels 2, 3 and 5.
+    let start: u32 = len;
+    let a0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 2);
+    let a1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], a0.next_len, 3);
+    let a2: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], a1.next_len, 5);
+    require_true(a0.status == |lv|::LEVEL_OK && a1.status == |lv|::LEVEL_OK && a2.status == |lv|::LEVEL_OK);
+    len = a2.next_len;
+    let args: |lv|::Arguments = |lv|::Arguments { first: start, count: 3 };
+    let invalid_args: |lv|::Arguments = |lv|::Arguments { first: a1.handle, count: 3 };
     // The successor appends a row at len. That row is not an argument.
-    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @invalid_args[..], @mutable frames[..], 16);
+    let invalid: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, invalid_args, @mutable level_visits[..], 16);
     require_true(invalid.status == |lv|::LEVEL_ERR_INVALID_HANDLE);
-    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, p0.handle, @args[..], @mutable frames[..0], 1);
-    require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == c2.handle && leaf.next_len == len);
-    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..], @mutable frames[..], 1);
+    let leaf: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, p0.handle, args, @mutable level_visits[..0], 1);
+    require_true(leaf.status == |lv|::LEVEL_OK && leaf.handle == start && leaf.next_len == len);
+    let exhausted: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, args, @mutable level_visits[..], 1);
     require_true(exhausted.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
-    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @args[..], @mutable frames[..], 16);
+    let inst: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, args, @mutable level_visits[..], 16);
     require_true(inst.status == |lv|::LEVEL_OK);
     len = inst.next_len;
     require_true(|lv|::compare_levels(@arena[..], len, inst.handle, c5.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
 
+    // Both arms reuse the same successor. Only the successor and maximum
+    // should be allocated when substituting the shared graph.
+    let shared: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable arena[..], len, sp0.handle, sp0.handle);
+    require_true(shared.status == |lv|::LEVEL_OK);
+    let once: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], shared.next_len, shared.handle, args, @mutable level_visits[..], 16);
+    require_true(once.status == |lv|::LEVEL_OK && (once.next_len as u64) == (shared.next_len as u64) + 2);
+    len = once.next_len;
+    require_true(|lv|::compare_levels(@arena[..], len, once.handle, c3.handle, |lv|::Relation::Equal, @mutable level_visits[..], @mutable normal_params[..]).holds);
+
     // Missing parameter 2 fails closed with unbound_param == 2.
-    let short_args: [u32; 2] = [c2.handle, c3.handle];
-    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, @short_args[..], @mutable frames[..], 16);
+    let short_args: |lv|::Arguments = |lv|::Arguments { first: start, count: 2 };
+    let bad: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable arena[..], len, expr.handle, short_args, @mutable level_visits[..], 16);
     require_true(bad.status == |lv|::LEVEL_ERR_UNBOUND_PARAMETER && bad.unbound_param == 2u32);
 
     // Out-of-bounds level handle fails closed with saturating U32_MAX arity.
@@ -4554,17 +4569,14 @@ public machine test_levels_unbounded_slices()
     let c5: |lv|::LevelAllocResult = |lv|::level_constant(@mutable nodes[..], len, 5u32);
     require_true(c5.status == |lv|::LEVEL_OK);
     len = c5.next_len;
-    mutable args: [u32; 72] = zero_value::<[u32; 72]>();
-    fill_const_args(@mutable args[..], c5.handle, 0u64);
-
-    // 71 pending maxima and a successor at the deepest leaf.
-    mutable frames: [|lv|::InstantiationFrame; 72];
-    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, @args[..], @mutable frames[..], 8192u64);
+    let args: |lv|::Arguments = |lv|::Arguments { first: len, count: 72 };
+    len = fill_const_args(@mutable nodes[..], len, 72);
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], len, fwd_root, args, @mutable level_visits[..], 8192u64);
     require_true(inst_ok.status == |lv|::LEVEL_OK);
     let inst_idx: u64 = inst_ok.handle as u64;
     require_true(inst_idx < nodes.length && nodes[inst_idx].tag == |lv|::LEVEL_CONSTANT && nodes[inst_idx].payload == 6u32);
 
-    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], inst_ok.next_len, fwd_root, @args[..], @mutable frames[..71], 8192u64);
+    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate(@mutable nodes[..], inst_ok.next_len, fwd_root, args, @mutable level_visits[..71], 8192u64);
     require_true(inst_oom.status == |lv|::LEVEL_ERR_STACK_OVERFLOW);
 
     machine build_succ_params(
@@ -4644,18 +4656,19 @@ public machine test_levels_unbounded_slices()
     }
 
     machine fill_const_args(
-        args: @mutable [u32],
-        val: u32,
-        i: u64
-    )
-        requires i <= args.length
-        terminates by args.length - i {
-        transition i < args.length {
-            true -> {
-                args[i] = val;
-                fill_const_args(args, val, i + 1u64)
-            },
-            _ -> {}
+        nodes: @mutable [|lv|::LevelNode],
+        len: u32,
+        count: u32
+    ) -> u32
+        crashes? Trap
+        terminates by count {
+        transition count == 0 {
+            true -> len,
+            false -> {
+                let arg: |lv|::LevelAllocResult = |lv|::level_constant(nodes, len, 5);
+                require_true(arg.status == |lv|::LEVEL_OK);
+                fill_const_args(nodes, arg.next_len, count - 1)
+            }
         }
     }
 }
