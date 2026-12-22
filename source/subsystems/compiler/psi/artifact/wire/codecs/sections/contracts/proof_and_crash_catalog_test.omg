@@ -1056,7 +1056,7 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
             require_true(combined.proof_output_call_count == 1u64 && combined.proof_recursive_component_count == 1u64);
             require_true(combined.closed_conformance_count == 1u64);
             require_true(combined.suspension_call_plan_declared_count == 1u32 && combined.suspension_call_site_count == 1u64 && combined.suspension_call_plan_count == 1u64);
-            require_true(combined.scalar_block_invariant_count == 3u64 && combined.operation_crash_contract_count == 1u64);
+            require_true(combined.scalar_block_invariant_count == 3u64 && combined.scalar_invariant_max_owner == 2u64 && combined.operation_crash_contract_count == 1u64);
 
             // Verify individual section sub-slices and targeted rejections.
             let single_output_calls: |catalog|::ProofOutputCallsResult = |catalog|::decode_proof_output_calls(@buffer[0..output_calls_end], output_calls_start);

@@ -187,7 +187,14 @@ public data ScalarBlockInvariantsResult [copy] {
     status: u8;
     invariant_count: u64;
     total_arrival_count: u64;
+    scalar_invariant_max_owner: u64;
     next_offset: u64;
+}
+
+data ScalarInvariantsLoopResult [copy] {
+    status: u8;
+    total_arrivals: u64;
+    max_owner: u64;
 }
 
 public data OperationCrashContractRow [copy] {
@@ -221,6 +228,7 @@ public data ProofAndCrashCatalogsResult [copy] {
     suspension_call_site_count: u64;
     suspension_call_plan_count: u64;
     scalar_block_invariant_count: u64;
+    scalar_invariant_max_owner: u64;
     operation_crash_contract_count: u64;
     next_offset: u64;
 }
@@ -553,14 +561,16 @@ machine index_invariants(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let invariant_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
     match invariant_count.status != |codec|::CODEC_OK {
-        true -> ScalarBlockInvariantsResult {
+        true ->
+            ScalarBlockInvariantsResult {
                 status: invariant_count.status,
                 invariant_count: 0u64,
                 total_arrival_count: 0u64,
+                scalar_invariant_max_owner: 0u64,
                 next_offset: offset
             },
         false -> {
-            let loop_result: |wire|::ReadU64Result = decode_scalar_block_invariants_loop(
+            let loop_result: ScalarInvariantsLoopResult = decode_scalar_block_invariants_loop(
                 @mutable reader,
                 bytes,
                 scratch,
@@ -569,20 +579,24 @@ machine index_invariants(
                 invariant_count.value,
                 0u64,
                 0u64,
+                0u64,
                 0u64
             );
             match loop_result.status != |codec|::CODEC_OK {
-                true -> ScalarBlockInvariantsResult {
+                true ->
+                    ScalarBlockInvariantsResult {
                         status: loop_result.status,
                         invariant_count: 0u64,
                         total_arrival_count: 0u64,
+                        scalar_invariant_max_owner: loop_result.max_owner,
                         next_offset: offset
                     },
                 false ->
                     ScalarBlockInvariantsResult {
                         status: |codec|::CODEC_OK,
                         invariant_count: invariant_count.value,
-                        total_arrival_count: loop_result.value,
+                        total_arrival_count: loop_result.total_arrivals,
+                        scalar_invariant_max_owner: loop_result.max_owner,
                         next_offset: reader.offset
                     }
             }
@@ -644,30 +658,30 @@ public machine index_proof_and_crash_catalogs(
 ) -> ProofAndCrashCatalogsResult {
     let float_result: FloatMeaningCatalogResult = decode_float_meaning_catalogs(bytes, offset);
     transition {
-        float_result.status != |codec|::CODEC_OK -> failed_combined_result(float_result.status, offset),
+        float_result.status != |codec|::CODEC_OK -> failed_combined_result(float_result.status, offset, 0u64),
         _ -> {
             let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, float_result.next_offset);
             transition {
-                proof_decl_result.status != |codec|::CODEC_OK -> failed_combined_result(proof_decl_result.status, offset),
+                proof_decl_result.status != |codec|::CODEC_OK -> failed_combined_result(proof_decl_result.status, offset, 0u64),
                 _ -> {
                     let output_calls_result: ProofOutputCallsResult = decode_proof_output_calls(bytes, proof_decl_result.next_offset);
                     transition {
-                        output_calls_result.status != |codec|::CODEC_OK -> failed_combined_result(output_calls_result.status, offset),
+                        output_calls_result.status != |codec|::CODEC_OK -> failed_combined_result(output_calls_result.status, offset, 0u64),
                         _ -> {
                             let recursive_result: ProofRecursiveComponentsResult = decode_proof_recursive_components(bytes, output_calls_result.next_offset);
                             transition {
-                                recursive_result.status != |codec|::CODEC_OK -> failed_combined_result(recursive_result.status, offset),
+                                recursive_result.status != |codec|::CODEC_OK -> failed_combined_result(recursive_result.status, offset, 0u64),
                                 _ -> {
                                     let conformance_result: ClosedConformanceCatalogResult = stream_closed_conformance_catalog(
                                         bytes,
                                         recursive_result.next_offset
                                     );
                                     transition {
-                                        conformance_result.status != |codec|::CODEC_OK -> failed_combined_result(conformance_result.status, offset),
+                                        conformance_result.status != |codec|::CODEC_OK -> failed_combined_result(conformance_result.status, offset, 0u64),
                                         _ -> {
                                             let suspension_result: SuspensionCatalogsResult = decode_suspension_catalogs(bytes, conformance_result.next_offset);
                                             transition {
-                                                suspension_result.status != |codec|::CODEC_OK -> failed_combined_result(suspension_result.status, offset),
+                                                suspension_result.status != |codec|::CODEC_OK -> failed_combined_result(suspension_result.status, offset, 0u64),
                                                 _ -> {
                                                     let invariant_result: ScalarBlockInvariantsResult = index_invariants(
                                                         bytes,
@@ -676,7 +690,8 @@ public machine index_proof_and_crash_catalogs(
                                                         spans
                                                     );
                                                     transition {
-                                                        invariant_result.status != |codec|::CODEC_OK -> failed_combined_result(invariant_result.status, offset),
+                                                        invariant_result.status != |codec|::CODEC_OK ->
+                                                            failed_combined_result(invariant_result.status, offset, invariant_result.scalar_invariant_max_owner),
                                                         _ -> {
                                                             mutable none: [OperationCrashContractRow; 0];
                                                             let crash_result: OperationCrashContractsResult = decode_operation_crash_contracts(
@@ -686,7 +701,12 @@ public machine index_proof_and_crash_catalogs(
                                                                 false
                                                             );
                                                             match crash_result.status != |codec|::CODEC_OK {
-                                                                true -> failed_combined_result(crash_result.status, offset),
+                                                                true ->
+                                                                    failed_combined_result(
+                                                                        crash_result.status,
+                                                                        offset,
+                                                                        invariant_result.scalar_invariant_max_owner
+                                                                    ),
                                                                 false ->
                                                                     ProofAndCrashCatalogsResult {
                                                                         status: |codec|::CODEC_OK,
@@ -704,6 +724,7 @@ public machine index_proof_and_crash_catalogs(
                                                                         suspension_call_site_count: suspension_result.call_site_count,
                                                                         suspension_call_plan_count: suspension_result.call_plan_count,
                                                                         scalar_block_invariant_count: invariant_result.invariant_count,
+                                                                        scalar_invariant_max_owner: invariant_result.scalar_invariant_max_owner,
                                                                         operation_crash_contract_count: crash_result.contract_count,
                                                                         next_offset: crash_result.next_offset
                                                                     }
@@ -758,7 +779,8 @@ machine failed_suspension_catalogs_result(
 
 machine failed_combined_result(
     status: u8,
-    offset: u64
+    offset: u64,
+    scalar_invariant_max_owner: u64
 ) -> ProofAndCrashCatalogsResult {
     ProofAndCrashCatalogsResult {
         status: status,
@@ -776,6 +798,7 @@ machine failed_combined_result(
         suspension_call_site_count: 0u64,
         suspension_call_plan_count: 0u64,
         scalar_block_invariant_count: 0u64,
+        scalar_invariant_max_owner: scalar_invariant_max_owner,
         operation_crash_contract_count: 0u64,
         next_offset: offset
     }
@@ -3917,12 +3940,17 @@ machine decode_scalar_block_invariants_loop(
     invariant_count: u64,
     previous_machine: u64,
     previous_header: u64,
-    accumulated_arrivals: u64
-) -> |wire|::ReadU64Result
+    accumulated_arrivals: u64,
+    max_owner: u64
+) -> ScalarInvariantsLoopResult
     requires invariant_index <= invariant_count
     terminates by invariant_count - invariant_index {
     match invariant_index == invariant_count {
-        true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: accumulated_arrivals },
+        true -> ScalarInvariantsLoopResult {
+                status: |codec|::CODEC_OK,
+                total_arrivals: accumulated_arrivals,
+                max_owner: max_owner
+            },
         false -> {
             let start: u64 = reader.offset;
             let machine_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -3931,34 +3959,63 @@ machine decode_scalar_block_invariants_loop(
                 false -> |wire|::read_id(reader, bytes)
             };
             transition {
-                header_id.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: header_id.status, value: 0u64 },
+                header_id.status != |codec|::CODEC_OK -> ScalarInvariantsLoopResult {
+                        status: header_id.status,
+                        total_arrivals: 0u64,
+                        max_owner: max_owner
+                    },
                 invariant_index > 0u64 && !pair_u64_strictly_greater(machine_id.value, header_id.value, previous_machine, previous_header) ->
-                    |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 },
+                    ScalarInvariantsLoopResult {
+                        status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                        total_arrivals: 0u64,
+                        max_owner: max_owner
+                    },
                 _ -> {
                     let predicate_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Canonical).status;
                     match predicate_status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: predicate_status, value: 0u64 },
+                        true -> ScalarInvariantsLoopResult {
+                                status: predicate_status,
+                                total_arrivals: 0u64,
+                                max_owner: max_owner
+                            },
                         false -> {
                             let arrival_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                             transition {
-                                arrival_count.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: arrival_count.status, value: 0u64 },
+                                arrival_count.status != |codec|::CODEC_OK ->
+                                    ScalarInvariantsLoopResult {
+                                        status: arrival_count.status,
+                                        total_arrivals: 0u64,
+                                        max_owner: max_owner
+                                    },
                                 arrival_count.value > U64_MAX_VALUE - accumulated_arrivals ->
-                                    |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0u64 },
+                                    ScalarInvariantsLoopResult {
+                                        status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                        total_arrivals: 0u64,
+                                        max_owner: max_owner
+                                    },
                                 _ -> {
                                     let arrivals_status: u8 = decode_scalar_block_arrivals_loop(reader, bytes, 0u64, arrival_count.value, 0u64);
                                     match arrivals_status != |codec|::CODEC_OK {
-                                        true -> |wire|::ReadU64Result { status: arrivals_status, value: 0u64 },
+                                        true -> ScalarInvariantsLoopResult {
+                                                status: arrivals_status,
+                                                total_arrivals: 0u64,
+                                                max_owner: max_owner
+                                            },
                                         false -> {
                                             let owner: u64 = machine_id.value;
-                                            match owner > 0 && owner <= spans.length {
+                                            let next_max_owner: u64 = match owner > 0 && owner <= spans.length {
                                                 true -> {
                                                     let first: u64 = match previous_machine == owner {
                                                         true -> spans[owner - 1].start,
                                                         false -> start
                                                     };
                                                     spans[owner - 1] = InvariantSpan { start: first, end: reader.offset };
+                                                    match owner > max_owner {
+                                                        true -> owner,
+                                                        false -> max_owner
+                                                    }
                                                 },
-                                                false -> {}
+                                                false -> max_owner
                                             };
                                             decode_scalar_block_invariants_loop(
                                                 reader,
@@ -3969,7 +4026,8 @@ machine decode_scalar_block_invariants_loop(
                                                 invariant_count,
                                                 machine_id.value,
                                                 header_id.value,
-                                                accumulated_arrivals + arrival_count.value
+                                                accumulated_arrivals + arrival_count.value,
+                                                next_max_owner
                                             )
                                         }
                                     }

@@ -210,6 +210,7 @@ public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
     scalar_invariants: [|proof_crash|::InvariantSpan; MAX_MACHINES];
+    dirty_scalar_invariant_limit: u64;
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;
     proof_scope_end: u64;
@@ -794,13 +795,19 @@ machine decode_module_middle_stages(
                             counts.declaration_envelope_count = callables_result.declaration_envelope_count;
                             let proof_offset: u64 = callables_result.next;
                             // Stage 10: proof_and_crash (lines 218-232)
-                            tables.scalar_invariants = zero_value::<[|proof_crash|::InvariantSpan; MAX_MACHINES]>();
+                            let clear_limit: u64 = match tables.dirty_scalar_invariant_limit <= tables.scalar_invariants.length {
+                                true -> tables.dirty_scalar_invariant_limit,
+                                false -> tables.scalar_invariants.length
+                            };
+                            clear_scalar_invariant_prefix(@mutable tables.scalar_invariants[..], 0u64, clear_limit);
+                            tables.dirty_scalar_invariant_limit = 0u64;
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
                                 bytes,
                                 proof_offset,
                                 @mutable tables.path_scratch[..],
                                 @mutable tables.scalar_invariants[..]
                             );
+                            tables.dirty_scalar_invariant_limit = proof_result.scalar_invariant_max_owner;
                             match proof_result.status != |codec|::CODEC_OK {
                                 true -> failed_module_catalog(proof_result.status, SECTION_PROOF_AND_CRASH, proof_offset, origin_offset),
                                 false -> {
@@ -826,6 +833,23 @@ machine decode_module_middle_stages(
                     }
                 }
             }
+        }
+    }
+}
+
+machine clear_scalar_invariant_prefix(
+    spans: @mutable [|proof_crash|::InvariantSpan],
+    index: u64,
+    limit: u64
+)
+    requires index <= limit
+    requires limit <= spans.length
+    terminates by limit - index {
+    match index == limit {
+        true -> {},
+        false -> {
+            spans[index] = |proof_crash|::InvariantSpan { start: 0u64, end: 0u64 };
+            clear_scalar_invariant_prefix(spans, index + 1u64, limit)
         }
     }
 }
