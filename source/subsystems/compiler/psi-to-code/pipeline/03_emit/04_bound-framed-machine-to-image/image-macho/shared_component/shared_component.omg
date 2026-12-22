@@ -1128,7 +1128,10 @@ data TrieIntervalScan [copy] {
 // Mirrors `validate_export_trie` in `shared_component.rs`.
 public machine validate_macho_export_trie_interval(
     bytes: @[u8],
-    val_scratch: @mutable |mexp|::ExportValidateScratch
+    visited: @mutable [bool8],
+    stack: @mutable [|mexp|::TrieVisit],
+    extents: @mutable [|mexp|::TrieExtent],
+    first_bytes: @mutable [bool8]
 ) -> ExportIntervalResult {
     match bytes.length < 32u64 || read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 12u64) != |mlc|::MH_DYLIB {
         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
@@ -1170,10 +1173,17 @@ public machine validate_macho_export_trie_interval(
                                     match end > sig_end || !all_zero(bytes, start, off) || !all_zero(bytes, end, sig_end) {
                                         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
                                         false -> {
-                                            let res: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(@bytes[off..end], val_scratch);
-                                            match res.status == |mexp|::EXPORT_OK {
-                                                true -> ExportIntervalResult { status: SC_OK, terminal_count: res.terminal_count },
-                                                false -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 }
+                                            let res: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+                                                @bytes[off..end],
+                                                visited,
+                                                stack,
+                                                extents,
+                                                first_bytes
+                                            );
+                                            match res.status {
+                                                |mexp|::EXPORT_OK -> ExportIntervalResult { status: SC_OK, terminal_count: res.terminal_count },
+                                                |mexp|::EXPORT_ERR_CAPACITY -> ExportIntervalResult { status: SC_ERR_BUFFER_TOO_SMALL, terminal_count: 0u64 },
+                                                _ -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 }
                                             }
                                         }
                                     }

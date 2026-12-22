@@ -47,33 +47,6 @@ public machine macho_uleb128_encoded_len(
     |im_exp|::uleb128_encoded_len(value)
 }
 
-public machine macho_encode_export_trie_slice(
-    name_pool: @[u8],
-    exports: @[|im_exp|::ExportEntry],
-    nodes: @mutable [|im_exp|::TrieNode],
-    edges: @mutable [|im_exp|::TrieEdge],
-    offsets: @mutable [u64],
-    next_offsets: @mutable [u64],
-    sorted_edges: @mutable [|im_exp|::TrieEdge],
-    out: @mutable [u8]
-) -> |im_exp|::ExportEncodeResult
-    ensures result.bytes_written <= out.length
-    reaches none {
-    |im_exp|::encode_export_trie_slice(name_pool, exports, nodes, edges, offsets, next_offsets, sorted_edges, out)
-}
-
-public machine macho_validate_export_trie_structure_slice(
-    bytes: @[u8],
-    visited: @mutable [bool8],
-    stack_off: @mutable [u64],
-    stack_prefix_len: @mutable [u64],
-    extents: @mutable [|im_exp|::TrieExtent],
-    first_bytes: @mutable [bool8]
-) -> |im_exp|::ExportValidateResult
-    reaches none {
-    |im_exp|::validate_export_trie_structure_slice(bytes, visited, stack_off, stack_prefix_len, extents, first_bytes)
-}
-
 public machine macho_plan_dylib_roster(
     pool: @[u8],
     libsystem_span: |im_imp|::TextSpan,
