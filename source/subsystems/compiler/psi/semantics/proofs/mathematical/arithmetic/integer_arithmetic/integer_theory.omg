@@ -1,6 +1,12 @@
-use binary/int_bridge.omg;
 // Lazily assemble integer declarations. Binary arithmetic and order can be
 // requested without constructing unary Nat and Int.
+use bitwise/binary_add_laws.omg;
+use bitwise/nat_bits.omg;
+use bitwise/comm_zero.omg;
+use bitwise/order_pow2.omg;
+use bitwise/split_signed.omg;
+use bitwise/operations.omg as bitwise_ops;
+use binary/int_bridge.omg;
 use binary/order.omg as binary_order;
 use binary/arithmetic.omg as binary_arithmetic;
 use binary/operations.omg as binary_operations;
@@ -458,6 +464,137 @@ public machine ensure_binary_int_bridge(
                 true -> {
                     theory.binary_int_bridge = bridge;
                     theory.has_binary_int_bridge = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_binary_add_laws(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_integer_order_laws(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_binary_add_laws -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            mutable laws: |ico|::IntegerBinaryAddLaws;
+            |binary_add_laws|::emit(arena, terms, memo, work, decls, theory.core, theory.order_laws, @mutable laws);
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.binary_add_laws = laws;
+                    theory.has_binary_add_laws = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_integer_bitwise_ops(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !|ico|::ensure_integer_core(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_bitwise_ops -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            mutable ops: |ico|::IntegerBitwiseOps;
+            |bitwise_ops|::emit(arena, terms, memo, work, decls, theory.core, @mutable ops);
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.bitwise_ops = ops;
+                    theory.has_bitwise_ops = true;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_integer_bitwise_laws(
+    arena: @mutable |ico|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    memo: @mutable [|rm|::RemapSlot],
+    work: @mutable [|tw|::RemapFrame],
+    decls: @mutable [|tw|::Declaration],
+    theory: @mutable |ico|::IntegerTheory
+) -> bool8 {
+    transition {
+        !ensure_integer_bitwise_ops(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_binary_add_laws(arena, terms, memo, work, decls, theory) -> false,
+        !ensure_integer_pow2_laws(arena, terms, memo, work, decls, theory) -> false,
+        theory.has_bitwise_laws -> true,
+        _ -> {
+            let before: |ico|::Prefix = |ico|::checkpoint(arena);
+            mutable bits: |nat_bits|::NatBitLemmas;
+            mutable steps: |comm_zero|::CommZeroLaws;
+            mutable bounds: |order_pow2|::OrderPow2Laws;
+            mutable laws: |ico|::IntegerBitwiseLaws;
+            |nat_bits|::emit(arena, terms, memo, work, decls, theory.core, theory.order_laws, theory.bitwise_ops, @mutable bits);
+            |comm_zero|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                decls,
+                theory.core,
+                theory.order_laws,
+                theory.mul_laws,
+                theory.pow2_laws,
+                theory.bitwise_ops,
+                @bits,
+                @mutable steps
+            );
+            |order_pow2|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                decls,
+                theory.core,
+                theory.order_laws,
+                theory.pow2_laws,
+                theory.bitwise_ops,
+                @bits,
+                @steps,
+                @mutable bounds
+            );
+            |split_signed|::emit(
+                arena,
+                terms,
+                memo,
+                work,
+                decls,
+                theory.core,
+                theory.order_laws,
+                theory.mul_laws,
+                theory.pow2_laws,
+                theory.bitwise_ops,
+                theory.binary_add_laws,
+                @bits,
+                @steps,
+                @bounds,
+                @mutable laws
+            );
+            transition |ico|::complete(arena, before) {
+                false -> false,
+                true -> {
+                    theory.bitwise_laws = laws;
+                    theory.has_bitwise_laws = true;
                     true
                 }
             }

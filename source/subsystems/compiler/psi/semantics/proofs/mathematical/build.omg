@@ -25,6 +25,7 @@ machine build(
     _ = builder.tests.group::<|block_tests|::InductiveBlockTests::run>();
     _ = builder.tests.group::<|integer_tests|::IntegerSignatureTests::run>();
     _ = builder.tests.group::<|integer_tests|::BinarySignatureTests::run>();
+    _ = builder.tests.group::<|integer_tests|::BitwiseSignatureTests::run>();
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
     _ = builder.tests.group::<|evidence_tests|::ProofEvidenceTests::run>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run>();

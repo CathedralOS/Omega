@@ -42,7 +42,7 @@ machine require_true(
     }
 }
 
-public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
+public machine test_binary_division_scope_and_conclusions(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
@@ -50,28 +50,6 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     buffers.arena = |shape|::State { .. };
     |bol|::bridge_theory_reset(@mutable buffers.theory);
 
-    // 1. Lazy isolation: `ensure_integer_bitwise_ops` emits base (42) + bitwise_ops (12) = 54 decls.
-    require_true(|bol|::ensure_integer_bitwise_ops(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
-    require_true(buffers.theory.has_base && buffers.theory.has_bitwise_ops);
-    require_true(!buffers.theory.has_bitwise_laws && !buffers.theory.has_binary_div_sqrt);
-    require_true(buffers.arena.declaration_count == 54u64);
-
-    // 2. `ensure_integer_bitwise_laws` adds all 39 `IntegerBitwiseLaws` -> 93 decls.
-    require_true(|bol|::ensure_integer_bitwise_laws(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
-    require_true(buffers.theory.has_bitwise_laws);
-    require_true(buffers.arena.declaration_count == 93u64);
-
-    // 3. `ensure_binary_div_sqrt_ops` adds all 7 `BinaryDivSqrtOps` decls -> 100 decls.
     require_true(|bbds|::ensure_binary_div_sqrt_ops(
         @mutable buffers.arena,
         @mutable buffers.declarations[..],
@@ -81,22 +59,9 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     require_true(buffers.theory.has_binary_div_sqrt);
     let total_decls: u64 = buffers.arena.declaration_count;
     let total_terms: u64 = buffers.arena.term_count;
-    require_true(total_decls == 100u64);
+    require_true(total_decls == 49u64);
     require_true(total_terms > 0u64 && total_terms < buffers.terms.length);
 
-    // Idempotence across all 3 layers.
-    require_true(|bol|::ensure_integer_bitwise_ops(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
-    require_true(|bol|::ensure_integer_bitwise_laws(
-        @mutable buffers.arena,
-        @mutable buffers.declarations[..],
-        @mutable buffers.terms[..],
-        @mutable buffers.theory
-    ));
     require_true(|bbds|::ensure_binary_div_sqrt_ops(
         @mutable buffers.arena,
         @mutable buffers.declarations[..],
@@ -109,7 +74,7 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     // Check scope, binder arity and conclusion shape for each declaration.
     let report: |shape|::Report = |shape|::check(buffers.arena, @buffers.terms[..], @buffers.declarations[..], @mutable buffers.work[..], 4096);
     require_true(report.status == |tw|::KERNEL_OK);
-    require_true(report.checked_declarations == 100u64);
+    require_true(report.checked_declarations == 49u64);
 
     // Spot-check Pi arities & conclusion kinds.
     let div_uniq_decl_index: u64 = buffers.theory.binary_div_sqrt.pos_div_rem_unique as u64;
@@ -180,49 +145,6 @@ public machine test_bitwise_and_binary_declaration_scope_and_conclusions(
     require_true(err_arena_report.status == |tw|::KERNEL_ERR_ARENA_FULL);
 }
 
-public machine test_executable_twos_complement_bitwise_laws_and_split_pow2(
-    buffers: @mutable BitwiseBridgeTestBufs
-)
-    satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap {
-    buffers.arena = |shape|::State { .. };
-
-    // Two's complement AND & OR across all 4 sign quadrants.
-    let and_pp: |bol|::CheckedSignedResult = |bol|::eval_int_and(29i64, 15i64);
-    require_true(and_pp.ok && and_pp.value == 13i64);
-    let and_pn: |bol|::CheckedSignedResult = |bol|::eval_int_and(29i64, -4i64);
-    require_true(and_pn.ok && and_pn.value == 28i64);
-    let and_np: |bol|::CheckedSignedResult = |bol|::eval_int_and(-4i64, 29i64);
-    require_true(and_np.ok && and_np.value == 28i64);
-    let and_nn: |bol|::CheckedSignedResult = |bol|::eval_int_and(-5i64, -3i64);
-    require_true(and_nn.ok && and_nn.value == -7i64);
-
-    let or_pp: |bol|::CheckedSignedResult = |bol|::eval_int_or(20i64, 11i64);
-    require_true(or_pp.ok && or_pp.value == 31i64);
-    let or_pn: |bol|::CheckedSignedResult = |bol|::eval_int_or(5i64, -8i64);
-    require_true(or_pn.ok && or_pn.value == -3i64);
-    let or_np: |bol|::CheckedSignedResult = |bol|::eval_int_or(-8i64, 5i64);
-    require_true(or_np.ok && or_np.value == -3i64);
-    let or_nn: |bol|::CheckedSignedResult = |bol|::eval_int_or(-5i64, -3i64);
-    require_true(or_nn.ok && or_nn.value == -1i64);
-
-    // Commutativity, zero identities, signed-left range bounds, and negative-OR <= -1.
-    let and_z_left: |bol|::CheckedSignedResult = |bol|::eval_int_and(0i64, -17i64);
-    let or_z_right: |bol|::CheckedSignedResult = |bol|::eval_int_or(-17i64, 0i64);
-    require_true(and_z_left.ok && and_z_left.value == 0i64);
-    require_true(or_z_right.ok && or_z_right.value == -17i64);
-    require_true(and_np.value >= 0i64 && and_np.value <= 29i64);
-    require_true(or_np.value >= -8i64 && or_np.value <= -1i64);
-
-    // Block-splitting at `2^k`: `int_and_split_pow2` and `int_or_split_pow2`.
-    require_true(|bol|::verify_bitwise_split_pow2(4u8, 13i64, 9i64, 7i64, 14i64));
-    require_true(|bol|::verify_bitwise_split_pow2(8u8, 1023i64, 213i64, 511i64, 99i64));
-    require_true(|bol|::verify_bitwise_split_pow2(0u8, 42i64, 0i64, 19i64, 0i64));
-
-    // Negative twin: low part >= 2^k must be rejected by `verify_bitwise_split_pow2`.
-    require_true(!|bol|::verify_bitwise_split_pow2(4u8, 13i64, 16i64, 7i64, 14i64));
-}
-
 public machine test_executable_binary_div_and_64bit_isqrt_witnesses(
     buffers: @mutable BitwiseBridgeTestBufs
 )
@@ -273,7 +195,7 @@ public machine test_executable_binary_div_and_64bit_isqrt_witnesses(
     require_true(!|bbds|::eval_pos_isqrt_rem(0u64).ok);
 }
 
-public machine test_exact_division_square_root_and_gates(
+public machine test_exact_division_and_square_root(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
@@ -283,8 +205,6 @@ public machine test_exact_division_square_root_and_gates(
     require_true(dr.ok && (dr.quotient == 3u64) && (dr.remainder == 2u64));
     let sq: |bbds|::BinIsqrtRemResult = |bbds|::eval_pos_isqrt_rem(25u64);
     require_true(sq.ok && (sq.root == 5u64) && (sq.remainder == 0u64));
-    require_true(|bol|::eval_nat_and(15u64, 6u64) == 6u64);
-    require_true(|bol|::eval_nat_or(8u64, 3u64) == 11u64);
 }
 
 public machine test_bridge_builder_storage_and_deep_signature(
