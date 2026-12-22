@@ -572,7 +572,6 @@
 17 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/invocations.omg
 5 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/places.omg
 6 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/results_dispatch.omg
-2 source/subsystems/compiler/psi/artifact/declaration-encoding/declarations/structural_fields.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/comparison_terms.omg
 7 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/content_projections.omg
 2 source/subsystems/compiler/psi/artifact/declaration-encoding/terms/integer_types.omg
