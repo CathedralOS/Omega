@@ -2,6 +2,10 @@ use {lowered_program_names}/lowered_types.omg as facts;
 use {lowered_program_names}/publication_facts.omg as declarations;
 use applied_storage.omg as applications;
 use production/storage_types.omg;
+use production/boundary_calls.omg;
+use production/machines/call_arguments.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl_tags;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as boundary_exec;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use production/build_requests.omg as requests;
@@ -501,4 +505,83 @@ public machine test_erased_field_and_independent_structural_twins()
     require_ok(|storage_types|::independent_structural(@input, 2u64));
     // Negative twin: lifetime-bearing record is refused.
     require_ok(!|storage_types|::independent_structural(@input, 3u64));
+}
+
+public machine test_stage07_core_resident_primitives_and_discharge()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    let bindings: |declarations|::Primitives = |declarations|::Primitives {
+        run: |declarations|::RunPrimitives {
+            resident_borrow_slice: 101u32,
+            resident_borrow_slice_in: 102u32,
+            resident_borrow_slice_mut: 103u32,
+            resident_borrow_slice_mut_in: 104u32,
+            resident_adopt_zeroed: 105u32,
+            resident_retire_plain: 106u32
+        },
+        ..
+    };
+    // Positive twins: all 6 CoreResident primitives map to wire ops 10/11/12/14.
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 101u32) == 10u8);
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 102u32) == 10u8);
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 103u32) == 11u8);
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 104u32) == 11u8);
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 105u32) == 12u8);
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 106u32) == 14u8);
+    // Negative twin: unknown symbol maps to 0.
+    require_ok(|boundary_calls|::core_resident_operation(@bindings, 999u32) == 0u8);
+
+    let ok_spec: |codec|::PublishedBoundaryMachineSpec = |codec|::PublishedBoundaryMachineSpec {
+        source: |codec|::PublishedBoundarySource {
+            execution: |boundary_exec|::Execution { tag: |boundary_exec|::CORE_RESIDENT, operation: 12u8, .. },
+            ..
+        },
+        ..
+    };
+    require_ok(|boundary_calls|::is_core_resident_primitive(ok_spec));
+
+    // Negative twins: invalid opcode (13), owning service, or provider tag refuse discharge.
+    mutable bad_op: |codec|::PublishedBoundaryMachineSpec = ok_spec;
+    bad_op.source.execution.operation = 13u8;
+    require_ok(!|boundary_calls|::is_core_resident_primitive(bad_op));
+
+    mutable bad_owner: |codec|::PublishedBoundaryMachineSpec = ok_spec;
+    bad_owner.has_owning_service = true;
+    require_ok(!|boundary_calls|::is_core_resident_primitive(bad_owner));
+
+    mutable bad_tag: |codec|::PublishedBoundaryMachineSpec = ok_spec;
+    bad_tag.source.execution.tag = |boundary_exec|::PROVIDER;
+    require_ok(!|boundary_calls|::is_core_resident_primitive(bad_tag));
+}
+
+public machine test_stage07_linear_record_call_arguments()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    let linear_row: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |decl_tags|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        descriptor_cleanup: false,
+        ..
+    };
+    let affine_row: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        descriptor_cleanup: true,
+        ..
+    };
+    let copy_row: |codec|::PublishedStructuralTypeSpec = |codec|::PublishedStructuralTypeSpec {
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        owns_linear_claim: false,
+        descriptor_cleanup: true,
+        ..
+    };
+    // Positive twin: linear record transfers by move.
+    require_ok(|call_arguments|::owned_argument(linear_row, true));
+    // Negative twin: linear record cannot be passed without moving.
+    require_ok(!|call_arguments|::owned_argument(linear_row, false));
+    // Affine and copy behavior preserved.
+    require_ok(|call_arguments|::owned_argument(affine_row, true));
+    require_ok(!|call_arguments|::owned_argument(affine_row, false));
+    require_ok(|call_arguments|::owned_argument(copy_row, false));
+    require_ok(!|call_arguments|::owned_argument(copy_row, true));
 }

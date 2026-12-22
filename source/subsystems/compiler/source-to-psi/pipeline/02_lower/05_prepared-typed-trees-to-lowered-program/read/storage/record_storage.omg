@@ -545,7 +545,7 @@ public machine plain_storage(
 ) -> bool8 {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
-    let plain: bool8 = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && (definition.generics.type_parameters.count == 0
+    let plain: bool8 = (!defaulting || definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR) && (definition.generics.type_parameters.count == 0
         || !defaulting || (defaulting && application != 0)) && (definition.generics.lifetime_parameters.count == 0 || (defaulting && application != 0
         && definition.generics.type_parameters.count == 0 && definition.requires_facts.count == 0)) && definition.access_policy.arena_index == 0
         && definition.quotient.carrier.arena_index == 0 && definition.retired.count == 0;
@@ -874,7 +874,7 @@ public machine lower(
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
-            program.affine_records[id - 1] = definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE;
+            program.affine_records[id - 1] = definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE || definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR;
             let base: u64 = start -| 1;
             transition {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->

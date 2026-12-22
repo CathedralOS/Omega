@@ -2569,8 +2569,10 @@ public machine push_projected_move(
         input.path_seg_count -| first > 16 -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[key];
+            let affine_ok: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim && row.descriptor_cleanup;
+            let linear_ok: bool8 = row.multiplicity == |decl_tags|::MULTIPLICITY_LINEAR;
             transition {
-                row.id != storage || row.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || row.owns_linear_claim || !row.descriptor_cleanup -> 0,
+                row.id != storage || (!affine_ok && !linear_ok) -> 0,
                 _ -> {
                     input.struct_args[at] = PublishedStructArg {
                         place_id: source,

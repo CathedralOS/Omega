@@ -60,8 +60,8 @@ machine eligible(
     row: |codec|::PublishedStructuralTypeSpec,
     exclusive: bool8
 ) -> bool8 {
-    row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || (!exclusive && row.multiplicity == |tags|::MULTIPLICITY_AFFINE && !row.owns_linear_claim
-        && row.no_code_affine_cleanup && row.descriptor_cleanup)
+    row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || (!exclusive && row.multiplicity == |tags|::MULTIPLICITY_LINEAR) || (!exclusive && row.multiplicity == |tags|::MULTIPLICITY_AFFINE
+        && !row.owns_linear_claim && row.no_code_affine_cleanup && row.descriptor_cleanup)
 }
 
 // Check every incoming edge, including missing arguments and branches
