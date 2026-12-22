@@ -2492,6 +2492,18 @@ data InputWalkOutcome {
     case Continue(queue: |page_arena|::TextList, files: |page_arena|::TextList);
 }
 
+data SubtreeBoundaryOutcome [copy] {
+    case Clean;
+    case HasBoundary;
+    case Failed;
+}
+
+data SubtreeScanStep {
+    case Failed;
+    case HasBoundary;
+    case Continue(queue: |page_arena|::TextList);
+}
+
 public machine collect_project_source_inputs(
     sample_directory: @[u8]
 ) -> |page_arena|::TextListOpenOutcome
@@ -2752,7 +2764,7 @@ public machine collect_project_source_inputs(
         requires position <= total
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         transition position >= total {
@@ -2788,7 +2800,7 @@ public machine collect_project_source_inputs(
         requires position < total
         blocks?
         terminates?
-        reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         let absolute_needed: u64 = |page_arena|::checked_add_u64(absolute_directory.length, |page_arena|::checked_add_u64(entry_name.length, 2u64));
@@ -2848,7 +2860,7 @@ public machine collect_project_source_inputs(
         ) -> InputWalkOutcome
             blocks?
             terminates?
-            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
             let stat_info: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(absolute_slice);
@@ -2869,14 +2881,32 @@ public machine collect_project_source_inputs(
                             match is_sub_package {
                                 true -> InputWalkOutcome::Continue { queue: move queue, files: move files },
                                 false ->
-                                    match |page_arena|::text_list_push(move queue, relative_slice) {
-                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
-                                            |page_arena|::text_list_close(move kept);
+                                    match blocks? inspect_subtree_boundary(absolute_slice) {
+                                        SubtreeBoundaryOutcome::Failed -> {
+                                            |page_arena|::text_list_close(move queue);
                                             |page_arena|::text_list_close(move files);
                                             InputWalkOutcome::Failed
                                         },
-                                        |page_arena|::TextListOutcome::Ready { list as next_queue } ->
-                                            InputWalkOutcome::Continue { queue: move next_queue, files: move files }
+                                        SubtreeBoundaryOutcome::Clean ->
+                                            match |page_arena|::text_list_push(move files, relative_slice) {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move queue);
+                                                    InputWalkOutcome::Failed
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as next_files } ->
+                                                    InputWalkOutcome::Continue { queue: move queue, files: move next_files }
+                                            },
+                                        SubtreeBoundaryOutcome::HasBoundary ->
+                                            match |page_arena|::text_list_push(move queue, relative_slice) {
+                                                |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                                    |page_arena|::text_list_close(move kept);
+                                                    |page_arena|::text_list_close(move files);
+                                                    InputWalkOutcome::Failed
+                                                },
+                                                |page_arena|::TextListOutcome::Ready { list as next_queue } ->
+                                                    InputWalkOutcome::Continue { queue: move next_queue, files: move files }
+                                            }
                                     }
                             }
                         },
@@ -2905,6 +2935,195 @@ public machine collect_project_source_inputs(
                         |filesystem|::FileKind::BlockDevice -> InputWalkOutcome::Continue { queue: move queue, files: move files },
                         |filesystem|::FileKind::Fifo -> InputWalkOutcome::Continue { queue: move queue, files: move files },
                         |filesystem|::FileKind::Socket -> InputWalkOutcome::Continue { queue: move queue, files: move files }
+                    }
+            }
+        }
+    }
+
+    machine inspect_subtree_boundary(
+        subtree_root: @[u8]
+    ) -> SubtreeBoundaryOutcome
+        blocks?
+        terminates?
+        reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |page_arena|::text_list_open() {
+            |page_arena|::TextListOpenOutcome::Failed -> SubtreeBoundaryOutcome::Failed,
+            |page_arena|::TextListOpenOutcome::Ready { list as queue } ->
+                match |page_arena|::text_list_push(move queue, subtree_root) {
+                    |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                        |page_arena|::text_list_close(move kept);
+                        SubtreeBoundaryOutcome::Failed
+                    },
+                    |page_arena|::TextListOutcome::Ready { list as seeded } -> blocks? walk_subtree_queue(0u64, move seeded)
+                }
+        }
+
+        machine walk_subtree_queue(
+            cursor: u64,
+            queue: |page_arena|::TextList
+        ) -> SubtreeBoundaryOutcome
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let total: u64 = |page_arena|::text_list_count(@queue);
+            transition cursor >= total {
+                true -> {
+                    |page_arena|::text_list_close(move queue);
+                    SubtreeBoundaryOutcome::Clean
+                },
+                false ->
+                    match copy_relative_item(@queue, cursor) {
+                        |page_arena|::ArenaOpenOutcome::Failed -> {
+                            |page_arena|::text_list_close(move queue);
+                            SubtreeBoundaryOutcome::Failed
+                        },
+                        |page_arena|::ArenaOpenOutcome::Ready { arena as dir_arena } -> {
+                            let dir_full: @[u8] = |pages|::as_slice::<u8>(@dir_arena.run);
+                            let dir_used: u64 = |page_arena|::minimum_u64(dir_arena.used_bytes, dir_full.length);
+                            let step_outcome: SubtreeScanStep = blocks? scan_subtree_directory(@dir_full[0..dir_used], move queue);
+                            |page_arena|::arena_close(move dir_arena);
+                            match step_outcome {
+                                SubtreeScanStep::Failed -> SubtreeBoundaryOutcome::Failed,
+                                SubtreeScanStep::HasBoundary -> SubtreeBoundaryOutcome::HasBoundary,
+                                SubtreeScanStep::Continue { queue as next_queue } -> blocks? walk_subtree_queue(cursor + 1u64, move next_queue)
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine scan_subtree_directory(
+            directory_path: @[u8],
+            queue: |page_arena|::TextList
+        ) -> SubtreeScanStep
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |page_arena|::text_list_open() {
+                |page_arena|::TextListOpenOutcome::Failed -> {
+                    |page_arena|::text_list_close(move queue);
+                    SubtreeScanStep::Failed
+                },
+                |page_arena|::TextListOpenOutcome::Ready { list as names } ->
+                    match blocks? |host_io|::list_dir_sorted(directory_path, move names) {
+                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                            |page_arena|::text_list_close(move kept);
+                            |page_arena|::text_list_close(move queue);
+                            SubtreeScanStep::Failed
+                        },
+                        |page_arena|::TextListOutcome::Ready { list as sorted_names } -> {
+                            let entry_count: u64 = |page_arena|::text_list_count(@sorted_names);
+                            let scan_result: SubtreeScanStep = blocks? scan_subtree_entries(directory_path, @sorted_names, 0u64, entry_count, move queue);
+                            |page_arena|::text_list_close(move sorted_names);
+                            scan_result
+                        }
+                    }
+            }
+        }
+
+        machine scan_subtree_entries(
+            directory_path: @[u8],
+            names: @|page_arena|::TextList,
+            position: u64,
+            total: u64,
+            queue: |page_arena|::TextList
+        ) -> SubtreeScanStep
+            requires position <= total
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition position >= total {
+                true -> SubtreeScanStep::Continue { queue: move queue },
+                false -> {
+                    let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
+                    let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(names, position, backing.length);
+                    let name_end: u64 = |page_arena|::minimum_u64(span.end, backing.length);
+                    let name_start: u64 = |page_arena|::minimum_u64(span.start, name_end);
+                    let entry_name: @[u8] = @backing[name_start..name_end];
+                    match |byte_text|::bytes_equal(entry_name, ".git") {
+                        true -> {
+                            |page_arena|::text_list_close(move queue);
+                            SubtreeScanStep::HasBoundary
+                        },
+                        false -> {
+                            let needed: u64 = |page_arena|::checked_add_u64(directory_path.length, |page_arena|::checked_add_u64(entry_name.length, 2u64));
+                            match join_with_separator(directory_path, entry_name, needed) {
+                                |page_arena|::ArenaOpenOutcome::Failed -> {
+                                    |page_arena|::text_list_close(move queue);
+                                    SubtreeScanStep::Failed
+                                },
+                                |page_arena|::ArenaOpenOutcome::Ready { arena as child_arena } -> {
+                                    let child_full: @[u8] = |pages|::as_slice::<u8>(@child_arena.run);
+                                    let child_used: u64 = |page_arena|::minimum_u64(child_arena.used_bytes, child_full.length);
+                                    let child_slice: @[u8] = @child_full[0..child_used];
+                                    let child_step: SubtreeScanStep = blocks? classify_subtree_child(child_slice, move queue);
+                                    |page_arena|::arena_close(move child_arena);
+                                    match child_step {
+                                        SubtreeScanStep::Failed -> SubtreeScanStep::Failed,
+                                        SubtreeScanStep::HasBoundary -> SubtreeScanStep::HasBoundary,
+                                        SubtreeScanStep::Continue { queue as next_queue } ->
+                                            blocks? scan_subtree_entries(directory_path, names, position + 1u64, total, move next_queue)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine classify_subtree_child(
+            child_path: @[u8],
+            queue: |page_arena|::TextList
+        ) -> SubtreeScanStep
+            blocks?
+            terminates?
+            reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition blocks? |host_io|::symlink_stat(child_path) {
+                |host_io|::FileStatInfo::Missing -> SubtreeScanStep::Continue { queue: move queue },
+                |host_io|::FileStatInfo::Error { kind as _stat_error } -> {
+                    |page_arena|::text_list_close(move queue);
+                    SubtreeScanStep::Failed
+                },
+                |host_io|::FileStatInfo::Ok { kind, byte_count as _byte_count } ->
+                    match kind {
+                        |filesystem|::FileKind::Directory -> {
+                            let is_sub_package: bool8 = match blocks? has_subdirectory_file(child_path, "build.omg") {
+                                true -> true,
+                                false -> blocks? has_subdirectory_file(child_path, "sample.json")
+                            };
+                            match is_sub_package {
+                                true -> {
+                                    |page_arena|::text_list_close(move queue);
+                                    SubtreeScanStep::HasBoundary
+                                },
+                                false ->
+                                    match |page_arena|::text_list_push(move queue, child_path) {
+                                        |page_arena|::TextListOutcome::Failed { list as kept } -> {
+                                            |page_arena|::text_list_close(move kept);
+                                            SubtreeScanStep::Failed
+                                        },
+                                        |page_arena|::TextListOutcome::Ready { list as next_queue } -> SubtreeScanStep::Continue { queue: move next_queue }
+                                    }
+                            }
+                        },
+                        |filesystem|::FileKind::File -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::Symlink -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::Other -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::CharacterDevice -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::BlockDevice -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::Fifo -> SubtreeScanStep::Continue { queue: move queue },
+                        |filesystem|::FileKind::Socket -> SubtreeScanStep::Continue { queue: move queue }
                     }
             }
         }

@@ -46,4 +46,7 @@ machine build(
     let foundation_host_group: TestGroup = builder.tests.group::<|foundation_tests|::FoundationTests::run>();
     foundation_host_group.inputs.private_filesystem = true;
     TestGroup::tag(foundation_host_group, "host");
+    let discovery_host_group: TestGroup = builder.tests.group::<|tests|::SampleDiscoveryHostTests::run>();
+    discovery_host_group.inputs.private_filesystem = true;
+    TestGroup::tag(discovery_host_group, "host");
 }
