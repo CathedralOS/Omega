@@ -1,4 +1,8 @@
+use {omega_language_core}/numeric/numeric_conversion.omg as convert;
 use grant.omg;
+
+// The caller and the supplier have different parameter kinds at slot zero.
+data Count<length: u64> [erased] {}
 
 public data Permission {}
 public data Proof [linear, erased] {}
@@ -9,4 +13,4 @@ public data Outcome {
     case Failed(code: i32);
 }
 
-public machine test() -> u8 { 42 }
+public machine test() -> u8 { |convert|::narrow_u16_to_u8_saturating(42u16) }

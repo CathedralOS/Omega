@@ -1,8 +1,8 @@
-public data Witness<Space, Access, Fill, base: address, length: u64> [linear, erased] {}
-
 public data Grant<Space, Access, Fill, Owner> [linear] {
     base: address;
     length: u64;
     marker [erased]: Witness<Space, Access, Fill, base, length>;
     ticket: Owner;
 }
+
+public data Witness<Space, Access, Fill, base: address, length: u64> [linear, erased] {}
