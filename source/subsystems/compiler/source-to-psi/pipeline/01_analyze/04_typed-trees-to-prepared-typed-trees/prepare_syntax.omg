@@ -1607,14 +1607,12 @@ machine comparison_refusal(
 machine fits_integer_suffix(
     literal: |numbers|::IntegerLiteral
 ) -> bool8 {
-    let carrier: |numbers|::LandedIntegerType = literal.landing.landed_type;
-    transition literal.negative {
-        false -> |numbers|::landed_admits_u64(carrier, literal.magnitude),
-        true -> {
-            let signed_value: |numbers|::OptI64 = |numbers|::int_lit_value_i64(literal);
-            signed_value.some && |numbers|::landed_admits_i64(carrier, signed_value.value)
-        }
-    }
+    let magnitude: i128 = literal.magnitude as i128;
+    let value: i128 = match literal.negative {
+        true -> -magnitude,
+        false -> magnitude
+    };
+    !literal.is_large && |numbers|::landed_admits_i128(literal.landing.landed_type, value)
 }
 
 machine integer_result(

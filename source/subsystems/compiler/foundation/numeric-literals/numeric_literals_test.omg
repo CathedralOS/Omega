@@ -88,10 +88,32 @@ public machine test_integer_literals_and_landed_types(
     let lt_u64: |nl|::LandedIntegerType = |nl|::landed_from_name(@n_u64[..]);
     require_true(lt_addr.kind == |nl|::LANDED_ADDR && !|nl|::landed_is_signed(lt_addr));
     require_true(|nl|::landed_bit_width(lt_addr).some && |nl|::landed_bit_width(lt_addr).value == 64u64);
-    require_true(lt_u.kind == |nl|::LANDED_UNBOUNDED_UNSIGNED && !|nl|::landed_admits_i64(lt_u, -1i64));
-    require_true(lt_i.kind == |nl|::LANDED_UNBOUNDED_SIGNED && |nl|::landed_admits_i64(lt_i, -9223372036854775808i64));
-    require_true(lt_u64.kind == |nl|::LANDED_FIXED && |nl|::landed_admits_u64(lt_u64, 18446744073709551615u64));
+    require_true(lt_u.kind == |nl|::LANDED_UNBOUNDED_UNSIGNED && !|nl|::landed_admits_i128(lt_u, -1i128));
+    require_true(lt_i.kind == |nl|::LANDED_UNBOUNDED_SIGNED && |nl|::landed_admits_i128(lt_i, -9223372036854775808i128));
+    require_true(lt_u64.kind == |nl|::LANDED_FIXED && |nl|::landed_admits_i128(lt_u64, 18446744073709551615i128));
     require_true(|nl|::landed_from_name(@n_bad[..]).kind == |nl|::LANDED_NONE);
+
+    let minimum: i128 = -170141183460469231731687303715884105728i128;
+    let maximum: i128 = 170141183460469231731687303715884105727i128;
+    let i1: |nl|::LandedIntegerType = |nl|::landed_from_name("i1");
+    let i65: |nl|::LandedIntegerType = |nl|::landed_from_name("i65");
+    let i127: |nl|::LandedIntegerType = |nl|::landed_from_name("i127");
+    let i128_type: |nl|::LandedIntegerType = |nl|::landed_from_name("i128");
+    let u127: |nl|::LandedIntegerType = |nl|::landed_from_name("u127");
+    let addr: |nl|::LandedIntegerType = |nl|::landed_addr();
+    require_true(|nl|::landed_admits_i128(i1, -1i128) && |nl|::landed_admits_i128(i1, 0i128));
+    require_true(!|nl|::landed_admits_i128(i1, -2i128) && !|nl|::landed_admits_i128(i1, 1i128));
+    require_true(|nl|::landed_admits_i128(i65, -18446744073709551616i128));
+    require_true(!|nl|::landed_admits_i128(i65, -18446744073709551617i128));
+    require_true(|nl|::landed_admits_i128(i65, 18446744073709551615i128));
+    require_true(!|nl|::landed_admits_i128(i65, 18446744073709551616i128));
+    require_true(|nl|::landed_admits_i128(i127, -85070591730234615865843651857942052864i128));
+    require_true(!|nl|::landed_admits_i128(i127, minimum) && !|nl|::landed_admits_i128(i127, maximum));
+    require_true(|nl|::landed_admits_i128(i128_type, minimum) && |nl|::landed_admits_i128(i128_type, maximum));
+    require_true(|nl|::landed_admits_i128(u127, maximum) && !|nl|::landed_admits_i128(u127, -1i128));
+    require_true(|nl|::landed_admits_i128(lt_i, minimum) && |nl|::landed_admits_i128(lt_u, maximum));
+    require_true(|nl|::landed_admits_i128(addr, 18446744073709551615i128));
+    require_true(!|nl|::landed_admits_i128(addr, 18446744073709551616i128) && !|nl|::landed_admits_i128(addr, -1i128));
 
     // Spelling insensitivity within hex radix.
     let h1: [u8; 2] = "FF";
