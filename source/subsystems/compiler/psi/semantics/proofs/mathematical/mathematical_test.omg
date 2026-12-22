@@ -2993,9 +2993,10 @@ public machine test_arithmetic_and_term_operations()
 
     // 10. structural_equality & batch_and_abstraction & universe_levels_and_arity
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
-    require_true(|seq_eq|::seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_two, 0u32, 0u32));
-    require_true(!|seq_eq|::seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_zero, 0u32, 0u32));
     mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
+    mutable visits: [|seq_eq|::PairVisit; 1];
+    require_true(|seq_eq|::structurally_equal(@share_buf[..], 3, @empty_lv[..], 0, 0, 2, |seq_eq|::Comparison::CheckedDag, @mutable visits[..], 2));
+    require_true(!|seq_eq|::structurally_equal(@share_buf[..], 3, @empty_lv[..], 0, 0, 1, |seq_eq|::Comparison::CheckedDag, @mutable visits[..], 2));
     let sh_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
     require_true(sh_res.status == |ba|::ABS_OK && sh_res.handle == 0u32);
 }
