@@ -345,6 +345,29 @@ fn exact_integer_field_cast_to_float_without_core_imports() {
     );
 }
 
+#[test]
+fn exact_float_cast_to_integer_without_core_imports() {
+    let source = r#"
+        machine main() -> u32 {
+            let value: f64 = 12.0;
+            value as u32
+        }
+    "#;
+    let artifact =
+        publish_additive_portable(source, false).unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert_sealed_psi_artifact(&artifact);
+
+    // A fraction can satisfy the conversion's range but still fail the cast.
+    let errors = publish_additive_portable(&source.replace("12.0", "12.75"), false)
+        .expect_err("an exact cast cannot drop the fraction");
+    assert!(
+        errors.iter().any(|error| error
+            .message
+            .contains("exactly representable in the target integer")),
+        "{errors:?}"
+    );
+}
+
 fn publish_additive_portable(
     source_text: &str,
     include_core: bool,
