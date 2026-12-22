@@ -9,6 +9,7 @@
 
 use verification/proof_system.omg;
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_callable_encoding}/machine_declarations.omg as declarations;
 use {psi_callable_encoding}/result_and_proof_evidence.omg as rules;
 use {psi_declaration_encoding}/wire.omg;
@@ -607,13 +608,6 @@ machine decode_reference_origin_path_stream(
     }
 }
 
-public machine decode_proposition_stream(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    |propositions|::read(reader, bytes).status
-}
-
 machine decode_optional_proof_index(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
@@ -828,7 +822,7 @@ machine decode_correlated_witness(
         false -> divisor
     };
     match indices == |codec|::CODEC_OK {
-        true -> decode_proposition_stream(reader, bytes),
+        true -> |tables|::read(reader, bytes, |tables|::Mode::Framed).status,
         false -> indices
     }
 }
@@ -926,7 +920,7 @@ machine decode_proof_node_rows(
             let rule: ProofRuleRead = decode_proof_rule(reader, bytes);
             let start: u64 = reader.offset;
             let conclusion: |propositions|::Statement = match rule.status == |codec|::CODEC_OK {
-                true -> |propositions|::read(reader, bytes),
+                true -> |tables|::read(reader, bytes, |tables|::Mode::Framed),
                 false -> |propositions|::Statement { status: rule.status, .. }
             };
             let end: u64 = reader.offset;
@@ -2541,42 +2535,6 @@ machine decode_memberships_list(
     }
 }
 
-machine decode_propositions_loop(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    remaining_propositions: u64
-) -> u8
-    terminates by remaining_propositions {
-    match remaining_propositions == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let proposition_status: u8 = decode_proposition_stream(reader, bytes);
-            match proposition_status != |codec|::CODEC_OK {
-                true -> proposition_status,
-                false -> decode_propositions_loop(reader, bytes, remaining_propositions - 1u64)
-            }
-        }
-    }
-}
-
-public machine decode_propositions_list(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    // Every proposition has at least a u32 row count and one row tag.
-    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 5u64);
-    match count_result.status != |codec|::CODEC_OK {
-        true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
-        false -> {
-            let status: u8 = decode_propositions_loop(reader, bytes, count_result.value);
-            match status != |codec|::CODEC_OK {
-                true -> |wire|::ReadU64Result { status: status, value: 0u64 },
-                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: count_result.value }
-            }
-        }
-    }
-}
-
 machine decode_contract_clauses_loop(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -2593,7 +2551,7 @@ machine decode_contract_clauses_loop(
                 obligation_id.status != |codec|::CODEC_OK -> obligation_id.status,
                 has_previous && obligation_id.value <= previous_obligation_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
-                    let proposition_status: u8 = decode_proposition_stream(reader, bytes);
+                    let proposition_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Canonical).status;
                     match proposition_status != |codec|::CODEC_OK {
                         true -> proposition_status,
                         false -> decode_contract_clauses_loop(reader, bytes, remaining_clauses - 1u64, true, obligation_id.value)
@@ -2708,7 +2666,7 @@ machine decode_outcome_ensures_loop(
                 false -> |wire|::ReadU64Result { status: position_result.status, value: 0u64 }
             };
             let proposition_status: u8 = match obligation_id.status == |codec|::CODEC_OK {
-                true -> decode_proposition_stream(reader, bytes),
+                true -> |tables|::read(reader, bytes, |tables|::Mode::Canonical).status,
                 false -> obligation_id.status
             };
             let evidence_status: u8 = match proposition_status == |codec|::CODEC_OK {
@@ -3002,13 +2960,13 @@ machine decode_machine_contract_tail(
     let requires_start: u64 = reader.offset;
     // 32. requires: List<Proposition>
     let requires_list: |wire|::ReadU64Result = match termination_premises.status == |codec|::CODEC_OK {
-        true -> decode_propositions_list(reader, bytes),
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Set),
         false -> |wire|::ReadU64Result { status: termination_premises.status, value: 0u64 }
     };
     let requires_end: u64 = reader.offset;
     // 33. source_checked_requires: List<Proposition>
     let source_checked_requires: |wire|::ReadU64Result = match requires_list.status == |codec|::CODEC_OK {
-        true -> decode_propositions_list(reader, bytes),
+        true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Set),
         false -> |wire|::ReadU64Result { status: requires_list.status, value: 0u64 }
     };
     let ensures_start: u64 = reader.offset;

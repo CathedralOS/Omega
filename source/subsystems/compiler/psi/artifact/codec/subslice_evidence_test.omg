@@ -1,4 +1,5 @@
 use publication/canonical_publish.omg as publish;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use codec_test.omg as fixtures;
 use integer_evidence.omg as integer;
 use subslice_evidence.omg as suffix;
@@ -53,9 +54,9 @@ machine read_proof(
     read_goal(@mutable reader, bytes);
     let width: u64 = reader.offset;
     reader.offset = 0;
-    |fixtures|::require_ok(|contracts|::decode_proposition_stream(@mutable reader, bytes) == |codec|::CODEC_OK && reader.offset == width);
-    let assumptions: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
-    let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+    |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK && reader.offset == width);
+    let assumptions: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
+    let axioms: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
     |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
     |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
     |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);
@@ -347,9 +348,9 @@ public machine test_bounded_range_and_byte_subslice_evidence(
         |fixtures|::require_ok(size == seal.payload_len && size <= input.evidence_payload_bytes.length);
         let bytes: @[u8] = @input.evidence_payload_bytes[..size];
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
-        |fixtures|::require_ok(|contracts|::decode_proposition_stream(@mutable reader, bytes) == |codec|::CODEC_OK);
-        let assumptions: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
-        let axioms: |wire|::ReadU64Result = |contracts|::decode_propositions_list(@mutable reader, bytes);
+        |fixtures|::require_ok(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |codec|::CODEC_OK);
+        let assumptions: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
+        let axioms: |wire|::ReadU64Result = |tables|::read_list(@mutable reader, bytes, |tables|::ListKind::Claims);
         |fixtures|::require_ok(assumptions.status == |codec|::CODEC_OK && assumptions.value == hypotheses);
         |fixtures|::require_ok(axioms.status == |codec|::CODEC_OK && axioms.value == definitions);
         |fixtures|::require_ok(|contracts|::decode_proof_evidence_envelope(@mutable reader, bytes, true).status == |codec|::CODEC_OK && reader.offset == size);

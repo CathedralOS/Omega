@@ -8,11 +8,11 @@
 // and canonical ordering without heap allocation or crashes.
 
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
-use codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 use {psi_declaration_encoding}/declarations/invocations.omg;
 
 const U64_MAX_VALUE: u64 = 18446744073709551615u64;
@@ -1569,7 +1569,7 @@ machine decode_scalar_predicate_body(
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     transition {
         tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value == 1u8 -> |callable_contract|::decode_proposition_stream(reader, bytes),
+        tag.value == 1u8 -> |tables|::read(reader, bytes, |tables|::Mode::Framed).status,
         tag.value == 2u8 -> {
             let slot: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
             transition {
@@ -3935,7 +3935,7 @@ machine decode_scalar_block_invariants_loop(
                 invariant_index > 0u64 && !pair_u64_strictly_greater(machine_id.value, header_id.value, previous_machine, previous_header) ->
                     |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 },
                 _ -> {
-                    let predicate_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
+                    let predicate_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Canonical).status;
                     match predicate_status != |codec|::CODEC_OK {
                         true -> |wire|::ReadU64Result { status: predicate_status, value: 0u64 },
                         false -> {

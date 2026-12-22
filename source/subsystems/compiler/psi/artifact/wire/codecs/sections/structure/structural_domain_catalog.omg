@@ -2,12 +2,12 @@
 // module_wire::Module. Index immutable rows in one pass without admitting the
 // domain graph or discharging obligations.
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 use {psi_declaration_encoding}/declarations/access_permissions.omg as permissions;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as term_tables;
-use codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
 
 public const BYTE_PREDICATE_NONE: u8 = 0u8;
 public const BYTE_PREDICATE_VALID_UTF8: u8 = 1u8;
@@ -514,7 +514,7 @@ machine decode_optional_domain_predicate(
             match subject_result.status == |codec|::CODEC_OK {
                 false -> subject_result.status,
                 true -> {
-                    let proposition_status: u8 = |callable_contract|::decode_proposition_stream(reader, bytes);
+                    let proposition_status: u8 = |tables|::read(reader, bytes, |tables|::Mode::Canonical).status;
                     match proposition_status == |codec|::CODEC_OK {
                         false -> proposition_status,
                         true -> {

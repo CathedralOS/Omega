@@ -75,57 +75,6 @@ public machine read_boolean_test(
     }
 }
 
-public machine read(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> Statement {
-    let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 1);
-    transition {
-        begin.status != |codec|::CODEC_OK -> Statement { status: begin.status, .. },
-        begin.stack.row_count == 0 -> Statement { status: |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
-        _ -> {
-            mutable stack: |term_table|::TermTableStack = begin.stack;
-            let start: u64 = reader.offset;
-            read_rows(reader, bytes, @mutable stack, start, begin.stack.row_count)
-        }
-    }
-}
-
-machine read_rows(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8],
-    stack: @mutable |term_table|::TermTableStack,
-    start: u64,
-    remaining: u32
-) -> Statement
-    terminates by remaining {
-    let row: u64 = reader.offset;
-    let live: u64 = stack.len;
-    mutable operands: Operands;
-    let status: u8 = decode_proposition_row(reader, bytes, stack, @mutable operands);
-    transition status == |codec|::CODEC_OK {
-        false -> Statement { status: status, .. },
-        true -> {
-            let pushed: u8 = |term_table|::term_table_push_row(stack);
-            transition {
-                pushed != |codec|::CODEC_OK -> Statement { status: pushed, .. },
-                remaining > 1 -> read_rows(reader, bytes, stack, start, remaining - 1),
-                row >= bytes.length -> Statement { status: |codec|::CODEC_ERR_UNEXPECTED_END, .. },
-                _ ->
-                    Statement {
-                        status: |term_table|::term_table_finish_single_root(stack),
-                        tag: bytes[row],
-                        operands: operands,
-                        start: start,
-                        end: reader.offset,
-                        children: live,
-                        rows: stack.row_count as u64
-                    }
-            }
-        }
-    }
-}
-
 machine decode_canonical_path_segments(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],

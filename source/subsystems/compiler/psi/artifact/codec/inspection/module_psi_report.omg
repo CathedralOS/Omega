@@ -1,5 +1,6 @@
 use {psi_declaration_encoding}/declarations/crash_routes.omg as routes;
 use publication/canonical_publish.omg as canon;
+use {psi_declaration_encoding}/terms/proposition_reader.omg as tables;
 // Pure byte-buffer inspection report formatter for validated Terminal Psi
 // modules (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
 //
@@ -1449,7 +1450,7 @@ machine write_domain_content_projection(
                 has_pred.value -> {
                     let subj_s: u8 = |wire|::read_id(@mutable reader, row_bytes).status;
                     match subj_s == |codec|::CODEC_OK {
-                        true -> |callable_contract|::decode_proposition_stream(@mutable reader, row_bytes),
+                        true -> |tables|::read(@mutable reader, row_bytes, |tables|::Mode::Framed).status,
                         false -> subj_s
                     }
                 },

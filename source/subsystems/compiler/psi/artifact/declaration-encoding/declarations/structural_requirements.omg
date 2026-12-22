@@ -1,10 +1,10 @@
 // Structural requirements use List<Proposition> in structural_type_wire.rs.
 // Preserve the entire ordered list, including the count, in the input buffer.
-// Successful framing does not establish the truth or semantic order of a clause.
+// Each clause must be canonical. The list retains its authored order.
 
 use error.omg as err;
+use terms/proposition_reader.omg as tables;
 use wire.omg as w;
-use terms/proposition_table.omg as propositions;
 use declarations/structural_fields.omg as sf;
 use declarations/places.omg;
 use terms/integer_term_leaves.omg as leaf;
@@ -140,14 +140,10 @@ public machine decode_structural_requirements(
     bytes: @[u8]
 ) -> ReadRequirements {
     let start: u64 = reader.offset;
-    let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1);
-    let status: u8 = match count.status == |err|::CODEC_OK {
-        false -> count.status,
-        true ->
-            match count.value == 0 {
-                true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                false -> clauses(reader, bytes, count.value)
-            }
+    let count: |w|::ReadU64Result = |tables|::read_list(reader, bytes, |tables|::ListKind::Clauses);
+    let status: u8 = match count.status == |err|::CODEC_OK && count.value == 0 {
+        true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> count.status
     };
     match status == |err|::CODEC_OK {
         true -> ReadRequirements {
@@ -157,23 +153,5 @@ public machine decode_structural_requirements(
                 clause_count: count.value
             },
         false -> ReadRequirements { status: status, start: 0, end: 0, clause_count: 0 }
-    }
-}
-
-machine clauses(
-    reader: @mutable |w|::WireReader,
-    bytes: @[u8],
-    remaining: u64
-) -> u8
-    terminates by remaining {
-    match remaining == 0 {
-        true -> |err|::CODEC_OK,
-        false -> {
-            let status: u8 = |propositions|::read(reader, bytes).status;
-            match status == |err|::CODEC_OK {
-                false -> status,
-                true -> clauses(reader, bytes, remaining - 1)
-            }
-        }
     }
 }
