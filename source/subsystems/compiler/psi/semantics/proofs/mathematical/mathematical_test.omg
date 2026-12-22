@@ -391,9 +391,15 @@ public machine test_term_substitution_and_whnf_reductions()
     len = case_t.next_len;
 
     let empty_decls: [|tw|::Declaration; 0] = [];
+    mutable whnf_levels: [|lv|::LevelNode; 0];
+    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable whnf_len: u32 = 0;
     let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable arena[..],
         len,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @empty_decls[..],
         case_t.handle,
         |tw|::Budget { remaining_steps: 10u32 },
@@ -408,6 +414,9 @@ public machine test_term_substitution_and_whnf_reductions()
     let exhausted: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable arena[..],
         len,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @empty_decls[..],
         case_t.handle,
         |tw|::Budget { remaining_steps: 2u32 },
@@ -528,9 +537,15 @@ public machine test_assumption_closure_and_binding_position()
     ];
 
     // Constant unfolding via WHNF unfolds decl 1 -> decl 0 (neutral assumption, stops after 1 step).
+    mutable whnf_levels: [|lv|::LevelNode; 0];
+    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable whnf_len: u32 = 0;
     let whnf_c1: |tw|::TermOpResult = |tw|::weak_head_normalize(
         @mutable arena[..],
         len,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..],
         c1.handle,
         |tw|::budget_default(),
@@ -2800,7 +2815,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
             tag: |tw|::TERM_CONSTANT,
             payload: 0u32,
             c0: l0.handle,
-            c1: 0u32,
+            c1: 1u32,
             c2: 0u32,
             c3: 0u32
         }
@@ -2813,7 +2828,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
             tag: |tw|::TERM_CONSTANT,
             payload: 0u32,
             c0: l1.handle,
-            c1: 0u32,
+            c1: 1u32,
             c2: 0u32,
             c3: 0u32
         }
@@ -2826,7 +2841,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
             tag: |tw|::TERM_CONSTANT,
             payload: 0u32,
             c0: l0.handle,
-            c1: 0u32,
+            c1: 1u32,
             c2: 0u32,
             c3: 0u32
         }
@@ -2944,13 +2959,19 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(mismatch.outcome in |delta|::Outcome::NoMatch && mismatch.budget.remaining_steps == 2);
 
-    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Ordinary }];
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 1u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DeclarationKind::Ordinary }];
     let empty_ctx: [u32; 0] = [];
 
     // `check_inferred_sort` and `infer_leaf_type` reject malformed `TERM_SORT` payload > 1.
+    mutable whnf_levels: [|lv|::LevelNode; 0];
+    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable whnf_len: u32 = 0;
     let sc_bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable terms[..],
         tlen,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..],
         r_bad_sort.handle,
         |tw|::budget_default(),
@@ -4690,9 +4711,15 @@ public machine test_sort_check_through_deep_projections()
     arena[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, .. };
     build(@mutable arena[..], 1);
     let decls: [|tw|::Declaration; 0] = [];
+    mutable whnf_levels: [|lv|::LevelNode; 0];
+    mutable whnf_visits: [|lv|::LevelVisit; 0];
+    mutable whnf_len: u32 = 0;
     let sort: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable arena[..],
         161,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..],
         160,
         |tw|::budget_default(),
@@ -4704,6 +4731,9 @@ public machine test_sort_check_through_deep_projections()
     let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
         @mutable arena[..],
         161,
+        @mutable whnf_levels[..],
+        @mutable whnf_len,
+        @mutable whnf_visits[..],
         @decls[..],
         160,
         |tw|::budget_default(),
@@ -5769,7 +5799,22 @@ public machine test_weak_head_focus_and_rebuild()
         let decls: [|tw|::Declaration; 0] = [];
         mutable slots: [|rm|::RemapSlot; 3];
         mutable work: [|tw|::RemapFrame; 3];
-        |tw|::weak_head_normalize(nodes, 11, @decls[..], root, |tw|::Budget { remaining_steps: steps }, @mutable slots[..], @mutable work[..], 256)
+        mutable whnf_levels: [|lv|::LevelNode; 0];
+        mutable whnf_visits: [|lv|::LevelVisit; 0];
+        mutable whnf_len: u32 = 0;
+        |tw|::weak_head_normalize(
+            nodes,
+            11,
+            @mutable whnf_levels[..],
+            @mutable whnf_len,
+            @mutable whnf_visits[..],
+            @decls[..],
+            root,
+            |tw|::Budget { remaining_steps: steps },
+            @mutable slots[..],
+            @mutable work[..],
+            256
+        )
     }
 }
 
@@ -5893,4 +5938,240 @@ public machine test_infer_instantiated_constant()
     require_true(r1.term == 6 && r1.next_term_len == 7 && r1.next_level_len == 4);
     require_true(terms[6].tag == |tw|::TERM_SORT && terms[6].c0 == 3);
     require_true(levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 5);
+}
+
+public machine test_neutral_constant_universes()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable levels: [|lv|::LevelNode; 16];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 1, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: 0, right: 1, .. };
+    levels[3] = |lv|::LevelNode { tag: |lv|::LEVEL_MAXIMUM, left: 1, right: 0, .. };
+    mutable terms: [|tw|::TermNode; 16];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 2, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 2, c1: 1, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 3, c1: 1, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, c0: 3, c1: 1, .. };
+    let decls: [|tw|::Declaration; 2] = [
+        |tw|::Declaration {
+            level_arity: 1,
+            ty: 0,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        },
+        |tw|::Declaration {
+            level_arity: 1,
+            ty: 0,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        }
+    ];
+    let empty_ctx: [u32; 0] = [];
+    mutable ctx: [u32; 8];
+    mutable frames: [|tc|::JudgmentFrame; 24];
+    mutable applications: [|delta|::Application; 16];
+    mutable visits: [|seq_eq|::PairVisit; 16];
+    mutable slots: [|rm|::RemapSlot; 16];
+    mutable work: [|tw|::RemapFrame; 16];
+    mutable level_visits: [|lv|::LevelVisit; 16];
+    mutable params: [|lv|::NormalParameter; 32];
+    let r3: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        5,
+        @mutable levels[..],
+        4,
+        @decls[..],
+        @empty_ctx[..],
+        2,
+        |tc|::Judgment::Convert { left: 2, right: 3, shared_type: 1 },
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable work[..],
+        256,
+        @mutable level_visits[..],
+        @mutable params[..]
+    );
+    require_true(r3.status == |tc|::TYPE_OK && r3.converted);
+    let r4: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        5,
+        @mutable levels[..],
+        4,
+        @decls[..],
+        @empty_ctx[..],
+        2,
+        |tc|::Judgment::Convert { left: 2, right: 4, shared_type: 1 },
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable work[..],
+        256,
+        @mutable level_visits[..],
+        @mutable params[..]
+    );
+    require_true(r4.status == |tc|::TYPE_OK && !r4.converted);
+    // The first arguments agree, the second differ.
+    levels[4] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    let a: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 2, c1: 2, .. };
+    let b: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, c0: 3, c1: 2, .. };
+    require_true(!|seq_eq|::constants_equal(@levels[..], 5, a, b, @mutable level_visits[..], @mutable params[..]));
+    require_true(!|seq_eq|::constants_equal(@levels[..], 4, b, b, @mutable level_visits[..], @mutable params[..]));
+}
+
+public machine test_unfold_instantiates_before_projection()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable levels: [|lv|::LevelNode; 12];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 0, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 6, .. };
+    mutable terms: [|tw|::TermNode; 16];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 0, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 2, c1: 1, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: 2, .. };
+    terms[4] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 1, has_body: true, body: 1, kind: |tw|::DeclarationKind::Ordinary,.. }];
+    mutable visits: [|lv|::LevelVisit; 12];
+    mutable slots: [|rm|::RemapSlot; 16];
+    mutable work: [|tw|::RemapFrame; 3];
+    mutable len: u32 = 3;
+    let bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable terms[..],
+        5,
+        @mutable levels[..],
+        @mutable len,
+        @mutable visits[..],
+        @decls[..],
+        4,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..],
+        128
+    );
+    require_true(bad.status == |tc|::TYPE_ERR_ARITY_MISMATCH && len == 3);
+    let short: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable terms[..],
+        5,
+        @mutable levels[..],
+        @mutable len,
+        @mutable visits[..],
+        @decls[..],
+        3,
+        |tw|::budget_default(),
+        @mutable slots[..],
+        @mutable work[..2],
+        128
+    );
+    require_true(short.status == |tc|::TYPE_ERR_STACK_OVERFLOW && len == 3);
+    let result: |tc|::SortCheckResult = |tc|::check_inferred_sort(
+        @mutable terms[..],
+        5,
+        @mutable levels[..],
+        @mutable len,
+        @mutable visits[..],
+        @decls[..],
+        3,
+        |tw|::Budget { remaining_steps: 2 },
+        @mutable slots[..],
+        @mutable work[..],
+        128
+    );
+    require_true(result.status == |tc|::TYPE_OK && result.budget.remaining_steps == 0);
+    require_true(result.level == 3 && len == 4 && levels[3].tag == |lv|::LEVEL_CONSTANT && levels[3].payload == 7);
+}
+
+public machine test_check_signature_through_universe_alias()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    // A.{u} : Type u, T.{u} : Type (u+1) := Type u, a : T.{6} := A.{6}.
+    mutable levels: [|lv|::LevelNode; 32];
+    levels[0] = |lv|::LevelNode { tag: |lv|::LEVEL_PARAMETER, payload: 0, .. };
+    levels[1] = |lv|::LevelNode { tag: |lv|::LEVEL_SUCCESSOR, left: 0, .. };
+    levels[2] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 6, .. };
+    levels[3] = |lv|::LevelNode { tag: |lv|::LEVEL_CONSTANT, payload: 5, .. };
+    mutable terms: [|tw|::TermNode; 48];
+    terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
+    terms[1] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 1, .. };
+    terms[2] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 1, c0: 2, c1: 1, .. };
+    terms[3] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, c0: 2, c1: 1, .. };
+    let decls: [|tw|::Declaration; 3] = [
+        |tw|::Declaration {
+            level_arity: 1,
+            ty: 0,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        },
+        |tw|::Declaration {
+            level_arity: 1,
+            ty: 1,
+            has_body: true,
+            body: 0,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        },
+        |tw|::Declaration {
+            ty: 2,
+            has_body: true,
+            body: 3,
+            kind: |tw|::DeclarationKind::Ordinary,
+            ..
+        }
+    ];
+    mutable ctx: [u32; 8];
+    mutable frames: [|tc|::JudgmentFrame; 24];
+    mutable applications: [|delta|::Application; 48];
+    mutable visits: [|seq_eq|::PairVisit; 48];
+    mutable slots: [|rm|::RemapSlot; 48];
+    mutable work: [|tw|::RemapFrame; 24];
+    mutable level_visits: [|lv|::LevelVisit; 32];
+    mutable params: [|lv|::NormalParameter; 64];
+    let good: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable terms[..],
+        4,
+        @mutable levels[..],
+        4,
+        @decls[..],
+        0,
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable work[..],
+        512,
+        @mutable level_visits[..],
+        @mutable params[..]
+    );
+    require_true(good.status == |evidence|::PROOF_EVIDENCE_OK);
+    terms[3].c0 = 3;
+    let bad: |evidence|::SignatureCheckResult = |evidence|::check_signature(
+        @mutable terms[..],
+        4,
+        @mutable levels[..],
+        4,
+        @decls[..],
+        0,
+        |tw|::budget_default(),
+        @mutable ctx[..],
+        @mutable frames[..],
+        @mutable applications[..],
+        @mutable visits[..],
+        @mutable slots[..],
+        @mutable work[..],
+        512,
+        @mutable level_visits[..],
+        @mutable params[..]
+    );
+    require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 2);
 }

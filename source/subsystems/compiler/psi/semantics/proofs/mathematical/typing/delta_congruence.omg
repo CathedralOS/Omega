@@ -106,7 +106,9 @@ machine value_body(
     let index: u64 = node.payload as u64;
     transition {
         node.tag != |terms|::TERM_CONSTANT || index >= decls.length -> none,
-        !decls[index].has_body -> none,
+        // This fast path only follows bodies verbatim. Applications with
+        // universes need the instantiating reduction in weak_head_normalize.
+        !decls[index].has_body || node.c1 != 0 || decls[index].level_arity != 0 -> none,
         _ -> {
             let body: u64 = decls[index].body as u64;
             match body < arena.length && (arena[body].tag == |terms|::TERM_CONSTANT || arena[body].tag == |terms|::TERM_APPLY) {

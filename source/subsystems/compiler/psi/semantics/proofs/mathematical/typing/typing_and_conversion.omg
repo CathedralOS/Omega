@@ -237,6 +237,7 @@ machine map_kernel_error(
         3u8 -> TYPE_ERR_STACK_OVERFLOW,
         4u8 -> TYPE_ERR_STEP_CEILING,
         |terms_mod|::KERNEL_ERR_UNKNOWN_DECL -> TYPE_ERR_UNKNOWN_DECL,
+        |terms_mod|::KERNEL_ERR_ARITY_MISMATCH -> TYPE_ERR_ARITY_MISMATCH,
         |terms_mod|::KERNEL_ERR_LEVEL_OVERFLOW -> TYPE_ERR_LEVEL_OVERFLOW,
         |terms_mod|::KERNEL_ERR_UNBOUND_LEVEL -> TYPE_ERR_UNBOUND_LEVEL,
         _ -> TYPE_ERR_INVALID_HANDLE
@@ -273,6 +274,9 @@ machine push_sort_node(
 public machine check_inferred_sort(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    level_len: @mutable u32,
+    level_visits: @mutable [|levels_mod|::LevelVisit],
     decls: @[|terms_mod|::Declaration],
     inferred: u32,
     budget: |terms_mod|::Budget,
@@ -283,6 +287,9 @@ public machine check_inferred_sort(
     let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
         terms,
         term_len,
+        levels,
+        level_len,
+        level_visits,
         decls,
         inferred,
         budget,
@@ -600,8 +607,8 @@ public machine infer_leaf_type(
 machine enter_heads_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    initial_level_len: u32,
     decls: @[|terms_mod|::Declaration],
     ctx: @mutable [u32],
     ctx_len: u64,
@@ -620,10 +627,11 @@ machine enter_heads_once(
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
     match |seq_eq|::structurally_equal(
             @terms[..],
             term_len,
-            levels,
+            @levels[..],
             level_len,
             left,
             right,
@@ -672,7 +680,7 @@ machine enter_heads_once(
                                                 level: right_node.c0
                                             };
                                             let result: |levels_mod|::LevelCompareResult = |levels_mod|::compare_sorts(
-                                                levels,
+                                                @levels[..],
                                                 level_len,
                                                 left_sort,
                                                 right_sort,
@@ -718,7 +726,7 @@ machine enter_heads_once(
                                         ValueState {
                                             kind: VAL_CONVERTED,
                                             term: 0u32,
-                                            flag: left_node.payload == right_node.payload && left_node.c0 == right_node.c0 && left_node.c1 == right_node.c1
+                                            flag: |seq_eq|::constants_equal(@levels[..], level_len, left_node, right_node, level_visits, normal_params)
                                         },
                                         term_len,
                                         level_len,
@@ -776,6 +784,9 @@ machine enter_heads_once(
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         shared_type,
                                         budget,
@@ -834,6 +845,9 @@ machine enter_heads_once(
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         shared_type,
                                         budget,
@@ -970,6 +984,9 @@ machine enter_heads_once(
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         shared_type,
                                         budget,
@@ -1041,6 +1058,9 @@ machine enter_heads_once(
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         shared_type,
                                         budget,
@@ -1090,6 +1110,9 @@ machine enter_heads_once(
                                     let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         shared_type,
                                         budget,
@@ -1232,6 +1255,9 @@ machine enter_heads_once(
                                             let whnf_type: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                                 terms,
                                                 term_len,
+                                                levels,
+                                                @mutable level_len,
+                                                level_visits,
                                                 decls,
                                                 shared_type,
                                                 budget,
@@ -1373,8 +1399,8 @@ machine enter_heads_once(
 machine start_non_strict_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    initial_level_len: u32,
     decls: @[|terms_mod|::Declaration],
     ctx: @mutable [u32],
     ctx_len: u64,
@@ -1394,10 +1420,11 @@ machine start_non_strict_once(
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
     let delta_result: |delta|::Result = |delta|::compare(
         @terms[..],
         term_len,
-        levels,
+        @levels[..],
         level_len,
         decls,
         left,
@@ -1418,6 +1445,9 @@ machine start_non_strict_once(
                     let whnf_left: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                         terms,
                         term_len,
+                        levels,
+                        @mutable level_len,
+                        level_visits,
                         decls,
                         left,
                         delta_result.budget,
@@ -1431,6 +1461,9 @@ machine start_non_strict_once(
                             let whnf_right: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                 terms,
                                 whnf_left.next_len,
+                                levels,
+                                @mutable level_len,
+                                level_visits,
                                 decls,
                                 right,
                                 whnf_left.budget,
@@ -1476,7 +1509,7 @@ machine step_op_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
-    level_len: u32,
+    initial_level_len: u32,
     decls: @[|terms_mod|::Declaration],
     ctx: @mutable [u32],
     ctx_len: u64,
@@ -1495,6 +1528,7 @@ machine step_op_once(
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
     match operation {
         Judgment::Infer { term } -> {
             let term_index: u64 = term as u64;
@@ -1814,6 +1848,9 @@ machine step_op_once(
                             let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                 terms,
                                 term_len,
+                                levels,
+                                @mutable level_len,
+                                level_visits,
                                 decls,
                                 expected,
                                 budget,
@@ -1885,6 +1922,9 @@ machine step_op_once(
                                     let whnf_expected: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                                         terms,
                                         term_len,
+                                        levels,
+                                        @mutable level_len,
+                                        level_visits,
                                         decls,
                                         expected,
                                         budget,
@@ -1998,7 +2038,7 @@ machine step_op_once(
                             start_non_strict_once(
                                 terms,
                                 term_len,
-                                @levels[..],
+                                levels,
                                 level_len,
                                 decls,
                                 ctx,
@@ -2048,7 +2088,7 @@ machine resume_inferred_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
     levels: @mutable [|levels_mod|::LevelNode],
-    level_len: u32,
+    initial_level_len: u32,
     decls: @[|terms_mod|::Declaration],
     ctx: @mutable [u32],
     ctx_len: u64,
@@ -2059,13 +2099,27 @@ machine resume_inferred_once(
     budget: |terms_mod|::Budget,
     remap_slots: @mutable [|rm|::RemapSlot],
     remap_frames: @mutable [|terms_mod|::RemapFrame],
-    remap_steps: u64
+    remap_steps: u64,
+    level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
     match frame.kind {
         1u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2096,7 +2150,19 @@ machine resume_inferred_once(
             }
         },
         2u8 -> {
-            let codomain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let codomain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match codomain_sort.status != TYPE_OK {
                 true -> step_error(codomain_sort.status, codomain_sort.next_term_len, level_len, ctx_len, frame_top, codomain_sort.budget),
                 _ -> {
@@ -2135,7 +2201,19 @@ machine resume_inferred_once(
             }
         },
         3u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2192,7 +2270,19 @@ machine resume_inferred_once(
             }
         },
         4u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2317,6 +2407,9 @@ machine resume_inferred_once(
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                 terms,
                 term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
                 decls,
                 value_state.term,
                 budget,
@@ -2389,6 +2482,9 @@ machine resume_inferred_once(
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                 terms,
                 term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
                 decls,
                 value_state.term,
                 budget,
@@ -2476,7 +2572,19 @@ machine resume_inferred_once(
             }
         },
         11u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2587,7 +2695,19 @@ machine resume_inferred_once(
             }
         },
         15u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ ->
@@ -2650,7 +2770,19 @@ machine resume_inferred_once(
             }
         },
         17u8 -> {
-            let domain_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let domain_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 _ -> {
@@ -2740,8 +2872,8 @@ machine resume_inferred_once(
 machine resume_conv_once(
     terms: @mutable [|terms_mod|::TermNode],
     term_len: u32,
-    levels: @[|levels_mod|::LevelNode],
-    level_len: u32,
+    levels: @mutable [|levels_mod|::LevelNode],
+    initial_level_len: u32,
     decls: @[|terms_mod|::Declaration],
     ctx: @mutable [u32],
     ctx_len: u64,
@@ -2760,6 +2892,7 @@ machine resume_conv_once(
 ) -> DriverStep
     requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
     ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    mutable level_len: u32 = initial_level_len;
     match frame.kind {
         20u8 ->
             match value_state.flag {
@@ -2799,7 +2932,19 @@ machine resume_conv_once(
             }
         },
         23u8 -> {
-            let shared_sort: SortCheckResult = check_inferred_sort(terms, term_len, decls, value_state.term, budget, remap_slots, remap_frames, remap_steps);
+            let shared_sort: SortCheckResult = check_inferred_sort(
+                terms,
+                term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
+                decls,
+                value_state.term,
+                budget,
+                remap_slots,
+                remap_frames,
+                remap_steps
+            );
             match shared_sort.status != TYPE_OK {
                 true -> step_error(shared_sort.status, shared_sort.next_term_len, level_len, ctx_len, frame_top, shared_sort.budget),
                 _ ->
@@ -2926,6 +3071,9 @@ machine resume_conv_once(
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                 terms,
                 term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
                 decls,
                 fn_type,
                 budget,
@@ -2976,6 +3124,9 @@ machine resume_conv_once(
             let whnf_result: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                 terms,
                 term_len,
+                levels,
+                @mutable level_len,
+                level_visits,
                 decls,
                 value_state.term,
                 budget,
@@ -3181,13 +3332,14 @@ public machine drive_judgment(
                                             step_budget,
                                             remap_slots,
                                             remap_frames,
-                                            remap_steps
+                                            remap_steps,
+                                            level_visits
                                         ),
                                     false ->
                                         resume_conv_once(
                                             terms,
                                             term_len,
-                                            @levels[..],
+                                            levels,
                                             level_len,
                                             decls,
                                             ctx,

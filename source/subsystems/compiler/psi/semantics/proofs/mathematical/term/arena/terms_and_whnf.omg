@@ -113,6 +113,7 @@ public const KERNEL_ERR_OVERFLOW: u8 = 6u8;
 public const KERNEL_ERR_UNBOUND_REFERENCE: u8 = 7u8;
 public const KERNEL_ERR_UNBOUND_LEVEL: u8 = 8u8;
 public const KERNEL_ERR_LEVEL_OVERFLOW: u8 = 9u8;
+public const KERNEL_ERR_ARITY_MISMATCH: u8 = 10u8;
 public const ASSUMPTION_CLOSURE_ERR: u64 = 18446744073709551615u64;
 
 public data TermNode [copy] {
@@ -770,6 +771,9 @@ machine weak_head_focus(
 public machine weak_head_normalize(
     nodes: @mutable [TermNode],
     len: u32,
+    levels: @mutable [|lv|::LevelNode],
+    level_len: @mutable u32,
+    level_visits: @mutable [|lv|::LevelVisit],
     decls: @[Declaration],
     root: u32,
     budget: Budget,
@@ -780,11 +784,14 @@ public machine weak_head_normalize(
     let steps_p1: u64 = (budget.remaining_steps as u64) + 1u64;
     let per_step: u64 = (work.length *| 2) +| 2;
     let work_budget: u64 = steps_p1 *| per_step;
-    focus_loop(nodes, len, decls, root, budget, 0u64, slots, work, max_subst_steps, work_budget)
+    focus_loop(nodes, len, levels, level_len, level_visits, decls, root, budget, 0u64, slots, work, max_subst_steps, work_budget)
 
     machine focus_loop(
         nodes: @mutable [TermNode],
         len: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: @mutable u32,
+        level_visits: @mutable [|lv|::LevelVisit],
         decls: @[Declaration],
         cur: u32,
         budget: Budget,
@@ -820,30 +827,79 @@ public machine weak_head_normalize(
                                 match di < decls.length {
                                     true -> {
                                         let d: Declaration = decls[di];
-                                        match d.has_body {
-                                            true ->
-                                                match budget.remaining_steps == 0u32 {
-                                                    true -> TermOpResult {
-                                                            status: KERNEL_ERR_STEP_CEILING,
-                                                            handle: 0u32,
-                                                            next_len: len,
-                                                            budget: budget
-                                                        },
-                                                    _ ->
+                                        let args: |lv|::Arguments = constant_arguments(n);
+                                        transition {
+                                            d.level_arity != args.count -> TermOpResult {
+                                                    status: KERNEL_ERR_ARITY_MISMATCH,
+                                                    next_len: len,
+                                                    budget: budget,
+                                                    ..
+                                                },
+                                            !|lv|::valid_arguments(args, $level_len) || ($level_len as u64) > levels.length ->
+                                                TermOpResult {
+                                                    status: KERNEL_ERR_INVALID_HANDLE,
+                                                    next_len: len,
+                                                    budget: budget,
+                                                    ..
+                                                },
+                                            !d.has_body ->
+                                                unwind_loop(
+                                                    nodes,
+                                                    len,
+                                                    levels,
+                                                    level_len,
+                                                    level_visits,
+                                                    decls,
+                                                    cur,
+                                                    budget,
+                                                    fsp,
+                                                    slots,
+                                                    work,
+                                                    max_subst_steps,
+                                                    remaining_work - 1u64
+                                                ),
+                                            budget.remaining_steps == 0 -> TermOpResult {
+                                                    status: KERNEL_ERR_STEP_CEILING,
+                                                    next_len: len,
+                                                    budget: budget,
+                                                    ..
+                                                },
+                                            _ -> {
+                                                let next: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
+                                                // Protect the suspended applications and projections as in beta reduction.
+                                                let body: TermOpResult = instantiate_levels(
+                                                    @NO_SUMMARIES[..],
+                                                    nodes,
+                                                    len,
+                                                    d.body,
+                                                    levels,
+                                                    level_len,
+                                                    args,
+                                                    level_visits,
+                                                    slots,
+                                                    @mutable work[fsp..],
+                                                    max_subst_steps
+                                                );
+                                                transition body.status == KERNEL_OK {
+                                                    true ->
                                                         focus_loop(
                                                             nodes,
-                                                            len,
+                                                            body.next_len,
+                                                            levels,
+                                                            level_len,
+                                                            level_visits,
                                                             decls,
-                                                            d.body,
-                                                            Budget { remaining_steps: budget.remaining_steps - 1u32 },
+                                                            body.handle,
+                                                            next,
                                                             fsp,
                                                             slots,
                                                             work,
                                                             max_subst_steps,
-                                                            remaining_work - 1u64
-                                                        )
-                                                },
-                                            _ -> unwind_loop(nodes, len, decls, cur, budget, fsp, slots, work, max_subst_steps, remaining_work - 1u64)
+                                                            remaining_work - 1
+                                                        ),
+                                                    false -> TermOpResult { status: body.status, next_len: len, budget: next, .. }
+                                                }
+                                            }
                                         }
                                     },
                                     _ -> TermOpResult {
@@ -864,6 +920,9 @@ public machine weak_head_normalize(
                                                 focus_loop(
                                                     nodes,
                                                     len,
+                                                    levels,
+                                                    level_len,
+                                                    level_visits,
                                                     decls,
                                                     term_child_at(n, slot),
                                                     budget,
@@ -881,7 +940,22 @@ public machine weak_head_normalize(
                                                     budget: budget
                                                 }
                                         },
-                                    HeadFocus::None -> unwind_loop(nodes, len, decls, cur, budget, fsp, slots, work, max_subst_steps, remaining_work - 1u64)
+                                    HeadFocus::None ->
+                                        unwind_loop(
+                                            nodes,
+                                            len,
+                                            levels,
+                                            level_len,
+                                            level_visits,
+                                            decls,
+                                            cur,
+                                            budget,
+                                            fsp,
+                                            slots,
+                                            work,
+                                            max_subst_steps,
+                                            remaining_work - 1u64
+                                        )
                                 }
                             }
                         }
@@ -900,6 +974,9 @@ public machine weak_head_normalize(
     machine unwind_loop(
         nodes: @mutable [TermNode],
         len: u32,
+        levels: @mutable [|lv|::LevelNode],
+        level_len: @mutable u32,
+        level_visits: @mutable [|lv|::LevelVisit],
         decls: @[Declaration],
         cur: u32,
         budget: Budget,
@@ -963,6 +1040,9 @@ public machine weak_head_normalize(
                                                         focus_loop(
                                                             nodes,
                                                             sub.next_len,
+                                                            levels,
+                                                            level_len,
+                                                            level_visits,
                                                             decls,
                                                             sub.handle,
                                                             nb,
@@ -1003,6 +1083,9 @@ public machine weak_head_normalize(
                                                         focus_loop(
                                                             nodes,
                                                             len,
+                                                            levels,
+                                                            level_len,
+                                                            level_visits,
                                                             decls,
                                                             target,
                                                             Budget { remaining_steps: budget.remaining_steps - 1u32 },
@@ -1051,6 +1134,9 @@ public machine weak_head_normalize(
                                                                         focus_loop(
                                                                             nodes,
                                                                             app.next_len,
+                                                                            levels,
+                                                                            level_len,
+                                                                            level_visits,
                                                                             decls,
                                                                             app.handle,
                                                                             nb,
@@ -1070,6 +1156,9 @@ public machine weak_head_normalize(
                                                                 unwind_loop(
                                                                     nodes,
                                                                     len,
+                                                                    levels,
+                                                                    level_len,
+                                                                    level_visits,
                                                                     decls,
                                                                     ph,
                                                                     budget,
@@ -1093,6 +1182,9 @@ public machine weak_head_normalize(
                                                                         unwind_loop(
                                                                             nodes,
                                                                             rebuilt.next_len,
+                                                                            levels,
+                                                                            level_len,
+                                                                            level_visits,
                                                                             decls,
                                                                             rebuilt.handle,
                                                                             budget,
