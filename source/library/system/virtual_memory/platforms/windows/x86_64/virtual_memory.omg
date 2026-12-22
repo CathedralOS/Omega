@@ -208,7 +208,7 @@ boundary trait PageGeometry {
         reaches |vm|::OsPageMemory;
 }
 
-public WindowsPages satisfies |pages|::NativePages {
+WindowsPages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64

@@ -13,7 +13,7 @@ public data Size [copy] {
 }
 
 // Holds native termios or console mode bytes, including Darwin's alignment.
-data State [copy] {
+public data State [copy] {
     input: u32;
     output: u32;
     control: u32;
@@ -23,11 +23,11 @@ data State [copy] {
     tail: [u64; 12];
 }
 
-data Snapshot {
+public data Snapshot {
     mode: State;
 }
 
-domain Snapshot::Saved access ModeAccess;
+public domain Snapshot::Saved access ModeAccess;
 
 ModeAccess satisfies |layout|::AccessPolicy {
     machine plan(

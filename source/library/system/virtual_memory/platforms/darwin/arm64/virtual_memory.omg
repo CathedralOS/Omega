@@ -219,7 +219,7 @@ boundary trait PageGeometry {
         reaches |vm|::OsPageMemory;
 }
 
-public DarwinPages satisfies |pages|::NativePages {
+DarwinPages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64

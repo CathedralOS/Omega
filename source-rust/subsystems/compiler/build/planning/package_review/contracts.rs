@@ -2289,10 +2289,21 @@ impl<'a> Scope<'a> {
             {
                 return Err(incomplete());
             }
+            let (owner_parameters, local_parameters) = match self {
+                Self::Data(_, data, _, _) => {
+                    (ast.items.type_parameters(data.type_parameters), &[][..])
+                }
+                Self::Callable(_, _, _, _, owner_params, sig_params, _, _) => {
+                    (*owner_params, *sig_params)
+                }
+                Self::Domain(_, _) | Self::MathematicalDefinition(_, _, _) => (&[][..], &[][..]),
+            };
             let operand = super::extent::layout_query_operand(
                 declarations,
                 files,
                 self.public_owner(),
+                owner_parameters,
+                local_parameters,
                 call,
             )?;
             let kind = match query {

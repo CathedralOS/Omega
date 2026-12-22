@@ -2662,10 +2662,28 @@ pub(super) fn declared_type(
                 {
                     symbol
                 } else {
+                    let peel_ref_handle = |mut handle: syntax_trees::types::TypeReferenceHandle| {
+                        while let syntax_trees::types::TypeReferenceNode::Reference {
+                            referee,
+                            ..
+                        } = syntax.ast.type_references.type_reference(handle)
+                        {
+                            handle = *referee;
+                        }
+                        handle
+                    };
                     let subject_carrier = syntax
                         .type_reference_type(*base_type)
-                        .map(|ty| syntax.typed.type_pool.peel_references(ty))
-                        .ok_or_else(|| unavailable("a resolved domain constraint"))?;
+                        .map(|ty| syntax.typed.type_pool.peel_references(ty));
+                    let subject_nominal = syntax
+                        .resolved
+                        .type_symbol(&syntax.dense_index, peel_ref_handle(*base_type));
+                    if subject_carrier.is_none() && subject_nominal.is_none() {
+                        return Err(unavailable(format!(
+                            "a resolved domain constraint `{}` in `{owner}`",
+                            constraint.name.as_str(&syntax.ast)
+                        )));
+                    }
                     let lookup_name = constraint
                         .name
                         .as_str(&syntax.ast)
@@ -2682,10 +2700,17 @@ pub(super) fn declared_type(
                                 return None;
                             };
                             let sym = syntax.resolved.item_symbol(&syntax.dense_index, handle)?;
-                            let target = syntax
+                            let target_carrier = syntax
                                 .type_reference_type(candidate.target_type)
-                                .map(|ty| syntax.typed.type_pool.peel_references(ty))?;
-                            if target == subject_carrier
+                                .map(|ty| syntax.typed.type_pool.peel_references(ty));
+                            let target_nominal = syntax.resolved.type_symbol(
+                                &syntax.dense_index,
+                                peel_ref_handle(candidate.target_type),
+                            );
+                            let carrier_matches = (subject_carrier.is_some()
+                                && target_carrier == subject_carrier)
+                                || (subject_nominal.is_some() && target_nominal == subject_nominal);
+                            if carrier_matches
                                 && (candidate.name.as_str(&syntax.ast) == lookup_name
                                     || syntax.resolved.domain_named(sym.raw(), lookup_name))
                             {
@@ -2696,7 +2721,12 @@ pub(super) fn declared_type(
                         });
                     match (domain_matches.next(), domain_matches.next()) {
                         (Some(sym), None) => sym,
-                        _ => return Err(unavailable("a resolved domain constraint")),
+                        _ => {
+                            return Err(unavailable(format!(
+                                "a resolved domain constraint `{}` in `{owner}`",
+                                constraint.name.as_str(&syntax.ast)
+                            )));
+                        }
                     }
                 };
                 let mut owners = syntax
