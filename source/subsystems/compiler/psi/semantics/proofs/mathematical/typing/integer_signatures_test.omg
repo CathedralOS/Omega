@@ -163,7 +163,7 @@ public machine test_verify_integer_theory()
     satisfies IntegerSignatureTests::run
     crashes? Trap {
     mutable terms: [|tw|::TermNode; 131072];
-    mutable decls: [|tw|::Declaration; 168];
+    mutable decls: [|tw|::Declaration; 184];
     mutable slots: [|rm|::RemapSlot; 512];
     mutable work: [|tw|::RemapFrame; 320];
     mutable arena: |ints|::IntegerProofState;
@@ -178,12 +178,58 @@ public machine test_verify_integer_theory()
         @mutable decls[..],
         @mutable theory
     ));
+    let core: |ints|::IntegerCore = theory.core;
+    let cmp: |ints|::IntegerCompareOps = theory.compare_ops;
+    let integer: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_type);
+    let zero: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_zero);
+    let one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_one);
+    let minus_one: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_one);
+    let minus_two: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], core.int_neg_two);
+    let two: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, one);
+    let three: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, two);
+    let four: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, three);
+    let boolean: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    let no: u32 = |ints|::term_two_zero(@mutable arena, @mutable terms[..]);
+    let bounded: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], theory.clamp_laws.int_clamp_range, zero, two);
+    let successor: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_succ, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, successor, zero);
+    let predecessor: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_pred, zero);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, predecessor, minus_one);
+    let negated: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_neg, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, negated, two);
+    let sum: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_add, minus_two, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, sum, one);
+    let difference: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_sub, one, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, difference, minus_two);
+    let product: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], core.int_mul, minus_two, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, product, four);
+    let odd: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], core.int_odd, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, odd, minus_one);
+    let nonnegative: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], cmp.int_is_nonneg, zero);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, nonnegative, yes);
+    let positive: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], cmp.int_is_pos, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, positive, no);
+    let ordered: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], cmp.int_lt_bool, minus_two, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, ordered, yes);
+    let equal_le: u32 = |ints|::term_apply2(@mutable arena, @mutable terms[..], cmp.int_le_bool, one, one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], boolean, equal_le, yes);
+    let clipped: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.clamp_laws.int_clamp_nonneg, minus_two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, clipped, zero);
+    let upper: u32 = |ints|::term_apply(@mutable arena, @mutable terms[..], bounded, three);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, upper, two);
+    let lower: u32 = |ints|::term_apply(@mutable arena, @mutable terms[..], bounded, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, lower, zero);
+    let power: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.pow2_laws.int_pow2, two);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, power, four);
+    let negative_power: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], theory.pow2_laws.int_pow2, minus_one);
+    equation(@mutable arena, @mutable terms[..], @mutable decls[..], integer, negative_power, zero);
     mutable levels: [|lv|::LevelNode; 1024];
     let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
     levels[0] = initial[0];
     levels[1] = initial[1];
     levels[2] = initial[2];
-    mutable checked_entries: [|tw|::SignatureEntry; 168];
+    mutable checked_entries: [|tw|::SignatureEntry; 184];
     let n: u64 = arena.term_count;
     transition n <= 131072 {
         false -> {
@@ -191,11 +237,11 @@ public machine test_verify_integer_theory()
         },
         true -> {
             let len: u32 = n as u32;
-            require_true(arena.declaration_count == 168);
+            require_true(arena.declaration_count == 184);
             let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(
                 @mutable terms[..],
                 len,
-                @decls[..168],
+                @decls[..184],
                 0,
                 @mutable levels[..],
                 3,
