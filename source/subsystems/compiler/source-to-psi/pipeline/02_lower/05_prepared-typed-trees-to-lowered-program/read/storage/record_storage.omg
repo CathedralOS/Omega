@@ -489,7 +489,7 @@ public machine close_records(
             index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
             _ -> {
                 let field: u32 = program.fields[index].type_id;
-                let ready: bool8 = available(pool, program, field, 8);
+                let ready: bool8 = available(pool, program, field, pool.count);
                 transition ready {
                     false -> false,
                     true -> established(pool, program, index + 1, left - 1)
@@ -644,6 +644,19 @@ data FieldUse [copy] {
     case Payload;
 }
 
+// Typing folds named constants to literal extents. A source literal must
+// agree with its typed value. A deferred length cannot establish storage.
+public machine matches_extent(
+    declared: |references|::FixedArrayLength,
+    resolved: |types|::FixedArrayLength
+) -> bool8 {
+    match (declared, resolved) {
+        (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
+        (_, |types|::FixedArrayLength::Literal { .. }) -> true,
+        _ -> false
+    }
+}
+
 machine direct_field(
     policy_enabled: bool8,
     tables: @|trees|::SyntaxTreeTables,
@@ -658,7 +671,7 @@ machine direct_field(
         false -> false,
         true -> {
             let ty: u32 = typed.type_ref_types[ref - 1];
-            supported(policy_enabled, tables, resolved, typed, ref, ty, context, 8)
+            supported(policy_enabled, tables, resolved, typed, ref, ty, context, typed.pool.count)
         }
     }
 
@@ -774,10 +787,9 @@ machine direct_field(
         context: FieldUse
     ) -> bool8 {
         match (declared, resolved) {
-            (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) -> value == extent,
             (|references|::FixedArrayLength::ConstParameter { .. }, |types|::FixedArrayLength::ConstParameter { symbol }) ->
                 !(context in FieldUse::Default) && symbol != 0u32,
-            _ -> false
+            _ -> matches_extent(declared, resolved)
         }
     }
 
