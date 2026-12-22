@@ -23,6 +23,11 @@ public trait BitwiseSignatureTests {
         crashes? Trap;
 }
 
+public trait IeeeSignatureTests {
+    machine run()
+        crashes? Trap;
+}
+
 public trait BinaryDivisionTests {
     machine run()
         crashes? Trap;
@@ -658,6 +663,124 @@ public machine test_verify_binary_division_and_square_root()
                 @mutable checked_entries[..]
             );
             require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == 244);
+        }
+    }
+}
+
+public machine test_ieee_keys_and_order_laws()
+    satisfies IeeeSignatureTests::run
+    crashes? Trap {
+    mutable terms: [|tw|::TermNode; 131072];
+    mutable decls: [|tw|::Declaration; 118];
+    mutable slots: [|rm|::RemapSlot; 512];
+    mutable work: [|tw|::RemapFrame; 320];
+    mutable arena: |ints|::IntegerProofState;
+    mutable theory: |ints|::IntegerTheory;
+    |ints|::integer_arena_init(@mutable arena, terms.length);
+    |ints|::integer_theory_reset(@mutable theory);
+    require_true(|theory|::ensure_ieee_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    let before: u64 = arena.term_count;
+    require_true(arena.declaration_count == 91 && !theory.has_core && !theory.has_binary_arith_ops);
+    require_true(|theory|::ensure_ieee_order_laws(
+        @mutable arena,
+        @mutable terms[..],
+        @mutable slots[..],
+        @mutable work[..],
+        @mutable decls[..],
+        @mutable theory
+    ));
+    require_true(arena.term_count == before);
+    let ops: |ints|::IeeeOps = theory.ieee_ops;
+    let nan: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_nan);
+    let ninf: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_neg_inf);
+    let pinf: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_pos_inf);
+    let nz: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], ops.ieee_neg_zero);
+    let z: u32 = |ints|::term_constant_zero(@mutable arena, @mutable terms[..], theory.binary_ops.bin_zero);
+    let zero: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.ieee_finite, z);
+    let n: u32 = |literals|::bin_int_literal(@mutable arena, @mutable terms[..], theory.binary_ops, true, 3);
+    let neg: u32 = |ints|::term_apply1(@mutable arena, @mutable terms[..], ops.ieee_finite, n);
+    let yes: u32 = |ints|::term_two_one(@mutable arena, @mutable terms[..]);
+    let no: u32 = |ints|::term_two_zero(@mutable arena, @mutable terms[..]);
+    // The kernel reduces each comparison to its expected Two constructor.
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, nan, nan, no, no, no);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, pinf, nan, no, no, no);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, ninf, ninf, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, pinf, pinf, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, ninf, neg, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, zero, pinf, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, nz, zero, yes, no, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, neg, nz, no, yes, yes);
+    check_order(@mutable arena, @mutable terms[..], @mutable decls[..], ops, zero, neg, no, no, no);
+    // Try to prove the final false comparison by reflexivity on One.
+    let two: u32 = |ints|::term_two(@mutable arena, @mutable terms[..]);
+    let forged: u32 = |ints|::term_refl(@mutable arena, @mutable terms[..], two, yes);
+    verify_and_reject::<118>(@arena, @mutable terms[..], @mutable decls, forged);
+}
+
+machine check_order(
+    arena: @mutable |ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration],
+    ops: |ints|::IeeeOps,
+    x: u32,
+    y: u32,
+    eq: u32,
+    lt: u32,
+    le: u32
+) {
+    let two: u32 = |ints|::term_two(arena, terms);
+    let equal: u32 = |ints|::term_apply2(arena, terms, ops.ieee_eq, x, y);
+    let less: u32 = |ints|::term_apply2(arena, terms, ops.ieee_lt, x, y);
+    let weak: u32 = |ints|::term_apply2(arena, terms, ops.ieee_le, x, y);
+    equation(arena, terms, decls, two, equal, eq);
+    equation(arena, terms, decls, two, less, lt);
+    equation(arena, terms, decls, two, weak, le);
+}
+
+// Check the full signature, then retry only its last declaration against
+// the authenticated prefix with another well-scoped term as evidence.
+machine verify_and_reject<const N: u64>(
+    arena: @|ints|::IntegerProofState,
+    terms: @mutable [|tw|::TermNode],
+    decls: @mutable [|tw|::Declaration; N],
+    replacement: u32
+)
+    crashes? Trap
+    requires N > 0 {
+    mutable levels: [|lv|::LevelNode; 1024];
+    let initial: [|lv|::LevelNode; 3] = |ints|::universe_levels();
+    levels[0] = initial[0];
+    levels[1] = initial[1];
+    levels[2] = initial[2];
+    mutable entries: [|tw|::SignatureEntry; N];
+    require_true(arena.declaration_count == N && arena.term_count <= terms.length);
+    let count: u64 = arena.term_count;
+    transition count <= 4294967295 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let all: |spe|::SignatureCheckResult = |blocks|::verify_signature(terms, count as u32, @decls[..], 0, @mutable levels[..], 3, @mutable entries[..]);
+            require_true(all.status == |tc|::TYPE_OK);
+            let last: u64 = N - 1;
+            decls[last].body = replacement;
+            let forged: |spe|::SignatureCheckResult = |blocks|::verify_signature(
+                terms,
+                all.term_len,
+                @decls[..],
+                last,
+                @mutable levels[..],
+                all.level_len,
+                @mutable entries[..]
+            );
+            require_true(forged.status == |tc|::TYPE_ERR_TYPE_MISMATCH && forged.failed_decl == last);
         }
     }
 }
