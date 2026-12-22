@@ -3,7 +3,6 @@ use {psi_mathematical_term_arena}/syntax.omg;
 // The driver checks each premise before returning the instantiated result.
 use {psi_mathematical_term_arena}/levels.omg as lv;
 use {psi_mathematical_term_arena}/builder.omg as b;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 use {psi_mathematical_term_arena}/terms_and_whnf.omg as tw;
 use {psi_mathematical_term_arena}/remap_memo.omg as rm;
 
@@ -162,7 +161,7 @@ public machine derive(
                 },
             terms[at].tag != |tw|::TERM_SORT || !valid_sort(node.tag, terms[at].payload) -> failed,
             _ -> {
-                mutable arena: |shape|::State = |shape|::State { term_count: head.next_len as u64, .. };
+                mutable arena: |b|::State = |b|::State { term_count: head.next_len as u64, .. };
                 let rule: Rule = match {
                     node.tag == |tw|::TERM_CASE_TWO -> case_two(@mutable arena, terms, node, domain, head.handle),
                     node.tag == |tw|::TERM_ID_ELIM -> identity(@mutable arena, terms, node, domain, fixed, head.handle, slots, work, steps),
@@ -212,7 +211,7 @@ public data Cases [copy] {
 }
 
 public machine cases(
-    arena: @mutable |shape|::State,
+    arena: @mutable |b|::State,
     terms: @mutable [|tw|::TermNode],
     motive: u32
 ) -> Cases {
@@ -225,7 +224,7 @@ public machine cases(
 
 // The scrutinee has already been checked at Two.
 machine case_two(
-    arena: @mutable |shape|::State,
+    arena: @mutable |b|::State,
     terms: @mutable [|tw|::TermNode],
     node: |tw|::TermNode,
     domain: u32,
@@ -246,7 +245,7 @@ machine case_two(
 // For p : Id A x y, the motive binds z : A and then q : Id A x z.
 // A and x are in the original context, one binder outside q's domain.
 machine identity(
-    arena: @mutable |shape|::State,
+    arena: @mutable |b|::State,
     terms: @mutable [|tw|::TermNode],
     node: |tw|::TermNode,
     domain: u32,
@@ -278,7 +277,7 @@ machine identity(
 // The body of a box elimination is checked under a fresh payload.
 // A squash instead requires a fixed strict target, independent of its witness.
 machine layer(
-    arena: @mutable |shape|::State,
+    arena: @mutable |b|::State,
     terms: @mutable [|tw|::TermNode],
     node: |tw|::TermNode,
     domain: u32,
@@ -302,7 +301,7 @@ machine layer(
         false -> {
             let ty: u32 = lift(arena, terms, payload, slots, work, steps);
             let bound: u32 = |b|::variable(arena, terms, 0);
-            let boxed: u32 = |shape|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX_INTRO, c0: ty, c1: bound,.. });
+            let boxed: u32 = |b|::push_term(arena, terms, |tw|::TermNode { tag: |tw|::TERM_BOX_INTRO, c0: ty, c1: bound,.. });
             let codomain: u32 = |b|::apply(arena, terms, target, boxed);
             let body: u32 = |b|::pi(arena, terms, payload, codomain);
             let motive: u32 = |b|::pi(arena, terms, domain, universe);
@@ -318,7 +317,7 @@ machine layer(
 }
 
 machine lift(
-    arena: @mutable |shape|::State,
+    arena: @mutable |b|::State,
     terms: @mutable [|tw|::TermNode],
     term: u32,
     slots: @mutable [|rm|::RemapSlot],

@@ -2,7 +2,6 @@ use typing/inferred_types.omg as types;
 use {psi_mathematical_term_arena}/syntax.omg;
 use {psi_mathematical_term_arena}/builder.omg as build;
 use {psi_mathematical_term_arena}/recursor_types.omg as rec;
-use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Checked telescopes shared by constructor analysis and recursor derivation.
 // Every span is a half-open interval in the caller's handle storage.
 use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
@@ -1381,7 +1380,7 @@ machine verify_recursors(
                     let nr: u64 = state.recursive_count;
                     let first: u32 = state.level_len;
                     let motive: |lv|::LevelAllocResult = identity(levels, first, row.level_arity, 0);
-                    mutable arena: |shape|::State = |shape|::State { term_count: state.term_len as u64, .. };
+                    mutable arena: |build|::State = |build|::State { term_count: state.term_len as u64, .. };
                     transition {
                         motive.status != |lv|::LEVEL_OK -> |tc|::map_kernel_error(|tw|::level_error(motive.status)),
                         nm > members.length || nc > constructors.length || nr > recursive.length || used > storage.length -> |tc|::TYPE_ERR_STACK_OVERFLOW,
@@ -1483,7 +1482,7 @@ machine verify_recursors(
         end: u64,
         i: u64,
         layout: |rec|::Layout,
-        saved: |shape|::State,
+        saved: |build|::State,
         members: @[|rules|::Member],
         constructors: @[|rules|::Constructor],
         recursive: @[|rules|::RecursiveField],
@@ -1502,7 +1501,7 @@ machine verify_recursors(
             i < first || i >= decls.length || i >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
             _ -> {
                 state.declaration = i;
-                mutable arena: |shape|::State = saved;
+                mutable arena: |build|::State = saved;
                 let target: u32 = (i - first) as u32;
                 let ty: u32 = decls[i].ty;
                 let expected: u32 = |rec|::derive(@mutable arena, terms, slots, work, steps, layout, members, constructors, recursive, storage, target);
@@ -1543,7 +1542,7 @@ machine verify_recursors(
 
 machine publish(
     state: @mutable State,
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     signature: @mutable [|tw|::SignatureEntry],
     slots: @mutable [|rm|::RemapSlot],
@@ -1574,7 +1573,7 @@ machine publish(
 }
 
 machine publish_one(
-    arena: @mutable |shape|::State,
+    arena: @mutable |build|::State,
     terms: @mutable [|tw|::TermNode],
     signature: @mutable [|tw|::SignatureEntry],
     slots: @mutable [|rm|::RemapSlot],
