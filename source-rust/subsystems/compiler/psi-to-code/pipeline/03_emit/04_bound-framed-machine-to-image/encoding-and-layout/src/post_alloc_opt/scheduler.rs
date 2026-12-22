@@ -1,10 +1,12 @@
-// Local basic-block post-allocation latency list scheduler over straight-line
-// pure regions (up to `MAX_SCHED_REGION` instructions), building a stack-only
-// RAW/WAR/WAW and conservative memory-alias DAG to hide load->use (4-cycle)
-// and mul/fmla->use (3-cycle) stalls.
+// Local basic-block post-allocation latency and execution-port list scheduler
+// over straight-line pure regions (up to `MAX_SCHED_REGION` instructions),
+// building a stack-only RAW/WAR/WAW and conservative memory-alias DAG to hide
+// load->use and mul/fmla->use stalls while relieving bottleneck execution ports
+// from the unified `MicroarchModel`.
 
 use super::aarch64_decode::{DecodedInsn, MemAccess, MemLoc, gpr_or_sp};
 use super::aarch64_ldpstp::may_alias_loc;
+use selected_instruction_analyses::simd_cost::{MicroarchModel, PortPressure};
 
 /// Maximum straight-line region length scheduled in one O(N^2) DAG build.
 /// Larger regions are split into consecutive windows to bound compile time.
@@ -18,6 +20,16 @@ pub(crate) const MAX_SCHED_REGION: usize = 64;
 /// `false` when the schedule equals the original order.
 pub(crate) fn schedule_region_into(
     insns: &[DecodedInsn],
+    order_out: &mut [usize; MAX_SCHED_REGION],
+) -> bool {
+    schedule_region_into_with_model(insns, &MicroarchModel::X86_64_ZEN4, order_out)
+}
+
+/// Schedule a straight-line pure region of up to `MAX_SCHED_REGION` decoded
+/// instructions using execution-port vectors from `model`.
+pub(crate) fn schedule_region_into_with_model(
+    insns: &[DecodedInsn],
+    model: &MicroarchModel,
     order_out: &mut [usize; MAX_SCHED_REGION],
 ) -> bool {
     let n = insns.len();
@@ -105,44 +117,47 @@ pub(crate) fn schedule_region_into(
         height[i] = h;
     }
 
-    // List scheduler state on the stack.
+    // List scheduler state on the stack, including cumulative and remaining
+    // per-port execution pressure for equal-slack port-bottleneck tie-breaking.
     let mut ready = [0_u8; MAX_SCHED_REGION];
     let mut ready_len = 0usize;
-    for (i, &deg) in in_degree[..n].iter().enumerate() {
+    let mut remaining_pressure = PortPressure::new();
+    for (i, (&deg, insn)) in in_degree[..n].iter().zip(insns).enumerate() {
+        remaining_pressure.add_entry(model.entry(insn.sched_class));
         if deg == 0 {
             ready[ready_len] = i as u8;
             ready_len += 1;
         }
     }
+    let mut issued_pressure = PortPressure::new();
     let mut earliest = [0_u32; MAX_SCHED_REGION];
     let mut emitted = 0usize;
     let mut cycle: u32 = 0;
 
     while ready_len > 0 {
-        // Prefer instructions that are ready at `cycle` (zero stall).
-        // Among zero-stall instructions, pick highest critical-path height,
-        // tie-breaking by original program order so already-optimal code stays stable.
-        // If all ready instructions must stall, pick the earliest-available one
-        // first (minimizing stall cycles), then highest critical-path height.
+        // Primary: minimize stall cycles (`earliest[node] - cycle`).
+        // Secondary: maximize critical-path height.
+        // Tertiary (equal slack): prefer the candidate whose eligible ports have
+        // the lowest accumulated pressure, then the one that drains the region's
+        // most heavily demanded remaining execution port (relieving the bottleneck).
+        // Final tie-breaker: original program order for determinism and stability.
         let best_pos = if ready_len == 1 {
             0
         } else {
             let mut best_pos = 0usize;
-            let mut best_key = {
-                let node = ready[0] as usize;
+            let candidate_key = |node: usize| {
+                let port_mask = model.entry(insns[node].sched_class).port_mask;
                 (
                     earliest[node].saturating_sub(cycle),
                     std::cmp::Reverse(height[node]),
+                    issued_pressure.min_port_for_mask_q12(port_mask),
+                    std::cmp::Reverse(remaining_pressure.max_port_for_mask_q12(port_mask)),
                     node,
                 )
             };
+            let mut best_key = candidate_key(ready[0] as usize);
             for (pos, &node_u8) in ready[..ready_len].iter().enumerate().skip(1) {
-                let node = node_u8 as usize;
-                let key = (
-                    earliest[node].saturating_sub(cycle),
-                    std::cmp::Reverse(height[node]),
-                    node,
-                );
+                let key = candidate_key(node_u8 as usize);
                 if key < best_key {
                     best_key = key;
                     best_pos = pos;
@@ -154,6 +169,10 @@ pub(crate) fn schedule_region_into(
         let chosen = ready[best_pos] as usize;
         ready_len -= 1;
         ready[best_pos] = ready[ready_len];
+
+        let chosen_entry = model.entry(insns[chosen].sched_class);
+        issued_pressure.add_entry(chosen_entry);
+        remaining_pressure.sub_entry(chosen_entry);
 
         let issue_cycle = cycle.max(earliest[chosen]);
         order_out[emitted] = chosen;
@@ -203,5 +222,73 @@ fn mem_may_alias_across(a: MemLoc, b: MemLoc, modified_between: u128) -> bool {
             may_alias_loc(a, b)
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::InstructionSchedClass;
+
+    #[test]
+    fn port_tie_breaker_relieves_bottleneck_port_and_is_deterministic() {
+        let skylake = MicroarchModel::X86_64_SKYLAKE;
+        // Four independent ready vector instructions with identical 1-cycle latency:
+        // two Port-5 in-lane shuffles followed by two P0|P1 saturating ALUs.
+        // Without port awareness, original order [0, 1, 2, 3] would bunch both Port-5
+        // shuffles back-to-back. With port tie-breaking, the scheduler interleaves a
+        // P0|P1 op right after the first Port-5 shuffle.
+        let insns = [
+            DecodedInsn::pure_classed(
+                1 << 32,
+                1 << 33,
+                InstructionSchedClass::VecShuffleInLane,
+                &skylake,
+            ),
+            DecodedInsn::pure_classed(
+                1 << 34,
+                1 << 35,
+                InstructionSchedClass::VecShuffleInLane,
+                &skylake,
+            ),
+            DecodedInsn::pure_classed(1 << 36, 1 << 37, InstructionSchedClass::VecSatAlu, &skylake),
+            DecodedInsn::pure_classed(1 << 38, 1 << 39, InstructionSchedClass::VecSatAlu, &skylake),
+        ];
+
+        let mut first_order = [0usize; MAX_SCHED_REGION];
+        let changed = schedule_region_into_with_model(&insns, &skylake, &mut first_order);
+        assert!(
+            changed,
+            "equal-slack Port-5 shuffles should be interleaved with P0|P1 ops"
+        );
+        assert_eq!(
+            first_order[0], 0,
+            "first cycle drains bottleneck Port-5 shuffle"
+        );
+        assert_eq!(
+            first_order[1], 2,
+            "second issue relieves Port-5 contention with an independent P0|P1 op"
+        );
+
+        // Determinism: repeated invocations produce the exact same schedule.
+        let mut second_order = [0usize; MAX_SCHED_REGION];
+        assert_eq!(
+            schedule_region_into_with_model(&insns, &skylake, &mut second_order),
+            changed
+        );
+        assert_eq!(first_order[..insns.len()], second_order[..insns.len()]);
+
+        // Uniform port masks remain in original program order (no spurious reordering).
+        let uniform = [
+            DecodedInsn::pure_classed(1 << 32, 1 << 33, InstructionSchedClass::VecIntAlu, &skylake),
+            DecodedInsn::pure_classed(1 << 34, 1 << 35, InstructionSchedClass::VecIntAlu, &skylake),
+            DecodedInsn::pure_classed(1 << 36, 1 << 37, InstructionSchedClass::VecIntAlu, &skylake),
+        ];
+        let mut uniform_order = [0usize; MAX_SCHED_REGION];
+        assert!(!schedule_region_into_with_model(
+            &uniform,
+            &skylake,
+            &mut uniform_order
+        ));
     }
 }

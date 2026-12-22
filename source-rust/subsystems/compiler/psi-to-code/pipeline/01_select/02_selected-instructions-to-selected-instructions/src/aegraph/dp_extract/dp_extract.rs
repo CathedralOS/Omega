@@ -25,8 +25,10 @@
 
 use selected_instruction_analyses::FunctionMachineContext;
 pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
-use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
-use selected_instructions::SelectedBlockId;
+use selected_instruction_analyses::simd_cost::{
+    PortPressure, RegisterBudget, ScheduleEntry, SimdProfile,
+};
+use selected_instructions::{InstructionSchedClass, SelectedBlockId};
 use target::{Architecture, NativeTarget};
 
 pub(super) mod bitwise;
@@ -67,33 +69,18 @@ impl IsaCostTable {
     // See aegraph/bytes/cost_calibrator.rs for the chains.
     pub(crate) const fn for_target(target: NativeTarget) -> Self {
         let simd = *SimdProfile::for_target(target);
-        match target.architecture {
-            Architecture::X86_64 => Self {
-                simd,
-                alu: OpCost::new(1, 1),
-                shift_bitwise: OpCost::new(1, 2),
-                shifted_alu: OpCost::new(2, 4),
-                lea_3op: OpCost::new(1, 2),
-                mul: OpCost::new(3, 4),
-                madd: OpCost::new(4, 4),
-                msub: OpCost::new(4, 4),
-                select: OpCost::new(2, 2),
-            },
-            Architecture::Aarch64
-            | Architecture::Alpha
-            | Architecture::Riscv64
-            | Architecture::Wasm32
-            | Architecture::Wasm64 => Self {
-                simd,
-                alu: OpCost::new(1, 1),
-                shift_bitwise: OpCost::new(1, 1),
-                shifted_alu: OpCost::new(1, 2),
-                lea_3op: OpCost::new(1, 2),
-                mul: OpCost::new(3, 2),
-                madd: OpCost::new(3, 2),
-                msub: OpCost::new(3, 2),
-                select: OpCost::new(1, 2),
-            },
+        Self {
+            simd,
+            alu: simd.entry(InstructionSchedClass::ScalarAlu).op_cost(),
+            shift_bitwise: simd.entry(InstructionSchedClass::ScalarShift).op_cost(),
+            shifted_alu: simd
+                .entry(InstructionSchedClass::ScalarShiftedAlu)
+                .op_cost(),
+            lea_3op: simd.entry(InstructionSchedClass::ScalarLea).op_cost(),
+            mul: simd.entry(InstructionSchedClass::ScalarMul).op_cost(),
+            madd: simd.entry(InstructionSchedClass::ScalarMadd).op_cost(),
+            msub: simd.entry(InstructionSchedClass::ScalarMadd).op_cost(),
+            select: simd.entry(InstructionSchedClass::ScalarSelect).op_cost(),
         }
     }
 }
@@ -279,6 +266,85 @@ impl TargetCostModel {
             ENode::VecMulF64x2(..) => simd.f64_mul,
             ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => simd.fp_fma,
         }
+    }
+
+    /// Exhaustive `InstructionSchedClass` for a single `ENode`.
+    #[inline]
+    pub(crate) const fn node_sched_class(node: ENode) -> InstructionSchedClass {
+        use InstructionSchedClass as Class;
+        match node {
+            ENode::External(_) | ENode::ExternalVec(_) => Class::ZeroIdiom,
+            ENode::Const(_) => Class::ScalarMove,
+            ENode::Add(_, _)
+            | ENode::Sub(_, _)
+            | ENode::SubImm(_, _)
+            | ENode::And(_, _)
+            | ENode::Or(_, _)
+            | ENode::Xor(_, _)
+            | ENode::Not(_)
+            | ENode::Zext(_, _)
+            | ENode::Sext(_, _) => Class::ScalarAlu,
+            ENode::AddImm(_, _) | ENode::AddShiftedLeft { .. } => Class::ScalarLea,
+            ENode::ShiftedAlu { .. } => Class::ScalarShiftedAlu,
+            ENode::ShlImm(_, _)
+            | ENode::ShrUImm(_, _)
+            | ENode::ShrSImm(_, _)
+            | ENode::AndMask(_, _)
+            | ENode::ExtractBits(..) => Class::ScalarShift,
+            ENode::Mul(_, _) | ENode::MulImm(_, _) => Class::ScalarMul,
+            ENode::Madd { .. } => Class::ScalarMadd,
+            ENode::Select { .. } => Class::ScalarSelect,
+            ENode::VecZero => Class::VecZero,
+            ENode::VecAddI16x8(..)
+            | ENode::VecSubI16x8(..)
+            | ENode::VecAddU32x4(..)
+            | ENode::VecSubI32x4(..)
+            | ENode::VecXorU64x2(..)
+            | ENode::VecXorU32x4(..)
+            | ENode::VecAndU32x4(..)
+            | ENode::VecOrU32x4(..)
+            | ENode::VecAndI16x8(..) => Class::VecIntAlu,
+            ENode::VecSraI16x8(..) | ENode::VecSraI32x4(..) => Class::VecShift,
+            ENode::VecSatAddI16x8(..) | ENode::VecSatSubI16x8(..) => Class::VecSatAlu,
+            ENode::VecMulI16x8(..) => Class::VecMulI16,
+            ENode::VecMulI32x4(..) => Class::VecMulI32,
+            ENode::VecMulAddI16x8 { .. } | ENode::VecMulSubI16x8 { .. } => Class::VecMlaI16,
+            ENode::VecMulAddI32x4 { .. } => Class::VecMlaI32,
+            ENode::VecNarrowI16x8ToU8x8Sat(_)
+            | ENode::VecSraNarrowI16x8ToU8x8Sat(..)
+            | ENode::VecPackI32x4PairToI16x8Sat(..) => Class::VecNarrow,
+            ENode::VecWidenU8x8ToI16x8(_) | ENode::VecWidenLowI16x8ToI32x4(_) => Class::VecWiden,
+            ENode::VecWidenHighI16x8ToI32x4(_) => Class::VecWidenHigh,
+            ENode::VecAddF32x4(..) | ENode::VecSubF32x4(..) => Class::VecF32Alu,
+            ENode::VecMulF32x4(..) => Class::VecF32Mul,
+            ENode::VecAddF64x2(..) | ENode::VecSubF64x2(..) => Class::VecF64Alu,
+            ENode::VecMulF64x2(..) => Class::VecF64Mul,
+            ENode::VecFmaF32x4 { .. } | ENode::VecFmaF64x2 { .. } => Class::VecFpFma,
+        }
+    }
+
+    /// Unified `ScheduleEntry` (latency, throughput, uops, execution port mask) for `node`.
+    #[inline]
+    pub(crate) const fn node_schedule_entry(&self, node: ENode) -> ScheduleEntry {
+        if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
+            return ScheduleEntry::ZERO;
+        }
+        let class = Self::node_sched_class(node);
+        let base = self.table.simd.entry(class);
+        let cost = self.node_cost(node);
+        let uops = if matches!(node, ENode::VecPackI32x4PairToI16x8Sat(..))
+            && matches!(self.arch, Architecture::Aarch64)
+        {
+            base.uops.saturating_mul(2)
+        } else {
+            base.uops
+        };
+        ScheduleEntry::new(
+            cost.latency as u16,
+            cost.recip_throughput_q4,
+            uops,
+            base.port_mask,
+        )
     }
 
     /// Cycle latency of executing a single `ENode` on the target ISA.

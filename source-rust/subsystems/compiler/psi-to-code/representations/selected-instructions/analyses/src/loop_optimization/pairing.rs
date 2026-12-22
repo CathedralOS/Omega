@@ -230,16 +230,36 @@ pub fn evaluate_paired_shape(
                 .saturating_mul(u32::from(profile.permute_cross_lane.recip_throughput_q4)),
         );
 
-    let total_shuffles = workload
+    let in_lane_shuffles = workload
         .in_lane_shuffles
         .saturating_mul(streams)
-        .saturating_mul(parts)
-        .saturating_add(inserts)
-        .saturating_add(extracts)
-        .saturating_add(pack_ops)
-        .saturating_add(unpack_ops)
-        .saturating_add(cross_permutes);
-    let shuffle_pressure_q4 = profile.shuffle_issue_q4(total_shuffles);
+        .saturating_mul(parts);
+    let mut shuffle_ports = crate::simd_cost::PortPressure::new();
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecShuffleInLane),
+        in_lane_shuffles,
+    );
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecLaneInsertReg),
+        inserts,
+    );
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecLaneExtractReg),
+        extracts,
+    );
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecLaneInsertMem),
+        pack_ops,
+    );
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecLaneExtractMem),
+        unpack_ops,
+    );
+    shuffle_ports.add_entry_repeated(
+        profile.entry(selected_instructions::InstructionSchedClass::VecPermuteCrossLane),
+        cross_permutes,
+    );
+    let shuffle_pressure_q4 = profile.port_issue_q4(&shuffle_ports);
 
     // Each separated upper half also needs its own load/store.
     let extra_pairing_instructions = pack_ops
