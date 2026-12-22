@@ -994,6 +994,8 @@ public machine lower_with_entry(
             |typing|::save_page(typed, @mutable prior);
             |prepare|::save_page(prepared, @mutable prior_facts);
             mutable scratch: |syntax|::ParsedText;
+            mutable scratch_types: |typing|::TypedPage;
+            mutable scratch_facts: |prepare|::PreparedPage;
             let records: ModuleResult = run_pass(
                 Pass::Records,
                 source,
@@ -1008,7 +1010,9 @@ public machine lower_with_entry(
                 typed,
                 prepared,
                 program,
-                @mutable scratch
+                @mutable scratch,
+                @mutable scratch_types,
+                @mutable scratch_facts
             );
             let lowered: ModuleResult = match records in ModuleResult::Complete {
                 false -> records,
@@ -1027,7 +1031,9 @@ public machine lower_with_entry(
                         typed,
                         prepared,
                         program,
-                        @mutable scratch
+                        @mutable scratch,
+                        @mutable scratch_types,
+                        @mutable scratch_facts
                     )
             };
             let result: ModuleResult = match lowered in ModuleResult::Complete {
@@ -1073,13 +1079,15 @@ machine run_pass(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram,
-    restored: @mutable |syntax|::ParsedText
+    restored: @mutable |syntax|::ParsedText,
+    scratch_types: @mutable |typing|::TypedPage,
+    scratch_facts: @mutable |prepare|::PreparedPage
 ) -> ModuleResult
     requires pages.length > 0 && facts.length > 0 {
     let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, 0, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, scratch_types, scratch_facts, 0, 0)
     }
 
     machine walk(
@@ -1094,6 +1102,8 @@ machine run_pass(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
         restored: @mutable |syntax|::ParsedText,
+        types: @mutable |typing|::TypedPage,
+        page: @mutable |prepare|::PreparedPage,
         index: u64,
         offset: u64
     ) -> ModuleResult
@@ -1113,22 +1123,37 @@ machine run_pass(
                     _ -> {
                         let next: u64 = index + 1;
                         let count: u64 = restored.roots.tables.expressions.count;
-                        mutable page: |prepare|::PreparedPage;
-                        mutable types: |typing|::TypedPage;
-                        let result: ModuleResult = match |typing|::unpack(@pages[1..], index, offset, count, @mutable types) && |prepare|::unpack(
+                        let result: ModuleResult = match |typing|::unpack(@pages[1..], index, offset, count, types) && |prepare|::unpack(
                                 @facts[1..],
                                 index,
                                 offset,
                                 count,
-                                @mutable page
+                                page
                             ) {
                             false -> ModuleResult::InvalidPage { source_id: id },
-                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], @types, @page, resolved, typed, prepared, program)
+                            true -> visit(pass, @bytes[start..end], restored, @bindings[index], types, page, resolved, typed, prepared, program)
                         };
                         transition {
                             offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
                             !(result in ModuleResult::Complete) -> result,
-                            _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, restored, next, offset + count)
+                            _ ->
+                                walk(
+                                    pass,
+                                    bytes,
+                                    additional,
+                                    bindings,
+                                    pages,
+                                    facts,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program,
+                                    restored,
+                                    types,
+                                    page,
+                                    next,
+                                    offset + count
+                                )
                         }
                     }
                 }
