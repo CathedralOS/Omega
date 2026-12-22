@@ -14558,6 +14558,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.data_is_public = is_public;
         self.data_is_opaque = is_opaque;
         self.data_asserts_multiplicity = 0;
+        self.data_is_erased = 0;
         self.data_multiplicity = OmegaDataMultiplicity::Affine;
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(4) }
@@ -14985,6 +14986,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine alias_target() {
+        // An alias has no nominal declaration to carry erased relevance.
+        transition self.data_is_erased {
+            0 -> ordinary_alias_target()
+            _ -> incomplete_root()
+        }
+    }
+    machine ordinary_alias_target() {
         self.type_consumer = OmegaTypeConsumer::AliasTarget;
         transition true { true -> begin_type_for(242) }
     }
@@ -15224,23 +15232,63 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine linear_property() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "linear") {
             1 -> property_value(OmegaDataMultiplicity::Linear)
+            _ -> other_property()
+        }
+    }
+    machine other_property() {
+        transition self.property_owner {
+            OmegaPropertyOwner::Data -> erased_property()
             _ -> incomplete_root()
         }
     }
+    machine erased_property() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "erased") {
+            1 -> data_relevance()
+            _ -> incomplete_root()
+        }
+    }
+    machine data_relevance() {
+        transition self.data_is_erased {
+            0 -> mark_data_erased()
+            _ -> conflicting_property()
+        }
+    }
+    machine mark_data_erased() {
+        self.data_is_erased = 1;
+        transition true { true -> consume_property() }
+    }
     machine property_value(value: OmegaDataMultiplicity) {
-        self.cursor = self.scan.next_cursor;
         transition self.property_owner {
             OmegaPropertyOwner::Data -> data_multiplicity(value)
             OmegaPropertyOwner::TypeParameter{slot} -> parameter_multiplicity(slot, value)
         }
     }
     machine data_multiplicity(value: OmegaDataMultiplicity) {
+        transition self.data_asserts_multiplicity {
+            0 -> set_data_multiplicity(value)
+            _ -> conflicting_property()
+        }
+    }
+    machine set_data_multiplicity(value: OmegaDataMultiplicity) {
         self.data_asserts_multiplicity = 1;
         self.data_multiplicity = value;
-        transition true { true -> scan_semantic(7) }
+        transition true { true -> consume_property() }
     }
     machine parameter_multiplicity(slot: i32, value: OmegaDataMultiplicity) {
+        transition self.static_parameters[slot].property {
+            OmegaMultiplicitySyntax::Unspecified -> set_parameter_multiplicity(slot, value)
+            _ -> conflicting_property()
+        }
+    }
+    machine set_parameter_multiplicity(slot: i32, value: OmegaDataMultiplicity) {
         self.static_parameters[slot].property = OmegaMultiplicitySyntax::Specified(value);
+        transition true { true -> consume_property() }
+    }
+    machine conflicting_property() {
+        transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, self.scan.token_start, self.scan.token_end) }
+    }
+    machine consume_property() {
+        self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(7) }
     }
     machine data_property_end_token() {
@@ -15264,7 +15312,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine data_property_after_comma() {
         transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> data_property_close()
-            OmegaTokenKind::Identifier -> additional_data_property()
+            OmegaTokenKind::Identifier -> data_property_name()
             _ -> incomplete_root()
         }
     }
@@ -15274,14 +15322,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             _ -> incomplete_root()
         }
     }
-    machine additional_data_property() {
-        transition (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "copy") == 1) ||
-            (self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "linear") == 1) {
-            true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedDataPropertyEnd, self.scan.token_start, self.scan.token_end)
-            _ -> incomplete_root()
-        }
-    }
-
     machine after_data_property() {
         self.cursor = self.scan.next_cursor;
         transition self.property_owner {
@@ -18042,6 +18082,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.data_items[self.data_count].case_count =
             self.data_case_count - self.data_first_case;
         self.data_items[self.data_count].multiplicity = self.data_multiplicity;
+        self.data_items[self.data_count].is_erased = self.data_is_erased;
         self.data_items[self.data_count].is_public = self.data_is_public;
         self.data_items[self.data_count].is_opaque = self.data_is_opaque;
         self.data_items[self.data_count].start = self.item_start;

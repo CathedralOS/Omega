@@ -19,8 +19,8 @@
 # identity check on the entry source; it is not a proof of the gate's
 # judgment. Changing an entry changes the packed customer and must update
 # every record together.
-OMEGA_PARSER_ENTRY_SIZE=200635
-OMEGA_PARSER_ENTRY_SHA256=c11130194f81ff7994cae9212badaa97f9bb22e170dad9f9f033edae12ebc5ab
+OMEGA_PARSER_ENTRY_SIZE=202306
+OMEGA_PARSER_ENTRY_SHA256=eeeb786d1a55f153a3d2253b75c8037e305784550d17b492fa8ec330c125aafe
 OMEGA_OUTCOME_ENTRY_SIZE=21963
 OMEGA_OUTCOME_ENTRY_SHA256=8670332fadde6dc964f67a8840804f9330614c574d99ae2e6e62780f436dbc63
 OMEGA_REQUEST_ENTRY_SIZE=4327

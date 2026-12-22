@@ -12,6 +12,19 @@ data Main {
 
 machine Main::main(@mutable self) {
     self.check_unit_ownership();
+    self.check_declaration_relevance("data A<T> [linear, erased] {} data B [erased, copy,] {} data C [erased] {} data Plain {}");
+    self.parser.parse_view("data A [erased, erased] {}");
+    self.check_syntax_refused(16, 22);
+    self.parser.parse_view("data A [copy, erased, linear] {}");
+    self.check_syntax_refused(22, 28);
+    self.parser.parse_view("data A [linear, linear] {}");
+    self.check_syntax_refused(16, 22);
+    self.parser.parse_view("data A<T [copy, linear]> {}");
+    self.check_syntax_refused(16, 22);
+    self.parser.parse_view("data A [linear, unknown] {}");
+    self.check_incomplete(16, 23);
+    self.parser.parse_view("data A [erased] = u8;");
+    self.check_incomplete(16, 17);
     self.check_field_relevance("data Page { base: address; proof [erased]: Region; length: u64; } data Result { case Ready(proof [erased]: Region, size: u64); }");
     self.check_value_binders("data Area<base:address, length:u64> { size:u64; } machine grant<T, n:u64, const width:u64>() {}");
     self.parser.parse_view("data Page { proof [erased] [erased]: u8; }");
@@ -3262,6 +3275,32 @@ machine Main::check_ranking_arguments(@mutable self, source: @[u8]) {
     let argument: i32 = self.parser.call_arguments[rank.first_view_argument + 1];
     self.check_integer_pattern_span(source, argument, "7u64");
     self.check_span_bounds(source, rank.start, rank.end, "terminates by n -> View::Bound(f(n), 7u64)");
+}
+
+machine Main::check_declaration_relevance(@mutable self, source: @[u8]) {
+    self.parser.parse_view(source);
+    self.check_complete();
+    assert self.parser.data_count == 4;
+    assert self.parser.data_items[0].is_erased == 1;
+    assert self.parser.data_items[1].is_erased == 1;
+    assert self.parser.data_items[2].is_erased == 1;
+    assert self.parser.data_items[3].is_erased == 0;
+    transition self.parser.data_items[0].multiplicity {
+        OmegaDataMultiplicity::Linear -> copied()
+        _ -> self.console.exit_process(1)
+    }
+    machine copied() {
+        transition self.parser.data_items[1].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> default_property()
+            _ -> self.console.exit_process(1)
+        }
+    }
+    machine default_property() {
+        transition self.parser.data_items[2].multiplicity {
+            OmegaDataMultiplicity::Affine -> {}
+            _ -> self.console.exit_process(1)
+        }
+    }
 }
 
 machine Main::check_field_relevance(@mutable self, source: @[u8]) {
