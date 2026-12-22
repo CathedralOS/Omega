@@ -167,13 +167,39 @@ public machine test_name_must_belong_to_the_writable_declaration(
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
-public machine test_ambiguous_name_across_machine_pages(
+public machine test_same_spelling_on_an_imported_page(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
     crashes? Trap {
     prepare_helper(workspace);
-    // A duplicate beyond the former 512-machine cutoff makes this name ambiguous.
+    workspace.resolved.symbol_count = 2;
+    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MACHINE;
+    workspace.resolved.symbol_name[1] = workspace.resolved.symbol_name[0];
+    workspace.resolved.machine_name_spans[1] = workspace.resolved.machine_name_spans[0];
+    workspace.resolved.machine_name_spans[1].source_id = 1;
+    workspace.program.machine_count = 2;
+    workspace.program.machines[1].sym_id = 2;
+    workspace.program.machines[1].block_start = 1;
+    workspace.program.machines[1].block_count = 1;
+    workspace.program.block_count = 2;
+    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
+    workspace.program.progress[1].may_diverge = true;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Changed);
+    require_true(workspace.planned.edit_count == 1);
+    // A second body claiming the writable declaration must prevent the edit.
+    workspace.resolved.machine_name_spans[1].source_id = 0;
+    require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
+    require_true(workspace.planned.edit_count == 0);
+}
+
+public machine test_ambiguous_declaration_across_machine_pages(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    prepare_helper(workspace);
+    // A duplicate beyond the former 512-machine cutoff makes this declaration ambiguous.
     workspace.program.machine_count = 513;
     workspace.program.machines[512].sym_id = 1;
     workspace.program.machines[512].block_count = 1;

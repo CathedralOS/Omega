@@ -23,26 +23,75 @@ public machine index(
     tokens: @[|rw_tokens|::CodeToken],
     allow_effect_edits: bool8,
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
-    table: @mutable Table,
-    cursor: u64
+    table: @mutable Table
 )
-    requires nodes.length <= program.machines.length
-    requires cursor <= tokens.length
-    terminates by tokens.length - cursor {
-    transition cursor == tokens.length {
+    requires nodes.length <= program.machines.length {
+    // Bind each machine at its authored name. Only duplicate bodies at
+    // the same root are ambiguous. Do not narrow effects until all bodies
+    // have been seen, including non-editable specializations.
+    bind(source, roots, resolved, program, tokens, table, 0, nodes.length);
+    select_effects(table, nodes, allow_effect_edits, 0, roots.count)
+}
+
+machine bind(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    tokens: @[|rw_tokens|::CodeToken],
+    table: @mutable Table,
+    slot: u64,
+    count: u64
+)
+    requires slot <= count && count <= program.machines.length
+    terminates by count - slot {
+    transition slot == count {
         true -> {},
         false -> {
-            let header: Header = header_at_token(source, roots, resolved, program, nodes.length, tokens, cursor);
-            match header.symbol != 0 && header.root < table.items.length && header.slot < nodes.length && nodes[header.slot].rewritable {
+            let header: Header = header_for_machine(source, roots, resolved, program.machines[slot].sym_id, slot, tokens);
+            let root: u64 = header.root;
+            match header.symbol != 0 && root < table.items.length {
                 true -> {
-                    table.items[header.root] = header;
-                    let editable: bool8 = allow_effect_edits && !header.has_type_parameters && header.clauses.count != 0;
-                    nodes[header.slot].may_suspend = retained(header.suspend_modality, editable) == true;
-                    nodes[header.slot].may_block = retained(header.block_modality, editable) == true;
+                    match table.items[root].symbol == 0 {
+                        true -> {
+                            table.items[root] = header;
+                        },
+                        false -> {
+                            table.items[root].slot = count;
+                        }
+                    };
                 },
                 false -> {}
             };
-            index(source, roots, resolved, program, tokens, allow_effect_edits, nodes, table, cursor + 1)
+            bind(source, roots, resolved, program, tokens, table, slot + 1, count)
+        }
+    }
+}
+
+machine select_effects(
+    table: @mutable Table,
+    nodes: @mutable [|rw_analysis|::MachineEffectNode],
+    allow_effect_edits: bool8,
+    root: u64,
+    count: u64
+)
+    requires root <= count
+    terminates by count - root {
+    transition {
+        root == count || root >= table.items.length -> {},
+        _ -> {
+            let header: Header = table.items[root];
+            match {
+                header.symbol == 0 || header.slot >= nodes.length || !nodes[header.slot].rewritable -> {
+                    table.items[root] = Header { .. };
+                },
+                _ -> {
+                    let editable: bool8 = allow_effect_edits && !header.has_type_parameters && header.clauses.count != 0;
+                    nodes[header.slot].may_suspend = retained(header.suspend_modality, editable) == true;
+                    nodes[header.slot].may_block = retained(header.block_modality, editable) == true;
+                }
+            };
+            select_effects(table, nodes, allow_effect_edits, root + 1, count)
         }
     }
 }
@@ -52,37 +101,6 @@ machine retained(
     editable: bool8
 ) -> bool8 {
     modality != |semantics|::MODALITY_NEVER && !(editable && modality == |semantics|::MODALITY_MAY)
-}
-
-machine unique_machine_slot(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    name_bytes: @[u8],
-    slot: u64,
-    machine_count: u64,
-    found_slot: u64,
-    match_count: u64
-) -> u64
-    requires slot <= machine_count
-    requires machine_count <= program.machines.length
-    terminates by machine_count - slot {
-    transition slot == machine_count {
-        true ->
-            match match_count == 1u64 {
-                true -> found_slot,
-                false -> machine_count
-            },
-        false -> {
-            let symbol: u32 = program.machines[slot].sym_id;
-            let symbol_slot: u64 = (symbol as u64) -| 1u64;
-            let matched: bool8 = symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
-                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], name_bytes);
-            transition matched {
-                true -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, slot, match_count +| 1u64),
-                false -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, found_slot, match_count)
-            }
-        }
-    }
 }
 
 // The assembly parser represents a graph as one entry statement. An empty
@@ -118,80 +136,101 @@ public data Header [copy] {
 // symbol back to the exact name in the writable root page (source ID zero).
 machine checked_header(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    root: u64,
+    is_public: bool8,
     symbol: u32,
     machine_slot: u64,
     keyword: |rw_tokens|::CodeToken,
     name: |rw_tokens|::CodeToken
 ) -> Header {
     let none: Header = Header { .. };
-    let id: u64 = symbol as u64;
     transition {
-        id == 0 || id > resolved.symbol_count as u64 || id > |resolved_table|::MAX_SYMBOLS -> none,
-        _ -> {
-            let slot: u64 = id - 1;
-            let root: u64 = resolved.symbol_decl_index[slot] as u64;
-            let location: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
-            transition {
-                location.source_id != 0 -> none,
-                location.span.start != name.start || location.span.end != name.start +| name.len -> none,
-                root >= roots.count || root >= roots.items.length -> none,
-                _ ->
-                    match roots.items[root] {
-                        |parser|::Root::Machine { declaration } ->
-                            match {
-                                declaration.boundary || declaration.bodyless -> none,
-                                declaration.span.source_id != 0 || declaration.span.span.start > location.span.start || location.span.end > declaration.span.span.end ->
-                                    none,
-                                !ordinary_body(@roots.tables.statements, declaration.statements) -> none,
-                                _ ->
-                                    Header {
-                                        machine_span: |rw_plan|::ByteSpan { start: keyword.start, end: keyword.start +| keyword.len },
-                                        slot: machine_slot,
-                                        root: root,
-                                        symbol: symbol,
-                                        clauses: match resolved.symbol_is_public[slot] || declaration.is_public || declaration.satisfies_clause.arena_index != 0 {
-                                            true -> |spans|::PageHandleSpan { .. },
-                                            false -> declaration.clauses
-                                        },
-                                        suspend_modality: declaration.suspend_modality,
-                                        block_modality: declaration.block_modality,
-                                        has_type_parameters: declaration.generics.type_parameters.count != 0
-                                    }
-                            },
-                        _ -> none
-                    }
+        root >= roots.count || root >= roots.items.length -> none,
+        _ ->
+            match roots.items[root] {
+                |parser|::Root::Machine { declaration } ->
+                    match {
+                        declaration.boundary || declaration.bodyless -> none,
+                        declaration.span.source_id != 0 || declaration.span.span.start > name.start || name.start +| name.len > declaration.span.span.end ->
+                            none,
+                        !ordinary_body(@roots.tables.statements, declaration.statements) -> none,
+                        _ ->
+                            Header {
+                                machine_span: |rw_plan|::ByteSpan { start: keyword.start, end: keyword.start +| keyword.len },
+                                slot: machine_slot,
+                                root: root,
+                                symbol: symbol,
+                                clauses: match is_public || declaration.is_public || declaration.satisfies_clause.arena_index != 0 {
+                                    true -> |spans|::PageHandleSpan { .. },
+                                    false -> declaration.clauses
+                                },
+                                suspend_modality: declaration.suspend_modality,
+                                block_modality: declaration.block_modality,
+                                has_type_parameters: declaration.generics.type_parameters.count != 0
+                            }
+                    },
+                _ -> none
+            }
+    }
+}
+
+// Tokens come from a single scan in byte order. Find the spelling
+// at the resolved source offset, never by scanning for a name.
+machine token_at(
+    tokens: @[|rw_tokens|::CodeToken],
+    start: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= tokens.length
+    terminates by high - low {
+    transition low == high {
+        true -> low,
+        false -> {
+            let middle: u64 = low + (high - low) / 2;
+            transition tokens[middle].start < start {
+                true -> token_at(tokens, start, middle + 1, high),
+                false -> token_at(tokens, start, low, middle)
             }
         }
     }
 }
 
-machine header_at_token(
+machine header_for_machine(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    machine_count: u64,
-    code_tokens: @[|rw_tokens|::CodeToken],
-    cursor: u64
-) -> Header
-    requires machine_count <= program.machines.length
-    requires cursor < code_tokens.length {
+    symbol: u32,
+    machine_slot: u64,
+    tokens: @[|rw_tokens|::CodeToken]
+) -> Header {
     let none: Header = Header { .. };
+    let id: u64 = symbol as u64;
     transition {
-        code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> none,
+        id == 0 || symbol > resolved.symbol_count || id > |resolved_table|::MAX_SYMBOLS -> none,
+        resolved.symbol_kind[id - 1] != |resolved_table|::KIND_MACHINE -> none,
         _ -> {
-            let name_token: |rw_tokens|::CodeToken = code_tokens[cursor + 1];
-            let start: u64 = name_token.start;
-            let length: u64 = name_token.len;
-            match name_token.kind == |rw_tokens|::TOK_IDENT && start <= source.length && length <= source.length - start {
-                false -> none,
-                true -> {
-                    let name: @[u8] = @source[start..start + length];
-                    let slot: u64 = unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0);
-                    match slot < machine_count {
-                        true -> checked_header(roots, resolved, program.machines[slot].sym_id, slot, code_tokens[cursor], name_token),
-                        false -> none
+            let name: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[id - 1];
+            let start: u64 = name.span.start;
+            let end: u64 = name.span.end;
+            transition {
+                name.source_id != 0 || start >= end || end > source.length -> none,
+                !|resolved_table|::name_equals(@resolved.names, resolved.symbol_name[id - 1], @source[start..end]) -> none,
+                _ -> {
+                    let at: u64 = token_at(tokens, start, 0, tokens.length);
+                    transition {
+                        at == 0 || at >= tokens.length || tokens[at - 1].kind != |rw_tokens|::TOK_MACHINE -> none,
+                        tokens[at].kind != |rw_tokens|::TOK_IDENT || tokens[at].start != start || tokens[at].len != end - start -> none,
+                        _ ->
+                            checked_header(
+                                roots,
+                                resolved.symbol_decl_index[id - 1] as u64,
+                                resolved.symbol_is_public[id - 1],
+                                symbol,
+                                machine_slot,
+                                tokens[at - 1],
+                                tokens[at]
+                            )
                     }
                 }
             }
