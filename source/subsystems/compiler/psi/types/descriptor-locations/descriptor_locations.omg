@@ -28,8 +28,8 @@ public data DescriptorPathSegment [copy] {
 
 public data DescriptorLocation [copy] {
     root: u32;
-    path: [DescriptorPathSegment; 8];
-    path_len: u64;
+    start: u64;
+    end: u64;
 }
 
 public data FieldOverlapPair [copy] {
@@ -38,8 +38,10 @@ public data FieldOverlapPair [copy] {
 }
 
 public data TransportResult [copy] {
-    present: bool8;
-    location: DescriptorLocation;
+    case Invalid;
+    case OutsideSource;
+    case Full;
+    case Transported(location: DescriptorLocation);
 }
 
 public machine seg_field(
@@ -180,45 +182,122 @@ public machine segment_lt(
 public machine location_whole(
     root: u32
 ) -> DescriptorLocation {
-    mutable loc: DescriptorLocation;
-    loc.root = root;
-    loc.path_len = 0u64;
-    loc
+    DescriptorLocation { root: root, .. }
 }
 
-machine path_eq_step(
-    a: [DescriptorPathSegment; 8],
-    b: [DescriptorPathSegment; 8],
-    segment_index: u64,
-    segment_count: u64
-) -> bool8
-    requires segment_index <= segment_count
-    requires segment_count <= 8u64
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
-        true -> true,
+// Prefixes compare segment identity. Shared storage does not imply containment.
+public machine location_contains(
+    paths: @[DescriptorPathSegment],
+    outer: DescriptorLocation,
+    inner: DescriptorLocation
+) -> bool8 {
+    suffix(paths, outer, inner).present
+}
+
+data Suffix [copy] {
+    present: bool8;
+    start: u64;
+}
+
+machine suffix(
+    paths: @[DescriptorPathSegment],
+    outer: DescriptorLocation,
+    inner: DescriptorLocation
+) -> Suffix {
+    transition outer.root == inner.root && outer.start <= outer.end && outer.end <= paths.length && inner.start <= inner.end && inner.end <= paths.length {
+        true -> prefix(paths, outer.start, outer.end, inner.start, inner.end),
+        false -> Suffix { .. }
+    }
+}
+
+machine prefix(
+    paths: @[DescriptorPathSegment],
+    a: u64,
+    a_end: u64,
+    b: u64,
+    b_end: u64
+) -> Suffix
+    requires a <= a_end && a_end <= paths.length && b <= b_end && b_end <= paths.length
+    terminates by a_end - a {
+    transition {
+        a == a_end -> Suffix { present: true, start: b },
+        b == b_end || !segment_eq(paths[a], paths[b]) -> Suffix { .. },
+        _ -> prefix(paths, a + 1u64, a_end, b + 1u64, b_end)
+    }
+}
+
+// A captured path can retain a range or representation view. Only paths
+// composed entirely of declared structural steps are also canonical.
+public data PathProperties [copy] {
+    canonical: bool8;
+    captured: bool8;
+}
+
+public machine classify_path(
+    paths: @[DescriptorPathSegment],
+    loc: DescriptorLocation
+) -> PathProperties {
+    transition loc.start <= loc.end && loc.end <= paths.length {
+        false -> PathProperties { .. },
+        true -> classify(paths, loc.start, loc.end, true)
+    }
+}
+
+machine classify(
+    paths: @[DescriptorPathSegment],
+    i: u64,
+    end: u64,
+    canonical: bool8
+) -> PathProperties
+    requires i <= end && end <= paths.length
+    terminates by end - i {
+    transition i == end {
+        true -> PathProperties { canonical: canonical, captured: true },
         false -> {
-            transition !segment_eq(a[segment_index], b[segment_index]) {
-                true -> false,
-                false -> path_eq_step(a, b, segment_index + 1u64, segment_count)
+            let kind: u8 = paths[i].kind;
+            transition {
+                kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE || kind == SEG_REFERENT -> classify(paths, i + 1u64, end, canonical),
+                kind == SEG_FIXED_RANGE || kind == SEG_REPR_VIEW -> classify(paths, i + 1u64, end, false),
+                _ -> PathProperties { .. }
             }
         }
     }
 }
 
-public machine location_contains(
-    outer: DescriptorLocation,
-    inner: DescriptorLocation
-) -> bool8 {
-    transition outer.path_len > 8u64 || inner.path_len > 8u64 || outer.root != inner.root {
-        true -> false,
-        false -> {
-            transition outer.path_len == 0u64 {
-                true -> true,
-                false -> {
-                    transition inner.path_len < outer.path_len {
-                        true -> false,
-                        false -> path_eq_step(outer.path, inner.path, 0u64, outer.path_len)
+// Append destination + the part of loc below source. All inputs must be
+// entirely inside the published prefix. Check space for both pieces before
+// writing either, so refusal leaves the caller's arena unchanged.
+public machine location_transported(
+    paths: @mutable [DescriptorPathSegment],
+    used: u64,
+    loc: DescriptorLocation,
+    source: DescriptorLocation,
+    destination: DescriptorLocation
+) -> TransportResult {
+    transition {
+        used > paths.length || loc.end > used || source.end > used || destination.end > used -> TransportResult::Invalid,
+        loc.start > loc.end || source.start > source.end || destination.start > destination.end -> TransportResult::Invalid,
+        _ -> {
+            let tail: Suffix = suffix(@paths[..], source, loc);
+            let prefix_len: u64 = destination.end - destination.start;
+            transition {
+                !tail.present -> TransportResult::OutsideSource,
+                tail.start > loc.end -> TransportResult::Invalid,
+                prefix_len > paths.length - used -> TransportResult::Full,
+                _ -> {
+                    let split: u64 = used + prefix_len;
+                    let count: u64 = loc.end - tail.start;
+                    transition split <= 18446744073709551615u64 - count && count <= paths.length - split {
+                        false -> TransportResult::Full,
+                        true -> {
+                            let end: u64 = split + count;
+                            transition copy_path(paths, destination.start, destination.end, used) && copy_path(paths, tail.start, loc.end, split) {
+                                false -> TransportResult::Invalid,
+                                true -> TransportResult::Transported {
+                                        location: DescriptorLocation { root: destination.root, start: used, end: end }
+                                    }
+                            }
+                        }
                     }
                 }
             }
@@ -226,104 +305,20 @@ public machine location_contains(
     }
 }
 
-machine path_is_canonical_step(
-    path: [DescriptorPathSegment; 8],
-    segment_index: u64,
-    segment_count: u64
+machine copy_path(
+    paths: @mutable [DescriptorPathSegment],
+    src: u64,
+    end: u64,
+    out: u64
 ) -> bool8
-    requires segment_index <= segment_count
-    requires segment_count <= 8u64
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
-        true -> true,
-        false -> {
-            let segment_kind: u8 = path[segment_index].kind;
-            transition segment_kind == SEG_FIELD || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_CASE || segment_kind == SEG_REFERENT {
-                false -> false,
-                true -> path_is_canonical_step(path, segment_index + 1u64, segment_count)
-            }
-        }
-    }
-}
-
-public machine path_is_canonical(
-    loc: DescriptorLocation
-) -> bool8 {
-    transition loc.path_len > 8u64 {
-        true -> false,
-        false -> path_is_canonical_step(loc.path, 0u64, loc.path_len)
-    }
-}
-
-machine path_is_captured_step(
-    path: [DescriptorPathSegment; 8],
-    segment_index: u64,
-    segment_count: u64
-) -> bool8
-    requires segment_index <= segment_count
-    requires segment_count <= 8u64
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
-        true -> true,
-        false -> {
-            let segment_kind: u8 = path[segment_index].kind;
-            let captured_kind: bool8 = segment_kind == SEG_FIELD || segment_kind == SEG_CASE || segment_kind == SEG_FIXED_INDEX || segment_kind == SEG_FIXED_RANGE
-                || segment_kind == SEG_REPR_VIEW || segment_kind == SEG_REFERENT;
-            transition captured_kind {
-                false -> false,
-                true -> path_is_captured_step(path, segment_index + 1u64, segment_count)
-            }
-        }
-    }
-}
-
-public machine location_is_captured(
-    loc: DescriptorLocation
-) -> bool8 {
-    transition loc.path_len > 8u64 {
-        true -> false,
-        false -> path_is_captured_step(loc.path, 0u64, loc.path_len)
-    }
-}
-
-machine copy_suffix_step(
-    source_path: @[DescriptorPathSegment],
-    source_index: u64,
-    source_length: u64,
-    destination_path: @mutable [DescriptorPathSegment],
-    destination_index: u64
-) -> u64
-    requires source_index <= source_length
-    requires source_length <= source_path.length
-    requires destination_index <= destination_path.length
-    ensures result <= destination_path.length
-    terminates by source_length - source_index {
-    transition source_index == source_length || destination_index == destination_path.length {
-        true -> destination_index,
-        false -> {
-            destination_path[destination_index] = source_path[source_index];
-            copy_suffix_step(source_path, source_index + 1u64, source_length, destination_path, destination_index + 1u64)
-        }
-    }
-}
-
-public machine location_transported(
-    loc: DescriptorLocation,
-    source: DescriptorLocation,
-    destination: DescriptorLocation
-) -> TransportResult {
-    transition !location_contains(source, loc) || source.path_len > 8u64 || loc.path_len > 8u64 || destination.path_len > 8u64 || source.path_len > loc.path_len {
-        true -> TransportResult { present: false, location: location_whole(0u32) },
-        false -> {
-            let suffix_length: u64 = loc.path_len - source.path_len;
-            transition destination.path_len > 8u64 - suffix_length {
-                true -> TransportResult { present: false, location: location_whole(0u32) },
-                false -> {
-                    mutable output: DescriptorLocation = destination;
-                    output.path_len = copy_suffix_step(@loc.path[..], source.path_len, loc.path_len, @mutable output.path[..], destination.path_len);
-                    TransportResult { present: true, location: output }
-                }
-            }
+    requires src <= end && end <= paths.length
+    terminates by end - src {
+    transition {
+        src == end -> true,
+        out >= paths.length -> false,
+        _ -> {
+            paths[out] = paths[src];
+            copy_path(paths, src + 1u64, end, out + 1u64)
         }
     }
 }
@@ -386,52 +381,29 @@ machine may_overlap_step(
     transition segment_index == left_len || segment_index == right_len {
         true -> true,
         false -> {
-            let left_segment: DescriptorPathSegment = left[segment_index];
-            let right_segment: DescriptorPathSegment = right[segment_index];
-            transition segment_eq(left_segment, right_segment) {
-                true -> may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
-                false -> {
-                    transition left_segment.kind == SEG_FIELD && right_segment.kind == SEG_FIELD {
-                        true -> fields_intersect_step(overlaps, 0u64, overlaps_len, left_segment.a, right_segment.a),
-                        false -> {
-                            transition left_segment.kind == SEG_FIXED_RANGE && right_segment.kind == SEG_FIXED_RANGE {
-                                true -> {
-                                    left_segment.a >= left_segment.b || right_segment.a >= right_segment.b || (left_segment.a < right_segment.b
-                                        && right_segment.a < left_segment.b)
-                                },
-                                false -> {
-                                    transition left_segment.kind == SEG_FIXED_RANGE && right_segment.kind == SEG_FIXED_INDEX {
-                                        true -> {
-                                            left_segment.a >= left_segment.b || (left_segment.a <= right_segment.a && right_segment.a < left_segment.b)
-                                        },
-                                        false -> {
-                                            transition left_segment.kind == SEG_FIXED_INDEX && right_segment.kind == SEG_FIXED_RANGE {
-                                                true -> {
-                                                    right_segment.a >= right_segment.b || (right_segment.a <= left_segment.a && left_segment.a < right_segment.b)
-                                                },
-                                                false -> {
-                                                    transition (is_dynamic_elem(left_segment.kind) && is_any_elem_index(right_segment.kind)) || (left_segment.kind == SEG_FIXED_INDEX
-                                                            && is_dynamic_elem(right_segment.kind)) {
-                                                        true -> may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
-                                                        false -> {
-                                                            let disjoint: bool8 = (left_segment.kind == SEG_FIXED_INDEX && right_segment.kind == SEG_FIXED_INDEX)
-                                                                || (left_segment.kind == SEG_EXTENT && is_extent_disjoint_other(right_segment.kind))
-                                                                || (is_extent_disjoint_other(left_segment.kind) && right_segment.kind == SEG_EXTENT);
-                                                            !disjoint
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let a: DescriptorPathSegment = left[segment_index];
+            let b: DescriptorPathSegment = right[segment_index];
+            transition {
+                segment_eq(a, b) || (is_dynamic_elem(a.kind) && is_any_elem_index(b.kind)) || (is_dynamic_elem(b.kind) && is_any_elem_index(a.kind)) ->
+                    may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
+                a.kind == SEG_FIELD && b.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_len, a.a, b.a),
+                a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_RANGE -> a.a >= a.b || b.a >= b.b || (a.a < b.b && b.a < a.b),
+                a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_INDEX -> range_at(a, b.a),
+                a.kind == SEG_FIXED_INDEX && b.kind == SEG_FIXED_RANGE -> range_at(b, a.a),
+                a.kind == SEG_EXTENT -> !is_extent_disjoint_other(b.kind),
+                b.kind == SEG_EXTENT -> !is_extent_disjoint_other(a.kind),
+                _ -> a.kind != SEG_FIXED_INDEX || b.kind != SEG_FIXED_INDEX
             }
         }
     }
+}
+
+// An empty or inverted interval cannot establish disjointness.
+machine range_at(
+    window: DescriptorPathSegment,
+    index: u64
+) -> bool8 {
+    window.a >= window.b || (window.a <= index && index < window.b)
 }
 
 public machine may_overlap(

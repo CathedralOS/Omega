@@ -124,53 +124,108 @@ public machine ordering_containment_transport_test(
     require_true(|dl|::segment_lt(s_rv0, s_rv1));
 
     // Containment and transport: transport root=1 [f1, i0] from source=(root=1 [f1]) to dest=(root=2 [f2]) -> root=2 [f2, i0].
-    mutable src: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    src.path[0u64] = s_f1;
-    src.path_len = 1u64;
-
-    mutable inner: |dl|::DescriptorLocation = src;
-    inner.path[1u64] = s_i0;
-    inner.path_len = 2u64;
-
-    mutable dst: |dl|::DescriptorLocation = |dl|::location_whole(2u32);
-    dst.path[0u64] = s_f2;
-    dst.path_len = 1u64;
-
-    require_true(|dl|::path_is_canonical(inner));
-    require_true(|dl|::location_is_captured(inner));
-    require_true(|dl|::location_contains(src, inner));
-    require_true(!|dl|::location_contains(inner, src));
-
-    let tr: |dl|::TransportResult = |dl|::location_transported(inner, src, dst);
-    require_true(tr.present && tr.location.root == 2u32 && tr.location.path_len == 2u64);
-    require_true(|dl|::segment_eq(tr.location.path[0u64], s_f2) && |dl|::segment_eq(tr.location.path[1u64], s_i0));
-
-    // Extent is neither canonical nor captured.
-    mutable ext_loc: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    ext_loc.path[0u64] = s_ext;
-    ext_loc.path_len = 1u64;
-    require_true(!|dl|::path_is_canonical(ext_loc));
-    require_true(!|dl|::location_is_captured(ext_loc));
-
-    // Negative twins: unknown segment kind, oversized path_len, and overflowing transport fail closed.
-    mutable bad_kind_loc: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    bad_kind_loc.path[0u64] = |dl|::DescriptorPathSegment { kind: 99u8, a: 0u64, b: 0u64, has_c: false, c: 0u8 };
-    bad_kind_loc.path_len = 1u64;
-    require_true(!|dl|::location_is_captured(bad_kind_loc));
-
-    mutable over_outer: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    over_outer.path_len = 9u64;
-    mutable full_inner: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
-    full_inner.path_len = 8u64;
-    require_true(!|dl|::location_contains(over_outer, full_inner));
-    require_true(!|dl|::path_is_canonical(over_outer));
-    require_true(!|dl|::location_is_captured(over_outer));
-
-    mutable deep_dst: |dl|::DescriptorLocation = |dl|::location_whole(2u32);
-    deep_dst.path_len = 8u64;
-    let tr_over: |dl|::TransportResult = |dl|::location_transported(inner, src, deep_dst);
-    require_true(!tr_over.present);
+    mutable paths: [|dl|::DescriptorPathSegment; 7];
+    paths[0u64] = s_f1;
+    paths[1u64] = s_i0;
+    paths[2u64] = s_f2;
+    paths[3u64] = s_ext;
+    paths[4u64] = s_r01;
+    let src: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, end: 1u64, .. };
+    let inner: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, end: 2u64, .. };
+    let dst: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 2u32, start: 2u64, end: 3u64 };
+    let whole: |dl|::DescriptorLocation = |dl|::location_whole(1u32);
+    let props: |dl|::PathProperties = |dl|::classify_path(@paths[..], inner);
+    require_true(props.canonical && props.captured);
+    require_true(|dl|::location_contains(@paths[..], whole, inner));
+    require_true(!|dl|::location_contains(@paths[..], whole, dst));
+    require_true(|dl|::location_contains(@paths[..], src, inner));
+    require_true(!|dl|::location_contains(@paths[..], inner, src));
+    let tr: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 5u64, inner, src, dst);
+    match tr {
+        |dl|::TransportResult::Transported { location } -> {
+            require_true(location.root == 2u32 && location.start == 5u64 && location.end == 7u64);
+            require_true(|dl|::location_contains(@paths[..], dst, location));
+            require_true(|dl|::segment_eq(paths[5u64], s_f2) && |dl|::segment_eq(paths[6u64], s_i0));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let ext: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, start: 3u64, end: 4u64 };
+    let extent: |dl|::PathProperties = |dl|::classify_path(@paths[..], ext);
+    require_true(!extent.canonical && !extent.captured);
+    let span: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 1u32, start: 4u64, end: 5u64 };
+    let range: |dl|::PathProperties = |dl|::classify_path(@paths[..], span);
+    require_true(!range.canonical && range.captured);
+    paths[4u64] = s_rv1;
+    let view: |dl|::PathProperties = |dl|::classify_path(@paths[..], span);
+    require_true(!view.canonical && view.captured);
+    paths[4u64] = |dl|::DescriptorPathSegment { kind: 99u8, .. };
+    require_true(!|dl|::classify_path(@paths[..], span).captured);
     bufs.left[0u64] = s_f1;
+}
+
+public machine transport_deep_paths(
+    bufs: @mutable TestBufs
+)
+    satisfies DescriptorLocationsTests::run
+    crashes? Trap {
+    mutable paths: [|dl|::DescriptorPathSegment; 165];
+    paths[0u64] = |dl|::seg_field(17u64);
+    paths[79u64] = |dl|::seg_case(3u64);
+    paths[80u64] = |dl|::seg_fixed_index(11u64);
+    paths[81u64] = |dl|::seg_referent();
+    paths[82u64] = |dl|::seg_field(22u64);
+    let loc: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 81u64, .. };
+    let src: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 1u64, .. };
+    let dst: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 7u32, start: 81u64, end: 83u64 };
+    let reversed: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, start: 10u64, end: 9u64 };
+    let outside: |dl|::DescriptorLocation = |dl|::DescriptorLocation { root: 9u32, end: 166u64, .. };
+    require_true(!|dl|::location_contains(@paths[..], reversed, loc));
+    require_true(!|dl|::classify_path(@paths[..], outside).canonical);
+    let bad: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 82u64, loc, src, dst);
+    require_true(
+        match bad {
+            |dl|::TransportResult::Invalid -> true,
+            _ -> false
+        }
+    );
+    let unrelated: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 83u64, loc, dst, src);
+    require_true(
+        match unrelated {
+            |dl|::TransportResult::OutsideSource -> true,
+            _ -> false
+        }
+    );
+    let short: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..164], 83u64, loc, src, dst);
+    require_true(
+        match short {
+            |dl|::TransportResult::Full -> true,
+            _ -> false
+        }
+    );
+    require_true(paths[83u64].kind == |dl|::SEG_FIELD);
+    let result: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 83u64, loc, src, dst);
+    match result {
+        |dl|::TransportResult::Transported { location } -> {
+            require_true(location.root == 7u32 && location.start == 83u64 && location.end == 165u64);
+            require_true(|dl|::location_contains(@paths[..], dst, location));
+            require_true(|dl|::classify_path(@paths[..], location).canonical);
+            require_true(|dl|::segment_eq(paths[163u64], paths[79u64]) && |dl|::segment_eq(paths[164u64], paths[80u64]));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let whole: |dl|::DescriptorLocation = |dl|::location_whole(5u32);
+    let empty: |dl|::TransportResult = |dl|::location_transported(@mutable paths[..], 165u64, src, src, whole);
+    require_true(
+        match empty {
+            |dl|::TransportResult::Transported { location } -> location.root == 5u32 && location.end == location.start,
+            _ -> false
+        }
+    );
+    bufs.left[0u64] = paths[0u64];
 }
 
 // Test 3: Published segment byte tags, little-endian payloads, and retired tag rejection.
@@ -222,16 +277,4 @@ public machine path_encoding_test(
     require_true(!|pe|::segment_tag_is_valid(11u8));
     require_true(!|pe|::segment_tag_is_valid(255u8));
     require_true(|pe|::segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
-}
-
-public machine test_wired_descriptor_locations_entrypoints(
-    bufs: @mutable TestBufs
-)
-    satisfies DescriptorLocationsTests::run
-    crashes? Trap {
-    let seg: |dl|::DescriptorPathSegment = |dl|::seg_field(7u64);
-    require_true(seg.kind == |dl|::SEG_FIELD && seg.a == 7u64);
-    require_true(|pe|::segment_tag_is_valid(|pe|::TAG_ALL_ELEMENTS));
-    require_true(!|pe|::segment_tag_is_valid(255u8));
-    let _bufs_used: u64 = bufs.bytes.length;
 }
