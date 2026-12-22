@@ -54,24 +54,13 @@ pub fn pre_encode_module(module: &TerminalModule) -> Result<PreEncodedTerminalMo
     })
 }
 
-// Strictly in-memory memoization of synchronization scans over an immutable
-// `ClosedTerminalModule`. Never serialized or trusted from wire bytes: every
-// freshly constructed or decoded module starts empty and computes its verdict
-// directly from `&self.module` on first query.
-#[derive(Debug, Default)]
-struct SynchronizationVerdict {
-    preparation: std::sync::OnceLock<Result<(), String>>,
-    native_default_entry: std::sync::OnceLock<Option<(u64, u8)>>,
-}
-
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     module: Arc<TerminalModule>,
     types: ClosedTypeCatalog,
     bytes: Arc<Vec<u8>>,           // Canonical semantic wire bytes for `module`.
     identity: TerminalPsiIdentity, // Vocabulary marker + fingerprint over `bytes`.
-    synchronization: crate::SynchronizationReport, // Computed at close/decode; compatibility data only, never authority.
-    synchronization_verdict: Arc<SynchronizationVerdict>, // In-memory-only synchronization verdict evaluated once over immutable `module`.
+    synchronization: crate::synchronization::ClosedSynchronization,
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
@@ -112,8 +101,7 @@ impl ClosedTerminalModule {
     /// [`pre_encode_module`].
     pub fn from_pre_encoded(module: TerminalModule, pre_encoded: PreEncodedTerminalModule) -> Self {
         Self {
-            synchronization: crate::SynchronizationReport::inspect(&module),
-            synchronization_verdict: Arc::default(),
+            synchronization: crate::synchronization::ClosedSynchronization::inspect(&module),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -167,8 +155,7 @@ impl ClosedTerminalModule {
             program_fingerprint: terminal_wire::sealing::encoded_fingerprint(&module, &bytes),
         };
         Self {
-            synchronization: crate::SynchronizationReport::inspect(&module),
-            synchronization_verdict: Arc::default(),
+            synchronization: crate::synchronization::ClosedSynchronization::inspect(&module),
             package_policies: None,
             build_waits: None,
             module: Arc::new(module),
@@ -278,37 +265,23 @@ impl ClosedTerminalModule {
 
     /// Compatibility data only. This cannot authorize interpretation or lowering.
     pub const fn synchronization_report(&self) -> crate::SynchronizationReport {
-        self.synchronization
+        self.synchronization.report
     }
 
     pub fn module(&self) -> &TerminalModule {
         &self.module
     }
 
-    /// Runs `admit_psi_preparation` directly over the immutable `TerminalModule`,
-    /// memoizing the verdict in memory so repeated checks on the same closed
-    /// module avoid re-scanning every machine and operation.
     pub fn admit_psi_preparation(&self) -> Result<(), String> {
-        self.synchronization_verdict
-            .preparation
-            .get_or_init(|| crate::synchronization::admit_psi_preparation(&self.module))
-            .clone()
+        self.synchronization.admit_preparation()
     }
 
-    /// Runs `first_unreviewed_publication_row` directly over the immutable
-    /// `TerminalModule`, memoizing the default-entry verdict in memory while
-    /// computing non-default roots fresh.
     pub fn first_unreviewed_publication_row(
         &self,
         root: Option<terminal_psi::TargetMachineCallable>,
     ) -> Option<(u64, u8)> {
         if root == self.module.entry {
-            *self
-                .synchronization_verdict
-                .native_default_entry
-                .get_or_init(|| {
-                    crate::synchronization::first_unreviewed_publication_row(&self.module, root)
-                })
+            self.synchronization.native
         } else {
             crate::synchronization::first_unreviewed_publication_row(&self.module, root)
         }
@@ -526,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn synchronization_admission_matches_direct_scan_on_valid_and_tampered_modules() {
+    fn closed_admission_matches_direct_scan_on_valid_and_tampered_modules() {
         let fixture_bytes = include_bytes!(
             "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
         );
@@ -542,10 +515,23 @@ mod tests {
             crate::first_unreviewed_publication_row(decoded.semantic_module(), default_root)
         );
         assert_eq!(decoded.first_unreviewed_publication_row(default_root), None);
-        // A non-default root bypasses the default-entry verdict and fails closed.
+        // A different entry requires its own admission review.
         assert_eq!(
             decoded.first_unreviewed_publication_row(None),
             crate::first_unreviewed_publication_row(decoded.semantic_module(), None)
+        );
+
+        let mut component = decoded.semantic_module().clone();
+        component.entry = None;
+        let component = ClosedTerminalModule::new(component).unwrap();
+        assert_eq!(component.synchronization_report().first, Some((1, 255)));
+        assert_eq!(
+            component.admit_psi_preparation(),
+            crate::admit_psi_preparation(component.module())
+        );
+        assert_eq!(
+            component.first_unreviewed_publication_row(None),
+            crate::first_unreviewed_publication_row(component.module(), None)
         );
 
         let mut tampered_module = decoded.semantic_module().clone();
@@ -564,7 +550,7 @@ mod tests {
         );
         assert!(expected_prep.is_err());
         assert!(expected_native.is_some());
-        assert_eq!(tampered_decoded.admit_psi_preparation(), expected_prep);
+        assert_eq!(tampered_closed.admit_psi_preparation(), expected_prep);
         assert_eq!(tampered_decoded.admit_psi_preparation(), expected_prep);
         assert_eq!(
             tampered_decoded.first_unreviewed_publication_row(tampered_decoded.module().entry),
