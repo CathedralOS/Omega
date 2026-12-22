@@ -6,6 +6,181 @@ use {psi_artifact_wire}/codecs/machines/scalar_requirements.omg as conditions;
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as homes;
 use {psi_artifact_wire}/codecs/layout/place_set.omg as sets;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
+use {psi_artifact_wire}/codecs/machines/record_results.omg as returns;
+use {psi_artifact_wire}/codecs/machines/result_choices.omg as choices;
+use {psi_artifact_wire}/codecs/layout/record_write_frames.omg as frames;
+use {psi_artifact_wire}/codecs/machines/scalar_crash_routes.omg as crash_routes;
+use {psi_artifact_wire}/codecs/machines/scalar_intervals.omg as ranges;
+
+// Mirror the checked body, replacing only its three variable-length tables.
+// Exhaustive constructors make changes to either representation visible here.
+public data Body [copy] {
+    semantic_declaration: u32;
+    contract: [u8; 32];
+    has_services: bool8;
+    origins: |inputs|::Origins;
+    record_result: |inputs|::RecordResult;
+    layout: Span;
+    ok: bool8;
+    tail_count: u64;
+    crash_exit_count: u64;
+    call_obligation_count: u64;
+    reference_obligation_count: u64;
+    has_indirect_call: bool8;
+    has_opaque_local_write: bool8;
+    has_guarded_call: bool8;
+    has_trapping_integer: bool8;
+    has_safety_obligations: bool8;
+    has_data_obligations: bool8;
+    has_runtime_arrival: bool8;
+    // None is the conservative ceiling. Only Some([]) proves an empty frame.
+    has_empty_write_frame: bool8;
+    frame: |frames|::Frame;
+    cyclic: bool8;
+    termination_guaranteed: bool8;
+    declared_must_crash: bool8;
+    crash_mask: u8;
+    routes: |crash_routes|::RoutePredicates;
+    next_offset: u64;
+    parameter_count: u64;
+    operation_count: u64;
+    argument_end: u64;
+    entry_block: u64;
+    first_block: u64;
+    block_count: u64;
+    site_count: u64;
+    result: |scalar|::ScalarValue;
+    requirements: Clauses;
+    first_call_obligation: u64;
+    last_call_obligation: u64;
+    // The normal clause is an obligation even when no operation needs a seal.
+    result_bound: Result;
+}
+
+public data Result [copy] {
+    // Resolve field contents and the scalar result binder on the same
+    // return edge. A relational bound alone cannot forward an expression.
+    exit_conditions: Clauses;
+    fields: |returns|::Span;
+    choices: |choices|::Span;
+    // Equality also constrains the expression returned on each normal path.
+    expression: |conditions|::Term;
+    present: bool8;
+    count: u64;
+    range: |ranges|::ScalarInterval;
+}
+
+public machine compact_body(
+    body: @|scalar|::ScalarBodyResult,
+    layout: Span,
+    requirements: Clauses,
+    exits: Clauses
+) -> Body {
+    Body {
+        semantic_declaration: body.semantic_declaration,
+        contract: body.contract,
+        has_services: body.has_services,
+        origins: body.origins,
+        record_result: body.record_result,
+        layout: layout,
+        ok: body.ok,
+        tail_count: body.tail_count,
+        crash_exit_count: body.crash_exit_count,
+        call_obligation_count: body.call_obligation_count,
+        reference_obligation_count: body.reference_obligation_count,
+        has_indirect_call: body.has_indirect_call,
+        has_opaque_local_write: body.has_opaque_local_write,
+        has_guarded_call: body.has_guarded_call,
+        has_trapping_integer: body.has_trapping_integer,
+        has_safety_obligations: body.has_safety_obligations,
+        has_data_obligations: body.has_data_obligations,
+        has_runtime_arrival: body.has_runtime_arrival,
+        has_empty_write_frame: body.has_empty_write_frame,
+        frame: body.frame,
+        cyclic: body.cyclic,
+        termination_guaranteed: body.termination_guaranteed,
+        declared_must_crash: body.declared_must_crash,
+        crash_mask: body.crash_mask,
+        routes: body.routes,
+        next_offset: body.next_offset,
+        parameter_count: body.parameter_count,
+        operation_count: body.operation_count,
+        argument_end: body.argument_end,
+        entry_block: body.entry_block,
+        first_block: body.first_block,
+        block_count: body.block_count,
+        site_count: body.site_count,
+        result: body.result,
+        requirements: requirements,
+        first_call_obligation: body.first_call_obligation,
+        last_call_obligation: body.last_call_obligation,
+        result_bound: Result {
+            exit_conditions: exits,
+            fields: body.result_bound.fields,
+            choices: body.result_bound.choices,
+            expression: body.result_bound.expression,
+            present: body.result_bound.present,
+            count: body.result_bound.count,
+            range: body.result_bound.range
+        }
+    }
+}
+
+public machine expand_body(
+    body: @Body,
+    layout: |scalar|::FieldLayout,
+    requirements: |conditions|::Conditions,
+    exits: |conditions|::Conditions
+) -> |scalar|::ScalarBodyResult {
+    |scalar|::ScalarBodyResult {
+        semantic_declaration: body.semantic_declaration,
+        contract: body.contract,
+        has_services: body.has_services,
+        origins: body.origins,
+        record_result: body.record_result,
+        layout: layout,
+        ok: body.ok,
+        tail_count: body.tail_count,
+        crash_exit_count: body.crash_exit_count,
+        call_obligation_count: body.call_obligation_count,
+        reference_obligation_count: body.reference_obligation_count,
+        has_indirect_call: body.has_indirect_call,
+        has_opaque_local_write: body.has_opaque_local_write,
+        has_guarded_call: body.has_guarded_call,
+        has_trapping_integer: body.has_trapping_integer,
+        has_safety_obligations: body.has_safety_obligations,
+        has_data_obligations: body.has_data_obligations,
+        has_runtime_arrival: body.has_runtime_arrival,
+        has_empty_write_frame: body.has_empty_write_frame,
+        frame: body.frame,
+        cyclic: body.cyclic,
+        termination_guaranteed: body.termination_guaranteed,
+        declared_must_crash: body.declared_must_crash,
+        crash_mask: body.crash_mask,
+        routes: body.routes,
+        next_offset: body.next_offset,
+        parameter_count: body.parameter_count,
+        operation_count: body.operation_count,
+        argument_end: body.argument_end,
+        entry_block: body.entry_block,
+        first_block: body.first_block,
+        block_count: body.block_count,
+        site_count: body.site_count,
+        result: body.result,
+        requirements: requirements,
+        first_call_obligation: body.first_call_obligation,
+        last_call_obligation: body.last_call_obligation,
+        result_bound: |scalar|::ResultBound {
+            exit_conditions: exits,
+            fields: body.result_bound.fields,
+            choices: body.result_bound.choices,
+            expression: body.result_bound.expression,
+            present: body.result_bound.present,
+            count: body.result_bound.count,
+            range: body.result_bound.range
+        }
+    }
+}
 
 public data Clauses [copy] {
     first: u64;

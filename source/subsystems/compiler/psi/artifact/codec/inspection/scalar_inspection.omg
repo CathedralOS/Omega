@@ -31,14 +31,20 @@ use publication/closed_module.omg as closed;
 
 use inspection/retained_layouts.omg as retained;
 
-public data MachineSummary = MachineRow<|retained|::Span, |retained|::Clauses>;
-public data LoadedMachine = MachineRow<|scalar|::FieldLayout, |conditions|::Conditions>;
-
-public data MachineRow<Layout [copy], Clauses [copy]> [copy] {
+public data MachineSummary [copy] {
     recursive_group: u64;
     callable_parameter: u64;
     id: u64;
-    body: |scalar|::ScalarBody<Layout, Clauses>;
+    body: |retained|::Body;
+    first_parameter: u64;
+    first_operation: u64;
+}
+
+public data LoadedMachine [copy] {
+    recursive_group: u64;
+    callable_parameter: u64;
+    id: u64;
+    body: |scalar|::ScalarBodyResult;
     first_parameter: u64;
     first_operation: u64;
 }
@@ -71,7 +77,7 @@ public machine load_machine(
                 recursive_group: row.recursive_group,
                 callable_parameter: row.callable_parameter,
                 id: row.id,
-                body: |scalar|::with_storage(@row.body, layout, requirements, exits),
+                body: |retained|::expand_body(@row.body, layout, requirements, exits),
                 first_parameter: row.first_parameter,
                 first_operation: row.first_operation
             }
@@ -448,7 +454,7 @@ machine bodies(
                                 recursive_group: 0,
                                 id: owner,
                                 callable_parameter: machine_row.decl.invoked_parameter,
-                                body: |scalar|::with_storage(@body, span, requirements, exits),
+                                body: |retained|::compact_body(@body, span, requirements, exits),
                                 first_parameter: first_parameter,
                                 first_operation: first_operation
                             };
