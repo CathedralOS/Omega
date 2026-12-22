@@ -116,18 +116,12 @@ public machine cond_can_materialize_boolean(
 public machine cond_aarch64_nzcv_true(
     cond: u8
 ) -> u8 {
-    transition cond {
-        0u8 -> 4u8,
-        1u8 -> 0u8,
-        2u8 -> 0u8,
-        3u8 -> 8u8,
-        4u8 -> 2u8,
-        5u8 -> 0u8,
-        6u8 -> 4u8,
-        7u8 -> 4u8,
-        8u8 -> 2u8,
-        9u8 -> 0u8,
-        _ -> 0u8
+    transition {
+        cond == |conditions|::EQ || cond == |conditions|::ULE || cond == |conditions|::ILE -> 4u8,
+        cond == |conditions|::UGE || cond == |conditions|::UGT -> 2u8,
+        cond == |conditions|::ILT -> 8u8,
+        cond == |conditions|::NE || cond == |conditions|::ULT || cond == |conditions|::IGE || cond == |conditions|::IGT -> 0u8,
+        _ -> |conditions|::NONE
     }
 }
 
@@ -171,97 +165,65 @@ public machine ccmp_form_for(
     cond: u8,
     allow_swap: bool8
 ) -> CcmpFormMatch {
-    transition !|conditions|::valid(cond) {
-        true -> CcmpFormMatch {
-                form_kind: FORM_NONE,
-                imm5: 0u8,
-                swap: false,
-                eff_cond: |conditions|::NONE
+    let rejected: CcmpFormMatch = CcmpFormMatch { form_kind: FORM_NONE, eff_cond: |conditions|::NONE, .. };
+    transition {
+        !|conditions|::valid(cond) || ins.op0_access != ACCESS_USE -> rejected,
+        ins.kind == INST_CMP_ZERO && ins.op_count == 1 -> CcmpFormMatch { form_kind: FORM_IMM, eff_cond: cond, .. },
+        ins.kind == INST_CMP_IMM && ins.op_count == 1 && ins.imm_val <= 31 -> CcmpFormMatch {
+                form_kind: FORM_IMM,
+                imm5: ins.imm_val as u8,
+                eff_cond: cond,
+                ..
             },
-        false -> {
-            transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
-                true -> CcmpFormMatch { form_kind: FORM_IMM, imm5: 0u8, swap: false, eff_cond: cond },
-                false -> {
-                    transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE && ins.imm_val <= 31u64 {
-                        true -> CcmpFormMatch {
-                                form_kind: FORM_IMM,
-                                imm5: ins.imm_val as u8,
-                                swap: false,
-                                eff_cond: cond
-                            },
-                        false -> {
-                            transition ins.kind == INST_CMP_PAIR && ins.op_count == 2u8 && ins.op0_access == ACCESS_USE && ins.op1_access == ACCESS_USE {
-                                true -> {
-                                    transition cond_can_materialize_boolean(cond) {
-                                        true -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond },
-                                        false -> {
-                                            let swapped: u8 = |conditions|::encoding(cond).swapped;
-                                            transition allow_swap && cond_can_materialize_boolean(swapped) {
-                                                true -> CcmpFormMatch {
-                                                        form_kind: FORM_REG,
-                                                        imm5: 0u8,
-                                                        swap: true,
-                                                        eff_cond: swapped
-                                                    },
-                                                false -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> CcmpFormMatch {
-                                        form_kind: FORM_NONE,
-                                        imm5: 0u8,
-                                        swap: false,
-                                        eff_cond: |conditions|::NONE
-                                    }
-                            }
-                        }
-                    }
-                }
+        ins.kind == INST_CMP_PAIR && ins.op_count == 2 && ins.op1_access == ACCESS_USE -> {
+            let swapped: u8 = |conditions|::encoding(cond).swapped;
+            transition allow_swap && !cond_can_materialize_boolean(cond) && cond_can_materialize_boolean(swapped) {
+                true -> CcmpFormMatch { form_kind: FORM_REG, swap: true, eff_cond: swapped, .. },
+                false -> CcmpFormMatch { form_kind: FORM_REG, eff_cond: cond, .. }
             }
-        }
+        },
+        _ -> rejected
     }
 }
 
-// Mirrors `ccmp.rs::nzcv_live_after` (`#19166`):
-// checks intra-block instructions after `after_idx`, then terminator NZCV
-// reads/writes, and finally cross-block successor NZCV entry liveness
-// (`!flags_dead_into_successors`).
-public machine nzcv_live_after_with_exit(
-    insts: @[InstRec],
-    inst_count: u64,
-    after_idx: u64,
-    term_reads_nzcv: bool8,
-    term_writes_nzcv: bool8,
-    succ_reads_nzcv: bool8
+// Compute the liveness at the block exit once before the fixed-point scan.
+public data BlockContext [copy] {
+    term_reads_nzcv: bool8;
+    term_writes_nzcv: bool8;
+    succ_reads_nzcv: bool8;
+    can_transfer_work: bool8;
+    has_settlement: bool8;
+}
+
+public machine exit_live(
+    context: BlockContext
 ) -> bool8 {
-    let exit_reads_nzcv: bool8 = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
-    transition inst_count > insts.length || after_idx >= inst_count {
-        true -> true,
-        false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, exit_reads_nzcv)
-    }
+    context.term_reads_nzcv || (!context.term_writes_nzcv && context.succ_reads_nzcv)
 }
 
 public machine nzcv_live_after(
     insts: @[InstRec],
     inst_count: u64,
     after_idx: u64,
-    term_reads_nzcv: bool8
+    exit_reads_nzcv: bool8
 ) -> bool8 {
-    nzcv_live_after_with_exit(insts, inst_count, after_idx, term_reads_nzcv, false, false)
+    transition inst_count > insts.length || after_idx >= inst_count {
+        true -> true,
+        false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, exit_reads_nzcv)
+    }
 }
 
 machine nzcv_live_loop(
     insts: @[InstRec],
     inst_count: u64,
     inst_index: u64,
-    term_reads_nzcv: bool8
+    exit_reads_nzcv: bool8
 ) -> bool8
     requires inst_count <= insts.length
     requires inst_index <= inst_count
     terminates by inst_count - inst_index {
     transition inst_index >= inst_count {
-        true -> term_reads_nzcv,
+        true -> exit_reads_nzcv,
         false -> {
             let ins: InstRec = insts[inst_index];
             transition ins.reads_nzcv {
@@ -269,7 +231,7 @@ machine nzcv_live_loop(
                 false -> {
                     transition ins.writes_nzcv {
                         true -> false,
-                        false -> nzcv_live_loop(insts, inst_count, inst_index + 1u64, term_reads_nzcv)
+                        false -> nzcv_live_loop(insts, inst_count, inst_index + 1u64, exit_reads_nzcv)
                     }
                 }
             }

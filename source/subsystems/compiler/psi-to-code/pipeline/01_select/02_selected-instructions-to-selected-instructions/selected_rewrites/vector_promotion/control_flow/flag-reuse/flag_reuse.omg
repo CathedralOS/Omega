@@ -840,7 +840,7 @@ public machine account_spill_vreg_uses(
 // Mirrors `flag_reuse.rs::fold_select_flag_reuse` (`#19184`):
 // skips blocks carrying `boundary_settlements` so deleting dead compares or
 // materializations cannot shift settlement instruction indices.
-public machine fold_block_flag_reuse_guarded(
+public machine fold_block_flag_reuse(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
     term: |fs|::TermRec,
@@ -885,18 +885,4 @@ public machine fold_block_flag_reuse_guarded(
             }
         }
     }
-}
-
-public machine fold_block_flag_reuse(
-    insts: @mutable [|fs|::InstRec],
-    inst_count: u64,
-    term: |fs|::TermRec,
-    is_multi_def: @[bool8],
-    use_counts: @mutable [u64],
-    const_01: @mutable [u8],
-    bool_producers: @mutable [u8],
-    targets: @mutable [SelectTarget],
-    delete_flags: @mutable [bool8]
-) -> FoldResult {
-    fold_block_flag_reuse_guarded(insts, inst_count, term, false, is_multi_def, use_counts, const_01, bool_producers, targets, delete_flags)
 }
