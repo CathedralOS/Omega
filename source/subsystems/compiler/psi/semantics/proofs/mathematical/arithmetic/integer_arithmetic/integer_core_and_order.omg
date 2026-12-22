@@ -1,4 +1,3 @@
-use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Integer declarations, term construction and executable arithmetic.
 // Mirrors:
@@ -14,7 +13,6 @@ public const ARITH_STATUS_OK: u8 = 0u8;
 public const ARITH_STATUS_ARENA_FULL: u8 = 1u8;
 public const ARITH_STATUS_DECL_FULL: u8 = 2u8;
 public const ARITH_STATUS_INVALID_HANDLE: u8 = 4u8;
-public const ARITH_STATUS_ASSUMPTION_FOUND: u8 = 5u8;
 public const ARITH_STATUS_SHAPE_MISMATCH: u8 = 6u8;
 public const ARITH_STATUS_UNBOUND_REFERENCE: u8 = 7u8;
 public const ARITH_STATUS_STACK_OVERFLOW: u8 = 9u8;
@@ -256,13 +254,6 @@ public data IntegerTheory [copy] {
     mul_laws: IntegerMulLaws;
     has_pow2_laws: bool8;
     pow2_laws: IntegerPow2Laws;
-}
-
-public data VerificationReport [copy] {
-    status: u8;
-    checked_declarations: u64;
-    assumption_count: u64;
-    failing_declaration: u32;
 }
 
 // Exact inductive signed integer mirroring `Inductive Int := NonNeg Nat | NegSucc Nat`.
@@ -1747,90 +1738,6 @@ machine build_int_lt_body(
     let left_plus_one: u32 = term_apply2(arena, terms, int_add_decl, var_one, one_term);
     let le_term: u32 = term_apply2(arena, terms, int_le_decl, left_plus_one, var_zero);
     term_lambda2(arena, terms, int_term, int_term, le_term)
-}
-
-machine check_declaration(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decl: |tw|::Declaration,
-    index: u32,
-    work: @mutable [|prefix|::PendingTerm],
-    steps: u64
-) -> u8 {
-    transition {
-        |tw|::declaration_is_assumption(decl) -> ARITH_STATUS_ASSUMPTION_FOUND,
-        _ -> {
-            let ty: u8 = |prefix|::verify_term_closed_before(terms, arena.term_count, decl.ty, index, work, steps);
-            let body: u8 = match ty == |tw|::KERNEL_OK && decl.has_body {
-                true -> |prefix|::verify_term_closed_before(terms, arena.term_count, decl.body, index, work, steps),
-                false -> ty
-            };
-            match body == |tw|::KERNEL_OK {
-                true -> ARITH_STATUS_OK,
-                false -> arithmetic_status(body)
-            }
-        }
-    }
-}
-
-public machine verify_theorem_signature(
-    arena: @IntegerProofState,
-    terms: @[|tw|::TermNode],
-    decls: @[|tw|::Declaration],
-    work: @mutable [|prefix|::PendingTerm],
-    steps: u64
-) -> VerificationReport {
-    let count: u64 = arena.declaration_count;
-    transition {
-        arena.status != ARITH_STATUS_OK -> VerificationReport { status: arena.status, .. },
-        count > decls.length || count >(U32_MAXIMUM as u64) -> VerificationReport { status: ARITH_STATUS_DECL_FULL, .. },
-        arena.term_count > terms.length -> VerificationReport { status: ARITH_STATUS_INVALID_HANDLE, .. },
-        _ -> walk(arena, terms, @decls[..count], work, steps, 0, |groups|::Group { .. })
-    }
-
-    machine walk(
-        arena: @IntegerProofState,
-        terms: @[|tw|::TermNode],
-        decls: @[|tw|::Declaration],
-        work: @mutable [|prefix|::PendingTerm],
-        steps: u64,
-        cursor: u64,
-        previous: |groups|::Group
-    ) -> VerificationReport
-        requires decls.length <= 4294967295u64
-        requires cursor <= decls.length
-        terminates by decls.length - cursor {
-        transition cursor == decls.length {
-            true -> VerificationReport { status: ARITH_STATUS_OK, checked_declarations: cursor, .. },
-            false -> {
-                let group: |groups|::Group = match cursor < previous.end {
-                    true -> previous,
-                    false -> |groups|::containing(decls, cursor)
-                };
-                let limit: u64 = |groups|::scope(group, cursor);
-                let status: u8 = match group.valid && limit <= (U32_MAXIMUM as u64) {
-                    false -> ARITH_STATUS_SHAPE_MISMATCH,
-                    true -> check_declaration(arena, terms, decls[cursor], limit as u32, work, steps)
-                };
-                transition status == ARITH_STATUS_OK {
-                    true -> walk(arena, terms, decls, work, steps, cursor + 1, group),
-                    false ->
-                        VerificationReport {
-                            status: status,
-                            checked_declarations: cursor,
-                            failing_declaration: match !group.valid && group.failed_decl <= (U32_MAXIMUM as u64) {
-                                false -> cursor as u32,
-                                true -> group.failed_decl as u32
-                            },
-                            assumption_count: match status == ARITH_STATUS_ASSUMPTION_FOUND {
-                                true -> 1u64,
-                                false -> 0u64
-                            }
-                        }
-                }
-            }
-        }
-    }
 }
 
 // --- Exact Executable `KernelIntValue` Semantics (`NonNeg Nat | NegSucc Nat`) ---

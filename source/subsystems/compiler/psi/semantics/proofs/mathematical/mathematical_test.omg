@@ -72,6 +72,16 @@ public machine test_level_folding_arity_and_instantiation()
     require_true(c5.status == |lv|::LEVEL_OK);
     len = c5.next_len;
 
+    // Inference can reuse literals even in a full arena. Explicit
+    // argument lists must still append identical entries consecutively.
+    let reused: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], len, 5);
+    require_true(reused.status == |lv|::LEVEL_OK && reused.handle == c5.handle && reused.next_len == len);
+    let absent: |lv|::LevelAllocResult = |lv|::intern_constant(@mutable arena[..2], len, 9);
+    require_true(absent.status == |lv|::LEVEL_ERR_ARENA_FULL);
+    let again: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, 5);
+    require_true(again.status == |lv|::LEVEL_OK && again.handle == len);
+    len = again.next_len;
+
     let c_max: |lv|::LevelAllocResult = |lv|::level_constant(@mutable arena[..], len, |lv|::U32_MAX);
     require_true(c_max.status == |lv|::LEVEL_OK);
     len = c_max.next_len;

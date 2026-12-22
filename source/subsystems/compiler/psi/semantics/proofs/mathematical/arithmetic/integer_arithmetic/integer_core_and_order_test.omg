@@ -1,3 +1,4 @@
+use {psi_mathematical_term_arena}/declaration_groups.omg as groups;
 use {psi_mathematical_term_arena}/signature_shape.omg as shape;
 // Unit and parity tests for `integer_core_and_order.omg`.
 // Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/tests.rs`.
@@ -87,10 +88,24 @@ machine matches_type(
     }
 }
 
-machine check_signature(
-    buffers: @mutable IntegerArithmeticTestBufs
-) -> |ico|::VerificationReport {
-    |ico|::verify_theorem_signature(@buffers.arena, @buffers.terms[..], @buffers.decls[..], @mutable buffers.pending[..], buffers.terms.length)
+// Type checking runs in the kernel's integer theory integration test.
+// Also require every ordinary declaration to supply its own evidence.
+machine require_no_assumptions(
+    decls: @[|tw|::Declaration],
+    count: u64
+)
+    crashes? Trap
+    terminates by count {
+    transition {
+        count > decls.length -> {
+            crash Trap;
+        },
+        count == 0 -> {},
+        _ -> {
+            require_true(!|tw|::declaration_is_assumption(decls[count - 1]));
+            require_no_assumptions(decls, count - 1)
+        }
+    }
 }
 
 machine declaration_at(
@@ -205,10 +220,7 @@ public machine test_lazy_compare_ops_layer_isolation(
     require_true(!buffers.theory.has_pow2_laws);
     require_true(buffers.arena.declaration_count == 39u64);
 
-    let report: |ico|::VerificationReport = check_signature(buffers);
-    require_true(report.status == |ico|::ARITH_STATUS_OK);
-    require_true(report.checked_declarations == 39u64);
-    require_true(report.assumption_count == 0u64);
+    require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
 }
 
 public machine test_integer_declaration_shapes_and_assumption_closure(
@@ -312,10 +324,7 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     let mul_table: |ico|::IntegerMulLaws = buffers.theory.mul_laws;
     let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
-    let report: |ico|::VerificationReport = check_signature(buffers);
-    require_true(report.status == |ico|::ARITH_STATUS_OK);
-    require_true(report.checked_declarations == 168u64);
-    require_true(report.assumption_count == 0u64);
+    require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
 
     // Every representative theorem across all 7 layers has an empty assumption closure.
     require_true(reachable_assumptions(buffers, core_table.int_le) == 0u64);
@@ -504,9 +513,7 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     );
     require_true(!matches_type(buffers, forged_axiom_decl, empty_type, 512));
     require_true(reachable_assumptions(buffers, derived_decl) == 1u64);
-    let forged_report: |ico|::VerificationReport = check_signature(buffers);
-    require_true(forged_report.status == |ico|::ARITH_STATUS_ASSUMPTION_FOUND);
-    require_true(forged_report.failing_declaration == forged_axiom_decl);
+    require_true(|tw|::declaration_is_assumption(declaration_at(@buffers.decls[..], forged_axiom_decl)));
 }
 
 public machine test_proof_combinators_shifting_and_structural_equality(
@@ -727,8 +734,6 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     );
     require_true(reachable_assumptions(buffers, bad_tag_decl) == |tw|::ASSUMPTION_CLOSURE_ERR);
 
-    let bad_sig_report: |ico|::VerificationReport = check_signature(buffers);
-    require_true(bad_sig_report.status == |ico|::ARITH_STATUS_INVALID_HANDLE && bad_sig_report.failing_declaration == bad_tag_decl);
     // An incomplete block fails at its head even when the type is valid.
     let last: u64 = bad_tag_decl as u64;
     let ctor: u64 = core_table.nat_zero as u64;
@@ -744,16 +749,14 @@ public machine test_proof_combinators_shifting_and_structural_equality(
                 },
                 ..
             };
-            let partial: |ico|::VerificationReport = check_signature(buffers);
-            require_true(partial.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && partial.failing_declaration == bad_tag_decl);
+            require_true(!|groups|::containing(@buffers.decls[..last + 1], last).valid);
             buffers.arena.declaration_count = last;
 
             // A constructor in an otherwise complete block cannot carry a body.
             buffers.decls[ctor].has_body = true;
             buffers.decls[ctor].body = int_term;
             require_true(!matches_type(buffers, core_table.nat_zero, buffers.decls[ctor].ty, 512));
-            let invalid: |ico|::VerificationReport = check_signature(buffers);
-            require_true(invalid.status == |ico|::ARITH_STATUS_SHAPE_MISMATCH && invalid.failing_declaration == core_table.nat_zero);
+            require_true(!|groups|::containing(@buffers.decls[..last], ctor).valid);
         }
     }
 }
@@ -942,22 +945,7 @@ public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     ));
     let pow2_table: |ico|::IntegerPow2Laws = buffers.theory.pow2_laws;
 
-    let sig_ok: |ico|::VerificationReport = |ico|::verify_theorem_signature(
-        @buffers.arena,
-        @buffers.terms[..],
-        @buffers.decls[..],
-        @mutable pending[..],
-        buffers.terms.length
-    );
-    require_true(sig_ok.status == |ico|::ARITH_STATUS_OK && sig_ok.assumption_count == 0u64);
-    let sig_bad: |ico|::VerificationReport = |ico|::verify_theorem_signature(
-        @buffers.arena,
-        @buffers.terms[..],
-        @buffers.decls[..],
-        @mutable pending[..0],
-        buffers.terms.length
-    );
-    require_true(sig_bad.status == |ico|::ARITH_STATUS_STACK_OVERFLOW);
+    require_no_assumptions(@buffers.decls[..], buffers.arena.declaration_count);
 
     let pow2_decl: |tw|::Declaration = declaration_at(@buffers.decls[..], pow2_table.int_pow2_mono);
     require_true(matches_type(buffers, pow2_table.int_pow2_mono, pow2_decl.ty, 512));

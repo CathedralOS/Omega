@@ -469,7 +469,7 @@ public machine infer_leaf_type(
                         }
                     },
                 10u8 -> {
-                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::level_constant(levels, level_len, 0u32);
+                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
                         _ -> {
@@ -542,7 +542,7 @@ public machine infer_leaf_type(
                     }
                 },
                 17u8 -> {
-                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::level_constant(levels, level_len, 0u32);
+                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> error_judgment(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, budget),
                         _ -> {
@@ -3197,7 +3197,7 @@ machine resume_inferred_once(
             match value_state.term == frame.a {
                 true -> step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
                 _ -> {
-                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::level_constant(levels, level_len, 0u32);
+                    let level_zero: |levels_mod|::LevelAllocResult = |levels_mod|::intern_constant(levels, level_len, 0u32);
                     match level_zero.status != |levels_mod|::LEVEL_OK {
                         true -> step_error(TYPE_ERR_ARENA_FULL, term_len, level_zero.next_len, ctx_len, frame_top, budget),
                         _ -> {
