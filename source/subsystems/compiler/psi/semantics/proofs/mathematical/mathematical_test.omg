@@ -901,6 +901,7 @@ public machine test_inductive_head_match_and_iota_reduction()
 public machine test_strict_proof_evidence_lift_and_focus_replace()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable strict_visits: [|sc|::ContextVisit; 64];
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -972,9 +973,9 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
     len = pi_closed.next_len;
 
     // Closed term `Pi(_: Two). v0` is context-independent, while bare `v0` is dependent.
-    let ci_closed: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, pi_closed.handle, |tw|::budget_default());
+    let ci_closed: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, pi_closed.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_closed.status == |sc|::STRICT_OK && ci_closed.independent);
-    let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, v0.handle, |tw|::budget_default());
+    let ci_open: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, v0.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_open.status == |sc|::STRICT_OK && !ci_open.independent);
 
     // Lifting a proof evidence record with 2 closed premises wraps expected in Squash,
@@ -989,7 +990,8 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
         z.handle,
         two.handle,
         @mutable out_ctx[..],
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
     );
     require_true(lift_ok.status == |sc|::STRICT_OK);
     len = lift_ok.next_len;
@@ -1013,7 +1015,8 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
         z.handle,
         two.handle,
         @mutable out_ctx[..],
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
     );
     require_true(lift_dep.status == |sc|::STRICT_ERR_DEPENDENT_PREMISE && lift_dep.failed_premise == 1u64);
 
@@ -1025,7 +1028,8 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
         z.handle,
         v0.handle,
         @mutable out_ctx[..],
-        |tw|::budget_default()
+        |tw|::budget_default(),
+        @mutable strict_visits[..]
     );
     require_true(lift_dep_c.status == |sc|::STRICT_ERR_DEPENDENT_CONCLUSION);
 
@@ -3113,6 +3117,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
 public machine test_remap_strict_inductive_and_closure_fail_closed()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
+    mutable strict_visits: [|sc|::ContextVisit; 32];
     mutable remap_slots: [|rm|::RemapSlot; 96];
     mutable remap_frames: [|tw|::RemapFrame; 96];
 
@@ -3337,9 +3342,9 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(rw_into_oom.status == |ba|::ABS_ERR_STACK_OVERFLOW);
 
     // 5. `context_independent` and `replace_head_focus` reject dummy/unknown tags and OOB `head`.
-    let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default());
+    let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_dummy.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_dummy.independent);
-    let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default());
+    let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default(), @mutable strict_visits[..]);
     require_true(ci_bad_tag.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_bad_tag.independent);
     let rhf_oob_head: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, r_two.handle, 29u32);
     require_true(rhf_oob_head.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
@@ -3475,8 +3480,8 @@ public machine test_arithmetic_and_term_operations()
         num_minors: 3u32
     };
     require_true(|ind|::recursor_total_args(rec_info) == 8u64);
-    require_true(|sc|::child_binder_delta(|tw|::TERM_PI, 1u64) == 1u32);
-    require_true(|sc|::child_binder_delta(|tw|::TERM_PI, 0u64) == 0u32);
+    require_true(|tw|::term_child_binders(|tw|::TERM_PI, 1u64) == 1u32);
+    require_true(|tw|::term_child_binders(|tw|::TERM_PI, 0u64) == 0u32);
 
     // 10. structural_equality & batch_and_abstraction & universe_levels_and_arity
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
@@ -3989,58 +3994,16 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     require_true(r_proof.status == |tw|::KERNEL_OK);
     let init_len: u32 = r_proof.next_len; // 74 nodes (> 64!)
 
-    mutable free_vars: [u32; 80];
-    mutable stack_h: [u32; 256];
-    mutable stack_fin: [bool8; 256];
+    mutable strict_visits: [|sc|::ContextVisit; 74];
     let budget: |tw|::Budget = |tw|::Budget { remaining_steps: 20000u32 };
 
-    // 1. Legacy 64-node context_independent rejects handle 71, whereas unbounded _into accepts it.
-    let legacy_ci: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], init_len, closed_root, budget);
-    require_true(legacy_ci.status == |sc|::STRICT_ERR_INVALID_HANDLE);
-
-    // Undersized free_vars and stack buffers fail closed.
-    let bad_fv: |sc|::ContextIndepResult = |sc|::context_independent_into(
-        @arena[..],
-        init_len,
-        closed_root,
-        budget,
-        @mutable free_vars[0u64..73u64],
-        @mutable stack_h[..],
-        @mutable stack_fin[..]
-    );
+    let bad_fv: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], init_len, closed_root, budget, @mutable strict_visits[0u64..73u64]);
     require_true(bad_fv.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
 
-    let bad_stk: |sc|::ContextIndepResult = |sc|::context_independent_into(
-        @arena[..],
-        init_len,
-        closed_root,
-        budget,
-        @mutable free_vars[..],
-        @mutable stack_h[0u64..4u64],
-        @mutable stack_fin[0u64..4u64]
-    );
-    require_true(bad_stk.status == |sc|::STRICT_ERR_STACK_OVERFLOW);
-
-    let ok_ci: |sc|::ContextIndepResult = |sc|::context_independent_into(
-        @arena[..],
-        init_len,
-        closed_root,
-        budget,
-        @mutable free_vars[..],
-        @mutable stack_h[..],
-        @mutable stack_fin[..]
-    );
+    let ok_ci: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], init_len, closed_root, budget, @mutable strict_visits[..]);
     require_true(ok_ci.status == |sc|::STRICT_OK && ok_ci.independent);
 
-    let dep_ci: |sc|::ContextIndepResult = |sc|::context_independent_into(
-        @arena[..],
-        init_len,
-        r_var0.handle,
-        budget,
-        @mutable free_vars[..],
-        @mutable stack_h[..],
-        @mutable stack_fin[..]
-    );
+    let dep_ci: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], init_len, r_var0.handle, budget, @mutable strict_visits[..]);
     require_true(dep_ci.status == |sc|::STRICT_OK && !dep_ci.independent);
 
     // 2. Lift a 70-premise context (> 64 premises!) over the 74-node arena.
@@ -4049,20 +4012,8 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     fill_u32_local(@mutable ctx[..], closed_root, 0u64);
     fill_u32_local(@mutable out_ctx[..], 0u32, 0u64);
 
-    // Legacy 64-premise wrapper fails closed.
-    let legacy_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
-        @mutable arena[..],
-        init_len,
-        @ctx[..],
-        r_proof.handle,
-        closed_root,
-        @mutable out_ctx[..],
-        budget
-    );
-    require_true(legacy_lift.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
-
-    // Unbounded lift succeeds and reuses free_vars across all 70 premises + expected (O(N + V)).
-    let ok_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift_into(
+    // Share the completed extents across all 70 premises and the conclusion.
+    let ok_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         init_len,
         @ctx[..],
@@ -4070,9 +4021,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
         closed_root,
         @mutable out_ctx[..],
         budget,
-        @mutable free_vars[..],
-        @mutable stack_h[..],
-        @mutable stack_fin[..]
+        @mutable strict_visits[..]
     );
     require_true(ok_lift.status == |sc|::STRICT_OK);
     // Outermost term is SquashElim whose scrutinee is hoisted Variable(69).
@@ -4086,7 +4035,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
 
     // 3. Dependent premise at index 69 (beyond 64!) rejected with exact failed_premise == 69.
     ctx[69u64] = r_var0.handle;
-    let dep_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift_into(
+    let dep_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift(
         @mutable arena[..],
         init_len,
         @ctx[..],
@@ -4094,9 +4043,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
         closed_root,
         @mutable out_ctx[..],
         budget,
-        @mutable free_vars[..],
-        @mutable stack_h[..],
-        @mutable stack_fin[..]
+        @mutable strict_visits[..]
     );
     require_true(dep_lift.status == |sc|::STRICT_ERR_DEPENDENT_PREMISE && dep_lift.failed_premise == 69u64);
 
@@ -5764,4 +5711,24 @@ public machine test_shared_universe_arity_in_sort_inference()
             }
         }
     }
+}
+
+public machine test_strict_extent_shared_child_and_cycle()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap {
+    mutable arena: [|tw|::TermNode; 2];
+    mutable visits: [|sc|::ContextVisit; 2];
+    arena[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
+    arena[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0, c1: 0, .. };
+    // One root, two edges and two completed nodes.
+    let exact: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], 2, 1, |tw|::Budget { remaining_steps: 5 }, @mutable visits[..]);
+    require_true(exact.status == |sc|::STRICT_OK && exact.independent && exact.budget.remaining_steps == 0);
+    let short: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], 2, 1, |tw|::Budget { remaining_steps: 4 }, @mutable visits[..]);
+    require_true(short.status == |sc|::STRICT_ERR_STEP_CEILING);
+    arena[1].c1 = 1;
+    let cycle: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], 2, 1, |tw|::budget_default(), @mutable visits[..]);
+    require_true(cycle.status == |sc|::STRICT_ERR_INVALID_HANDLE);
+    arena[1].c1 = 2;
+    let bad: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], 2, 1, |tw|::budget_default(), @mutable visits[..]);
+    require_true(bad.status == |sc|::STRICT_ERR_INVALID_HANDLE);
 }
