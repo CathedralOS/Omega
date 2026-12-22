@@ -448,18 +448,34 @@ machine find_machine_declaration(
     machine_id: u64,
     index: u64
 ) -> MachineDeclarationLookup
-    requires binding_count <= bindings.length && index <= binding_count
-    terminates by binding_count - index {
-    transition index < binding_count {
-        false -> MachineDeclarationLookup { found: false, proof_declaration_id: 0u64 },
-        true -> {
-            let entry: MachineDeclarationBinding = bindings[index];
-            match entry.machine_id == machine_id {
-                true -> MachineDeclarationLookup {
-                        found: true,
-                        proof_declaration_id: entry.proof_declaration_id
-                    },
-                false -> find_machine_declaration(bindings, binding_count, machine_id, index + 1u64)
+    requires binding_count <= bindings.length && index <= binding_count {
+    transition index == 0u64 && machine_id > 0u64 && machine_id <= binding_count && bindings[machine_id - 1u64].machine_id == machine_id {
+        true -> MachineDeclarationLookup {
+                found: true,
+                proof_declaration_id: bindings[machine_id - 1u64].proof_declaration_id
+            },
+        false -> scan(bindings, binding_count, machine_id, index)
+    }
+
+    machine scan(
+        bindings: @[MachineDeclarationBinding],
+        binding_count: u64,
+        machine_id: u64,
+        cur: u64
+    ) -> MachineDeclarationLookup
+        requires binding_count <= bindings.length && cur <= binding_count
+        terminates by binding_count - cur {
+        transition cur < binding_count {
+            false -> MachineDeclarationLookup { found: false, proof_declaration_id: 0u64 },
+            true -> {
+                let entry: MachineDeclarationBinding = bindings[cur];
+                match entry.machine_id == machine_id {
+                    true -> MachineDeclarationLookup {
+                            found: true,
+                            proof_declaration_id: entry.proof_declaration_id
+                        },
+                    false -> scan(bindings, binding_count, machine_id, cur + 1u64)
+                }
             }
         }
     }
@@ -489,19 +505,39 @@ machine find_relocation_range(
     data_id: u64,
     index: u64
 ) -> RelocationRangeLookup
-    requires range_count <= ranges.length && index <= range_count
-    terminates by range_count - index {
-    transition index < range_count {
-        false -> RelocationRangeLookup { found: false, relocation_start: 0u64, relocation_count: 0u64 },
+    requires range_count <= ranges.length && index <= range_count {
+    transition index == 0u64 && data_id > 0u64 && data_id <= range_count && ranges[data_id - 1u64].data_id == data_id {
         true -> {
-            let entry: DataExportRelocationRange = ranges[index];
-            match entry.data_id == data_id {
-                true -> RelocationRangeLookup {
-                        found: true,
-                        relocation_start: entry.relocation_start,
-                        relocation_count: entry.relocation_count
-                    },
-                false -> find_relocation_range(ranges, range_count, data_id, index + 1u64)
+            let entry: DataExportRelocationRange = ranges[data_id - 1u64];
+            RelocationRangeLookup {
+                found: true,
+                relocation_start: entry.relocation_start,
+                relocation_count: entry.relocation_count
+            }
+        },
+        false -> scan(ranges, range_count, data_id, index)
+    }
+
+    machine scan(
+        ranges: @[DataExportRelocationRange],
+        range_count: u64,
+        data_id: u64,
+        cur: u64
+    ) -> RelocationRangeLookup
+        requires range_count <= ranges.length && cur <= range_count
+        terminates by range_count - cur {
+        transition cur < range_count {
+            false -> RelocationRangeLookup { found: false, relocation_start: 0u64, relocation_count: 0u64 },
+            true -> {
+                let entry: DataExportRelocationRange = ranges[cur];
+                match entry.data_id == data_id {
+                    true -> RelocationRangeLookup {
+                            found: true,
+                            relocation_start: entry.relocation_start,
+                            relocation_count: entry.relocation_count
+                        },
+                    false -> scan(ranges, range_count, data_id, cur + 1u64)
+                }
             }
         }
     }
@@ -571,13 +607,30 @@ machine sort_u64_slice(
     count: u64
 )
     requires count <= values.length {
-    transition count > 1u64 {
+    transition count > 1u64 && !is_non_decreasing(values, count, 1u64) {
         true -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_u64_max_heap(values, count, last_parent);
             drain_u64_max_heap(values, count);
         },
         false -> {}
+    }
+
+    machine is_non_decreasing(
+        items: @[u64],
+        limit: u64,
+        cur: u64
+    ) -> bool8
+        requires limit <= items.length && cur >= 1u64 && cur <= limit
+        terminates by limit - cur {
+        transition cur < limit {
+            false -> true,
+            true ->
+                match items[cur - 1u64] <= items[cur] {
+                    true -> is_non_decreasing(items, limit, cur + 1u64),
+                    false -> false
+                }
+        }
     }
 
     machine build_u64_max_heap(
