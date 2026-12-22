@@ -1863,12 +1863,12 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
     promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
 
     let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
-    let mul_count = kinds
+    let shift_count = kinds
         .iter()
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 64 }
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 6 }
             )
         })
         .count();
@@ -1880,7 +1880,7 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
         .iter()
         .filter(|k| matches!(k, SelectedInstructionKind::ExactAddI64 { .. }))
         .count();
-    assert_eq!(mul_count, 1, "kinds={kinds:?}");
+    assert_eq!(shift_count, 1, "kinds={kinds:?}");
     assert_eq!(bva_count, 1, "kinds={kinds:?}");
     assert_eq!(add_count, 0, "kinds={kinds:?}");
     assert!(kinds.contains(&SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset: 8 }));
@@ -2263,19 +2263,19 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
         .iter()
         .filter(|k| matches!(k, SelectedInstructionKind::PackedFromGpr64Pair))
         .count();
-    let mul_count = kinds
+    let shift_count = kinds
         .iter()
         .filter(|k| {
             matches!(
                 k,
-                SelectedInstructionKind::WrappingMultiplyI64Immediate { immediate: 16 }
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift: 4 }
             )
         })
         .count();
     assert_eq!(load128_count, 2, "kinds={kinds:?}");
     assert_eq!(scalar_load64_count, 0, "kinds={kinds:?}");
     assert_eq!(pair_count, 0, "kinds={kinds:?}");
-    assert_eq!(mul_count, 2, "kinds={kinds:?}");
+    assert_eq!(shift_count, 2, "kinds={kinds:?}");
     assert!(kinds.contains(&SelectedInstructionKind::PackedAddU8x16Reg));
     assert!(kinds.contains(&SelectedInstructionKind::PackedStore128 { byte_offset: 0 }));
 }
