@@ -20,6 +20,10 @@ use super::{
 };
 
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+use prepared_typed_trees_to_lowered_program::{
+    SideTableLoweringInput, lower_from_side_tables_with_extra_roots_conformances_and_calls,
+    lower_side_table_declaration_forms_for_sources,
+};
 use std::time::Instant;
 
 // The work between numbered stages spans fallible statements whose results
@@ -1556,17 +1560,57 @@ pub(super) fn compile_product_for_extent_target(
     };
     let prepared_bodies = stats.prepared.machine_count;
     drop(preparation);
-    let (
-        mut elaboration,
-        mathematics,
-        mut extra_root_machines,
-        lowered_requirements,
-        collected_calls,
-    ) = timings.record_result_counted(
-        stages::LOWER,
+    let declaration_user_sources: Vec<source_text::SourceId> = source
+        .parsed
+        .files
+        .selected_files()
+        .filter(|file| is_subject_root_file(file, source.product.subject, false))
+        .map(|file| file.source_id)
+        .collect();
+    // Declaration forms read the same frozen frontend tables as body lowering and
+    // nothing it produces. Their refusal still surfaces after a lowering refusal.
+    let (lowered, (declaration_forms, declaration_time)) = worker_budget::join(
         || {
-            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_conformances_and_calls(
-                prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+            timings.record_result_counted(
+                stages::LOWER,
+                || {
+                    lower_from_side_tables_with_extra_roots_conformances_and_calls(
+                        SideTableLoweringInput {
+                            syntax: &typed.ast,
+                            dense_index: &typed.dense_index,
+                            resolved: &typed.resolved,
+                            typed: &typed.typed,
+                            prepared: &prepared_side_table,
+                            entry_specialization,
+                        },
+                        &source.parsed.files,
+                        &extra_root_symbols,
+                        &provider_conformance_symbols,
+                        &calling_policy_specs,
+                        &prepared_provider_selections,
+                        &closed_native_specializations,
+                        product_target,
+                    )
+                    .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+                },
+                |result| match result {
+                    Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
+                        prepared_bodies,
+                        "prepared_bodies",
+                        elaboration.lowered_instruction_count(),
+                        "lowered_instructions",
+                    ),
+                    Err(_) => artifacts::compile_timings::BoundaryCounts::input(
+                        prepared_bodies,
+                        "prepared_bodies",
+                    ),
+                },
+            )
+        },
+        || {
+            let started = Instant::now();
+            let forms = lower_side_table_declaration_forms_for_sources(
+                SideTableLoweringInput {
                     syntax: &typed.ast,
                     dense_index: &typed.dense_index,
                     resolved: &typed.resolved,
@@ -1574,29 +1618,30 @@ pub(super) fn compile_product_for_extent_target(
                     prepared: &prepared_side_table,
                     entry_specialization,
                 },
-                &source.parsed.files,
-                &extra_root_symbols,
-                &provider_conformance_symbols,
-                &calling_policy_specs,
-                &prepared_provider_selections,
-                &closed_native_specializations,
-                product_target,
+                target,
+                &declaration_user_sources,
             )
-            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
+            .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
+            (forms, started.elapsed())
         },
-        |result| match result {
-            Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
-                prepared_bodies,
-                "prepared_bodies",
-                elaboration.lowered_instruction_count(),
-                "lowered_instructions",
+    );
+    let (
+        mut elaboration,
+        mathematics,
+        mut extra_root_machines,
+        lowered_requirements,
+        collected_calls,
+    ) = lowered?;
+    if timings.is_enabled() {
+        timings.add_completed(
+            StageMeta::new(
+                "Product/lower declarations",
+                "PreparedTypedTrees",
+                "DeclarationForms",
             ),
-            Err(_) => artifacts::compile_timings::BoundaryCounts::input(
-                prepared_bodies,
-                "prepared_bodies",
-            ),
-        },
-    )?;
+            declaration_time.as_micros(),
+        );
+    }
     let mut lowering = ProductStep::begin(
         timings,
         StageMeta::new(
@@ -1765,32 +1810,7 @@ pub(super) fn compile_product_for_extent_target(
         .iter()
         .map(publish_side_table_behavior_exclusion)
         .collect();
-    lowering.next(StageMeta::new(
-        "Product/lower declarations",
-        "PreparedTypedTrees",
-        "DeclarationForms",
-    ));
-    let declaration_user_sources: Vec<source_text::SourceId> = source
-        .parsed
-        .files
-        .selected_files()
-        .filter(|file| is_subject_root_file(file, source.product.subject, false))
-        .map(|file| file.source_id)
-        .collect();
-    let declaration_forms =
-        prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms_for_sources(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared_side_table,
-                entry_specialization,
-            },
-            target,
-            &declaration_user_sources,
-        )
-        .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)?;
+    let declaration_forms = declaration_forms?;
     lowering.next(StageMeta::new(
         "Product/resolve service reach",
         "ServiceBindings",
