@@ -11,10 +11,6 @@ use fields.omg as f;
 
 public const NOT_FOUND: u64 = 18446744073709551615u64;
 
-public const WALK_MODE_REFERENCE: u8 = 0u8;
-public const WALK_MODE_CONCRETE_REFERENCE: u8 = 1u8;
-public const WALK_MODE_BORROWED_STORAGE: u8 = 2u8;
-
 // Zero is an absent StructuralTypeId. Only inspect the active prefix,
 // including on a fallback scan of declarations still under construction.
 machine scan_type(
@@ -379,398 +375,171 @@ public machine live_field_by_id(
     }
 }
 
-// Fixed-capacity DFS workspace for structural-type containment walks (handles >16 nodes + cycles).
-// Capacity overflow fails closed (`overflowed = true` -> conservative `true` result).
-public data WalkScratch [copy] {
-    pending: [u64; 64];
+// Mark declarations when enqueued. Every index is scheduled at most once,
+// so a slot per declaration suffices even for cycles or repeated fields.
+public data Query [copy] {
+    case Reference;
+    case ConcreteReference;
+    case BorrowedStorage;
+}
+
+data Walk [copy] {
+    query: Query;
     pending_len: u64;
-    visited: [u64; 64];
-    visited_len: u64;
-    overflowed: bool8;
 }
 
-machine scratch_push(
-    scratch: @mutable WalkScratch,
-    id: u64
-) {
-    let n: u64 = scratch.pending_len;
-    transition n < 64u64 {
-        true -> {
-            scratch.pending[n] = id;
-            scratch.pending_len = n + 1u64;
-        },
-        false -> {
-            scratch.overflowed = true;
-        }
-    }
-}
-
-machine scratch_mark_visited(
-    scratch: @mutable WalkScratch,
-    id: u64
-) -> bool8 {
-    let visited_length: u64 = scratch.visited_len;
-    transition visited_length <= 64u64 {
-        false -> {
-            scratch.overflowed = true;
-            false
-        },
-        true -> {
-            transition contains_u64_step(@scratch.visited[..], 0u64, visited_length, id) {
-                true -> false,
-                false -> {
-                    transition visited_length < 64u64 {
-                        true -> {
-                            scratch.visited[visited_length] = id;
-                            scratch.visited_len = visited_length + 1u64;
-                            true
-                        },
-                        false -> {
-                            scratch.overflowed = true;
-                            false
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine decl_matches_mode(
-    decl: |f|::StructuralTypeDecl,
-    mode: u8
-) -> bool8 {
-    match mode == WALK_MODE_BORROWED_STORAGE {
-        true -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
-        false -> decl.shape_kind == |f|::SHAPE_REFERENCE
-    }
-}
-
-machine maybe_push_structural_child(
-    scratch: @mutable WalkScratch,
-    ft: |f|::StructuralFieldType
-) {
-    transition ft.kind == |f|::FIELD_STRUCTURAL {
-        true -> {
-            scratch_push(scratch, ft.structural_id);
-        },
-        false -> {}
-    }
-}
-
-machine maybe_push_if(
-    scratch: @mutable WalkScratch,
-    cond: bool8,
-    id: u64
-) {
-    transition cond {
-        true -> {
-            scratch_push(scratch, id);
-        },
-        false -> {}
-    }
-}
-
-machine scan_fields_step(
-    fields: @[|f|::StructuralFieldDecl],
-    field_index: u64,
-    end: u64,
-    mode: u8,
-    scratch: @mutable WalkScratch
-) -> bool8
-    requires field_index <= end
-    requires end <= fields.length
-    terminates by end - field_index {
-    transition field_index == end {
-        true -> scratch.overflowed,
-        false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let field_hits: bool8 = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
-            transition field_hits {
-                true -> true,
-                false -> {
-                    maybe_push_structural_child(scratch, field_decl.field_type);
-                    transition scratch.overflowed {
-                        true -> true,
-                        false -> scan_fields_step(fields, field_index + 1u64, end, mode, scratch)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_fields_range(
-    fields: @[|f|::StructuralFieldDecl],
-    start: u64,
-    len: u64,
-    mode: u8,
-    scratch: @mutable WalkScratch
-) -> bool8 {
-    transition start <= fields.length {
-        false -> {
-            scratch.overflowed = true;
-            true
-        },
-        true -> {
-            transition len <= fields.length - start {
-                false -> {
-                    scratch.overflowed = true;
-                    true
-                },
-                true -> scan_fields_step(fields, start, start + len, mode, scratch)
-            }
-        }
-    }
-}
-
-machine scan_cases_step(
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    case_index: u64,
-    end: u64,
-    mode: u8,
-    scratch: @mutable WalkScratch
-) -> bool8
-    requires case_index <= end
-    requires end <= cases.length
-    terminates by end - case_index {
-    transition case_index == end {
-        true -> scratch.overflowed,
-        false -> {
-            let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-            transition scan_fields_range(fields, case_decl.fields_start, case_decl.fields_len, mode, scratch) {
-                true -> true,
-                false -> scan_cases_step(cases, fields, case_index + 1u64, end, mode, scratch)
-            }
-        }
-    }
-}
-
-machine scan_cases_range(
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    start: u64,
-    len: u64,
-    mode: u8,
-    scratch: @mutable WalkScratch
-) -> bool8 {
-    transition start <= cases.length {
-        false -> {
-            scratch.overflowed = true;
-            true
-        },
-        true -> {
-            transition len <= cases.length - start {
-                false -> {
-                    scratch.overflowed = true;
-                    true
-                },
-                true -> scan_cases_step(cases, fields, start, start + len, mode, scratch)
-            }
-        }
-    }
-}
-
-machine step_decl_children(
-    decl: |f|::StructuralTypeDecl,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    mode: u8,
-    scratch: @mutable WalkScratch
-) -> bool8 {
-    let shape_kind: u8 = decl.shape_kind;
-    transition shape_kind == |f|::SHAPE_TYPE_PARAMETER || shape_kind == |f|::SHAPE_BORROWING_OPAQUE {
-        true -> {
-            mode != WALK_MODE_CONCRETE_REFERENCE
-        },
-        false -> {
-            transition shape_kind == |f|::SHAPE_RECORD {
-                true -> scan_fields_range(fields, decl.fields_start, decl.fields_len, mode, scratch),
-                false -> {
-                    transition shape_kind == |f|::SHAPE_SUM {
-                        true -> scan_cases_range(cases, fields, decl.cases_start, decl.cases_len, mode, scratch),
-                        false -> {
-                            transition shape_kind == |f|::SHAPE_MIXED || shape_kind == |f|::SHAPE_TARGET_SUM {
-                                true -> {
-                                    transition scan_fields_range(fields, decl.fields_start, decl.fields_len, mode, scratch) {
-                                        true -> true,
-                                        false -> scan_cases_range(cases, fields, decl.cases_start, decl.cases_len, mode, scratch)
-                                    }
-                                },
-                                false -> {
-                                    transition shape_kind == |f|::SHAPE_FIXED_ARRAY {
-                                        true -> {
-                                            maybe_push_if(scratch, !decl.fixed_array_is_zero, decl.referent_or_element);
-                                            scratch.overflowed
-                                        },
-                                        false -> {
-                                            maybe_push_if(
-                                                scratch,
-                                                shape_kind == |f|::SHAPE_ELEMENT_VIEW && mode != WALK_MODE_CONCRETE_REFERENCE,
-                                                decl.referent_or_element
-                                            );
-                                            scratch.overflowed
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine walk_loop(
+// Pass the active declarations and reusable scratch. Incomplete scratch
+// and invalid spans conservatively prevent proving the absence of a borrow.
+public machine type_contains(
     types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    mode: u8,
-    scratch: @mutable WalkScratch,
-    rem_unvisited: u64,
-    sp: u64
-) -> bool8
-    requires types_len <= types.length
-    requires rem_unvisited <= 64u64
-    requires sp <= 64u64
-    terminates by 65u64 * rem_unvisited + sp {
-    transition scratch.overflowed {
-        true -> true,
-        false -> {
-            transition sp == 0u64 {
-                true -> false,
-                false -> {
-                    let top_index: u64 = sp - 1u64;
-                    let current: u64 = scratch.pending[top_index];
-                    scratch.pending_len = top_index;
-                    let newly_visited: bool8 = scratch_mark_visited(scratch, current);
-                    transition scratch.overflowed {
-                        true -> true,
-                        false -> {
-                            transition !newly_visited {
-                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited, top_index),
-                                false -> {
-                                    let found: u64 = find_structural_type(types, types_len, current);
-                                    transition found < types_len {
-                                        false -> {
-                                            transition rem_unvisited > 0u64 && 65u64 * (rem_unvisited - 1u64) + top_index < 65u64 * rem_unvisited + sp {
-                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, top_index),
-                                                false -> true
-                                            }
-                                        },
-                                        true -> {
-                                            let decl: |f|::StructuralTypeDecl = types[found];
-                                            transition decl_matches_mode(decl, mode) {
-                                                true -> true,
-                                                false -> {
-                                                    transition step_decl_children(decl, cases, fields, mode, scratch) || scratch.overflowed {
-                                                        true -> true,
-                                                        false -> {
-                                                            let next_sp: u64 = scratch.pending_len;
-                                                            transition rem_unvisited > 0u64 && next_sp <= 64u64 && 65u64 * (rem_unvisited - 1u64) + next_sp < 65u64 * rem_unvisited + sp {
-                                                                true -> walk_loop(types, types_len, cases, fields, mode, scratch, rem_unvisited - 1u64, next_sp),
-                                                                false -> true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine walk_structural_type(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
     root: u64,
-    mode: u8
-) -> bool8
-    requires types_len <= types.length {
-    let root_index: u64 = find_structural_type(types, types_len, root);
-    transition root_index < types_len {
-        false -> false,
-        true -> {
-            let root_decl: |f|::StructuralTypeDecl = types[root_index];
-            transition decl_matches_mode(root_decl, mode) {
-                true -> true,
-                false -> {
-                    mutable scratch: WalkScratch;
-                    transition step_decl_children(root_decl, cases, fields, mode, @mutable scratch) || scratch.overflowed {
-                        true -> true,
-                        false -> {
-                            let init_sp: u64 = scratch.pending_len;
-                            transition init_sp > 64u64 {
-                                true -> true,
-                                false -> {
-                                    transition init_sp == 0u64 {
-                                        true -> false,
-                                        false -> {
-                                            _ = scratch_mark_visited(@mutable scratch, root);
-                                            transition scratch.overflowed {
-                                                true -> true,
-                                                false -> walk_loop(types, types_len, cases, fields, mode, @mutable scratch, 64u64, init_sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    query: Query,
+    pending: @mutable [u64],
+    visited: @mutable [bool8]
+) -> bool8 {
+    transition visited.length < types.length {
+        true -> true,
+        false -> {
+            clear_visited_flags(visited, 0, types.length);
+            mutable walk: Walk = Walk { query: query, pending_len: 0 };
+            transition enqueue(types, root, pending, visited, @mutable walk) {
+                false -> true,
+                true -> visit(types, cases, fields, pending, visited, @mutable walk, types.length)
             }
         }
     }
 }
 
-public machine structural_type_contains_reference(
+machine enqueue(
     types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    root: u64
+    id: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool8],
+    walk: @mutable Walk
 ) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_REFERENCE)
+    requires types.length <= visited.length {
+    let index: u64 = find_structural_type(types, types.length, id);
+    let slot: u64 = walk.pending_len;
+    transition {
+        index >= types.length -> true,
+        visited[index] -> true,
+        slot >= pending.length -> false,
+        _ -> {
+            visited[index] = true;
+            pending[slot] = index;
+            walk.pending_len = slot + 1;
+            true
+        }
+    }
 }
 
-public machine structural_type_contains_concrete_reference(
+machine visit(
     types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
-    root: u64
+    pending: @mutable [u64],
+    visited: @mutable [bool8],
+    walk: @mutable Walk,
+    remaining: u64
 ) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE)
+    requires types.length <= visited.length
+    terminates by remaining {
+    let count: u64 = walk.pending_len;
+    transition {
+        count == 0 -> false,
+        count > pending.length || remaining == 0 -> true,
+        _ -> {
+            let index: u64 = pending[count - 1];
+            walk.pending_len = count - 1;
+            transition {
+                index >= types.length -> true,
+                inspect(types, types[index], cases, fields, pending, visited, walk) -> true,
+                _ -> visit(types, cases, fields, pending, visited, walk, remaining - 1)
+            }
+        }
+    }
 }
 
-public machine structural_type_has_borrowed_storage(
+machine inspect(
     types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
+    decl: |f|::StructuralTypeDecl,
     cases: @[|f|::StructuralCaseDecl],
     fields: @[|f|::StructuralFieldDecl],
-    root: u64
+    pending: @mutable [u64],
+    visited: @mutable [bool8],
+    walk: @mutable Walk
 ) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE)
+    requires types.length <= visited.length {
+    let shape: u8 = decl.shape_kind;
+    let borrowed: bool8 = match walk.query {
+        Query::BorrowedStorage -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
+        _ -> false
+    };
+    let concrete: bool8 = match walk.query {
+        Query::ConcreteReference -> true,
+        _ -> false
+    };
+    let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
+    transition {
+        borrowed || shape == |f|::SHAPE_REFERENCE -> true,
+        shape == |f|::SHAPE_TYPE_PARAMETER || shape == |f|::SHAPE_BORROWING_OPAQUE -> !concrete,
+        (shape == |f|::SHAPE_FIXED_ARRAY && !decl.fixed_array_is_zero) || (shape == |f|::SHAPE_ELEMENT_VIEW && !concrete) ->
+            !enqueue(types, decl.referent_or_element, pending, visited, walk),
+        (mixed || shape == |f|::SHAPE_RECORD) && scan_fields(types, fields, decl.fields_start, decl.fields_len, pending, visited, walk) -> true,
+        !mixed && shape != |f|::SHAPE_SUM -> false,
+        decl.cases_start > cases.length || decl.cases_len > cases.length - decl.cases_start -> true,
+        _ -> scan_cases(types, cases, fields, decl.cases_start, decl.cases_start + decl.cases_len, pending, visited, walk)
+    }
 }
 
-data WalkSliceState [copy] {
-    pending_len: u64;
-    overflowed: bool8;
+machine scan_cases(
+    types: @[|f|::StructuralTypeDecl],
+    cases: @[|f|::StructuralCaseDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    index: u64,
+    end: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool8],
+    walk: @mutable Walk
+) -> bool8
+    requires types.length <= visited.length && index <= end && end <= cases.length
+    terminates by end - index {
+    transition {
+        index == end -> false,
+        scan_fields(types, fields, cases[index].fields_start, cases[index].fields_len, pending, visited, walk) -> true,
+        _ -> scan_cases(types, cases, fields, index + 1, end, pending, visited, walk)
+    }
+}
+
+machine scan_fields(
+    types: @[|f|::StructuralTypeDecl],
+    fields: @[|f|::StructuralFieldDecl],
+    index: u64,
+    remaining: u64,
+    pending: @mutable [u64],
+    visited: @mutable [bool8],
+    walk: @mutable Walk
+) -> bool8
+    requires types.length <= visited.length
+    terminates by remaining {
+    transition {
+        index >= fields.length -> index != fields.length || remaining != 0,
+        remaining == 0 -> false,
+        _ -> {
+            let field: |f|::StructuralFieldDecl = fields[index];
+            let borrowed: bool8 = match walk.query {
+                Query::BorrowedStorage -> !field.erased && |f|::field_has_borrowed_byte_view(field.field_type),
+                _ -> false
+            };
+            transition {
+                borrowed -> true,
+                field.field_type.kind == |f|::FIELD_STRUCTURAL && !enqueue(types, field.field_type.structural_id, pending, visited, walk) -> true,
+                _ -> scan_fields(types, fields, index + 1, remaining - 1, pending, visited, walk)
+            }
+        }
+    }
 }
 
 machine clear_visited_flags(
@@ -787,376 +556,6 @@ machine clear_visited_flags(
         },
         false -> {}
     }
-}
-
-machine push_unique_type_slice(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    child_id: u64,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-)
-    requires types_len <= types.length && types_len <= visited.length {
-    let child_idx: u64 = find_structural_type(types, types_len, child_id);
-    transition child_idx < types_len {
-        false -> {},
-        true -> {
-            transition visited[child_idx] {
-                true -> {},
-                false -> {
-                    visited[child_idx] = true;
-                    let n: u64 = state.pending_len;
-                    transition n < pending.length {
-                        true -> {
-                            pending[n] = child_idx;
-                            state.pending_len = n + 1u64;
-                        },
-                        false -> {
-                            state.overflowed = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_fields_step_slices(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    fields: @[|f|::StructuralFieldDecl],
-    field_index: u64,
-    end: u64,
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length
-    requires field_index <= end && end <= fields.length
-    terminates by end - field_index {
-    transition field_index == end {
-        true -> state.overflowed,
-        false -> {
-            let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            let field_hits: bool8 = mode == WALK_MODE_BORROWED_STORAGE && !field_decl.erased && |f|::field_has_borrowed_byte_view(field_decl.field_type);
-            transition field_hits {
-                true -> true,
-                false -> {
-                    match field_decl.field_type.kind == |f|::FIELD_STRUCTURAL {
-                        true -> {
-                            push_unique_type_slice(types, types_len, field_decl.field_type.structural_id, pending, visited, state);
-                        },
-                        false -> {}
-                    };
-                    transition state.overflowed {
-                        true -> true,
-                        false -> scan_fields_step_slices(types, types_len, fields, field_index + 1u64, end, mode, pending, visited, state)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine scan_fields_range_slices(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    fields: @[|f|::StructuralFieldDecl],
-    start: u64,
-    len: u64,
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length {
-    transition start <= fields.length {
-        false -> {
-            state.overflowed = true;
-            true
-        },
-        true -> {
-            transition len <= fields.length - start {
-                false -> {
-                    state.overflowed = true;
-                    true
-                },
-                true -> scan_fields_step_slices(types, types_len, fields, start, start + len, mode, pending, visited, state)
-            }
-        }
-    }
-}
-
-machine scan_cases_step_slices(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    case_index: u64,
-    end: u64,
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length
-    requires case_index <= end && end <= cases.length
-    terminates by end - case_index {
-    transition case_index == end {
-        true -> state.overflowed,
-        false -> {
-            let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-            transition scan_fields_range_slices(types, types_len, fields, case_decl.fields_start, case_decl.fields_len, mode, pending, visited, state) {
-                true -> true,
-                false -> scan_cases_step_slices(types, types_len, cases, fields, case_index + 1u64, end, mode, pending, visited, state)
-            }
-        }
-    }
-}
-
-machine scan_cases_range_slices(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    start: u64,
-    len: u64,
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length {
-    transition start <= cases.length {
-        false -> {
-            state.overflowed = true;
-            true
-        },
-        true -> {
-            transition len <= cases.length - start {
-                false -> {
-                    state.overflowed = true;
-                    true
-                },
-                true -> scan_cases_step_slices(types, types_len, cases, fields, start, start + len, mode, pending, visited, state)
-            }
-        }
-    }
-}
-
-machine step_decl_children_slices(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    decl: |f|::StructuralTypeDecl,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length {
-    let shape_kind: u8 = decl.shape_kind;
-    transition shape_kind == |f|::SHAPE_TYPE_PARAMETER || shape_kind == |f|::SHAPE_BORROWING_OPAQUE {
-        true -> mode != WALK_MODE_CONCRETE_REFERENCE,
-        false -> {
-            transition shape_kind == |f|::SHAPE_RECORD {
-                true -> scan_fields_range_slices(types, types_len, fields, decl.fields_start, decl.fields_len, mode, pending, visited, state),
-                false -> {
-                    transition shape_kind == |f|::SHAPE_SUM {
-                        true -> scan_cases_range_slices(types, types_len, cases, fields, decl.cases_start, decl.cases_len, mode, pending, visited, state),
-                        false -> {
-                            transition shape_kind == |f|::SHAPE_MIXED || shape_kind == |f|::SHAPE_TARGET_SUM {
-                                true -> {
-                                    transition scan_fields_range_slices(
-                                            types,
-                                            types_len,
-                                            fields,
-                                            decl.fields_start,
-                                            decl.fields_len,
-                                            mode,
-                                            pending,
-                                            visited,
-                                            state
-                                        ) {
-                                        true -> true,
-                                        false ->
-                                            scan_cases_range_slices(
-                                                types,
-                                                types_len,
-                                                cases,
-                                                fields,
-                                                decl.cases_start,
-                                                decl.cases_len,
-                                                mode,
-                                                pending,
-                                                visited,
-                                                state
-                                            )
-                                    }
-                                },
-                                false -> {
-                                    transition shape_kind == |f|::SHAPE_FIXED_ARRAY {
-                                        true -> {
-                                            match !decl.fixed_array_is_zero {
-                                                true -> {
-                                                    push_unique_type_slice(types, types_len, decl.referent_or_element, pending, visited, state);
-                                                },
-                                                false -> {}
-                                            };
-                                            state.overflowed
-                                        },
-                                        false -> {
-                                            match shape_kind == |f|::SHAPE_ELEMENT_VIEW && mode != WALK_MODE_CONCRETE_REFERENCE {
-                                                true -> {
-                                                    push_unique_type_slice(types, types_len, decl.referent_or_element, pending, visited, state);
-                                                },
-                                                false -> {}
-                                            };
-                                            state.overflowed
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine walk_slices_loop(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8],
-    state: @mutable WalkSliceState,
-    steps_left: u64
-) -> bool8
-    requires types_len <= types.length && types_len <= visited.length
-    terminates by steps_left {
-    transition state.overflowed {
-        true -> true,
-        false -> {
-            let sp: u64 = state.pending_len;
-            transition sp == 0u64 {
-                true -> false,
-                false -> {
-                    transition steps_left == 0u64 || sp > pending.length {
-                        true -> true,
-                        false -> {
-                            let top_index: u64 = sp - 1u64;
-                            let node_idx: u64 = pending[top_index];
-                            state.pending_len = top_index;
-                            transition node_idx < types_len {
-                                false -> walk_slices_loop(types, types_len, cases, fields, mode, pending, visited, state, steps_left - 1u64),
-                                true -> {
-                                    let decl: |f|::StructuralTypeDecl = types[node_idx];
-                                    transition decl_matches_mode(decl, mode) {
-                                        true -> true,
-                                        false -> {
-                                            transition step_decl_children_slices(types, types_len, decl, cases, fields, mode, pending, visited, state)
-                                                    || state.overflowed {
-                                                true -> true,
-                                                false -> walk_slices_loop(types, types_len, cases, fields, mode, pending, visited, state, steps_left - 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Unbounded DFS over caller-owned `pending` (stack of unique type indices) and
-// `visited` (`>= types_len` booleans, cleared on entry). Deduplicates on push in O(1),
-// so `pending.length >= types_len` is always sufficient even on dense/cyclic graphs.
-// Fails closed (`true`) on undersized scratch or malformed field/case spans.
-machine walk_structural_type_with_scratch(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    root: u64,
-    mode: u8,
-    pending: @mutable [u64],
-    visited: @mutable [bool8]
-) -> bool8
-    requires types_len <= types.length {
-    transition visited.length < types_len {
-        true -> true,
-        false -> {
-            let root_index: u64 = find_structural_type(types, types_len, root);
-            transition root_index < types_len {
-                false -> false,
-                true -> {
-                    let root_decl: |f|::StructuralTypeDecl = types[root_index];
-                    transition decl_matches_mode(root_decl, mode) {
-                        true -> true,
-                        false -> {
-                            clear_visited_flags(visited, 0u64, types_len);
-                            visited[root_index] = true;
-                            mutable state: WalkSliceState = WalkSliceState { pending_len: 0u64, overflowed: false };
-                            transition step_decl_children_slices(types, types_len, root_decl, cases, fields, mode, pending, visited, @mutable state)
-                                    || state.overflowed {
-                                true -> true,
-                                false -> walk_slices_loop(types, types_len, cases, fields, mode, pending, visited, @mutable state, types_len)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine structural_type_contains_reference_with_scratch(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    root: u64,
-    pending: @mutable [u64],
-    visited: @mutable [bool8]
-) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_REFERENCE, pending, visited)
-}
-
-public machine structural_type_contains_concrete_reference_with_scratch(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    root: u64,
-    pending: @mutable [u64],
-    visited: @mutable [bool8]
-) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE, pending, visited)
-}
-
-public machine structural_type_has_borrowed_storage_with_scratch(
-    types: @[|f|::StructuralTypeDecl],
-    types_len: u64,
-    cases: @[|f|::StructuralCaseDecl],
-    fields: @[|f|::StructuralFieldDecl],
-    root: u64,
-    pending: @mutable [u64],
-    visited: @mutable [bool8]
-) -> bool8
-    requires types_len <= types.length {
-    walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE, pending, visited)
 }
 
 // Initializer member queries (`structural_initializer_path` / `uninitialized_constructor_member`).
