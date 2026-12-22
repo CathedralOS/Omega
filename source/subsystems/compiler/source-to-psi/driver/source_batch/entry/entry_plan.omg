@@ -246,10 +246,9 @@ machine type_fields(
     let provider: |pages|::ActiveBinding = |pages|::current_binding(table);
     let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
     mutable saved: |pages|::TypedPage;
-    let blank: |pages|::TypedPage = |pages|::TypedPage { .. };
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
-    |pages|::load_page(@blank, typed);
+    |pages|::clear_typed_page(typed);
     mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
     let ready: bool8 = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
     records_page.binding = |bindings|::ResolvedPage { module_scope: table.active_module, .. };
