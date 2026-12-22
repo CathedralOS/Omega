@@ -2586,9 +2586,12 @@ machine specialized_result(
     };
     transition valid {
         true -> {
-            mutable bindings: |instance_types|::Substitution;
-            |instance_types|::bind_into(resolved, typed, prepared, spec, owner, @mutable bindings);
-            instance_type(@bindings, declared, program)
+            let applied: u32 = |instance_types|::applied_type(resolved, typed, prepared, spec, owner, declared);
+            match applied == |tside|::TYPE_NONE {
+                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared),
+                false -> {}
+            };
+            applied
         },
         false -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared);

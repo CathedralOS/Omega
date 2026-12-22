@@ -26,6 +26,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/type_rows.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
@@ -5203,6 +5204,93 @@ public machine test_forwarded_regions_keep_each_binder()
     require_ok(!|lowerer|::preserves_argument_regions(@fixture_pool, @table, make_handle(2), make_handle(3)));
 }
 
+public machine test_applied_results_match_a_complete_binding()
+    satisfies ImplementationArgumentTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let machine_name: u32 = |rside|::intern_name(@mutable resolved.names, "make");
+    let box_name: u32 = |rside|::intern_name(@mutable resolved.names, "Box");
+    let item_name: u32 = |rside|::intern_name(@mutable resolved.names, "item");
+    let binder_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, machine_name, true, 0, 0, 0);
+    let box: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, box_name, true, 1, 0, 0);
+    // A runtime field keeps an unknown application from falling back.
+    let item: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, box, item_name, true, 0, 0, 0);
+    let binder: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, owner, binder_name, false, 0, 0, 0);
+    require_ok(owner > 0 && owner as u64 <= |rside|::MAX_SYMBOLS && box > 0 && item > 0 && binder > 0);
+    resolved.type_parameters[(owner - 1) as u64] = make_span(0, 1);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let parameter: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    let symbols: [u32; 1] = [0u32];
+    let types: [u32; 1] = [|tside|::TYPE_U8];
+    let flags: [bool8; 1] = [false];
+    let values: [u64; 1] = [0u64];
+    let spec: u32 = |pside|::register_application_with_consts(@mutable prepared, owner, 0, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
+    require_ok(spec != |pside|::SPEC_NONE);
+
+    check_depth(@resolved, @mutable typed, @prepared, spec, box, parameter, 0);
+    check_depth(@resolved, @mutable typed, @prepared, spec, box, parameter, 3);
+    // The application, its wrappers and the parameter outgrow the small table.
+    check_depth(@resolved, @mutable typed, @prepared, spec, box, parameter, |type_rows|::SMALL_TYPE_ROWS);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, 0) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, 0, spec, parameter) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, 0, parameter) == |tside|::TYPE_NONE);
+
+    machine check_depth(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        spec: u32,
+        box: u32,
+        parameter: u32,
+        depth: u64
+    )
+        crashes? Trap {
+        let open_item: u32 = wrap(@mutable typed.pool, parameter, depth);
+        let open: u32 = boxed(@mutable typed.pool, box, open_item);
+        // Lowering cannot invent an application that typing never interned.
+        require_ok(open != 0 && |instance_types|::applied_type(resolved, typed, prepared, spec, spec, open) == |tside|::TYPE_NONE);
+        let closed_item: u32 = wrap(@mutable typed.pool, |tside|::TYPE_U8, depth);
+        let closed: u32 = boxed(@mutable typed.pool, box, closed_item);
+        require_ok(closed != 0 && closed != open);
+        require_ok(|instance_types|::applied_type(resolved, typed, prepared, spec, spec, open) == closed);
+        require_ok(|instance_types|::applied_type(resolved, typed, prepared, spec, spec, closed) == closed);
+        mutable bindings: |instance_types|::Substitution;
+        |instance_types|::bind(resolved, typed, prepared, spec, @mutable bindings);
+        require_ok(|instance_types|::lookup(@bindings, open) == closed && |instance_types|::lookup(@bindings, closed) == closed);
+    }
+
+    machine boxed(
+        pool: @mutable |tside|::TypePool,
+        box: u32,
+        item: u32
+    ) -> u32
+        crashes? Trap {
+        let start: u32 = pool.args_count;
+        require_ok(|tside|::append_type_arg(pool, item));
+        |tside|::intern_type(pool, |tside|::TY_KIND_GENERIC_INSTANCE, box, start, 1)
+    }
+
+    machine wrap(
+        pool: @mutable |tside|::TypePool,
+        inner: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> inner,
+            true -> {
+                let outer: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_SLICE, inner, 0, 0);
+                wrap(pool, outer, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_boolean_application_uses_its_specialized_width()
     satisfies ImplementationArgumentTests::run
     crashes? Trap {
@@ -5233,14 +5321,17 @@ public machine test_boolean_application_uses_its_specialized_width()
     mutable bindings: |instance_types|::Substitution;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == byte);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
 
     // Missing and zero widths cannot fall back to truth or another stored width.
     prepared.specs.const_values[0] = 0;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
     prepared.specs.const_values[0] = 4294967304u64;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
 
     // The high word distinguishes the inferred width from the existing bool8.
     let wide: u32 = |tside|::intern_boolean(@mutable typed.pool, 4294967304u64);
@@ -5249,6 +5340,7 @@ public machine test_boolean_application_uses_its_specialized_width()
     prepared.specs.structured_types[0] = |tside|::intern_u64_argument(@mutable typed.pool, 4294967304u64);
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == wide);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
 
     let constant_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bits");
     let constant: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, constant_name, true, 1, 11, 15);
@@ -5257,9 +5349,11 @@ public machine test_boolean_application_uses_its_specialized_width()
     prepared.specs.type_args[0] = constant;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == byte);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
     prepared.specs.type_args[0] = 0;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
 }
 
 public machine test_provider_index_needs_the_owning_constant()
@@ -5296,6 +5390,7 @@ public machine test_provider_index_needs_the_owning_constant()
     mutable bindings: |instance_types|::Substitution;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == application);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
     let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "caller");
     let caller: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, caller_name, true, 2, 21, 27);
     let other: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, caller, binder_name, false, 2, 28, 33);
@@ -5312,12 +5407,15 @@ public machine test_provider_index_needs_the_owning_constant()
     let destination: u32 = |pside|::register_application_with_consts(@mutable prepared, caller, 2, false, 1, @symbols[..], @types[..], @flags[..], @values[..]);
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == forwarded);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::lookup(@bindings, application));
     prepared.specs.const_values[1] = 8;
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, application) == |instance_types|::lookup(@bindings, application));
     prepared.specs.has_const_value[0] = false;
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, application) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, application) == |instance_types|::lookup(@bindings, application));
 }
 
 public machine test_mixed_provider_arguments_close_in_their_own_specialization()
@@ -5375,22 +5473,29 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     |instance_types|::bind(@resolved, @typed, @prepared, spec, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, closed) == closed);
     require_ok(|instance_types|::lookup(@bindings, open) == open);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, closed) == |instance_types|::lookup(@bindings, closed));
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, spec, open) == |instance_types|::lookup(@bindings, open));
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, open) == closed);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(@bindings, open));
     prepared.specs.const_values[1] = 8;
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, open) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(@bindings, open));
     prepared.specs.const_values[1] = 7;
     prepared.specs.has_const_value[1] = false;
     prepared.specs.structured_types[1] = narrow;
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, open) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(@bindings, open));
     prepared.specs.structured_types[1] = seven;
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, open) == closed);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(@bindings, open));
     prepared.specs.structured_types[0] = |tside|::TYPE_U16;
     |instance_types|::bind_into(@resolved, @typed, @prepared, spec, destination, @mutable bindings);
     require_ok(|instance_types|::lookup(@bindings, open) == |tside|::TYPE_NONE);
+    require_ok(|instance_types|::applied_type(@resolved, @typed, @prepared, spec, destination, open) == |instance_types|::lookup(@bindings, open));
 
     machine application(
         pool: @mutable |tside|::TypePool,

@@ -4,6 +4,7 @@
 // - `type_system_indices.omg`: package entry point wiring type handle, substitution, and side-table indices.
 // - `slice_view_and_policy_indices.omg`: type handle, slice view, and policy index tables.
 // - `substitution.omg`: type parameter substitution representation and lookup.
+// - `type_rows.omg`: small work table for walks through reachable types.
 // - `typed_syntax_side_table.omg`: typed syntax side-table indexed by resolved syntax handles.
 // - `type_system_indices_test.omg`: Psi + native verification suite.
 

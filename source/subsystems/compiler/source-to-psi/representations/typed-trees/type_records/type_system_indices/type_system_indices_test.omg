@@ -4,6 +4,7 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
 use slice_view_and_policy_indices.omg as type_indices;
 use type_system_indices.omg as ep;
+use type_rows.omg as rows;
 
 public trait TypeSystemIndicesTests {
     machine run()
@@ -715,6 +716,90 @@ public machine test_only_public_parameters_consume_field_arguments()
     require_true((used as u64) + 1 < typed.pool.args.length && typed.pool.args[used as u64] == hidden && typed.pool.args[(used as u64) + 1] == |side|::TYPE_U32);
     require_true(|ep|::instantiate(@resolved, receiver, needs_arguments, @mutable typed) == rebuilt);
     require_true((typed.pool.args_count as u64) == (used as u64) + 2);
+}
+
+public machine test_substitution_outgrows_its_small_table()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+    let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, 0, false, 0, 0, 0);
+    require_true(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && binder > 0);
+    resolved.type_parameters[(owner - 1) as u64] = |rel|::page_handle_span(0, 1, 1);
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let parameter: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    let byte: u32 = application(@mutable typed.pool, owner, |side|::TYPE_U8);
+    let word: u32 = application(@mutable typed.pool, owner, |side|::TYPE_U32);
+
+    // The parameter and its wrappers fill the first length exactly. The
+    // second needs one more row than the small table has.
+    check_depth(@resolved, @mutable typed, byte, word, parameter, 3);
+    check_depth(@resolved, @mutable typed, byte, word, parameter, |rows|::SMALL_TYPE_ROWS - 1);
+    check_depth(@resolved, @mutable typed, byte, word, parameter, |rows|::SMALL_TYPE_ROWS);
+    check_depth(@resolved, @mutable typed, byte, word, parameter, |rows|::SMALL_TYPE_ROWS * 2);
+
+    // A child must precede its parent in a table of either size.
+    let invalid: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_SLICE, 65535, 0, 0);
+    let deep: u32 = wrap(@mutable typed.pool, invalid, |rows|::SMALL_TYPE_ROWS);
+    require_true(invalid != 0 && deep != 0);
+    require_true(|ep|::instantiate(@resolved, byte, invalid, @mutable typed) == |side|::TYPE_NONE);
+    require_true(|ep|::instantiate(@resolved, byte, deep, @mutable typed) == |side|::TYPE_NONE);
+
+    // Both arguments share one parameter. A fresh pair is stored once.
+    let start: u32 = typed.pool.args_count;
+    require_true(|side|::append_type_arg(@mutable typed.pool, parameter) && |side|::append_type_arg(@mutable typed.pool, parameter));
+    let signature: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, start, 2, parameter);
+    let applied: u32 = |ep|::instantiate(@resolved, word, signature, @mutable typed);
+    require_true(|side|::type_kind(@typed.pool, applied) == |side|::TY_KIND_MACHINE && |side|::type_data_c(@typed.pool, applied) == |side|::TYPE_U32);
+    let first: u64 = |side|::type_data_a(@typed.pool, applied) as u64;
+    require_true(first < typed.pool.args.length && first + 1 < typed.pool.args.length);
+    require_true(typed.pool.args[first] == |side|::TYPE_U32 && typed.pool.args[first + 1] == |side|::TYPE_U32);
+
+    machine application(
+        pool: @mutable |side|::TypePool,
+        owner: u32,
+        argument: u32
+    ) -> u32
+        crashes? Trap {
+        let start: u32 = pool.args_count;
+        require_true(|side|::append_type_arg(pool, argument));
+        |side|::intern_type(pool, |side|::TY_KIND_GENERIC_INSTANCE, owner, start, 1)
+    }
+
+    machine wrap(
+        pool: @mutable |side|::TypePool,
+        inner: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> inner,
+            true -> {
+                let outer: u32 = |side|::intern_type(pool, |side|::TY_KIND_SLICE, inner, 0, 0);
+                wrap(pool, outer, remaining - 1)
+            }
+        }
+    }
+
+    // Two receivers in turn must not share any substituted type.
+    machine check_depth(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |side|::TypedSyntaxSideTable,
+        byte: u32,
+        word: u32,
+        parameter: u32,
+        depth: u64
+    )
+        crashes? Trap {
+        let open: u32 = wrap(@mutable typed.pool, parameter, depth);
+        let bytes: u32 = |ep|::instantiate(resolved, byte, open, typed);
+        let words: u32 = |ep|::instantiate(resolved, word, open, typed);
+        require_true(bytes != 0 && words != 0 && bytes != words && bytes != open);
+        require_true(bytes == wrap(@mutable typed.pool, |side|::TYPE_U8, depth));
+        require_true(words == wrap(@mutable typed.pool, |side|::TYPE_U32, depth));
+    }
 }
 
 public machine test_array_alias_closes_only_under_its_supplier_binder()

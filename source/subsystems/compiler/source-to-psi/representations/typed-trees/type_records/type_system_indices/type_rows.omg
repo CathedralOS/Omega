@@ -1,0 +1,166 @@
+// Work rows for a walk through the types reachable from one root. Children
+// always have smaller IDs than their parents, so descending order visits
+// every parent first and ascending order visits every child first.
+use typed_syntax_side_table.omg as types;
+
+// Most declared types reach few others. A walk that fills this many rows
+// starts again with MAX_TYPES rows, where every type has its own.
+public const SMALL_TYPE_ROWS: u64 = 64;
+
+// A zero type marks a vacant row.
+public data TypeRow [copy] {
+    ty: u32;
+    image: u32;
+}
+
+// Return the type's row or the vacant row where it belongs. A full table
+// without the type returns the table length.
+machine find_row(
+    rows: @[TypeRow],
+    ty: u32
+) -> u64 {
+    transition rows.length > 0 {
+        false -> 0,
+        true -> probe(rows, ty, ((ty as u64) -| 1) % rows.length, rows.length)
+    }
+
+    machine probe(
+        rows: @[TypeRow],
+        ty: u32,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || index >= rows.length -> rows.length,
+            rows[index].ty == ty || rows[index].ty == 0 -> index,
+            index + 1 == rows.length -> probe(rows, ty, 0, remaining - 1),
+            _ -> probe(rows, ty, index + 1, remaining - 1)
+        }
+    }
+}
+
+// A type with no row has no image.
+public machine image(
+    rows: @[TypeRow],
+    ty: u32
+) -> u32 {
+    let slot: u64 = find_row(rows, ty);
+    transition ty != 0 && slot < rows.length {
+        false -> |types|::TYPE_NONE,
+        true ->
+            match rows[slot].ty == ty {
+                true -> rows[slot].image,
+                false -> |types|::TYPE_NONE
+            }
+    }
+}
+
+// Only a full table can reject a real type.
+public machine set_image(
+    rows: @mutable [TypeRow],
+    ty: u32,
+    image: u32
+) -> bool8 {
+    let slot: u64 = find_row(@rows[..], ty);
+    transition ty != 0 && slot < rows.length {
+        false -> false,
+        true -> {
+            rows[slot] = TypeRow { ty: ty, image: image };
+            true
+        }
+    }
+}
+
+public machine is_full(
+    rows: @[TypeRow]
+) -> bool8 {
+    occupied(rows, rows.length)
+
+    machine occupied(
+        rows: @[TypeRow],
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            remaining > rows.length -> false,
+            rows[remaining - 1].ty == 0 -> false,
+            _ -> occupied(rows, remaining - 1)
+        }
+    }
+}
+
+// Return the nearest smaller type with a row, or zero.
+public machine next_lower(
+    rows: @[TypeRow],
+    ty: u32
+) -> u32 {
+    transition rows.length < |types|::MAX_TYPES {
+        true -> nearest(rows, ty, 0, rows.length),
+        false -> step(rows, (ty as u64) -| 1)
+    }
+
+    machine nearest(
+        rows: @[TypeRow],
+        ty: u32,
+        best: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > rows.length -> best,
+            rows[remaining - 1].ty < ty && rows[remaining - 1].ty > best -> nearest(rows, ty, rows[remaining - 1].ty, remaining - 1),
+            _ -> nearest(rows, ty, best, remaining - 1)
+        }
+    }
+
+    machine step(
+        rows: @[TypeRow],
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > rows.length -> 0,
+            rows[remaining - 1].ty != 0 -> rows[remaining - 1].ty,
+            _ -> step(rows, remaining - 1)
+        }
+    }
+}
+
+// Return the nearest larger type with a row, or zero.
+public machine next_higher(
+    rows: @[TypeRow],
+    ty: u32
+) -> u32 {
+    transition rows.length < |types|::MAX_TYPES {
+        true -> nearest(rows, ty, 0, rows.length),
+        false -> step(rows, ty as u64)
+    }
+
+    machine nearest(
+        rows: @[TypeRow],
+        ty: u32,
+        best: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining {
+        transition {
+            remaining == 0 || remaining > rows.length -> best,
+            rows[remaining - 1].ty > ty && (best == 0 || rows[remaining - 1].ty < best) -> nearest(rows, ty, rows[remaining - 1].ty, remaining - 1),
+            _ -> nearest(rows, ty, best, remaining - 1)
+        }
+    }
+
+    machine step(
+        rows: @[TypeRow],
+        slot: u64
+    ) -> u32
+        terminates by 18446744073709551615u64 - slot {
+        transition {
+            slot >= rows.length -> 0,
+            rows[slot].ty != 0 -> rows[slot].ty,
+            _ -> step(rows, slot + 1)
+        }
+    }
+}
