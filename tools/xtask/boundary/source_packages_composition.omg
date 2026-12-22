@@ -85,8 +85,8 @@ machine is_verifier_owner(
     reaches none {
     |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier") || |byte_buffers|::slice_equal(
         owner,
-        "source/subsystems/compiler/psi/semantics/verifiers/dataflow_and_cells_verifier"
-    ) || |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier")
+        "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier"
+    )
 }
 
 machine is_native_codec_owner(

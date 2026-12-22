@@ -7,11 +7,12 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_semantics" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access/referent" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalars/byte-operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verifiers/dataflow_and_cells_verifier" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/dataflow/engine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/dataflow/transfer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/lifetimes/transport" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "closed-predicates" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution/control-graph" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "default-integer-layouts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/lifetimes/loan-choices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "supply/module-analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/primitive-store-memberships" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/model" }));
