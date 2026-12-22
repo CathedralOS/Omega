@@ -273,14 +273,197 @@ fn insert_selected_id_sorted(ids: &mut Vec<SourceId>, id: SourceId) {
     }
 }
 
+/// Immutable prefix snapshot shared across a `SourceCatalogue`, its forks,
+/// and derived `SourceMap` selections without cloning per-file `Arc`s.
+#[derive(Debug)]
+struct SharedCataloguePrefix {
+    files: Vec<Arc<AdmittedSource>>,
+    checked_index: CheckedInstanceIndex,
+}
+
+/// Append-only file storage backed by an optional immutable shared prefix
+/// (`0..shared_len`) plus a local delta tail (`shared_len..len()`).
+#[derive(Debug, Clone, Default)]
+struct SourceFileRows {
+    shared: Option<Arc<SharedCataloguePrefix>>,
+    shared_len: usize,
+    local: Vec<Arc<AdmittedSource>>,
+}
+
+impl PartialEq for SourceFileRows {
+    fn eq(&self, other: &Self) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        if let (Some(left_prefix), Some(right_prefix)) = (&self.shared, &other.shared)
+            && Arc::ptr_eq(left_prefix, right_prefix)
+            && self.shared_len == other.shared_len
+        {
+            return self.local == other.local;
+        }
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for SourceFileRows {}
+
+impl SourceFileRows {
+    fn from_local(local: Vec<Arc<AdmittedSource>>) -> Self {
+        Self {
+            shared: None,
+            shared_len: 0,
+            local,
+        }
+    }
+
+    fn from_catalogue_parts(
+        shared: Option<Arc<SharedCataloguePrefix>>,
+        shared_len: usize,
+        local: Vec<Arc<AdmittedSource>>,
+    ) -> Self {
+        Self {
+            shared,
+            shared_len,
+            local,
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.shared_len + self.local.len()
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    fn shared_slice(&self) -> &[Arc<AdmittedSource>] {
+        match &self.shared {
+            Some(prefix) => &prefix.files[..self.shared_len],
+            None => &[],
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> Option<&Arc<AdmittedSource>> {
+        if index < self.shared_len {
+            self.shared
+                .as_ref()
+                .and_then(|prefix| prefix.files.get(index))
+        } else {
+            self.local.get(index - self.shared_len)
+        }
+    }
+
+    #[inline]
+    fn iter(
+        &self,
+    ) -> std::iter::Chain<
+        std::slice::Iter<'_, Arc<AdmittedSource>>,
+        std::slice::Iter<'_, Arc<AdmittedSource>>,
+    > {
+        self.shared_slice().iter().chain(self.local.iter())
+    }
+
+    fn push(&mut self, row: Arc<AdmittedSource>) {
+        self.local.push(row);
+    }
+
+    fn rposition(&self, mut predicate: impl FnMut(&Arc<AdmittedSource>) -> bool) -> Option<usize> {
+        if let Some(offset) = self.local.iter().rposition(&mut predicate) {
+            return Some(self.shared_len + offset);
+        }
+        self.shared_slice().iter().rposition(predicate)
+    }
+
+    fn materialize_local(&mut self) -> &mut [Arc<AdmittedSource>] {
+        if self.shared_len > 0 {
+            let shared_rows = self.shared_slice();
+            let mut merged = Vec::with_capacity(shared_rows.len() + self.local.len());
+            merged.extend_from_slice(shared_rows);
+            merged.append(&mut self.local);
+            self.shared = None;
+            self.shared_len = 0;
+            self.local = merged;
+        }
+        &mut self.local
+    }
+
+    fn sync_from_catalogue(
+        &mut self,
+        shared: Option<&Arc<SharedCataloguePrefix>>,
+        shared_len: usize,
+        local_files: &[Arc<AdmittedSource>],
+    ) {
+        let same_shared = match (&self.shared, shared) {
+            (Some(current), Some(target)) => {
+                Arc::ptr_eq(current, target) && self.shared_len == shared_len
+            }
+            (None, None) => self.shared_len == 0 && shared_len == 0,
+            _ => false,
+        };
+        if same_shared {
+            let previous_local = self.local.len();
+            if previous_local < local_files.len() {
+                self.local.extend_from_slice(&local_files[previous_local..]);
+            }
+        } else {
+            self.shared = shared.cloned();
+            self.shared_len = shared_len;
+            self.local.clear();
+            self.local.extend_from_slice(local_files);
+        }
+    }
+
+    fn retains_prefix(&self, predecessor: &Self) -> bool {
+        if self.len() < predecessor.len() {
+            return false;
+        }
+        let skip_prefix = match (&self.shared, &predecessor.shared) {
+            (Some(left_prefix), Some(right_prefix)) if Arc::ptr_eq(left_prefix, right_prefix) => {
+                self.shared_len.min(predecessor.shared_len)
+            }
+            _ => 0,
+        };
+        for index in skip_prefix..predecessor.len() {
+            let left = self.get(index).expect("checked length above");
+            let right = predecessor.get(index).expect("checked length above");
+            if !admitted_rows_equal(left, right) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[inline]
+fn admitted_rows_equal(left: &Arc<AdmittedSource>, right: &Arc<AdmittedSource>) -> bool {
+    if Arc::ptr_eq(left, right) {
+        return true;
+    }
+    let (left_file, right_file) = (&left.file, &right.file);
+    left_file.source_id == right_file.source_id
+        && left_file.origin == right_file.origin
+        && left_file.dependency_scope == right_file.dependency_scope
+        && left_file.resolution_stratum == right_file.resolution_stratum
+        && left_file.package_identity == right_file.package_identity
+        && left_file.path == right_file.path
+        && left_file.package_root == right_file.package_root
+        && (Arc::ptr_eq(&left_file.source, &right_file.source)
+            || left_file.source == right_file.source)
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceMap {
-    // --- Admitted files, active selection, and derived caches ---
-    files: Vec<Arc<AdmittedSource>>,
+    // --- Admitted files, active selection, and derived tables ---
+    files: SourceFileRows,
     selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order (rebuilt on decode).
     selection: SourceSelection,
     selected_ids: Option<Vec<SourceId>>, // Sorted active IDs when `selection` is `Explicit`, avoiding full-prefix scans.
     verified_catalogue: Option<(u64, usize)>, // Proven `(catalogue_id, prefix_len)` watermark; cleared on any in-place row edit.
+    has_non_deduplicated_selection: bool, // True if any non-deduplicated or in-place-mutated selection may exist.
 
     // --- Scope routing and Build/Product provenance (serialized) ---
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
@@ -306,11 +489,12 @@ impl Eq for SourceMap {}
 impl Default for SourceMap {
     fn default() -> Self {
         Self {
-            files: Vec::new(),
+            files: SourceFileRows::default(),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::default(),
             selected_ids: None,
             verified_catalogue: None,
+            has_non_deduplicated_selection: false,
             source_rejoins: Vec::new(),
             product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
@@ -326,7 +510,7 @@ impl Record for SourceMap {
             // metadata are local to this invocation and rebuilt on decode.
             output.record(|output| {
                 output.sequence(self.files.len())?;
-                for source in &self.files {
+                for source in self.files.iter() {
                     source.file.write(output)?;
                 }
                 Ok(())
@@ -349,10 +533,12 @@ impl Record for SourceMap {
             let query_dependencies = Option::<(PathBuf, DependencyEdges)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
             // Re-verify bundled files and toolchain digests against admitted bytes on decode.
-            let files: Vec<_> = files
-                .into_iter()
-                .map(|file| Arc::new(AdmittedSource::new(file)))
-                .collect();
+            let files = SourceFileRows::from_local(
+                files
+                    .into_iter()
+                    .map(|file| Arc::new(AdmittedSource::new(file)))
+                    .collect(),
+            );
             let selected_toolchain_identities =
                 build_selected_toolchain_identities(&files, &selection);
             let selected_ids = build_selected_ids(&selection);
@@ -362,6 +548,7 @@ impl Record for SourceMap {
                 selection,
                 selected_ids,
                 verified_catalogue: None,
+                has_non_deduplicated_selection: true,
                 source_rejoins,
                 product_dependencies,
                 query_dependencies,
@@ -388,11 +575,11 @@ fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
 }
 
 fn build_selected_toolchain_identities(
-    files: &[Arc<AdmittedSource>],
+    files: &SourceFileRows,
     selection: &SourceSelection,
 ) -> Result<Vec<(SourceId, [u8; 32])>, String> {
     let mut identities = Vec::new();
-    for source in files {
+    for source in files.iter() {
         let file = &source.file;
         if !selection.includes(file.source_id) {
             continue;
@@ -438,8 +625,7 @@ fn next_catalogue_id() -> u64 {
 }
 
 #[inline]
-fn hash_checked_instance(
-    dependency_scope: DependencyScope,
+fn hash_file_facts(
     origin: SourceOrigin,
     resolution_stratum: SourceResolutionStratum,
     package_identity: Option<PackageKeyIdentity>,
@@ -453,7 +639,6 @@ fn hash_checked_instance(
         SourceResolutionStratum::DependencyActivationExtension => 2,
     };
     let raw = arena::BuildIndexHasher.hash_one((
-        dependency_scope,
         origin,
         stratum_tag,
         package_identity,
@@ -465,18 +650,58 @@ fn hash_checked_instance(
     mixed ^ (mixed >> 32)
 }
 
-// Open-addressed deduplication index over `SourceCatalogue::backing.files`.
-// Buckets store 1-based `SourceId`s (`NonZeroU32`) with power-of-two capacity
-// kept at <= 50% load (`next_entries * 2`).
+#[inline]
+fn hash_checked_instance_from_base(base_hash: u64, dependency_scope: DependencyScope) -> u64 {
+    let scope_salt: u64 = match dependency_scope {
+        DependencyScope::Build => 0x517C_C1B7_2722_0A95,
+        DependencyScope::Product => 0x9E37_79B9_7F4A_7C15,
+    };
+    let mixed = (base_hash ^ scope_salt).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed ^ (mixed >> 32)
+}
+
+#[inline]
+fn hash_checked_instance(
+    dependency_scope: DependencyScope,
+    origin: SourceOrigin,
+    resolution_stratum: SourceResolutionStratum,
+    package_identity: Option<PackageKeyIdentity>,
+    path: &std::path::Path,
+    package_root: &std::path::Path,
+    source_len: usize,
+) -> u64 {
+    let base_hash = hash_file_facts(
+        origin,
+        resolution_stratum,
+        package_identity,
+        path,
+        package_root,
+        source_len,
+    );
+    hash_checked_instance_from_base(base_hash, dependency_scope)
+}
+
+// Open-addressed deduplication index over a contiguous slice of admitted rows
+// starting at `base_offset`. Buckets store 1-based local slots (`NonZeroU32`)
+// with power-of-two capacity kept at <= 50% load (`next_entries * 2`).
 #[derive(Debug, Default, Clone)]
 struct CheckedInstanceIndex {
-    buckets: Vec<Option<NonZeroU32>>, // Power-of-two table; `Some(n)` refers to `SourceId(n - 1)`.
-    hashes: Vec<u64>,                 // Parallel to `backing.files`, indexed by `SourceId.0`.
+    buckets: Vec<Option<NonZeroU32>>, // Power-of-two table; `Some(n)` refers to `files[n - 1]`.
+    hashes: Vec<u64>,                 // Parallel to the indexed `files` slice.
+    base_offset: usize,               // Global `SourceId` index of `files[0]`.
 }
 
 impl CheckedInstanceIndex {
+    fn with_base_offset(base_offset: usize) -> Self {
+        Self {
+            buckets: Vec::new(),
+            hashes: Vec::new(),
+            base_offset,
+        }
+    }
+
     fn rebuild(files: &[Arc<AdmittedSource>]) -> Self {
-        let mut index = Self::default();
+        let mut index = Self::with_base_offset(0);
         if files.is_empty() {
             return index;
         }
@@ -484,7 +709,7 @@ impl CheckedInstanceIndex {
         let capacity = (files.len() * 2).next_power_of_two().max(32);
         index.buckets = vec![None; capacity];
         for (slot, row) in files.iter().enumerate() {
-            index.record_existing(files, SourceId(slot), &row.file);
+            index.record_existing(files, slot, &row.file);
         }
         index
     }
@@ -543,9 +768,11 @@ impl CheckedInstanceIndex {
         bucket
     }
 
-    fn find_latest(
+    #[allow(clippy::too_many_arguments)]
+    fn find_latest_hashed(
         &self,
         files: &[Arc<AdmittedSource>],
+        hash: u64,
         dependency_scope: DependencyScope,
         origin: SourceOrigin,
         resolution_stratum: SourceResolutionStratum,
@@ -557,15 +784,6 @@ impl CheckedInstanceIndex {
         if self.buckets.is_empty() {
             return None;
         }
-        let hash = hash_checked_instance(
-            dependency_scope,
-            origin,
-            resolution_stratum,
-            package_identity,
-            path,
-            package_root,
-            source.len(),
-        );
         let bucket = self.find_slot(
             files,
             hash,
@@ -577,28 +795,20 @@ impl CheckedInstanceIndex {
             package_root,
             source,
         );
-        self.buckets[bucket].map(|handle| SourceId(handle.get() as usize - 1))
+        self.buckets[bucket].map(|handle| SourceId(self.base_offset + (handle.get() as usize - 1)))
     }
 
-    fn record_existing(
+    fn record_existing_hashed(
         &mut self,
         files: &[Arc<AdmittedSource>],
-        source_id: SourceId,
+        local_slot: usize,
         file: &SourceFile,
+        hash: u64,
     ) {
-        let hash = hash_checked_instance(
-            file.dependency_scope,
-            file.origin,
-            file.resolution_stratum,
-            file.package_identity,
-            &file.path,
-            &file.package_root,
-            file.source.len(),
-        );
-        if self.hashes.len() <= source_id.0 {
-            self.hashes.resize(source_id.0 + 1, 0);
+        if self.hashes.len() <= local_slot {
+            self.hashes.resize(local_slot + 1, 0);
         }
-        self.hashes[source_id.0] = hash;
+        self.hashes[local_slot] = hash;
         let bucket = self.find_slot(
             files,
             hash,
@@ -611,47 +821,316 @@ impl CheckedInstanceIndex {
             &file.source,
         );
         self.buckets[bucket] = NonZeroU32::new(
-            u32::try_from(source_id.0 + 1).expect("source catalogue fits in u32 handles"),
+            u32::try_from(local_slot + 1).expect("source catalogue fits in u32 handles"),
         );
     }
 
-    fn record(&mut self, files: &[Arc<AdmittedSource>], source_id: SourceId) {
-        self.ensure_capacity(source_id.0 + 1);
-        let file = &files[source_id.0].file;
-        self.record_existing(files, source_id, file);
+    fn record_existing(
+        &mut self,
+        files: &[Arc<AdmittedSource>],
+        local_slot: usize,
+        file: &SourceFile,
+    ) {
+        let hash = hash_checked_instance(
+            file.dependency_scope,
+            file.origin,
+            file.resolution_stratum,
+            file.package_identity,
+            &file.path,
+            &file.package_root,
+            file.source.len(),
+        );
+        self.record_existing_hashed(files, local_slot, file, hash);
+    }
+
+    fn record_hashed(&mut self, files: &[Arc<AdmittedSource>], source_id: SourceId, hash: u64) {
+        let local_slot = source_id
+            .0
+            .checked_sub(self.base_offset)
+            .expect("recorded source id lies within local catalogue tail");
+        self.ensure_capacity(local_slot + 1);
+        let file = &files[local_slot].file;
+        self.record_existing_hashed(files, local_slot, file, hash);
+    }
+}
+
+/// Pure file-admission facts independent of per-catalogue `SourceId` and
+/// `DependencyScope`, shared across forks of a `SourceCatalogue` lineage so
+/// repeated admissions of the same file avoid re-hashing its bytes or
+/// re-computing path/bundled classifications.
+#[derive(Debug)]
+struct SharedFileFacts {
+    path: PathBuf,
+    package_root: PathBuf,
+    package_identity: Option<PackageKeyIdentity>,
+    origin: SourceOrigin,
+    resolution_stratum: SourceResolutionStratum,
+    source: Arc<str>,
+    root_hash: u64,
+    bundled: Option<AdmittedBundledFile>,
+    logical_filename: Result<String, String>,
+    content_digest: [u8; 32],
+    digest: Result<[u8; 32], String>,
+}
+
+const FILE_FACT_SHARD_COUNT: usize = 32;
+
+#[derive(Debug, Default)]
+struct FileFactShard {
+    entries: Vec<Arc<SharedFileFacts>>,
+    hashes: Vec<u64>,
+    buckets: Vec<Option<NonZeroU32>>,
+}
+
+impl FileFactShard {
+    fn ensure_capacity(&mut self, next_len: usize) {
+        let required = next_len.saturating_mul(2);
+        if self.buckets.len() >= required && !self.buckets.is_empty() {
+            return;
+        }
+        let capacity = required.next_power_of_two().max(32);
+        let mut buckets = vec![None; capacity];
+        let mask = capacity - 1;
+        for handle in self.buckets.iter().copied().flatten() {
+            let entry_hash = self.hashes[handle.get() as usize - 1];
+            let mut bucket = (entry_hash as usize) & mask;
+            while buckets[bucket].is_some() {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = Some(handle);
+        }
+        self.buckets = buckets;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find(
+        &self,
+        hash: u64,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+        package_identity: Option<PackageKeyIdentity>,
+        path: &std::path::Path,
+        package_root: &std::path::Path,
+        source: &Arc<str>,
+    ) -> Option<Arc<SharedFileFacts>> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        while let Some(handle) = self.buckets[bucket] {
+            let slot = handle.get() as usize - 1;
+            if self.hashes[slot] == hash {
+                let candidate = &self.entries[slot];
+                if candidate.origin == origin
+                    && candidate.resolution_stratum == resolution_stratum
+                    && candidate.package_identity == package_identity
+                    && candidate.source.len() == source.len()
+                    && paths_equal(&candidate.path, path)
+                    && paths_equal(&candidate.package_root, package_root)
+                    && same_source(&candidate.source, source)
+                {
+                    return Some(Arc::clone(candidate));
+                }
+            }
+            bucket = (bucket + 1) & mask;
+        }
+        None
+    }
+
+    fn insert_or_get(&mut self, hash: u64, facts: Arc<SharedFileFacts>) -> Arc<SharedFileFacts> {
+        if let Some(existing) = self.find(
+            hash,
+            facts.origin,
+            facts.resolution_stratum,
+            facts.package_identity,
+            &facts.path,
+            &facts.package_root,
+            &facts.source,
+        ) {
+            return existing;
+        }
+        let slot = self.entries.len();
+        self.ensure_capacity(slot + 1);
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        while self.buckets[bucket].is_some() {
+            bucket = (bucket + 1) & mask;
+        }
+        self.entries.push(Arc::clone(&facts));
+        self.hashes.push(hash);
+        self.buckets[bucket] = NonZeroU32::new(
+            u32::try_from(slot + 1).expect("shared file fact shard fits in u32 handles"),
+        );
+        facts
     }
 }
 
 #[derive(Debug)]
+struct SharedFileFactLedger {
+    shards: [std::sync::RwLock<FileFactShard>; FILE_FACT_SHARD_COUNT],
+}
+
+impl Default for SharedFileFactLedger {
+    fn default() -> Self {
+        Self {
+            shards: std::array::from_fn(|_| std::sync::RwLock::new(FileFactShard::default())),
+        }
+    }
+}
+
+impl SharedFileFactLedger {
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_or_admit_hashed(
+        &self,
+        hash: u64,
+        source_id: SourceId,
+        path: PathBuf,
+        source: Arc<str>,
+        package_root: PathBuf,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+        dependency_scope: DependencyScope,
+    ) -> AdmittedSource {
+        let shard_index = (hash as usize) & (FILE_FACT_SHARD_COUNT - 1);
+        if let Ok(guard) = self.shards[shard_index].read()
+            && let Some(facts) = guard.find(
+                hash,
+                origin,
+                resolution_stratum,
+                package_identity,
+                &path,
+                &package_root,
+                &source,
+            )
+        {
+            return AdmittedSource {
+                file: SourceFile {
+                    source_id,
+                    path,
+                    package_root,
+                    package_identity,
+                    dependency_scope,
+                    origin,
+                    resolution_stratum,
+                    source: Arc::clone(&facts.source),
+                },
+                root_hash: facts.root_hash,
+                bundled: facts.bundled,
+                logical_filename: facts.logical_filename.clone(),
+                content_digest: facts.content_digest,
+                digest: facts.digest.clone(),
+            };
+        }
+        let file = SourceFile {
+            source_id,
+            path,
+            package_root,
+            package_identity,
+            dependency_scope,
+            origin,
+            resolution_stratum,
+            source,
+        };
+        let admitted = AdmittedSource::new(file);
+        let facts = Arc::new(SharedFileFacts {
+            path: admitted.file.path.clone(),
+            package_root: admitted.file.package_root.clone(),
+            package_identity: admitted.file.package_identity,
+            origin: admitted.file.origin,
+            resolution_stratum: admitted.file.resolution_stratum,
+            source: Arc::clone(&admitted.file.source),
+            root_hash: admitted.root_hash,
+            bundled: admitted.bundled,
+            logical_filename: admitted.logical_filename.clone(),
+            content_digest: admitted.content_digest,
+            digest: admitted.digest.clone(),
+        });
+        if let Ok(mut guard) = self.shards[shard_index].write() {
+            let _ = guard.insert_or_get(hash, facts);
+        }
+        admitted
+    }
+}
+
+const FREEZE_REBUILD_MIN_LOCAL_ROWS: usize = 64;
+
+#[derive(Debug)]
 pub struct SourceCatalogue {
-    id: u64,            // Monotonic process-local ID paired with `SourceMap::verified_catalogue`.
-    backing: SourceMap, // Append-only coordinate prefix shared across derived selections.
-    checked_index: CheckedInstanceIndex, // O(1) lookup for reusable checked instances.
+    id: u64, // Monotonic process-local ID paired with `SourceMap::verified_catalogue`.
+    parent_watermark: Option<(u64, usize)>, // `(parent_id, parent_len)` frozen at fork for O(1) `retains_selection`.
+    has_duplicate_occurrences: bool, // True if `admit_source_occurrence` or wire decode may have introduced duplicate keys.
+    file_facts: Arc<SharedFileFactLedger>, // Lineage-wide ledger of pure file digests and classifications.
+    shared: Option<Arc<SharedCataloguePrefix>>, // Immutable coordinate prefix shared across forks and selections.
+    shared_len: usize, // Always equals `shared.as_ref().map_or(0, |prefix| prefix.files.len())`.
+    local_files: Vec<Arc<AdmittedSource>>, // Append-only rows added after `shared`.
+    local_index: CheckedInstanceIndex, // O(1) lookup for `local_files`, offset by `shared_len`.
 }
 
 impl Default for SourceCatalogue {
     fn default() -> Self {
         Self {
             id: next_catalogue_id(),
-            backing: SourceMap::default(),
-            checked_index: CheckedInstanceIndex::default(),
+            parent_watermark: None,
+            has_duplicate_occurrences: false,
+            file_facts: Arc::new(SharedFileFactLedger::default()),
+            shared: None,
+            shared_len: 0,
+            local_files: Vec::new(),
+            local_index: CheckedInstanceIndex::with_base_offset(0),
         }
     }
 }
 
 impl Record for SourceCatalogue {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
-        output.record(|output| self.backing.write(output))
+        let total = self.len();
+        output.record(|output| {
+            output.record(|output| {
+                output.record(|output| {
+                    output.sequence(total)?;
+                    if let Some(prefix) = &self.shared {
+                        for source in &prefix.files {
+                            source.file.write(output)?;
+                        }
+                    }
+                    for source in &self.local_files {
+                        source.file.write(output)?;
+                    }
+                    Ok(())
+                })?;
+                SourceSelection::All.write(output)?;
+                Vec::<(SourceId, SourceId)>::new().write(output)?;
+                ProductDependencies::new().write(output)?;
+                Option::<(PathBuf, DependencyEdges)>::None.write(output)?;
+                Option::<ReturnedBuildProduct>::None.write(output)?;
+                Ok(())
+            })
+        })
     }
 
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         input.record(|input| {
-            let backing = SourceMap::read(input)?;
-            let checked_index = CheckedInstanceIndex::rebuild(&backing.files);
+            let mut backing = SourceMap::read(input)?;
+            let files = backing.files.materialize_local().to_vec();
+            if files.is_empty() {
+                return Ok(Self::default());
+            }
+            let checked_index = CheckedInstanceIndex::rebuild(&files);
+            let shared_len = files.len();
             Ok(Self {
                 id: next_catalogue_id(),
-                backing,
-                checked_index,
+                parent_watermark: None,
+                has_duplicate_occurrences: true,
+                file_facts: Arc::new(SharedFileFactLedger::default()),
+                shared: Some(Arc::new(SharedCataloguePrefix {
+                    files,
+                    checked_index,
+                })),
+                shared_len,
+                local_files: Vec::new(),
+                local_index: CheckedInstanceIndex::with_base_offset(shared_len),
             })
         })
     }
@@ -659,29 +1138,71 @@ impl Record for SourceCatalogue {
 
 impl SourceCatalogue {
     pub fn len(&self) -> usize {
-        self.backing.len()
+        self.shared_len + self.local_files.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.backing.is_empty()
+        self.len() == 0
+    }
+
+    /// Freeze accumulated local rows into an immutable shared `Arc` prefix so
+    /// subsequent `fork()` calls and derived selections share them in O(1).
+    pub fn freeze_for_fork(&mut self) {
+        if self.local_files.is_empty() {
+            return;
+        }
+        if self.shared.is_none() {
+            let files = std::mem::take(&mut self.local_files);
+            let checked_index = std::mem::take(&mut self.local_index);
+            let shared_len = files.len();
+            self.shared = Some(Arc::new(SharedCataloguePrefix {
+                files,
+                checked_index,
+            }));
+            self.shared_len = shared_len;
+            self.local_index = CheckedInstanceIndex::with_base_offset(shared_len);
+        } else if self.local_files.len() >= FREEZE_REBUILD_MIN_LOCAL_ROWS {
+            let existing = self.shared.as_ref().expect("checked shared is Some");
+            let mut merged = Vec::with_capacity(self.shared_len + self.local_files.len());
+            merged.extend_from_slice(&existing.files);
+            merged.append(&mut self.local_files);
+            let checked_index = CheckedInstanceIndex::rebuild(&merged);
+            let shared_len = merged.len();
+            self.shared = Some(Arc::new(SharedCataloguePrefix {
+                files: merged,
+                checked_index,
+            }));
+            self.shared_len = shared_len;
+            self.local_index = CheckedInstanceIndex::with_base_offset(shared_len);
+        }
     }
 
     pub fn fork(&self) -> Self {
         Self {
             id: next_catalogue_id(),
-            backing: self.backing.clone(),
-            checked_index: self.checked_index.clone(),
+            parent_watermark: Some((self.id, self.len())),
+            has_duplicate_occurrences: self.has_duplicate_occurrences,
+            file_facts: Arc::clone(&self.file_facts),
+            shared: self.shared.clone(),
+            shared_len: self.shared_len,
+            local_files: self.local_files.clone(),
+            local_index: self.local_index.clone(),
         }
     }
 
     pub fn begin_selection(&self) -> SourceMap {
-        let len = self.backing.files.len();
+        let len = self.len();
         SourceMap {
-            files: self.backing.files.clone(),
+            files: SourceFileRows::from_catalogue_parts(
+                self.shared.clone(),
+                self.shared_len,
+                self.local_files.clone(),
+            ),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::Explicit(vec![false; len]),
             selected_ids: Some(Vec::new()),
             verified_catalogue: Some((self.id, len)),
+            has_non_deduplicated_selection: false,
             source_rejoins: Vec::new(),
             product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
@@ -689,9 +1210,115 @@ impl SourceCatalogue {
         }
     }
 
+    fn row(&self, index: usize) -> Option<&Arc<AdmittedSource>> {
+        if index < self.shared_len {
+            self.shared
+                .as_ref()
+                .and_then(|prefix| prefix.files.get(index))
+        } else {
+            self.local_files.get(index - self.shared_len)
+        }
+    }
+
     fn retains_selection(&self, selection: &SourceMap) -> bool {
-        selection.verified_catalogue == Some((self.id, selection.files.len()))
-            || self.backing.retains_source_storage(selection)
+        let selection_len = selection.files.len();
+        if selection.verified_catalogue == Some((self.id, selection_len)) {
+            return true;
+        }
+        if let Some((parent_id, parent_len)) = self.parent_watermark
+            && selection.verified_catalogue == Some((parent_id, selection_len))
+            && selection_len <= parent_len
+        {
+            return true;
+        }
+        if self.len() < selection_len {
+            return false;
+        }
+        let skip_prefix = match (&self.shared, &selection.files.shared) {
+            (Some(left_prefix), Some(right_prefix)) if Arc::ptr_eq(left_prefix, right_prefix) => {
+                self.shared_len.min(selection.files.shared_len)
+            }
+            _ => 0,
+        };
+        for index in skip_prefix..selection_len {
+            let left = self.row(index).expect("checked length above");
+            let right = selection.files.get(index).expect("checked length above");
+            if !admitted_rows_equal(left, right) {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_checked_instance_hashed(
+        &self,
+        instance_hash: u64,
+        dependency_scope: DependencyScope,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+        package_identity: Option<PackageKeyIdentity>,
+        path: &std::path::Path,
+        package_root: &std::path::Path,
+        source: &Arc<str>,
+    ) -> Option<SourceId> {
+        if let Some(existing) = self.local_index.find_latest_hashed(
+            &self.local_files,
+            instance_hash,
+            dependency_scope,
+            origin,
+            resolution_stratum,
+            package_identity,
+            path,
+            package_root,
+            source,
+        ) {
+            return Some(existing);
+        }
+        self.shared.as_ref().and_then(|prefix| {
+            prefix.checked_index.find_latest_hashed(
+                &prefix.files,
+                instance_hash,
+                dependency_scope,
+                origin,
+                resolution_stratum,
+                package_identity,
+                path,
+                package_root,
+                source,
+            )
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_checked_instance_hashed(
+        &mut self,
+        base_hash: u64,
+        instance_hash: u64,
+        path: PathBuf,
+        source: Arc<str>,
+        package_root: PathBuf,
+        package_identity: Option<PackageKeyIdentity>,
+        origin: SourceOrigin,
+        resolution_stratum: SourceResolutionStratum,
+        dependency_scope: DependencyScope,
+    ) -> SourceId {
+        let source_id = SourceId(self.len());
+        let admitted = self.file_facts.resolve_or_admit_hashed(
+            base_hash,
+            source_id,
+            path,
+            source,
+            package_root,
+            package_identity,
+            origin,
+            resolution_stratum,
+            dependency_scope,
+        );
+        self.local_files.push(Arc::new(admitted));
+        self.local_index
+            .record_hashed(&self.local_files, source_id, instance_hash);
+        source_id
     }
 
     pub fn admit_checked_instance<'selection>(
@@ -712,64 +1339,45 @@ impl SourceCatalogue {
         }
         resolution_stratum.directory_namespace(&path, &package_root)?;
         let source = source.into();
-        if resolution_stratum != SourceResolutionStratum::CurrentActivationExtension
-            && !(origin == SourceOrigin::User && package_identity.is_none())
-        {
-            let mut selected = selection
-                .selected_files()
-                .filter(|file| {
-                    file.dependency_scope == dependency_scope
-                        && file.origin == origin
-                        && file.resolution_stratum == resolution_stratum
-                        && file.package_identity == package_identity
-                        && file.source.len() == source.len()
-                        && paths_equal(&file.path, &path)
-                        && paths_equal(&file.package_root, &package_root)
-                        && same_source(&file.source, &source)
-                })
-                .map(|file| file.source_id);
-            let existing = selected.next();
-            if selected.next().is_some() {
-                return Err(
-                    "source frontier selected more than one exact dependency occurrence".into(),
-                );
-            }
-            if let Some(existing) = existing {
-                return Ok(&selection.files[existing.0].file);
-            }
-        }
-        let admitted = if resolution_stratum == SourceResolutionStratum::CurrentActivationExtension
-            || (origin == SourceOrigin::User && package_identity.is_none())
-        {
-            let id = self
-                .backing
-                .add_checked_instance(
-                    path,
-                    source,
-                    package_root,
-                    package_identity,
-                    origin,
-                    resolution_stratum,
-                    dependency_scope,
-                )
-                .source_id;
-            self.checked_index.record(&self.backing.files, id);
-            id
-        } else if let Some(existing) = self.checked_index.find_latest(
-            &self.backing.files,
-            dependency_scope,
+        let deduplicatable = resolution_stratum
+            != SourceResolutionStratum::CurrentActivationExtension
+            && !(origin == SourceOrigin::User && package_identity.is_none());
+        let unique_catalogue_lookup = deduplicatable
+            && !self.has_duplicate_occurrences
+            && !selection.has_non_deduplicated_selection
+            && matches!(selection.selection, SourceSelection::Explicit(_));
+        let base_hash = hash_file_facts(
             origin,
             resolution_stratum,
             package_identity,
             &path,
             &package_root,
-            &source,
-        ) {
-            existing
-        } else {
-            let id = self
-                .backing
-                .add_checked_instance(
+            source.len(),
+        );
+        let instance_hash = hash_checked_instance_from_base(base_hash, dependency_scope);
+        let admitted = if unique_catalogue_lookup {
+            if let Some(existing) = self.find_checked_instance_hashed(
+                instance_hash,
+                dependency_scope,
+                origin,
+                resolution_stratum,
+                package_identity,
+                &path,
+                &package_root,
+                &source,
+            ) {
+                if selection.source_is_selected(existing) {
+                    return Ok(&selection
+                        .files
+                        .get(existing.0)
+                        .expect("selected source exists")
+                        .file);
+                }
+                existing
+            } else {
+                self.append_checked_instance_hashed(
+                    base_hash,
+                    instance_hash,
                     path,
                     source,
                     package_root,
@@ -778,9 +1386,72 @@ impl SourceCatalogue {
                     resolution_stratum,
                     dependency_scope,
                 )
-                .source_id;
-            self.checked_index.record(&self.backing.files, id);
-            id
+            }
+        } else {
+            if deduplicatable {
+                let mut selected = selection
+                    .selected_files()
+                    .filter(|file| {
+                        file.dependency_scope == dependency_scope
+                            && file.origin == origin
+                            && file.resolution_stratum == resolution_stratum
+                            && file.package_identity == package_identity
+                            && file.source.len() == source.len()
+                            && paths_equal(&file.path, &path)
+                            && paths_equal(&file.package_root, &package_root)
+                            && same_source(&file.source, &source)
+                    })
+                    .map(|file| file.source_id);
+                let existing = selected.next();
+                if selected.next().is_some() {
+                    return Err(
+                        "source frontier selected more than one exact dependency occurrence".into(),
+                    );
+                }
+                if let Some(existing) = existing {
+                    return Ok(&selection
+                        .files
+                        .get(existing.0)
+                        .expect("selected source exists")
+                        .file);
+                }
+            }
+            if !deduplicatable {
+                self.append_checked_instance_hashed(
+                    base_hash,
+                    instance_hash,
+                    path,
+                    source,
+                    package_root,
+                    package_identity,
+                    origin,
+                    resolution_stratum,
+                    dependency_scope,
+                )
+            } else if let Some(existing) = self.find_checked_instance_hashed(
+                instance_hash,
+                dependency_scope,
+                origin,
+                resolution_stratum,
+                package_identity,
+                &path,
+                &package_root,
+                &source,
+            ) {
+                existing
+            } else {
+                self.append_checked_instance_hashed(
+                    base_hash,
+                    instance_hash,
+                    path,
+                    source,
+                    package_root,
+                    package_identity,
+                    origin,
+                    resolution_stratum,
+                    dependency_scope,
+                )
+            }
         };
         Ok(self.activate_instance(selection, admitted))
     }
@@ -795,19 +1466,28 @@ impl SourceCatalogue {
                 "source occurrence does not belong to this catalogue's coordinate prefix".into(),
             );
         }
-        let admitted = self
-            .backing
-            .add_checked_instance(
-                occurrence.path.clone(),
-                Arc::clone(&occurrence.source),
-                occurrence.package_root.clone(),
-                occurrence.package_identity,
-                occurrence.origin,
-                occurrence.resolution_stratum,
-                occurrence.dependency_scope,
-            )
-            .source_id;
-        self.checked_index.record(&self.backing.files, admitted);
+        self.has_duplicate_occurrences = true;
+        selection.has_non_deduplicated_selection = true;
+        let base_hash = hash_file_facts(
+            occurrence.origin,
+            occurrence.resolution_stratum,
+            occurrence.package_identity,
+            &occurrence.path,
+            &occurrence.package_root,
+            occurrence.source.len(),
+        );
+        let instance_hash = hash_checked_instance_from_base(base_hash, occurrence.dependency_scope);
+        let admitted = self.append_checked_instance_hashed(
+            base_hash,
+            instance_hash,
+            occurrence.path.clone(),
+            Arc::clone(&occurrence.source),
+            occurrence.package_root.clone(),
+            occurrence.package_identity,
+            occurrence.origin,
+            occurrence.resolution_stratum,
+            occurrence.dependency_scope,
+        );
         Ok(self.activate_instance(selection, admitted))
     }
 
@@ -821,11 +1501,13 @@ impl SourceCatalogue {
             selection.selection = SourceSelection::Explicit(vec![true; previous_length]);
             selection.selected_ids = Some((0..previous_length).map(SourceId).collect());
         }
-        selection
-            .files
-            .extend_from_slice(&self.backing.files[previous_length..]);
+        selection.files.sync_from_catalogue(
+            self.shared.as_ref(),
+            self.shared_len,
+            &self.local_files,
+        );
         if let SourceSelection::Explicit(selected) = &mut selection.selection {
-            selected.resize(self.backing.files.len(), false);
+            selected.resize(self.len(), false);
             if !selected[admitted.0] {
                 selected[admitted.0] = true;
                 if let Some(ids) = &mut selection.selected_ids {
@@ -834,10 +1516,19 @@ impl SourceCatalogue {
             }
         }
         selection.verified_catalogue = Some((self.id, selection.files.len()));
-        if selection.files[admitted.0].file.origin.is_toolchain() {
+        let row = selection
+            .files
+            .get(admitted.0)
+            .expect("activated source exists in synced selection");
+        let is_toolchain = row.file.origin.is_toolchain();
+        if is_toolchain {
             selection.insert_selected_toolchain_identity(admitted);
         }
-        &selection.files[admitted.0].file
+        &selection
+            .files
+            .get(admitted.0)
+            .expect("activated source exists in synced selection")
+            .file
     }
 }
 
@@ -852,10 +1543,12 @@ impl SourceSelection {
 
 impl SourceMap {
     pub fn from_files(files: Vec<SourceFile>) -> Self {
-        let files: Vec<_> = files
-            .into_iter()
-            .map(|file| Arc::new(AdmittedSource::new(file)))
-            .collect();
+        let files = SourceFileRows::from_local(
+            files
+                .into_iter()
+                .map(|file| Arc::new(AdmittedSource::new(file)))
+                .collect(),
+        );
         let selection = SourceSelection::All;
         let selected_toolchain_identities = build_selected_toolchain_identities(&files, &selection);
         Self {
@@ -864,6 +1557,7 @@ impl SourceMap {
             selection,
             selected_ids: None,
             verified_catalogue: None,
+            has_non_deduplicated_selection: true,
             source_rejoins: Vec::new(),
             product_dependencies: ProductDependencies::new(),
             query_dependencies: None,
@@ -976,7 +1670,7 @@ impl SourceMap {
     pub fn retain_selected_sources(&mut self, mut keep: impl FnMut(&SourceFile) -> bool) {
         let mut mask = Vec::with_capacity(self.files.len());
         let mut ids = Vec::new();
-        for row in &self.files {
+        for row in self.files.iter() {
             let file = &row.file;
             let included = self.selection.includes(file.source_id) && keep(file);
             mask.push(included);
@@ -1009,25 +1703,7 @@ impl SourceMap {
     }
 
     pub fn retains_source_storage(&self, predecessor: &Self) -> bool {
-        self.files.len() >= predecessor.files.len()
-            && self
-                .files
-                .iter()
-                .zip(&predecessor.files)
-                .all(|(left, right)| {
-                    if Arc::ptr_eq(left, right) {
-                        return true;
-                    }
-                    let (a, b) = (&left.file, &right.file);
-                    a.source_id == b.source_id
-                        && a.origin == b.origin
-                        && a.dependency_scope == b.dependency_scope
-                        && a.resolution_stratum == b.resolution_stratum
-                        && a.package_identity == b.package_identity
-                        && a.path == b.path
-                        && a.package_root == b.package_root
-                        && (Arc::ptr_eq(&a.source, &b.source) || a.source == b.source)
-                })
+        self.files.retains_prefix(&predecessor.files)
     }
 
     pub fn select_checked_instance(
@@ -1041,7 +1717,7 @@ impl SourceMap {
         dependency_scope: DependencyScope,
     ) -> &SourceFile {
         let source = source.into();
-        let retained = self.files.iter().rposition(|row| {
+        let retained = self.files.rposition(|row| {
             let file = &row.file;
             file.dependency_scope == dependency_scope
                 && file.origin == origin
@@ -1060,11 +1736,19 @@ impl SourceMap {
                 if let Some(ids) = &mut self.selected_ids {
                     insert_selected_id_sorted(ids, SourceId(position));
                 }
-                if self.files[position].file.origin.is_toolchain() {
+                if self
+                    .files
+                    .get(position)
+                    .is_some_and(|row| row.file.origin.is_toolchain())
+                {
                     self.insert_selected_toolchain_identity(SourceId(position));
                 }
             }
-            return &self.files[position].file;
+            return &self
+                .files
+                .get(position)
+                .expect("retained source exists")
+                .file;
         }
         self.add_checked_instance(
             path,
@@ -1095,7 +1779,7 @@ impl SourceMap {
         }
         let mut mutated = false;
         let selection = &self.selection;
-        for row in &mut self.files {
+        for row in self.files.materialize_local() {
             let file = &row.file;
             if !selection.includes(file.source_id) {
                 continue;
@@ -1109,6 +1793,7 @@ impl SourceMap {
         }
         if mutated {
             self.verified_catalogue = None;
+            self.has_non_deduplicated_selection = true;
         }
         Ok(())
     }
@@ -1274,8 +1959,10 @@ impl SourceMap {
         }
         let mut cloned = self.clone();
         cloned.verified_catalogue = None;
+        cloned.has_non_deduplicated_selection = true;
+        let local_rows = cloned.files.materialize_local();
         for (id, new_source) in overrides {
-            let row = Arc::make_mut(&mut cloned.files[id.0]);
+            let row = Arc::make_mut(&mut local_rows[id.0]);
             let content_digest = source_provenance::source_content_digest(new_source.as_bytes());
             row.file.source = Arc::clone(new_source);
             row.content_digest = content_digest;
@@ -1395,7 +2082,7 @@ impl SourceMap {
         let reused_metadata = origin
             .is_toolchain()
             .then(|| {
-                self.files.iter().rposition(|row| {
+                self.files.rposition(|row| {
                     let existing = &row.file;
                     existing.origin == origin
                         && existing.resolution_stratum == resolution_stratum
@@ -1407,7 +2094,16 @@ impl SourceMap {
                 })
             })
             .flatten();
-        let source = reused_metadata.map_or(source, |idx| Arc::clone(&self.files[idx].file.source));
+        let source = reused_metadata.map_or(source, |index| {
+            Arc::clone(
+                &self
+                    .files
+                    .get(index)
+                    .expect("reused toolchain row exists")
+                    .file
+                    .source,
+            )
+        });
         let file = SourceFile {
             source_id: SourceId(self.files.len()),
             path,
@@ -1421,7 +2117,7 @@ impl SourceMap {
         let source_id = file.source_id;
         let admitted = match reused_metadata {
             Some(index) => {
-                let previous = &self.files[index];
+                let previous = self.files.get(index).expect("reused toolchain row exists");
                 AdmittedSource {
                     file,
                     root_hash: previous.root_hash,
@@ -1435,6 +2131,7 @@ impl SourceMap {
         };
         self.files.push(Arc::new(admitted));
         self.verified_catalogue = None;
+        self.has_non_deduplicated_selection = true;
         if let SourceSelection::Explicit(selected) = &mut self.selection {
             selected.push(true);
             if let Some(ids) = &mut self.selected_ids {
@@ -1442,7 +2139,11 @@ impl SourceMap {
             }
         }
         self.insert_selected_toolchain_identity(source_id);
-        &self.files[source_id.0].file
+        &self
+            .files
+            .get(source_id.0)
+            .expect("pushed source row exists")
+            .file
     }
 
     pub fn get(&self, source_id: SourceId) -> Option<&SourceFile> {
@@ -1575,9 +2276,14 @@ impl SourceMap {
 
     pub fn selected_files(&self) -> impl Iterator<Item = &SourceFile> {
         enum SelectedIter<'a> {
-            All(std::slice::Iter<'a, Arc<AdmittedSource>>),
+            All(
+                std::iter::Chain<
+                    std::slice::Iter<'a, Arc<AdmittedSource>>,
+                    std::slice::Iter<'a, Arc<AdmittedSource>>,
+                >,
+            ),
             Explicit {
-                files: &'a [Arc<AdmittedSource>],
+                files: &'a SourceFileRows,
                 ids: std::slice::Iter<'a, SourceId>,
             },
         }
@@ -1588,7 +2294,9 @@ impl SourceMap {
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
                     Self::All(iter) => iter.next().map(|row| &row.file),
-                    Self::Explicit { files, ids } => ids.next().map(|id| &files[id.0].file),
+                    Self::Explicit { files, ids } => ids
+                        .next()
+                        .map(|id| &files.get(id.0).expect("selected source id in bounds").file),
                 }
             }
 
@@ -1693,10 +2401,10 @@ impl SourceMap {
         };
         if let Some(ids) = &self.selected_ids {
             for &id in ids {
-                visit(&self.files[id.0])?;
+                visit(self.files.get(id.0).expect("selected source id in bounds"))?;
             }
         } else {
-            for source in &self.files {
+            for source in self.files.iter() {
                 if self.selection.includes(source.file.source_id) {
                     visit(source)?;
                 }
@@ -1837,17 +2545,17 @@ impl SourceMap {
         if selected_only {
             if let Some(ids) = &self.selected_ids {
                 for &id in ids {
-                    push_row(&self.files[id.0]);
+                    push_row(self.files.get(id.0).expect("selected source id in bounds"));
                 }
             } else {
-                for row in &self.files {
+                for row in self.files.iter() {
                     if self.selection.includes(row.file.source_id) {
                         push_row(row);
                     }
                 }
             }
         } else {
-            for row in &self.files {
+            for row in self.files.iter() {
                 push_row(row);
             }
         }
@@ -1930,7 +2638,7 @@ impl SourceMap {
             return false;
         }
         let mut root_pairs: Vec<(&std::path::Path, &std::path::Path)> = Vec::new();
-        for (current, candidate) in self.files.iter().zip(&other.files) {
+        for (current, candidate) in self.files.iter().zip(other.files.iter()) {
             let left = &current.file;
             let right = &candidate.file;
             if left.source_id != right.source_id
@@ -2029,7 +2737,7 @@ impl SourceMap {
         let empty_digest = source_provenance::source_content_digest(b"");
         let empty_root_hash = arena::BuildIndexHasher.hash_one(std::path::Path::new(""));
         let mut empty_logical_filename: Option<Result<String, String>> = None;
-        for (index, row) in self.files[..len].iter().enumerate() {
+        for (index, row) in self.files.iter().take(len).enumerate() {
             let file = &row.file;
             if kept_flags[index] {
                 selected_ids.push(file.source_id);
@@ -2064,6 +2772,7 @@ impl SourceMap {
             }
         }
         finalize_sorted_package_identities(&mut kept_packages);
+        let files = SourceFileRows::from_local(files);
         let selection = SourceSelection::Explicit(kept_flags);
         let selected_toolchain_identities = build_selected_toolchain_identities(&files, &selection);
         let source_rejoins = self
@@ -2087,6 +2796,7 @@ impl SourceMap {
             selection,
             selected_ids: Some(selected_ids),
             verified_catalogue: None,
+            has_non_deduplicated_selection: true,
             source_rejoins,
             product_dependencies,
             query_dependencies: None,
@@ -3033,7 +3743,7 @@ mod identity_tests {
                 );
             }
             if collide {
-                for row in &mut sources.files {
+                for row in sources.files.materialize_local() {
                     std::sync::Arc::make_mut(row).root_hash = 0;
                 }
             }
@@ -3080,7 +3790,10 @@ mod identity_tests {
         let rewritten = sources
             .with_replaced_sources(&[(SourceId(0), Arc::from("new"))])
             .unwrap();
-        assert!(Arc::ptr_eq(&sources.files[1], &rewritten.files[1]));
+        assert!(Arc::ptr_eq(
+            sources.files.get(1).unwrap(),
+            rewritten.files.get(1).unwrap(),
+        ));
         assert!(sources.retains_source_storage(&sources.clone()));
         assert!(!sources.retains_source_storage(&rewritten));
         assert_eq!(sources.get(SourceId(0)).unwrap().source.as_ref(), "first");
@@ -3309,5 +4022,106 @@ mod identity_tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn frozen_fork_shares_prefix_and_lineage_file_facts() {
+        let mut parent = SourceCatalogue::default();
+        let pkg_a = PackageKeyIdentity::from_digest([11; 32]).unwrap();
+        let pkg_b = PackageKeyIdentity::from_digest([22; 32]).unwrap();
+        let mut parent_selection = parent.begin_selection();
+        let shared_a_id = parent
+            .admit_checked_instance(
+                &mut parent_selection,
+                PathBuf::from("/workspace/a/main.omg"),
+                "machine shared_a() {}",
+                PathBuf::from("/workspace/a"),
+                Some(pkg_a),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .unwrap()
+            .source_id;
+
+        parent.freeze_for_fork();
+        let mut fork_one = parent.fork();
+        let mut fork_two = parent.fork();
+        assert_eq!(fork_one.len(), parent.len());
+        assert_eq!(fork_two.len(), parent.len());
+
+        // Selection begun on parent remains valid on forks via `parent_watermark`.
+        let mut sel_one = parent_selection.clone();
+        let mut sel_two = fork_two.begin_selection();
+        let b_source_one = Arc::<str>::from("machine shared_b() {}");
+        let b_source_two = Arc::<str>::from("machine shared_b() {}");
+        assert!(!Arc::ptr_eq(&b_source_one, &b_source_two));
+
+        let b_id_one = fork_one
+            .admit_checked_instance(
+                &mut sel_one,
+                PathBuf::from("/workspace/b/main.omg"),
+                Arc::clone(&b_source_one),
+                PathBuf::from("/workspace/b"),
+                Some(pkg_b),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .unwrap()
+            .source_id;
+        let b_id_two = fork_two
+            .admit_checked_instance(
+                &mut sel_two,
+                PathBuf::from("/workspace/b/main.omg"),
+                Arc::clone(&b_source_two),
+                PathBuf::from("/workspace/b"),
+                Some(pkg_b),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .unwrap()
+            .source_id;
+
+        assert_eq!(b_id_one, b_id_two);
+        assert_eq!(
+            sel_one.content_digest(b_id_one),
+            sel_two.content_digest(b_id_two)
+        );
+        assert_eq!(
+            sel_one.logical_filename(b_id_one),
+            sel_two.logical_filename(b_id_two)
+        );
+        // Lineage ledger deduplicates identical `Arc<str>` source allocations across forks.
+        assert!(Arc::ptr_eq(
+            &sel_one.get(b_id_one).unwrap().source,
+            &sel_two.get(b_id_two).unwrap().source,
+        ));
+        // Re-admitting an already-shared Build file hits the frozen shared prefix.
+        let again_a_id = fork_one
+            .admit_checked_instance(
+                &mut sel_one,
+                PathBuf::from("/workspace/a/main.omg"),
+                "machine shared_a() {}",
+                PathBuf::from("/workspace/a"),
+                Some(pkg_a),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .unwrap()
+            .source_id;
+        assert_eq!(again_a_id, shared_a_id);
+
+        // `Record` roundtrip preserves both shared prefix and local tail rows.
+        let mut writer = RecordWriter::new(record_storage::RecordLimits::default());
+        fork_one.write(&mut writer).unwrap();
+        let bytes = writer.finish();
+        let mut reader =
+            RecordReader::<()>::new(&bytes, record_storage::RecordLimits::default()).unwrap();
+        let restored = SourceCatalogue::read(&mut reader).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(restored.len(), fork_one.len());
     }
 }

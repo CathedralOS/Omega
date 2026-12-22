@@ -262,7 +262,7 @@ fn materialize_bundled_live_build(
     declared
         .require_dependency()
         .map_err(|error| invalid(error.to_string()))?;
-    let resolved = host.join(child, stage).map_err(|error| {
+    let resolved = host.join(child, stage, false).map_err(|error| {
         error
             .compilation_failure()
             .cloned()
@@ -392,6 +392,7 @@ struct ExecutedBuild {
     stage: ReturnedPlanningStage,
     /// Requests use a purpose-local ordinal because alias lookup may inspect several candidates.
     requests: Vec<((DependencyPurpose, usize), PreparedRequest)>,
+    pre_executed: bool,
 }
 
 impl ExecutedBuild {
@@ -546,18 +547,19 @@ impl SourceHost<'_, '_> {
         snapshot: Option<BuildSnapshotRequest>,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let root = self.execute(entry, &acquired, snapshot, None, &[])?;
-        self.join(root.receiving, root.stage)
+        self.join(root.receiving, root.stage, true)
     }
 
     fn join(
         &mut self,
         acquired: AcquiredBuildSource,
         root: ReturnedPlanningStage,
+        allow_pre_execute: bool,
     ) -> Result<ResolvedProject, PackageCommandError> {
         self.acquisitions
             .admit_build_descent(&self.active, &acquired)?;
         self.active.push(acquired.clone());
-        let result = self.join_sources(acquired, root);
+        let result = self.join_sources(acquired, root, allow_pre_execute);
         self.active.pop();
         result
     }
@@ -566,9 +568,10 @@ impl SourceHost<'_, '_> {
         &mut self,
         acquired: AcquiredBuildSource,
         mut root: ReturnedPlanningStage,
+        allow_pre_execute: bool,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
-        if self.active.len() == 1
+        if allow_pre_execute
             && worker_budget::current_workers() > 1
             && self.acquisitions.local_members.is_none()
         {
@@ -1248,8 +1251,8 @@ fn open_products_with(
             ));
         }
         let step = timings.then(std::time::Instant::now);
-        let resolved =
-            open_timings.record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned))?;
+        let resolved = open_timings
+            .record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned, true))?;
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
         host.preparation.frontends.clear();
         let mut settled = host.settled;

@@ -154,6 +154,7 @@ pub struct PlannedProduct {
     handoff_writes: HandoffWrites,
     query_authors: Option<Arc<SourceMap>>,
     file_imports: source_compiler::FileImportAdvisories,
+    observed_product_imports: bool,
     declaration_usage: source_compiler::DeclarationUsageAdvisories,
     pub(crate) evaluated: EvaluatedBuild,
     pub(crate) build_profile: TargetProfile,
@@ -414,12 +415,30 @@ impl PlannedProduct {
                 deferred_services: Vec::new(),
             }
         } else {
-            source_compiler::PackageHandoffDeclarations::capture(
-                &stage.source(),
-                &build.native_formations,
+            let capture_key = handoff_cache::declaration_capture_key(
+                &self.source.parsed,
+                inputs.root(),
+                profile,
+                self.build_profile,
+                build,
                 authors,
-                timings,
-            )?
+            );
+            if let Some(key) = capture_key
+                && let Some(reused) = handoff_cache::lookup_retained_declarations(key)
+            {
+                reused
+            } else {
+                let captured = source_compiler::PackageHandoffDeclarations::capture(
+                    &stage.source(),
+                    &build.native_formations,
+                    authors,
+                    timings,
+                )?;
+                if let Some(key) = capture_key {
+                    handoff_cache::record_retained_declarations(key, &captured);
+                }
+                captured
+            }
         };
         let handoff = handoff
             .with_retained_provider_selections(
@@ -455,6 +474,9 @@ impl PlannedProduct {
     /// Fold all prepared dependencies into the same invocation's import warnings.
     pub fn collect_file_imports(&self, uses: &mut source_compiler::FileImportAdvisories) {
         uses.extend(&self.file_imports);
+        if !self.observed_product_imports {
+            uses.observe_product(&self.source.parsed);
+        }
         for (_, supplier) in &self.suppliers {
             supplier.collect_file_imports(uses);
         }
@@ -1019,7 +1041,7 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PlannedProduct, CompileFailure> {
-        let product = self.open_unchecked(evaluated, inputs, false)?;
+        let product = self.open_unchecked(evaluated, inputs, false, true)?;
         match BuildRecheck::owed_by(&product) {
             None => Ok(product),
             Some((recheck, owed)) => {
@@ -1077,7 +1099,7 @@ impl PlanningSource {
         inputs: Option<&PackageCompilationInputs>,
         speculative: Option<SpeculativeBuildRecheck>,
     ) -> Result<PendingProduct, CompileFailure> {
-        let product = self.open_unchecked(evaluated, inputs, false)?;
+        let product = self.open_unchecked(evaluated, inputs, false, true)?;
         let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| {
             if let Some(adopted) = speculative.and_then(|spec| spec.into_owed_if_matches(&recheck))
             {
@@ -1097,7 +1119,7 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PendingProduct, CompileFailure> {
-        self.open_pending_scoped(evaluated, inputs, false)
+        self.open_pending_scoped(evaluated, inputs, false, true)
     }
 
     /// Open only the entry, operand, and imported files needed to form a
@@ -1108,7 +1130,7 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PendingProduct, CompileFailure> {
-        self.open_pending_scoped(evaluated, inputs, true)
+        self.open_pending_scoped(evaluated, inputs, true, true)
     }
 
     /// Like [`Self::open_pending_for_handoff`], using a forked copy of the
@@ -1123,7 +1145,7 @@ impl PlanningSource {
         if let Some(project) = self.handoff_writes.upgrade() {
             project.remember_catalogue(&*self.preparation.catalogue()?);
         }
-        self.open_pending_scoped(evaluated, inputs, true)
+        self.open_pending_scoped(evaluated, inputs, true, false)
     }
 
     fn open_pending_scoped(
@@ -1131,8 +1153,14 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         exclude_product_subject: bool,
+        observe_file_imports: bool,
     ) -> Result<PendingProduct, CompileFailure> {
-        let product = self.open_unchecked(evaluated, inputs, exclude_product_subject)?;
+        let product = self.open_unchecked(
+            evaluated,
+            inputs,
+            exclude_product_subject,
+            observe_file_imports,
+        )?;
         let owed = BuildRecheck::owed_by(&product).map(|(recheck, owed)| (owed, recheck.start()));
         Ok(PendingProduct::new(product, owed))
     }
@@ -1142,6 +1170,7 @@ impl PlanningSource {
         evaluated: EvaluatedBuild,
         inputs: Option<&PackageCompilationInputs>,
         exclude_product_subject: bool,
+        observe_file_imports: bool,
     ) -> Result<PlannedProduct, CompileFailure> {
         for library in self.supplied_libraries.iter() {
             let joined = inputs.ok_or_else(|| {
@@ -1172,11 +1201,14 @@ impl PlanningSource {
                 )
             })?
             .1;
-        self.file_imports.observe_product(&source.parsed);
+        if observe_file_imports {
+            self.file_imports.observe_product(&source.parsed);
+        }
         Ok(PlannedProduct {
             handoff_writes: self.handoff_writes,
             query_authors: self.query_authors,
             file_imports: self.file_imports,
+            observed_product_imports: observe_file_imports,
             declaration_usage: self.declaration_usage,
             evaluated,
             build_profile: self.profile,

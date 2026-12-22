@@ -156,6 +156,7 @@ impl SourceHost<'_, '_> {
                     stage,
                     requests,
                     preparations,
+                    pre_executed: false,
                 });
             };
             self.acquisitions.admit_successor()?;
@@ -289,91 +290,140 @@ impl SourceHost<'_, '_> {
         let diagnostic_sink = self.diagnostic_sink;
         let has_check_log = self.check_log.is_some();
 
-        while !wave.is_empty() {
-            let captured: Vec<Option<AcquiredBuildSource>> = if wave.len() == 1 {
-                let (root_path, source_context, limits) = wave.pop().expect("wave has one entry");
-                vec![AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok()]
+        let assemble_captured = |host: &mut Self,
+                                 child: AcquiredBuildSource,
+                                 assembled_jobs: &mut Vec<(
+            AcquiredBuildSource,
+            project_build::AssembledPlanningStage,
+        )>|
+         -> bool {
+            let Ok(mut execution) = host.session.source_build_inputs(profile, None, true) else {
+                return false;
+            };
+            match diagnostic_sink {
+                super::DiagnosticSinkGrant::Default => {}
+                super::DiagnosticSinkGrant::Bounded(limit) => {
+                    execution.diagnostic_output_bytes = Some(limit);
+                }
+                super::DiagnosticSinkGrant::Withheld => {
+                    execution.diagnostic_output_bytes = None;
+                }
+            }
+            execution.network = Default::default();
+            execution.programs.allow = false;
+            execution.programs.worker = host.root_programs.worker.clone();
+            execution.programs.table = Default::default();
+            if staged {
+                execution.restricted_grants = Some(Box::new(StagedGrants {
+                    network: execution.network,
+                    program_launch: execution.programs.allow,
+                }));
             } else {
-                std::mem::take(&mut wave)
+                let Ok(subject) = crate::transaction::restricted_build::dependency_subject(
+                    &child,
+                    DependencyPurpose::Product,
+                ) else {
+                    return true;
+                };
+                let previously_accepted = crate::review::OccurrenceBuildGrants::for_source(
+                    &host.acquisitions.root_policies,
+                    &child,
+                    profile,
+                    Some(DependencyPurpose::Product),
+                );
+                let phase = host.acquisitions.phase_grants.clone();
+                let grants = match (previously_accepted, phase) {
+                    (Some(mut previous), phase) => {
+                        previous.phase = phase;
+                        Some(previous)
+                    }
+                    (None, phase) => phase.map(crate::review::OccurrenceBuildGrants::for_phase),
+                };
+                if let Some(mut grants) = grants {
+                    grants.subject = subject;
+                    execution.restricted_grants = Some(Box::new(grants));
+                }
+            }
+            let entry = child.entry_path();
+            let source = child.source_capture();
+            let mut preparation = host.preparation.clone();
+            preparation.frontends = Default::default();
+            let Ok(assembled) = project_build::assemble_in_project(
+                PlanningRequest {
+                    root: &entry,
+                    sources: PlanningSources::CapturedWithLibraries {
+                        source,
+                        libraries: Vec::new(),
+                    },
+                    execution,
+                    artifact_only: false,
+                },
+                preparation,
+                &mut host.project_core,
+                planning_timings(timings_enabled),
+            ) else {
+                return true;
+            };
+            assembled_jobs.push((child, assembled));
+            true
+        };
+
+        while !wave.is_empty() {
+            let mut assembled_jobs = Vec::with_capacity(wave.len());
+            if wave.len() == 1 {
+                let (root_path, source_context, limits) = wave.pop().expect("wave has one entry");
+                if let Ok(child) =
+                    AcquiredBuildSource::capture_local(&root_path, limits, source_context)
+                {
+                    let _ = assemble_captured(self, child, &mut assembled_jobs);
+                }
+            } else if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 4 {
+                // Overlap filesystem capture with sequential source-ID assembly
+                // and background Build checking while draining captured entries
+                // in exact deterministic wave index order.
+                let wave_batch = std::mem::take(&mut wave);
+                let wave_len = wave_batch.len();
+                let (sender, receiver) = std::sync::mpsc::channel();
+                for (wave_index, (root_path, source_context, limits)) in
+                    wave_batch.into_iter().enumerate()
+                {
+                    let sender = sender.clone();
+                    worker_budget::spawn(move || {
+                        let captured =
+                            AcquiredBuildSource::capture_local(&root_path, limits, source_context)
+                                .ok();
+                        let _ = sender.send((wave_index, captured));
+                    });
+                }
+                drop(sender);
+                let mut ready: Vec<Option<Option<AcquiredBuildSource>>> = vec![None; wave_len];
+                let mut next_index = 0usize;
+                let mut session_ok = true;
+                while let Ok((wave_index, captured)) = receiver.recv() {
+                    ready[wave_index] = Some(captured);
+                    while session_ok && next_index < wave_len && ready[next_index].is_some() {
+                        let entry = ready[next_index].take().flatten();
+                        next_index += 1;
+                        if let Some(child) = entry
+                            && !assemble_captured(self, child, &mut assembled_jobs)
+                        {
+                            session_ok = false;
+                        }
+                    }
+                }
+            } else {
+                let captured: Vec<Option<AcquiredBuildSource>> = std::mem::take(&mut wave)
                     .into_par_iter()
                     .with_max_len(1)
                     .map(|(root_path, source_context, limits)| {
                         AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok()
                     })
-                    .collect()
-            };
-
-            let mut assembled_jobs = Vec::with_capacity(captured.len());
-            for child in captured.into_iter().flatten() {
-                let Ok(mut execution) = self.session.source_build_inputs(profile, None, true)
-                else {
-                    break;
-                };
-                match diagnostic_sink {
-                    super::DiagnosticSinkGrant::Default => {}
-                    super::DiagnosticSinkGrant::Bounded(limit) => {
-                        execution.diagnostic_output_bytes = Some(limit);
-                    }
-                    super::DiagnosticSinkGrant::Withheld => {
-                        execution.diagnostic_output_bytes = None;
+                    .collect();
+                for child in captured.into_iter().flatten() {
+                    if !assemble_captured(self, child, &mut assembled_jobs) {
+                        break;
                     }
                 }
-                execution.network = Default::default();
-                execution.programs.allow = false;
-                execution.programs.worker = self.root_programs.worker.clone();
-                execution.programs.table = Default::default();
-                if staged {
-                    execution.restricted_grants = Some(Box::new(StagedGrants {
-                        network: execution.network,
-                        program_launch: execution.programs.allow,
-                    }));
-                } else {
-                    let Ok(subject) = crate::transaction::restricted_build::dependency_subject(
-                        &child,
-                        DependencyPurpose::Product,
-                    ) else {
-                        continue;
-                    };
-                    let previously_accepted = crate::review::OccurrenceBuildGrants::for_source(
-                        &self.acquisitions.root_policies,
-                        &child,
-                        profile,
-                        Some(DependencyPurpose::Product),
-                    );
-                    let phase = self.acquisitions.phase_grants.clone();
-                    let grants = match (previously_accepted, phase) {
-                        (Some(mut previous), phase) => {
-                            previous.phase = phase;
-                            Some(previous)
-                        }
-                        (None, phase) => phase.map(crate::review::OccurrenceBuildGrants::for_phase),
-                    };
-                    if let Some(mut grants) = grants {
-                        grants.subject = subject;
-                        execution.restricted_grants = Some(Box::new(grants));
-                    }
-                }
-                let entry = child.entry_path();
-                let source = child.source_capture();
-                let mut preparation = self.preparation.clone();
-                preparation.frontends = Default::default();
-                let Ok(assembled) = project_build::assemble_in_project(
-                    PlanningRequest {
-                        root: &entry,
-                        sources: PlanningSources::CapturedWithLibraries {
-                            source,
-                            libraries: Vec::new(),
-                        },
-                        execution,
-                        artifact_only: false,
-                    },
-                    preparation,
-                    &mut self.project_core,
-                    planning_timings(timings_enabled),
-                ) else {
-                    continue;
-                };
-                assembled_jobs.push((child, assembled));
             }
             if assembled_jobs.is_empty() {
                 break;
@@ -437,6 +487,7 @@ impl SourceHost<'_, '_> {
                     stage,
                     requests: Default::default(),
                     preparations: Vec::new(),
+                    pre_executed: true,
                 };
                 self.pre_executed.push((child, executed));
             }
