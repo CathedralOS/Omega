@@ -11,8 +11,6 @@ use semantic_vocabulary::{CrashCause, TerminalAuthorityClass};
 use source_provenance::DependencyScope;
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-#[cfg(test)]
-use symbols::SymbolHandle;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Side-table counterpart of [`AuthoredBehaviorExclusionKind`] decoupled from `TypedTrees`.
@@ -159,14 +157,23 @@ pub fn admit_from_side_tables(
         )?;
         // Validate every authored `ServiceExclusion` row up front so unexecuted
         // Build branches still fail closed on invisible or malformed operands.
+        let mut checked = Vec::with_capacity(authored.rows().len());
         for row in authored.rows() {
-            resolve_excluded_service_in_syntax(
+            let (symbol, display_name) = resolve_excluded_service_in_syntax(
                 syntax,
                 dense_index,
                 resolved,
                 sources,
                 row.request,
             )?;
+            checked.push(Some(SideTableAuthoredBehaviorExclusion {
+                kind: SideTableBehaviorExclusionKind::Service {
+                    symbol,
+                    display_name,
+                },
+                selecting_machine: row.author,
+                source_span: row.request.source_span,
+            }));
         }
         for event in executed
             .iter()
@@ -179,23 +186,8 @@ pub fn admit_from_side_tables(
                     "service exclusion has no authoritative Build activation",
                 ));
             }
-            let row = authored.lookup_executed(event)?;
-            let (symbol, display_name) = resolve_excluded_service_in_syntax(
-                syntax,
-                dense_index,
-                resolved,
-                sources,
-                row.request,
-            )?;
-            let selection = SideTableAuthoredBehaviorExclusion {
-                kind: SideTableBehaviorExclusionKind::Service {
-                    symbol,
-                    display_name,
-                },
-                selecting_machine: row.author,
-                source_span: row.request.source_span,
-            };
-            if !exclusions.contains(&selection) {
+            let index = authored.executed_index(event)?;
+            if let Some(selection) = checked[index].take() {
                 exclusions.push(selection);
             }
         }
@@ -247,86 +239,6 @@ pub fn admit_from_side_tables(
         }
     }
     Ok(exclusions)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg(test)]
-struct EnumExclusionOccurrenceKey {
-    author_arena_index: u32,
-    author_generation: u32,
-    source_id: usize,
-    span_start: usize,
-    span_end: usize,
-    vocabulary_tag: u8,
-}
-
-#[cfg(test)]
-fn vocabulary_tag(vocabulary: ExclusionVocabulary) -> u8 {
-    match vocabulary {
-        ExclusionVocabulary::CrashCause => 0,
-        ExclusionVocabulary::PhysicalAuthorityClass => 1,
-    }
-}
-
-#[cfg(test)]
-fn enum_exclusion_occurrence_key(
-    author: SymbolHandle,
-    span: source_text::SourceSpan,
-    vocabulary: ExclusionVocabulary,
-) -> EnumExclusionOccurrenceKey {
-    EnumExclusionOccurrenceKey {
-        author_arena_index: author.arena_index(),
-        author_generation: author.generation(),
-        source_id: span.source_id.0,
-        span_start: span.span.start,
-        span_end: span.span.end,
-        vocabulary_tag: vocabulary_tag(vocabulary),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use source_text::{SourceId, SourceSpan, Span};
-
-    #[test]
-    fn enum_exclusion_occurrence_keys_sort_dedup_and_binary_search() {
-        let first_author = SymbolHandle::from_parts(1, 1);
-        let second_author = SymbolHandle::from_parts(2, 1);
-        let first_span = SourceSpan::new(SourceId(0), Span::new(10, 20));
-        let second_span = SourceSpan::new(SourceId(0), Span::new(25, 35));
-
-        let key_crash = enum_exclusion_occurrence_key(
-            first_author,
-            first_span,
-            ExclusionVocabulary::CrashCause,
-        );
-        let key_physical = enum_exclusion_occurrence_key(
-            first_author,
-            first_span,
-            ExclusionVocabulary::PhysicalAuthorityClass,
-        );
-        let key_other_author = enum_exclusion_occurrence_key(
-            second_author,
-            second_span,
-            ExclusionVocabulary::CrashCause,
-        );
-        let key_missing = enum_exclusion_occurrence_key(
-            second_author,
-            first_span,
-            ExclusionVocabulary::CrashCause,
-        );
-
-        let mut occurrences = vec![key_other_author, key_physical, key_crash, key_crash];
-        occurrences.sort_unstable();
-        occurrences.dedup();
-
-        assert_eq!(occurrences.len(), 3);
-        assert!(occurrences.binary_search(&key_crash).is_ok());
-        assert!(occurrences.binary_search(&key_physical).is_ok());
-        assert!(occurrences.binary_search(&key_other_author).is_ok());
-        assert!(occurrences.binary_search(&key_missing).is_err());
-    }
 }
 
 #[cfg(test)]
@@ -405,6 +317,14 @@ mod side_table_behavior_exclusions_tests {
 
         // Positive: same-package boundary trait exclusion succeeds.
         let local_req = make_req("LocalIo");
+        let event = ExecutedProductSelection {
+            request: Arc::clone(&local_req),
+            test_group: None,
+            static_environment: None,
+            target: None,
+            selecting_machine: None,
+            composition: None,
+        };
         let admitted = admit_from_side_tables(
             &resolved.ast,
             &resolved.dense_index,
@@ -412,18 +332,49 @@ mod side_table_behavior_exclusions_tests {
             &files,
             Some(activation),
             std::slice::from_ref(&local_req),
-            &[ExecutedProductSelection {
-                request: Arc::clone(&local_req),
-                test_group: None,
-                static_environment: None,
-                target: None,
-                selecting_machine: None,
-                composition: None,
-            }],
+            &[event.clone(), event],
             &[],
         )
         .expect("same-package service exclusion succeeds");
         assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted[0].source_span, occ);
+        let event = ExecutedEnumExclusion {
+            request: crate::declaration_selection::EnumExclusionRequest {
+                source_span: occ,
+                vocabulary: ExclusionVocabulary::CrashCause,
+            },
+            code: 0,
+            selecting_machine: occ,
+        };
+        let admit = |events: &[ExecutedEnumExclusion]| {
+            admit_from_side_tables(
+                &resolved.ast,
+                &resolved.dense_index,
+                &resolved.side_table,
+                &files,
+                Some(activation),
+                &[],
+                &[],
+                events,
+            )
+        };
+        let mut physical = event.clone();
+        physical.request.vocabulary = ExclusionVocabulary::PhysicalAuthorityClass;
+        let entries = admit(&[event.clone(), physical.clone(), event.clone()]).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0].kind,
+            SideTableBehaviorExclusionKind::CrashCause(CrashCause::Trap)
+        );
+        assert_eq!(
+            entries[1].kind,
+            SideTableBehaviorExclusionKind::PhysicalAuthorityClass(TerminalAuthorityClass::ALL[0])
+        );
+        let mut invalid = event.clone();
+        invalid.code = ExclusionVocabulary::CrashCause.cases().len() as u64;
+        assert!(admit(&[invalid]).is_err());
+        physical.selecting_machine = SourceSpan::new(prod_a, Span::new(0, 1));
+        assert!(admit(&[physical]).is_err());
 
         // Negative twin: private cross-package boundary trait exclusion refused fail-closed.
         let hidden_req = make_req("HiddenIo");

@@ -83,7 +83,7 @@ impl<'request> SideTableAuthoredRequests<'request> {
         self.executed_index(event).map(|index| &self.rows[index])
     }
 
-    pub(super) fn executed_index(
+    pub(in super::super) fn executed_index(
         &self,
         event: &ExecutedProductSelection,
     ) -> Result<usize, Vec<Diagnostic>> {

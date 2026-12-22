@@ -1,3 +1,6 @@
+use {compiler_foundation}/declaration-identity/symbol.omg as symbols;
+use {compiler_foundation}/semantic-records/source/authority.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 
@@ -24,153 +27,108 @@ machine require_true(
     }
 }
 
-public machine test_enum_exclusion_binary_search_admission_and_refusals()
-    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap {
-    let occurrences: [|exclusions|::EnumExclusionOccurrenceKey; 3] = [
-        |exclusions|::EnumExclusionOccurrenceKey {
-            author_symbol_id: 10u64,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
-        },
-        |exclusions|::EnumExclusionOccurrenceKey {
-            author_symbol_id: 10u64,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
-        },
-        |exclusions|::EnumExclusionOccurrenceKey {
-            author_symbol_id: 20u64,
-            source_id: 1u64,
-            span_start: 30u64,
-            span_end: 45u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
-        }
-    ];
-
-    // Valid events with duplicate deduplication
-    let valid_events: [|exclusions|::ExecutedEnumExclusionEvent; 3] = [
-        |exclusions|::ExecutedEnumExclusionEvent {
-            has_valid_author: true,
-            author_symbol_id: 10u64,
-            author_in_build_scope: true,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
-            case_code: 0u64,
-            exact_toolchain_enum_count: 1u64,
-            exact_variant_count: 1u64,
-            variant_parent_matches: true,
-            variant_payload_field_count: 0u64,
-            case_symbol_id: 101u64
-        },
-        |exclusions|::ExecutedEnumExclusionEvent {
-            has_valid_author: true,
-            author_symbol_id: 10u64,
-            author_in_build_scope: true,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
-            case_code: 0u64,
-            exact_toolchain_enum_count: 1u64,
-            exact_variant_count: 1u64,
-            variant_parent_matches: true,
-            variant_payload_field_count: 0u64,
-            case_symbol_id: 101u64
-        },
-        |exclusions|::ExecutedEnumExclusionEvent {
-            has_valid_author: true,
-            author_symbol_id: 20u64,
-            author_in_build_scope: true,
-            source_id: 1u64,
-            span_start: 30u64,
-            span_end: 45u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS,
-            case_code: 15u64,
-            exact_toolchain_enum_count: 1u64,
-            exact_variant_count: 1u64,
-            variant_parent_matches: true,
-            variant_payload_field_count: 0u64,
-            case_symbol_id: 215u64
-        }
-    ];
-
-    mutable admitted: |exclusions|::BehaviorExclusionSet;
-    let ok_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], valid_events[0u64..3u64], @mutable admitted);
-    require_true(ok_status == |exclusions|::ADMISSION_OK);
-    require_true(admitted.count == 2u64);
-    require_true(admitted.entries[0u64].kind == |exclusions|::EXCLUSION_KIND_CRASH_CAUSE);
-    require_true(admitted.entries[0u64].value_code == 0u64);
-    require_true(admitted.entries[1u64].kind == |exclusions|::EXCLUSION_KIND_PHYSICAL_AUTHORITY_CLASS);
-    require_true(admitted.entries[1u64].value_code == 15u64);
-
-    // Negative twin 1: missing Build activation refuses
-    mutable refused_activation: |exclusions|::BehaviorExclusionSet;
-    let no_activation: u8 = |exclusions|::admit_enum_exclusions(false, occurrences[0u64..3u64], valid_events[0u64..1u64], @mutable refused_activation);
-    require_true(no_activation == |exclusions|::ADMISSION_ACTIVATION_MISSING);
-
-    // Negative twin 2: out-of-range CrashCause code (2) refuses
-    let bad_case: [|exclusions|::ExecutedEnumExclusionEvent; 1] = [|exclusions|::ExecutedEnumExclusionEvent { has_valid_author: true, author_symbol_id: 10u64, author_in_build_scope: true, source_id: 0u64, span_start: 10u64, span_end: 20u64, vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE, case_code: 2u64, exact_toolchain_enum_count: 1u64, exact_variant_count: 1u64, variant_parent_matches: true, variant_payload_field_count: 0u64, case_symbol_id: 102u64 }];
-    mutable refused_case: |exclusions|::BehaviorExclusionSet;
-    let bad_case_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], bad_case[0u64..1u64], @mutable refused_case);
-    require_true(bad_case_status == |exclusions|::ADMISSION_OPERAND_INVALID);
-
-    // Negative twin 3: missing authored occurrence refuses
-    let unauthored: [|exclusions|::ExecutedEnumExclusionEvent; 1] = [|exclusions|::ExecutedEnumExclusionEvent { has_valid_author: true, author_symbol_id: 20u64, author_in_build_scope: true, source_id: 0u64, span_start: 10u64, span_end: 20u64, vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE, case_code: 1u64, exact_toolchain_enum_count: 1u64, exact_variant_count: 1u64, variant_parent_matches: true, variant_payload_field_count: 0u64, case_symbol_id: 102u64 }];
-    mutable refused_occ: |exclusions|::BehaviorExclusionSet;
-    let unauthored_status: u8 = |exclusions|::admit_enum_exclusions(true, occurrences[0u64..3u64], unauthored[0u64..1u64], @mutable refused_occ);
-    require_true(unauthored_status == |exclusions|::ADMISSION_OCCURRENCE_MISSING);
+machine author(
+) -> |exclusions|::Author {
+    |exclusions|::Author {
+        machine_symbol: |symbols|::SymbolHandle { raw: 9 },
+        scope: |provenance|::DEP_SCOPE_BUILD
+    }
 }
 
-public machine test_service_exclusion_admission_and_validation()
+machine admitted(
+    outcome: |exclusions|::Admission,
+    expected: u64
+) -> bool8 {
+    match outcome {
+        |exclusions|::Admission::Admitted { count } -> count == expected,
+        _ -> false
+    }
+}
+
+public machine test_enum_exclusions_use_evaluated_cases_and_the_build_author()
     satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
     crashes? Trap {
-    let candidates: [|exclusions|::ServiceExclusionCandidate; 1] = [|exclusions|::ServiceExclusionCandidate { shape_valid: true, operand_count: 1u64, has_application_argument: false, resolved_visible_trait: true, is_boundary_trait: true, lifetime_parameter_count: 0u64, type_parameter_count: 0u64, has_complete_portable_identity: true, service_symbol_id: 500u64, service_identity_id: 9001u64 }];
-    let events: [|exclusions|::ExecutedServiceExclusionEvent; 2] = [
-        |exclusions|::ExecutedServiceExclusionEvent {
-            has_target_argument: false,
-            has_composition_argument: false,
-            has_valid_activation: true,
-            has_valid_author: true,
-            author_symbol_id: 77u64,
-            has_matching_occurrence: true,
-            resolved_candidate_index: 0u64,
-            source_id: 2u64,
-            span_start: 5u64,
-            span_end: 19u64
+    mutable services: [|exclusions|::Service; 0];
+    mutable traits: [|syntax|::TraitDefinition; 0];
+    mutable rows: [|exclusions|::Exclusion; 3];
+    let owner: |exclusions|::Author = author();
+    let active: |symbols|::SymbolHandle = owner.machine_symbol;
+    let crash_event: |exclusions|::Event = |exclusions|::Event::Crash { call: anchor(0), author: owner, code: 0 };
+    mutable events: [|exclusions|::Event; 4] = [
+        crash_event,
+        |exclusions|::Event::Physical { call: anchor(0), author: owner, code: 0 },
+        |exclusions|::Event::Physical {
+            call: anchor(1),
+            author: owner,
+            code: |authority|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT as u64
         },
-        |exclusions|::ExecutedServiceExclusionEvent {
-            has_target_argument: false,
-            has_composition_argument: false,
-            has_valid_activation: true,
-            has_valid_author: true,
-            author_symbol_id: 77u64,
-            has_matching_occurrence: true,
-            resolved_candidate_index: 0u64,
-            source_id: 2u64,
-            span_start: 5u64,
-            span_end: 19u64
-        }
+        crash_event
     ];
+    require_true(admitted(|exclusions|::admit(active, @services[..], @traits[..], "", @events[..], @mutable rows[..]), 3));
+    require_true(rows[0].kind in |exclusions|::Kind::CrashCause && rows[1].kind in |exclusions|::Kind::PhysicalAuthority);
+    require_true(|exclusions|::admit(|symbols|::symbol_handle_invalid(), @services[..], @traits[..], "", @events[..], @mutable rows[..]) in |exclusions|::Admission::MissingActivation);
+    events[0] = |exclusions|::Event::Crash { call: anchor(0), author: owner, code: 256 };
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "", @events[..], @mutable rows[..]) in |exclusions|::Admission::InvalidOperand);
+    events[0] = |exclusions|::Event::Physical {
+        call: anchor(0),
+        author: owner,
+        code: |authority|::AUTH_CLASS_COUNT as u64
+    };
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "", @events[..], @mutable rows[..]) in |exclusions|::Admission::InvalidOperand);
+    mutable wrong: |exclusions|::Author = owner;
+    wrong.scope = |provenance|::DEP_SCOPE_PRODUCT;
+    events[0] = |exclusions|::Event::Crash { call: anchor(0), author: wrong, code: 1 };
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "", @events[..], @mutable rows[..]) in |exclusions|::Admission::InvalidAuthor);
+}
 
-    mutable admitted: |exclusions|::BehaviorExclusionSet;
-    let status: u8 = |exclusions|::admit_service_exclusions(candidates[0u64..1u64], events[0u64..2u64], @mutable admitted);
-    require_true(status == |exclusions|::ADMISSION_OK);
-    require_true(admitted.count == 1u64);
-    require_true(admitted.entries[0u64].kind == |exclusions|::EXCLUSION_KIND_SERVICE);
-    require_true(admitted.entries[0u64].subject_symbol_id == 500u64);
+public machine test_service_exclusions_join_checked_occurrences_in_execution_order()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap {
+    mutable services: [|exclusions|::Service; 40];
+    mutable traits: [|syntax|::TraitDefinition; 1];
+    traits[0].is_boundary = true;
+    mutable events: [|exclusions|::Event; 41];
+    mutable rows: [|exclusions|::Exclusion; 40];
+    fill(@mutable services[..], @mutable events[..], 0);
+    events[40] = events[0];
+    let owner: |exclusions|::Author = author();
+    let active: |symbols|::SymbolHandle = owner.machine_symbol;
+    require_true(admitted(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..], @mutable rows[..]), 40));
+    require_true(rows[0].call.source_id.index == 39 && rows[39].call.source_id.index == 0 && rows[39].selecting_machine.raw == 9);
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..], @mutable rows[..39]) in |exclusions|::Admission::Full);
+    events[40] = |exclusions|::Event::ServiceCall { call: anchor(41) };
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..], @mutable rows[..]) in |exclusions|::Admission::InvalidOccurrence);
+    services[39].call = services[38].call;
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..0], @mutable rows[..]) in |exclusions|::Admission::InvalidOccurrence);
+    services[39].call = anchor(39);
+    traits[0].is_boundary = false;
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..0], @mutable rows[..]) in |exclusions|::Admission::InvalidOperand);
+    traits[0].is_boundary = true;
+    traits[0].generics.type_parameters.count = 1;
+    require_true(|exclusions|::admit(active, @services[..], @traits[..], "Io", @events[..0], @mutable rows[..]) in |exclusions|::Admission::InvalidOperand);
 
-    // Negative twin: non-boundary trait declared in an unexecuted branch still refuses
-    let bad_candidates: [|exclusions|::ServiceExclusionCandidate; 1] = [|exclusions|::ServiceExclusionCandidate { shape_valid: true, operand_count: 1u64, has_application_argument: false, resolved_visible_trait: true, is_boundary_trait: false, lifetime_parameter_count: 0u64, type_parameter_count: 0u64, has_complete_portable_identity: true, service_symbol_id: 501u64, service_identity_id: 9002u64 }];
-    let empty_events: [|exclusions|::ExecutedServiceExclusionEvent; 1] = [events[0u64]];
-    mutable refused_set: |exclusions|::BehaviorExclusionSet;
-    let bad_status: u8 = |exclusions|::admit_service_exclusions(bad_candidates[0u64..1u64], empty_events[0u64..0u64], @mutable refused_set);
-    require_true(bad_status == |exclusions|::ADMISSION_OPERAND_INVALID);
+    machine fill(
+        services: @mutable [|exclusions|::Service],
+        events: @mutable [|exclusions|::Event],
+        index: u64
+    )
+        requires services.length == 40
+        requires events.length >= 40
+        requires index <= 40
+        terminates by 40 - index {
+        transition index == 40 {
+            true -> {},
+            false -> {
+                services[index].author = author();
+                services[index].call = anchor(index);
+                services[index].operand.path.len = 2;
+                services[index].operand.source_span = anchor(index);
+                services[index].symbol.raw = 8;
+                events[index] = |exclusions|::Event::ServiceCall { call: anchor(39 - index) };
+                fill(services, events, index + 1)
+            }
+        }
+    }
 }
 
 machine source(
@@ -257,192 +215,6 @@ public machine test_reopen_application_local_source_in_selected_files()
     require_true(mapped(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product), 85));
     app.source_len = 2;
     require_true(|retained|::reopen(anchor(0), @app, @files[..], bytes, "id", @selected[..], here, product) in |retained|::Remap::Malformed);
-}
-
-public machine test_exclusion_vocabulary_and_occurrence()
-    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap {
-    require_true(|exclusions|::vocabulary_case_count(|exclusions|::VOCABULARY_CRASH_CAUSE) == |exclusions|::CRASH_CAUSE_CASE_COUNT);
-    require_true(|exclusions|::vocabulary_case_count(|exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS) == |exclusions|::PHYSICAL_AUTHORITY_CLASS_CASE_COUNT);
-    require_true(|exclusions|::vocabulary_case_count(99u8) == 0u64);
-
-    let k1: |exclusions|::EnumExclusionOccurrenceKey = |exclusions|::EnumExclusionOccurrenceKey {
-        author_symbol_id: 1u64,
-        source_id: 2u64,
-        span_start: 10u64,
-        span_end: 20u64,
-        vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
-    };
-    let k2: |exclusions|::EnumExclusionOccurrenceKey = |exclusions|::EnumExclusionOccurrenceKey {
-        author_symbol_id: 1u64,
-        source_id: 2u64,
-        span_start: 30u64,
-        span_end: 40u64,
-        vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
-    };
-    let occs: [|exclusions|::EnumExclusionOccurrenceKey; 1] = [k1];
-    require_true(|exclusions|::has_enum_exclusion_occurrence(@occs[..], k1));
-    require_true(!|exclusions|::has_enum_exclusion_occurrence(@occs[..], k2));
-}
-
-machine init_service_exclusions_40_loop(
-    cands: @mutable [|exclusions|::ServiceExclusionCandidate],
-    events: @mutable [|exclusions|::ExecutedServiceExclusionEvent],
-    idx: u64
-)
-    requires idx <= 40u64 && cands.length == 40u64 && events.length == 40u64
-    terminates by 40u64 - idx {
-    match idx == 40u64 {
-        true -> {},
-        false -> {
-            cands[idx] = |exclusions|::ServiceExclusionCandidate {
-                shape_valid: true,
-                operand_count: 1u64,
-                has_application_argument: false,
-                resolved_visible_trait: true,
-                is_boundary_trait: true,
-                lifetime_parameter_count: 0u64,
-                type_parameter_count: 0u64,
-                has_complete_portable_identity: true,
-                service_symbol_id: 1000u64 + idx,
-                service_identity_id: 2000u64 + idx
-            };
-            events[idx] = |exclusions|::ExecutedServiceExclusionEvent {
-                has_target_argument: false,
-                has_composition_argument: false,
-                has_valid_activation: true,
-                has_valid_author: true,
-                author_symbol_id: 50u64,
-                has_matching_occurrence: true,
-                resolved_candidate_index: idx,
-                source_id: 1u64,
-                span_start: idx * 10u64,
-                span_end: idx * 10u64 + 5u64
-            };
-            init_service_exclusions_40_loop(cands, events, idx + 1u64)
-        }
-    }
-}
-
-public machine test_exclusion_storage_and_duplicates()
-    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
-    crashes? Trap {
-    // 1. 40 distinct service exclusions (> MAX_ADMITTED_EXCLUSIONS = 32).
-    mutable cands40: [|exclusions|::ServiceExclusionCandidate; 40];
-    mutable events40: [|exclusions|::ExecutedServiceExclusionEvent; 40];
-    init_service_exclusions_40_loop(@mutable cands40[..], @mutable events40[..], 0u64);
-
-    mutable out_excl40: [|exclusions|::AdmittedBehaviorExclusion; 40];
-    let admitted40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
-        @cands40[..],
-        @events40[..],
-        @mutable out_excl40[..],
-        0u64
-    );
-    require_true(admitted40.status == |exclusions|::ADMISSION_OK && admitted40.count == 40u64 && out_excl40[0u64].value_code == 2000u64 && out_excl40[39u64].value_code == 2039u64);
-    // Re-admitting duplicates succeeds without growing count beyond 40.
-    let deduped40: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_service_exclusions_into(
-        @cands40[..],
-        @events40[..],
-        @mutable out_excl40[..],
-        admitted40.count
-    );
-    require_true(deduped40.status == |exclusions|::ADMISSION_OK && deduped40.count == 40u64);
-
-    // Undersized 39-entry slice and legacy 32-entry set fail closed with ADMISSION_CAPACITY_EXCEEDED.
-    mutable short_excl39: [|exclusions|::AdmittedBehaviorExclusion; 39];
-    require_true(|exclusions|::admit_service_exclusions_into(@cands40[..], @events40[..], @mutable short_excl39[..], 0u64).status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
-    mutable legacy_set: |exclusions|::BehaviorExclusionSet;
-    legacy_set.count = 0u64;
-    require_true(|exclusions|::admit_service_exclusions(@cands40[..], @events40[..], @mutable legacy_set) == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
-
-    mutable direct_excls: [|exclusions|::AdmittedBehaviorExclusion; 2];
-    let first_entry: |exclusions|::AdmittedBehaviorExclusion = |exclusions|::AdmittedBehaviorExclusion {
-        kind: |exclusions|::EXCLUSION_KIND_CRASH_CAUSE,
-        value_code: 0u64,
-        subject_symbol_id: 101u64,
-        selecting_machine_id: 10u64,
-        source_id: 0u64,
-        span_start: 10u64,
-        span_end: 20u64
-    };
-    let app_one: |exclusions|::BehaviorExclusionOutcome = |exclusions|::append_unique_exclusion_into(@mutable direct_excls[..], 0u64, first_entry);
-    require_true(app_one.status == |exclusions|::ADMISSION_OK && app_one.count == 1u64);
-    let app_dup: |exclusions|::BehaviorExclusionOutcome = |exclusions|::append_unique_exclusion_into(@mutable direct_excls[..], app_one.count, first_entry);
-    require_true(app_dup.status == |exclusions|::ADMISSION_OK && app_dup.count == 1u64);
-
-    let enum_occs: [|exclusions|::EnumExclusionOccurrenceKey; 2] = [
-        |exclusions|::EnumExclusionOccurrenceKey {
-            author_symbol_id: 10u64,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE
-        },
-        |exclusions|::EnumExclusionOccurrenceKey {
-            author_symbol_id: 20u64,
-            source_id: 1u64,
-            span_start: 30u64,
-            span_end: 45u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS
-        }
-    ];
-    let enum_events: [|exclusions|::ExecutedEnumExclusionEvent; 2] = [
-        |exclusions|::ExecutedEnumExclusionEvent {
-            has_valid_author: true,
-            author_symbol_id: 10u64,
-            author_in_build_scope: true,
-            source_id: 0u64,
-            span_start: 10u64,
-            span_end: 20u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_CRASH_CAUSE,
-            case_code: 0u64,
-            exact_toolchain_enum_count: 1u64,
-            exact_variant_count: 1u64,
-            variant_parent_matches: true,
-            variant_payload_field_count: 0u64,
-            case_symbol_id: 101u64
-        },
-        |exclusions|::ExecutedEnumExclusionEvent {
-            has_valid_author: true,
-            author_symbol_id: 20u64,
-            author_in_build_scope: true,
-            source_id: 1u64,
-            span_start: 30u64,
-            span_end: 45u64,
-            vocabulary_tag: |exclusions|::VOCABULARY_PHYSICAL_AUTHORITY_CLASS,
-            case_code: 15u64,
-            exact_toolchain_enum_count: 1u64,
-            exact_variant_count: 1u64,
-            variant_parent_matches: true,
-            variant_payload_field_count: 0u64,
-            case_symbol_id: 215u64
-        }
-    ];
-    let enum_ok: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
-        true,
-        @enum_occs[..],
-        @enum_events[..],
-        @mutable direct_excls[..],
-        app_dup.count
-    );
-    require_true(enum_ok.status == |exclusions|::ADMISSION_OK && enum_ok.count == 2u64 && direct_excls[1u64].value_code == 15u64);
-    let enum_cap: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
-        true,
-        @enum_occs[..],
-        @enum_events[..],
-        @mutable direct_excls[0u64..1u64],
-        1u64
-    );
-    require_true(enum_cap.status == |exclusions|::ADMISSION_CAPACITY_EXCEEDED);
-    let enum_no_act: |exclusions|::BehaviorExclusionOutcome = |exclusions|::admit_enum_exclusions_into(
-        false,
-        @enum_occs[..],
-        @enum_events[..],
-        @mutable direct_excls[..],
-        0u64
-    );
-    require_true(enum_no_act.status == |exclusions|::ADMISSION_ACTIVATION_MISSING);
 }
 
 public machine test_capture_forty_spans_and_twenty_four_distinct_files()
