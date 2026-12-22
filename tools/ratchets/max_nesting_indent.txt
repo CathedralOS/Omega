@@ -892,7 +892,7 @@
 72 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core/subjects/transport_rewrite.omg
 56 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/bounded_denotation_core/subjects/vocabulary_and_data_subjects.omg
 88 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/denotation_carriers/denotation_carriers.omg
-76 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/traversal_and_denotation/dag_scope_traversal.omg
+72 source/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/traversal_and_denotation/dag_scope_traversal.omg
 60 source/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/float_integer_conversion/float_integer_conversion.omg
 76 source/subsystems/compiler/psi/semantics/proofs/bounded/floating_point/float_meaning_and_denotation.omg
 72 source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/affine/affine_and_quotient_bounds/quotient_remainder_bounds.omg
