@@ -1721,6 +1721,21 @@ fn settle_demanded_layout_storage_plans_for_target_with_cache(
         crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
     )>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let mut root_items_by_symbol: Vec<(u32, syntax_trees::item::ItemHandle)> =
+        Vec::with_capacity(syntax.roots.items.len());
+    for &item_handle in &syntax.roots.items {
+        if let Some(symbol) = resolved.item_symbol(dense_index, item_handle) {
+            root_items_by_symbol.push((symbol.raw(), item_handle));
+        }
+    }
+    root_items_by_symbol.sort_unstable_by_key(|&(symbol, _)| symbol);
+    let mut layout_storage_symbols_sorted: Vec<u32> = resolved
+        .layout_storage_symbols
+        .iter()
+        .map(|symbol| symbol.raw())
+        .collect();
+    layout_storage_symbols_sorted.sort_unstable();
+    layout_storage_symbols_sorted.dedup();
     let mut visiting = Vec::new();
     for demand in candidates {
         settle_one_layout_storage_type(
@@ -1734,6 +1749,8 @@ fn settle_demanded_layout_storage_plans_for_target_with_cache(
             &demand.policy_const_overrides,
             &mut visiting,
             compiled_plans,
+            &root_items_by_symbol,
+            &layout_storage_symbols_sorted,
         )?;
     }
     Ok(())
@@ -1754,6 +1771,8 @@ fn settle_one_layout_storage_type(
         prepared_source::side_table::SpecId,
         crate::compile_time_invocations::calls::side_table::CompiledSideTableInvocation,
     )>,
+    root_items_by_symbol: &[(u32, syntax_trees::item::ItemHandle)],
+    layout_storage_symbols_sorted: &[u32],
 ) -> Result<(), Vec<Diagnostic>> {
     if policy_const_overrides.is_empty()
         && prepared.fixed_layouts.iter().any(|entry| {
@@ -1809,13 +1828,13 @@ fn settle_one_layout_storage_type(
         ),
         _ => return Ok(()),
     };
-    let Some(data_item) = syntax.roots.items.iter().copied().find(|&item_handle| {
-        matches!(syntax.items.item(item_handle), Item::Data(_))
-            && resolved
-                .item_symbol(dense_index, item_handle)
-                .map(|sym| sym.raw())
-                == Some(value_symbol_id)
-    }) else {
+    let data_start = root_items_by_symbol.partition_point(|&(sym, _)| sym < value_symbol_id);
+    let Some(data_item) = root_items_by_symbol[data_start..]
+        .iter()
+        .take_while(|&&(sym, _)| sym == value_symbol_id)
+        .map(|&(_, handle)| handle)
+        .find(|&item_handle| matches!(syntax.items.item(item_handle), Item::Data(_)))
+    else {
         return Ok(());
     };
 
@@ -1830,10 +1849,9 @@ fn settle_one_layout_storage_type(
                 && let Some(field_ty) = typed.type_reference_type(slot)
                 && let Some(field_row) = typed.type_pool.row(field_ty)
                 && field_row.kind == TypeKind::GenericInstance
-                && resolved
-                    .layout_storage_symbols
-                    .iter()
-                    .any(|sym| sym.raw() == field_row.data_first)
+                && layout_storage_symbols_sorted
+                    .binary_search(&field_row.data_first)
+                    .is_ok()
                 && !type_has_unresolved_generic_param(typed, field_ty, 0)
             {
                 nested_layout_types.push(field_ty);
@@ -1851,23 +1869,22 @@ fn settle_one_layout_storage_type(
                 &[],
                 visiting,
                 compiled_plans,
+                root_items_by_symbol,
+                layout_storage_symbols_sorted,
             )?;
         }
     }
 
     // Find the conformance item and its `plan` machine symbol.
-    let Some((conformance_item, plan_member_index, policy_name)) =
-        syntax.roots.items.iter().copied().find_map(|item_handle| {
+    let conf_start = root_items_by_symbol.partition_point(|&(sym, _)| sym < policy_symbol_id);
+    let Some((conformance_item, plan_member_index, policy_name)) = root_items_by_symbol
+        [conf_start..]
+        .iter()
+        .take_while(|&&(sym, _)| sym == policy_symbol_id)
+        .find_map(|&(_, item_handle)| {
             let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
                 return None;
             };
-            if resolved
-                .item_symbol(dense_index, item_handle)
-                .map(|sym| sym.raw())
-                != Some(policy_symbol_id)
-            {
-                return None;
-            }
             let plan_index = syntax
                 .items
                 .conformance_members(conformance.members)

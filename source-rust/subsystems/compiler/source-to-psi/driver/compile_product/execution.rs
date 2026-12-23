@@ -1,7 +1,9 @@
 use super::declaration_scope_checks::validate_side_table_typed_member_scope;
 use super::dependency_calls::build_side_table_dependency_calls;
 use super::dependency_reach::{ceiling_applications, resolve_deferred_services};
-use super::layout_demand::{LayoutRoots, collect_demanded_layout_storage_types_for_scope};
+use super::layout_demand::{
+    LayoutDemandShared, LayoutRoots, collect_demanded_layout_storage_types_with_shared,
+};
 use super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
 use super::package_review::in_contract;
 use super::provider_binding::resolve_provider_application_type_args;
@@ -1390,9 +1392,11 @@ pub(super) fn compile_product_for_extent_target(
                 little_endian: true,
             });
         }
-        let demanded = collect_demanded_layout_storage_types_for_scope(
+        let shared = LayoutDemandShared::new(&typed, &prepared_side_table);
+        let demanded = collect_demanded_layout_storage_types_with_shared(
             &typed,
             &prepared_side_table,
+            &shared,
             LayoutRoots::Product {
                 entry: entry_specialization,
                 symbols: &extra_root_symbols,
@@ -1417,9 +1421,15 @@ pub(super) fn compile_product_for_extent_target(
         // Discover demand in parallel, then settle in roster order to preserve
         // the first refusal and the order of published plans.
         let scopes = &prepared_product.roster.layout_scopes;
+        let initial_shared = if typed.resolved.layout_storage_symbols.is_empty() {
+            None
+        } else {
+            Some(LayoutDemandShared::new(&typed, &prepared_side_table))
+        };
         let demand_for_scope =
             |scope: &super::LayoutTargetScope,
-             prepared: &prepared_source::side_table::PreparedSideTable| {
+             prepared: &prepared_source::side_table::PreparedSideTable,
+             shared: Option<&LayoutDemandShared<'_>>| {
                 let mut scope_roots: Vec<u32> = scope
                     .entry_declarations
                     .iter()
@@ -1449,10 +1459,14 @@ pub(super) fn compile_product_for_extent_target(
                 if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
                     return Vec::new();
                 }
+                let Some(shared) = shared else {
+                    return Vec::new();
+                };
                 let collect = |roots| {
-                    collect_demanded_layout_storage_types_for_scope(
+                    collect_demanded_layout_storage_types_with_shared(
                         &typed,
                         prepared,
+                        shared,
                         roots,
                         &scope.providers,
                         &prepared_provider_selections,
@@ -1482,7 +1496,7 @@ pub(super) fn compile_product_for_extent_target(
             use worker_budget::prelude::*;
             scopes
                 .par_iter()
-                .map(|scope| demand_for_scope(scope, &prepared_side_table))
+                .map(|scope| demand_for_scope(scope, &prepared_side_table, initial_shared.as_ref()))
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -1494,7 +1508,19 @@ pub(super) fn compile_product_for_extent_target(
             let demanded = demands
                 .next()
                 .filter(|_| prepared_side_table.specialization_count() == initial_specs)
-                .unwrap_or_else(|| demand_for_scope(scope, &prepared_side_table));
+                .unwrap_or_else(|| {
+                    let rebuilt;
+                    let shared_ref = if prepared_side_table.specialization_count() == initial_specs
+                    {
+                        initial_shared.as_ref()
+                    } else if typed.resolved.layout_storage_symbols.is_empty() {
+                        None
+                    } else {
+                        rebuilt = LayoutDemandShared::new(&typed, &prepared_side_table);
+                        Some(&rebuilt)
+                    };
+                    demand_for_scope(scope, &prepared_side_table, shared_ref)
+                });
             if demanded.is_empty() {
                 continue;
             }
