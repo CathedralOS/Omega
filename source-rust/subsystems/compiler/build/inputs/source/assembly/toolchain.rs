@@ -1,8 +1,11 @@
 // Seeds core's compiler-default Build, toolchain Build prelude, catalog vocabulary, and float operations from captured core source.
 
 use super::BuildSourceSelection;
-use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
-use crate::source::source_imports::{ImportQueue, SourceStorage};
+use super::imports::{
+    SourceRouting, core_routing_eligible, load_source_frontiers, parse_admitted,
+    parse_admitted_with_retained,
+};
+use crate::source::source_imports::{ImportQueue, ResolvedSourceImport, SourceStorage};
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_admission::{SourceContents, SourceOrigin, SourceResolutionStratum};
@@ -137,11 +140,59 @@ pub(super) fn append_build_prelude(
         namespaces.push((namespace, admitted.source_id));
         units.push(admitted);
     }
-    let parsed = parse_admitted(storage, units.into_iter().collect(), timings, catalogue)?;
     let mut package_requests = Vec::new();
-    let discovered = routing.discover(&parsed, storage, &mut package_requests)?;
-    storage.attach_parsed(parsed);
-    imports.enqueue(discovered)?;
+    let fast_prelude = storage.core_files.as_ref().map(Arc::clone).filter(|core| {
+        storage.core_root() == Some(core.root())
+            && storage.default_package_root() != core.root()
+            && !storage.installed_roots.overlaps(core.root())
+            && core.owns_mount(&storage.filesystem)
+            && core_routing_eligible(routing, core.root())
+            && core.build_prelude(prelude.source).is_some()
+    });
+    if let Some(core) = fast_prelude {
+        let retained = core
+            .build_prelude(prelude.source)
+            .expect("verified build prelude remains retained");
+        let unit_source_ids: Vec<_> = units.iter().map(|unit| unit.source_id).collect();
+        let retained_arcs: Vec<_> = retained.units.iter().cloned().map(Some).collect();
+        let parsed = source_compiler::SourceInput(units.into_iter().collect())
+            .append_reusing_arcs(&mut storage.syntax_trees, timings, retained_arcs)?;
+        storage.attach_parsed(parsed);
+        let mut discovered = Vec::new();
+        for (unit_position, direct_imports) in &retained.imports {
+            let importer_source_id = unit_source_ids[*unit_position];
+            for direct in direct_imports {
+                let target_path = core.file_path(direct.target).to_path_buf();
+                storage
+                    .resolved_imports
+                    .push(ResolvedSourceImport::core_file(
+                        importer_source_id,
+                        direct.span,
+                        direct.ordinal,
+                        direct.authored_path.clone(),
+                        direct.alias.clone(),
+                        target_path.clone(),
+                    ));
+                discovered.push((target_path, source_provenance::DependencyScope::Build));
+            }
+        }
+        imports.enqueue(discovered)?;
+    } else {
+        let (parsed, retained_units) =
+            parse_admitted_with_retained(storage, units.into_iter().collect(), timings, catalogue)?;
+        let discovered = routing.discover(&parsed, storage, &mut package_requests)?;
+        if package_requests.is_empty()
+            && let Some(core) = storage.core_files.as_deref()
+        {
+            core.retain_build_prelude(
+                prelude.source,
+                parsed.sources.span_or_empty(parsed.batch),
+                &retained_units,
+            );
+        }
+        storage.attach_parsed(parsed);
+        imports.enqueue(discovered)?;
+    }
     package_requests.extend(load_source_frontiers(
         storage, imports, routing, timings, catalogue,
     )?);

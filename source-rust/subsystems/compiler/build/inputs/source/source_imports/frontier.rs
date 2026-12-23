@@ -877,6 +877,10 @@ impl SourceStorage {
         self.core_capture.as_ref()
     }
 
+    pub(crate) fn core_root(&self) -> Option<&Path> {
+        self.core_root.as_deref()
+    }
+
     pub(crate) fn join_package_inputs(
         &mut self,
         inputs: &crate::PackageCompilationInputs,
@@ -1543,7 +1547,7 @@ impl SourceStorage {
     }
 }
 
-fn core_source_origin(root: &Path, path: &Path) -> SourceOrigin {
+pub(super) fn core_source_origin(root: &Path, path: &Path) -> SourceOrigin {
     // Build and Product explicitly import installed sandbox protocols.
     let companion = path.strip_prefix(root).ok().and_then(|relative| {
         language_core::bundled_files::BuildCompanionFile::from_package_path(
@@ -1588,6 +1592,12 @@ impl InstalledSourceRoots {
 
     pub(crate) fn root_for(&self, path: &Path) -> Option<&Path> {
         self.source_for(path).map(|(root, _)| root)
+    }
+
+    pub(crate) fn overlaps(&self, root: &Path) -> bool {
+        self.dirs
+            .iter()
+            .any(|(dir, _)| root.starts_with(dir) || dir.starts_with(root))
     }
 }
 
