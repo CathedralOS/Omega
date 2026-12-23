@@ -282,12 +282,6 @@ public machine span_in_bounds_slice(
     start <= pool_length && length <= pool_length - start
 }
 
-public machine span_in_bounds(
-    sp: ByteSpan
-) -> bool8 {
-    span_in_bounds_slice(CAP_TEXT_POOL, sp)
-}
-
 public data InternBytesResult [copy] {
     ok: bool8;
     span: ByteSpan;
@@ -334,23 +328,6 @@ public machine intern_bytes_slice_checked(
             _ -> {}
         }
     }
-}
-
-public machine desc_intern_bytes_checked(
-    desc: @mutable ComponentDescription,
-    src: @[u8]
-) -> InternBytesResult {
-    mutable next_text_len: u64 = desc.text_len;
-    let result: InternBytesResult = intern_bytes_slice_checked(@mutable desc.text_pool[..], @mutable next_text_len, src);
-    desc.text_len = next_text_len;
-    result
-}
-
-public machine desc_intern_bytes(
-    desc: @mutable ComponentDescription,
-    src: @[u8]
-) -> ByteSpan {
-    desc_intern_bytes_checked(desc, src).span
 }
 
 public machine span_cmp_checked_slice(
@@ -417,24 +394,6 @@ public machine span_cmp_slice(
     right_span: ByteSpan
 ) -> i8 {
     span_cmp_checked_slice(pool, left_span, right_span).ordering
-}
-
-public machine span_cmp_checked(
-    pool: @[u8],
-    a: ByteSpan,
-    b: ByteSpan
-) -> SpanCmpResult
-    requires pool.length == CAP_TEXT_POOL {
-    span_cmp_checked_slice(pool, a, b)
-}
-
-public machine span_cmp(
-    pool: @[u8],
-    a: ByteSpan,
-    b: ByteSpan
-) -> i8
-    requires pool.length == CAP_TEXT_POOL {
-    span_cmp_checked_slice(pool, a, b).ordering
 }
 
 public machine digest32_cmp(

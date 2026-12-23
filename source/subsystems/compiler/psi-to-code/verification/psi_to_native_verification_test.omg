@@ -421,12 +421,36 @@ machine init_valid_component_descriptions(
     let entry_name: [u8; 5] = "entry";
     let export_name: [u8; 6] = "export";
     let req_name: [u8; 4] = "reqA";
-    let described_entry_span: |comp_records|::ByteSpan = |comp_records|::desc_intern_bytes(described, @entry_name[..]);
-    let described_export_span: |comp_records|::ByteSpan = |comp_records|::desc_intern_bytes(described, @export_name[..]);
-    let described_req_span: |comp_records|::ByteSpan = |comp_records|::desc_intern_bytes(described, @req_name[..]);
+    mutable described_text_len: u64 = described.text_len;
+    let described_entry_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
+        @mutable described.text_pool[..],
+        @mutable described_text_len,
+        @entry_name[..]
+    ).span;
+    let described_export_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
+        @mutable described.text_pool[..],
+        @mutable described_text_len,
+        @export_name[..]
+    ).span;
+    let described_req_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
+        @mutable described.text_pool[..],
+        @mutable described_text_len,
+        @req_name[..]
+    ).span;
+    described.text_len = described_text_len;
 
-    let derived_entry_span: |comp_records|::ByteSpan = |comp_records|::desc_intern_bytes(derived, @entry_name[..]);
-    let derived_export_span: |comp_records|::ByteSpan = |comp_records|::desc_intern_bytes(derived, @export_name[..]);
+    mutable derived_text_len: u64 = derived.text_len;
+    let derived_entry_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
+        @mutable derived.text_pool[..],
+        @mutable derived_text_len,
+        @entry_name[..]
+    ).span;
+    let derived_export_span: |comp_records|::ByteSpan = |comp_records|::intern_bytes_slice_checked(
+        @mutable derived.text_pool[..],
+        @mutable derived_text_len,
+        @export_name[..]
+    ).span;
+    derived.text_len = derived_text_len;
 
     described.entries[0u64] = |comp_records|::ComponentEntry {
         kind: |comp_records|::ENTRY_CANONICAL,
