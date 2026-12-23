@@ -217,10 +217,25 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
 ) -> Result<Option<(TableLocalData, Input<'tokens, 'source>)>, crate::ParseError> {
     let declared_with_let = input.at_keyword(KeywordKind::Let);
     let input = if declared_with_let {
-        input.take_keyword(KeywordKind::Let, "let")?
+        input.after_raw_prefix(1)
     } else {
         input
     };
+    parse_local_data_body(syntax_trees, input, declared_with_let)
+}
+
+pub(crate) fn parse_local_data_after_let<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    after_let: Input<'tokens, 'source>,
+) -> Result<Option<(TableLocalData, Input<'tokens, 'source>)>, crate::ParseError> {
+    parse_local_data_body(syntax_trees, after_let, true)
+}
+
+fn parse_local_data_body<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    declared_with_let: bool,
+) -> Result<Option<(TableLocalData, Input<'tokens, 'source>)>, crate::ParseError> {
     let (is_mutable, after_modifier) = input.take_binding_mutability()?;
     if declared_with_let && is_mutable {
         return Err(input.error_here("declare a writable local with `mutable name: T`"));
@@ -238,10 +253,10 @@ pub(crate) fn parse_local_data<'tokens, 'source>(
             "a named local must declare its type",
         ));
     }
-    let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
+    let input = input.after_raw_prefix(1);
     let (type_reference, input) = parse_binding_type_reference(syntax_trees, input)?;
     let (initial_value, input) = if input.at_punctuation(PunctuationKind::Equal) {
-        let input = input.take_punctuation(PunctuationKind::Equal, "=")?;
+        let input = input.after_raw_prefix(1);
         let (expression, input) = parse_expression_handle(syntax_trees, input)?;
         (expression, input)
     } else {

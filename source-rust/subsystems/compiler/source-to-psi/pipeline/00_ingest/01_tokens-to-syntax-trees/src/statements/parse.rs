@@ -17,7 +17,6 @@
 
 use crate::declarations::items::starts_machine_declaration;
 use crate::expressions::parse::parse_expression_handle;
-use crate::statements::destructuring::parse_data_pattern_let;
 use crate::statements::expressions::{
     expression_handle_to_statement_call, reject_retired_root_receiver,
 };
@@ -48,10 +47,22 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
         match code.0 {
             TRANSITION => return parse_transition_block_handles(syntax_trees, input),
             LET => {
-                if let Some(parsed) = parse_data_pattern_let(syntax_trees, input)? {
+                let after_let = input.after_raw_prefix(1);
+                if let Some(parsed) =
+                    crate::statements::destructuring::parse_data_pattern_let_after_let(
+                        syntax_trees,
+                        input,
+                        after_let,
+                    )?
+                {
                     return Ok(parsed);
                 }
-                if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
+                if let Some((binding, rest)) =
+                    crate::statements::local_data::parse_local_data_after_let(
+                        syntax_trees,
+                        after_let,
+                    )?
+                {
                     let statement = syntax_trees.statements.insert_local_data_statement(binding);
                     let handle = syntax_trees.items.append_statement_handle(statement);
                     return Ok((HandleSpan::from_parts(handle, 1), rest));
@@ -64,32 +75,27 @@ pub(crate) fn parse_statement_handles<'tokens, 'source>(
                 return Ok((HandleSpan::from_parts(handle, 1), rest));
             }
             CompactTokenKind::IDENTIFIER => {
-                let len = input.first_token_len();
-                if matches!(len, 1 | 3 | 4 | 5 | 7) {
-                    let bytes = input.first_spelling_bytes().unwrap_or_default();
-                    match (len, bytes.first().copied()) {
-                        (3, Some(b'a')) if bytes == b"asm" => {
-                            return Err(input.error_here_with_kind(
-                                diagnostics::ParseRefusalKind::RetiredSyntax,
-                                "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments",
-                            ));
-                        }
-                        (7, Some(b'm')) if bytes == b"mutable" => {
-                            if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
-                                let statement =
-                                    syntax_trees.statements.insert_local_data_statement(binding);
-                                let handle = syntax_trees.items.append_statement_handle(statement);
-                                return Ok((HandleSpan::from_parts(handle, 1), rest));
-                            }
-                            None
-                        }
-                        (1, Some(b'_')) | (4, Some(b't')) | (5, Some(b'r' | b's' | b'c')) => {
-                            input.current_word_spelling()
-                        }
-                        _ => None,
+                let bytes = input.first_spelling_bytes().unwrap_or_default();
+                match (bytes.len(), bytes.first().copied()) {
+                    (3, Some(b'a')) if bytes == b"asm" => {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::RetiredSyntax,
+                            "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments",
+                        ));
                     }
-                } else {
-                    None
+                    (7, Some(b'm')) if bytes == b"mutable" => {
+                        if let Some((binding, rest)) = parse_local_data(syntax_trees, input)? {
+                            let statement =
+                                syntax_trees.statements.insert_local_data_statement(binding);
+                            let handle = syntax_trees.items.append_statement_handle(statement);
+                            return Ok((HandleSpan::from_parts(handle, 1), rest));
+                        }
+                        None
+                    }
+                    (1, Some(b'_')) | (4, Some(b't')) | (5, Some(b'r' | b's' | b'c')) => {
+                        input.current_word_spelling()
+                    }
+                    _ => None,
                 }
             }
             _ => None,

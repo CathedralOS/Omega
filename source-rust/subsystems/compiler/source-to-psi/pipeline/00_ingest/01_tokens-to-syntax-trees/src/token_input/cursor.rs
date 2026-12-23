@@ -118,20 +118,26 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
-    fn token_span(&self, token_index: usize) -> Span {
+    fn token_byte_range(&self, token_index: usize) -> (usize, usize) {
         let starts = self.stream.starts();
         let start = starts[token_index] as usize;
         let end = match self.ends {
             Some(ends) => ends[token_index] as usize,
             None => starts[token_index + 1] as usize,
         };
+        (start, end)
+    }
+
+    #[inline(always)]
+    fn token_span(&self, token_index: usize) -> Span {
+        let (start, end) = self.token_byte_range(token_index);
         Span::new(start, end)
     }
 
     #[inline(always)]
     fn token_spelling(&self, token_index: usize) -> &'tokens str {
-        let span = self.token_span(token_index);
-        &self.stream.source_text()[span.start..span.end]
+        let (start, end) = self.token_byte_range(token_index);
+        &self.stream.source_text()[start..end]
     }
 
     #[inline(always)]
@@ -182,13 +188,6 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     #[inline(always)]
     pub(crate) fn first_compact_kind(&self) -> Option<CompactTokenKind> {
         (self.start < self.end).then(|| self.stream.compact_kind(self.start as usize))
-    }
-
-    #[inline(always)]
-    pub(crate) fn first_token_len(&self) -> usize {
-        debug_assert!(self.start < self.end);
-        let span = self.token_span(self.start as usize);
-        span.end - span.start
     }
 
     #[inline(always)]
@@ -644,20 +643,29 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         )
     }
 
-    pub(crate) fn take_contextual(self, name: &str) -> Result<Self, ParseError> {
+    #[cold]
+    #[inline(never)]
+    fn expected_contextual_error(&self, name: &str) -> ParseError {
         if self.start >= self.end {
-            return Err(diagnostics::unexpected_eof(self, "token"));
+            return diagnostics::unexpected_eof(*self, "token");
         }
-        let is_word = self
-            .stream
-            .compact_kind(self.start as usize)
-            .is_identifier_or_keyword();
-        if is_word && self.token_spelling(self.start as usize) == name {
-            Ok(self.advanced_range(self.start + 1, self.end))
-        } else {
-            let token = self.token_at(self.start);
-            Err(diagnostics::expected(self, token, format!("`{name}`")))
+        let token = self.token_at(self.start);
+        diagnostics::expected(*self, token, format!("`{name}`"))
+    }
+
+    #[inline]
+    pub(crate) fn take_contextual(self, name: &str) -> Result<Self, ParseError> {
+        if self.start < self.end {
+            let idx = self.start as usize;
+            let (byte_start, byte_end) = self.token_byte_range(idx);
+            if byte_end - byte_start == name.len()
+                && self.stream.compact_kind(idx).is_identifier_or_keyword()
+                && &self.stream.source_text()[byte_start..byte_end] == name
+            {
+                return Ok(self.advanced_range(self.start + 1, self.end));
+            }
         }
+        Err(self.expected_contextual_error(name))
     }
 
     #[inline(always)]
@@ -1085,8 +1093,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((head, declaration, rest))
     }
 
+    #[inline(always)]
     pub(crate) fn at_path_member(&self) -> bool {
-        self.at_punctuation(PunctuationKind::ColonColon) && !self.at_expression_arguments()
+        if !self.at_punctuation(PunctuationKind::ColonColon) {
+            return false;
+        }
+        let Some(next) = self.peek_semantic_index(1) else {
+            return true;
+        };
+        self.stream.kinds_raw()[next as usize]
+            != CompactTokenKind::encode_punctuation(PunctuationKind::Less)
     }
 
     pub(crate) fn take_path_separator(self) -> Result<Self, ParseError> {
@@ -1110,21 +1126,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return false;
         }
         let idx = self.start as usize;
-        if let Some(ends) = self.ends {
-            let start = self.stream.starts()[idx] as usize;
-            let end = ends[idx] as usize;
-            if end - start != name.len() {
-                return false;
-            }
-            return self.stream.compact_kind(idx).is_identifier_or_keyword()
-                && &self.stream.source_text()[start..end] == name;
-        }
-        let starts = self.stream.starts();
-        if (starts[idx + 1] - starts[idx]) as usize != name.len() {
+        let (byte_start, byte_end) = self.token_byte_range(idx);
+        if byte_end - byte_start != name.len() {
             return false;
         }
         self.stream.compact_kind(idx).is_identifier_or_keyword()
-            && self.stream.spelling(idx) == name
+            && &self.stream.source_text()[byte_start..byte_end] == name
     }
 
     pub(crate) fn at_contract_continuation_keyword(&self) -> bool {
@@ -1151,44 +1158,51 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     /// The one clause that is, the installation bound
     /// `reaches <= Bound`, keeps its clause reading.
     pub(crate) fn clause_word_is_an_operand(&self) -> bool {
+        const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+        const LESS_EQUAL: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual);
+        const QUESTION: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Question);
+        const CLAUSE_OPERAND_PUNCT: [bool; 256] = {
+            let mut table = [false; 256];
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Dot) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket) as usize] =
+                true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Comma) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::EqualEqual) as usize] =
+                true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::ExclamationEqual)
+                as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Less) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Greater) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::GreaterEqual) as usize] =
+                true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Plus) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Minus) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Asterisk) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Slash) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::Percent) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::AndAnd) as usize] = true;
+            table[CompactTokenKind::encode_punctuation(PunctuationKind::PipePipe) as usize] = true;
+            table
+        };
+
         let Some(next_index) = self.peek_semantic_index(1) else {
             return false;
         };
-        let next_kind = self.stream.kind(next_index as usize);
-        if next_kind == TokenKind::Keyword(KeywordKind::As)
-            || (next_kind == TokenKind::Identifier
-                && self.token_spelling(next_index as usize) == "in")
-        {
+        let next_code = self.stream.kinds_raw()[next_index as usize];
+        if next_code == AS {
             return true;
         }
-        let TokenKind::Punctuation(punctuation) = next_kind else {
-            return false;
-        };
-        if punctuation == PunctuationKind::Question {
+        if next_code == CompactTokenKind::IDENTIFIER {
+            return self.token_spelling(next_index as usize) == "in";
+        }
+        if next_code == QUESTION {
             return false;
         }
-        if punctuation == PunctuationKind::LessEqual && self.at_contextual("reaches") {
+        if next_code == LESS_EQUAL && self.at_contextual("reaches") {
             return false;
         }
-        matches!(
-            punctuation,
-            PunctuationKind::Dot
-                | PunctuationKind::LeftBracket
-                | PunctuationKind::Comma
-                | PunctuationKind::EqualEqual
-                | PunctuationKind::ExclamationEqual
-                | PunctuationKind::Less
-                | PunctuationKind::LessEqual
-                | PunctuationKind::Greater
-                | PunctuationKind::GreaterEqual
-                | PunctuationKind::Plus
-                | PunctuationKind::Minus
-                | PunctuationKind::Asterisk
-                | PunctuationKind::Slash
-                | PunctuationKind::Percent
-                | PunctuationKind::AndAnd
-                | PunctuationKind::PipePipe
-        )
+        CLAUSE_OPERAND_PUNCT[next_code as usize]
     }
 
     #[inline(always)]
@@ -1212,20 +1226,16 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             return (ReferenceAccess::Shared, self);
         }
         let idx = self.start as usize;
-        let starts = self.stream.starts();
-        let len = match self.ends {
-            Some(ends) => ends[idx] - starts[idx],
-            None => starts[idx + 1] - starts[idx],
-        };
+        let (byte_start, byte_end) = self.token_byte_range(idx);
+        let len = byte_end - byte_start;
         let access = if len == 7
-            && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
-            && &self.stream.source_text()[starts[idx] as usize..starts[idx] as usize + 7]
-                == "mutable"
+            && self.stream.kinds_raw()[idx] == CompactTokenKind::IDENTIFIER
+            && &self.stream.source_text()[byte_start..byte_end] == "mutable"
         {
             ReferenceAccess::Mutable
         } else if len == 5
-            && self.stream.compact_kind(idx).0 == CompactTokenKind::IDENTIFIER
-            && &self.stream.source_text()[starts[idx] as usize..starts[idx] as usize + 5] == "write"
+            && self.stream.kinds_raw()[idx] == CompactTokenKind::IDENTIFIER
+            && &self.stream.source_text()[byte_start..byte_end] == "write"
         {
             ReferenceAccess::WriteOnly
         } else {
@@ -1242,13 +1252,23 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             })
     }
 
+    #[inline(always)]
+    pub(crate) fn at_identifier_then_keyword(&self, keyword: KeywordKind) -> bool {
+        self.at_identifier()
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
+                self.stream.kinds_raw()[token_index as usize]
+                    == CompactTokenKind::encode_keyword(keyword)
+            })
+    }
+
     pub(crate) fn at_identifier_then_contextual(&self, name: &str) -> bool {
         self.at_identifier()
             && self.peek_semantic_index(1).is_some_and(|token_index| {
-                self.stream
-                    .compact_kind(token_index as usize)
-                    .is_identifier_or_keyword()
-                    && self.token_spelling(token_index as usize) == name
+                let idx = token_index as usize;
+                let (byte_start, byte_end) = self.token_byte_range(idx);
+                byte_end - byte_start == name.len()
+                    && self.stream.compact_kind(idx).is_identifier_or_keyword()
+                    && &self.stream.source_text()[byte_start..byte_end] == name
             })
     }
 

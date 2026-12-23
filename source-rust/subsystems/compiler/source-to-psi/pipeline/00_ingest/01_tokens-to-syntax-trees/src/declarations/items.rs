@@ -91,76 +91,109 @@ fn has_target_machine_prefix_after(rest: Input<'_, '_>) -> bool {
 }
 
 pub(crate) fn starts_machine_declaration(mut input: Input<'_, '_>) -> bool {
-    while matches!(input.current_word_spelling(), Some("public" | "boundary")) {
-        input = input.restarted_after_first();
+    use tokens::CompactTokenKind;
+    const PUBLIC: u8 = CompactTokenKind::encode_keyword(KeywordKind::Public);
+    const MACHINE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Machine);
+
+    loop {
+        let Some(code) = input.first_compact_kind() else {
+            return false;
+        };
+        match code.0 {
+            PUBLIC => input = input.restarted_after_first(),
+            MACHINE => return true,
+            CompactTokenKind::IDENTIFIER => {
+                let bytes = input.first_spelling_bytes().unwrap_or_default();
+                if bytes.len() == 8 && bytes == b"boundary" {
+                    input = input.restarted_after_first();
+                } else {
+                    return bytes.len() == 3
+                        && bytes == b"asm"
+                        && input.at_identifier_then_keyword(KeywordKind::Machine);
+                }
+            }
+            _ => return false,
+        }
     }
-    input.at_keyword(KeywordKind::Machine)
-        || (input.at_contextual("asm") && input.at_identifier_then_contextual("machine"))
 }
 
 pub(crate) fn parse_item<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ParsedDeclaration> {
-    match input.current_word_spelling() {
-        Some("public") => {
-            let input = input.take_keyword(KeywordKind::Public, "public")?;
-            if input.at_keyword(KeywordKind::Public) {
-                return Err(input.error_here("duplicate `public` visibility modifier"));
-            }
-            let (mut declaration, rest) = parse_item(syntax_trees, input)?;
-            match &mut declaration {
-                // A nested data declaration inherits its owner's visibility.
-                ParsedDeclaration::DataFamily(items) => {
-                    for item in items {
-                        match item {
-                            Item::Data(data) => data.is_public = true,
-                            Item::TypeAlias(alias) => alias.is_public = true,
-                            Item::Capability(_)
-                            | Item::Conformance(_)
-                            | Item::Const(_)
-                            | Item::Domain(_)
-                            | Item::Measure(_)
-                            | Item::Package(_)
-                            | Item::Use(_)
-                            | Item::Machine(_)
-                            | Item::Trait(_) => {
-                                unreachable!("a data family holds data and type aliases")
+    use tokens::CompactTokenKind;
+    const PUBLIC: u8 = CompactTokenKind::encode_keyword(KeywordKind::Public);
+    const LET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Let);
+    const DATA: u8 = CompactTokenKind::encode_keyword(KeywordKind::Data);
+
+    if let Some(code) = input.first_compact_kind() {
+        match code.0 {
+            PUBLIC => {
+                let input = input.take_keyword(KeywordKind::Public, "public")?;
+                if input.at_keyword(KeywordKind::Public) {
+                    return Err(input.error_here("duplicate `public` visibility modifier"));
+                }
+                let (mut declaration, rest) = parse_item(syntax_trees, input)?;
+                match &mut declaration {
+                    // A nested data declaration inherits its owner's visibility.
+                    ParsedDeclaration::DataFamily(items) => {
+                        for item in items {
+                            match item {
+                                Item::Data(data) => data.is_public = true,
+                                Item::TypeAlias(alias) => alias.is_public = true,
+                                Item::Capability(_)
+                                | Item::Conformance(_)
+                                | Item::Const(_)
+                                | Item::Domain(_)
+                                | Item::Measure(_)
+                                | Item::Package(_)
+                                | Item::Use(_)
+                                | Item::Machine(_)
+                                | Item::Trait(_) => {
+                                    unreachable!("a data family holds data and type aliases")
+                                }
                             }
                         }
                     }
+                    ParsedDeclaration::Item(item) => match item {
+                        Item::Conformance(conformance) => conformance.is_public = true,
+                        Item::Const(constant) => constant.declaration.is_public = true,
+                        Item::Data(data) => data.is_public = true,
+                        Item::TypeAlias(alias) => alias.is_public = true,
+                        Item::Domain(domain) => domain.is_public = true,
+                        Item::Machine(machine) => machine.is_public = true,
+                        Item::Trait(trait_definition) => trait_definition.is_public = true,
+                        Item::Capability(_)
+                        | Item::Measure(_)
+                        | Item::Package(_)
+                        | Item::Use(_) => {
+                            return Err(rest.error_here(
+                                "`public` is not yet supported on this declaration kind",
+                            ));
+                        }
+                    },
+                    ParsedDeclaration::Mathematical(definition) => definition.is_public = true,
                 }
-                ParsedDeclaration::Item(item) => match item {
-                    Item::Conformance(conformance) => conformance.is_public = true,
-                    Item::Const(constant) => constant.declaration.is_public = true,
-                    Item::Data(data) => data.is_public = true,
-                    Item::TypeAlias(alias) => alias.is_public = true,
-                    Item::Domain(domain) => domain.is_public = true,
-                    Item::Machine(machine) => machine.is_public = true,
-                    Item::Trait(trait_definition) => trait_definition.is_public = true,
-                    Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
-                        return Err(rest
-                            .error_here("`public` is not yet supported on this declaration kind"));
-                    }
-                },
-                ParsedDeclaration::Mathematical(definition) => definition.is_public = true,
+                return Ok((declaration, rest));
             }
-            return Ok((declaration, rest));
+            LET => {
+                let input = input.take_keyword(KeywordKind::Let, "let")?;
+                let (definition, rest) = parse_let_definition(syntax_trees, input, false)?;
+                return Ok((ParsedDeclaration::Mathematical(definition), rest));
+            }
+            DATA => {
+                let input = input.take_keyword(KeywordKind::Data, "data")?;
+                return parse_data_family(syntax_trees, input);
+            }
+            CompactTokenKind::IDENTIFIER => {
+                let bytes = input.first_spelling_bytes().unwrap_or_default();
+                if bytes.len() == 8 && bytes == b"boundary" {
+                    let input = input.after_raw_prefix(1);
+                    return parse_boundary_item(syntax_trees, input);
+                }
+            }
+            _ => {}
         }
-        Some("let") => {
-            let input = input.take_keyword(KeywordKind::Let, "let")?;
-            let (definition, rest) = parse_let_definition(syntax_trees, input, false)?;
-            return Ok((ParsedDeclaration::Mathematical(definition), rest));
-        }
-        Some("boundary") => {
-            let input = input.take_contextual("boundary")?;
-            return parse_boundary_item(syntax_trees, input);
-        }
-        Some("data") => {
-            let input = input.take_keyword(KeywordKind::Data, "data")?;
-            return parse_data_family(syntax_trees, input);
-        }
-        _ => {}
     }
 
     let (item, rest) = parse_declared_item(syntax_trees, input)?;
@@ -213,117 +246,130 @@ fn parse_declared_item<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Item> {
-    match input.current_word_spelling() {
-        Some("package") => {
-            let input = input.take_contextual("package")?;
-            let (item, rest) = parse_package_declaration(syntax_trees, input)?;
-            return Ok((Item::Package(item), rest));
-        }
-        Some("use") => {
-            let input = input.take_keyword(KeywordKind::Use, "use")?;
-            let (item, rest) = parse_use_item(syntax_trees, input)?;
-            return Ok((Item::Use(item), rest));
-        }
-        Some("domain") => {
-            let input = input.take_contextual("domain")?;
-            let (item, rest) = parse_domain_definition(syntax_trees, input)?;
-            return Ok((Item::Domain(item), rest));
-        }
-        Some("const") => {
-            let input = input.take_contextual("const")?;
-            let (item, rest) = parse_const_definition(syntax_trees, input)?;
-            return Ok((Item::Const(item.into()), rest));
-        }
-        Some("abi") => {
-            return Err(input.error_here(
-                "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention",
-            ));
-        }
-        Some("machine") => {
-            let input = input.take_keyword(KeywordKind::Machine, "machine")?;
-            let (item, rest) = parse_machine(syntax_trees, input, BodyLanguage::Omega)?;
-            if item.service_reach_is_installation_bound {
-                return Err(rest.error_here(
-                    "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement",
-                ));
+    use tokens::CompactTokenKind;
+    const USE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Use);
+    const MACHINE: u8 = CompactTokenKind::encode_keyword(KeywordKind::Machine);
+    const CAPABILITY: u8 = CompactTokenKind::encode_keyword(KeywordKind::Capability);
+    const TARGET: u8 = CompactTokenKind::encode_keyword(KeywordKind::Target);
+    const LIBRARY: u8 = CompactTokenKind::encode_keyword(KeywordKind::Library);
+    const HOST: u8 = CompactTokenKind::encode_keyword(KeywordKind::Host);
+    const PLATFORM: u8 = CompactTokenKind::encode_keyword(KeywordKind::Platform);
+
+    if let Some(code) = input.first_compact_kind() {
+        match code.0 {
+            USE => {
+                let input = input.after_raw_prefix(1);
+                let (item, rest) = parse_use_item(syntax_trees, input)?;
+                return Ok((Item::Use(item), rest));
             }
-            if item.admitted_same_stack_bytes != 0 {
-                return Err(rest.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidClause,
-                    "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
-                ));
-            }
-            if item.bodyless && !item.satisfies.is_empty() {
-                return Err(rest.error_here(
-                    "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`",
-                ));
-            }
-            return Ok((Item::Machine(item), rest));
-        }
-        Some("capability") => {
-            let input = input.take_keyword(KeywordKind::Capability, "capability")?;
-            let (item, rest) = parse_capability_definition(syntax_trees, input)?;
-            return Ok((Item::Capability(item), rest));
-        }
-        Some("target") => {
-            return Err(input.error_here(
-                "`target` declarations were removed; pass the target to the compiler invocation instead",
-            ));
-        }
-        Some("invariant") => {
-            return Err(input.error_here(
-                "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts",
-            ));
-        }
-        Some("library") => {
-            return Err(input.error_here(
-                "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`",
-            ));
-        }
-        Some("measure") => {
-            let input = input.take_contextual("measure")?;
-            let (item, rest) = parse_measure_definition(syntax_trees, input)?;
-            return Ok((Item::Measure(item), rest));
-        }
-        Some("operator") => {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "standalone `operator` declarations are retired; bind fixed operator tokens on a `machine <token> Name(...)` declaration",
-            ));
-        }
-        Some("host") => {
-            return Err(input.error_here(
-                "`provides` declarations (including `host ... provides`) are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
-            ));
-        }
-        Some(word) => {
-            if input.at_identifier_then_contextual("provides") {
-                return Err(input.error_here(
-                    "`provides` declarations are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
-                ));
-            }
-            match word {
-                "platform" => {
-                    return Err(input.error_here(
-                        "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses",
+            MACHINE => {
+                let input = input.after_raw_prefix(1);
+                let (item, rest) = parse_machine(syntax_trees, input, BodyLanguage::Omega)?;
+                if item.service_reach_is_installation_bound {
+                    return Err(rest.error_here(
+                        "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement",
                     ));
                 }
-                "trait" => {
-                    let (item, rest) = parse_trait_definition(syntax_trees, input, false)?;
-                    return Ok((Item::Trait(item), rest));
+                if item.admitted_same_stack_bytes != 0 {
+                    return Err(rest.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement",
+                    ));
                 }
-                "asm" if input.at_identifier_then_contextual("machine") => {
-                    let input = input
-                        .take_contextual("asm")?
-                        .take_keyword(KeywordKind::Machine, "machine")?;
-                    let (machine, rest) =
-                        parse_machine(syntax_trees, input, BodyLanguage::Assembly)?;
-                    return Ok((Item::Machine(machine), rest));
+                if item.bodyless && !item.satisfies.is_empty() {
+                    return Err(rest.error_here(
+                        "a bodyless machine must be declared `boundary machine ...;` and bound with `Build::bind_native` in `build.omg`",
+                    ));
                 }
-                _ => {}
+                return Ok((Item::Machine(item), rest));
             }
+            CAPABILITY => {
+                let input = input.after_raw_prefix(1);
+                let (item, rest) = parse_capability_definition(syntax_trees, input)?;
+                return Ok((Item::Capability(item), rest));
+            }
+            TARGET => {
+                return Err(input.error_here(
+                    "`target` declarations were removed; pass the target to the compiler invocation instead",
+                ));
+            }
+            LIBRARY => {
+                return Err(input.error_here(
+                    "`library \"...\" { entry ... }` was removed; declare a `boundary trait` and bind it with `Build::bind_native` returning `ForeignBinding::DllImport { ... }`",
+                ));
+            }
+            HOST => {
+                return Err(input.error_here(
+                    "`provides` declarations (including `host ... provides`) are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
+                ));
+            }
+            PLATFORM => {
+                return Err(input.error_here(
+                    "`platform` blocks were removed; declare host operations in a `boundary trait` with per-method `reaches` clauses",
+                ));
+            }
+            CompactTokenKind::IDENTIFIER => {
+                let bytes = input.first_spelling_bytes().unwrap_or_default();
+                match (bytes.len(), bytes.first().copied()) {
+                    (3, Some(b'a')) if bytes == b"abi" => {
+                        return Err(input.error_here(
+                            "`abi \"...\"` was removed; declare an exported `boundary machine ...` and let its satisfied requirement select the calling convention",
+                        ));
+                    }
+                    (3, Some(b'a'))
+                        if bytes == b"asm"
+                            && input.at_identifier_then_keyword(KeywordKind::Machine) =>
+                    {
+                        let input = input.after_raw_prefix(1).after_raw_prefix(1);
+                        let (machine, rest) =
+                            parse_machine(syntax_trees, input, BodyLanguage::Assembly)?;
+                        return Ok((Item::Machine(machine), rest));
+                    }
+                    (5, Some(b'c')) if bytes == b"const" => {
+                        let input = input.after_raw_prefix(1);
+                        let (item, rest) = parse_const_definition(syntax_trees, input)?;
+                        return Ok((Item::Const(item.into()), rest));
+                    }
+                    (5, Some(b't')) if bytes == b"trait" => {
+                        let (item, rest) = parse_trait_definition(syntax_trees, input, false)?;
+                        return Ok((Item::Trait(item), rest));
+                    }
+                    (6, Some(b'd')) if bytes == b"domain" => {
+                        let input = input.after_raw_prefix(1);
+                        let (item, rest) = parse_domain_definition(syntax_trees, input)?;
+                        return Ok((Item::Domain(item), rest));
+                    }
+                    (7, Some(b'p')) if bytes == b"package" => {
+                        let input = input.after_raw_prefix(1);
+                        let (item, rest) = parse_package_declaration(syntax_trees, input)?;
+                        return Ok((Item::Package(item), rest));
+                    }
+                    (7, Some(b'm')) if bytes == b"measure" => {
+                        let input = input.after_raw_prefix(1);
+                        let (item, rest) = parse_measure_definition(syntax_trees, input)?;
+                        return Ok((Item::Measure(item), rest));
+                    }
+                    (8, Some(b'o')) if bytes == b"operator" => {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::RetiredSyntax,
+                            "standalone `operator` declarations are retired; bind fixed operator tokens on a `machine <token> Name(...)` declaration",
+                        ));
+                    }
+                    (9, Some(b'i')) if bytes == b"invariant" => {
+                        return Err(input.error_here(
+                            "`invariant` declarations were removed; put value invariants in a default domain and behavioral facts in contracts",
+                        ));
+                    }
+                    _ => {}
+                }
+                if input.at_identifier_then_contextual("provides") {
+                    return Err(input.error_here(
+                        "`provides` declarations are removed; use a `satisfies` adapter or `Build::bind_native` in `build.omg`",
+                    ));
+                }
+            }
+            _ => {}
         }
-        None => {}
     }
 
     if input.at_identifier() {

@@ -19,7 +19,7 @@ pub(crate) fn parse_statements<'tokens, 'source>(
     // When a body requires a result, an identifier immediately followed by `machine`
     // (e.g. `42 machine helper() {}` or `x machine helper() {}`) is a bare tail
     // value before a nested machine declaration, not a machine member header.
-    while (requires_result && input.at_identifier_then_contextual("machine"))
+    while (requires_result && input.at_identifier_then_keyword(tokens::KeywordKind::Machine))
         || !crate::declarations::machine_bodies::starts_machine_member(input)
     {
         if input.at_punctuation(PunctuationKind::Arrow) {
@@ -76,7 +76,11 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
     let mut tail_expression = ExpressionHandle::invalid();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
         let statement_start = input;
-        if input.current_word_spelling() == Some("asm") {
+        if input
+            .first_compact_kind()
+            .is_some_and(|code| code.0 == tokens::CompactTokenKind::IDENTIFIER)
+            && input.first_spelling_bytes() == Some(b"asm")
+        {
             return Err(statement_start
                 .error_here(syntax_trees::root_bindings::BLOCK_VALUE_STATEMENT_ERROR));
         }

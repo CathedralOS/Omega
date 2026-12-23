@@ -956,7 +956,6 @@ impl Machine {
                 || (context.allows_type_expression()
                     && (next_code == Some(LESS)
                         || (next_code == Some(CompactTokenKind::IDENTIFIER)
-                            && after_first.first_token_len() == 2
                             && after_first.first_spelling_bytes() == Some(b"in"))))
             {
                 return self.descend_postfix_slow(
@@ -978,9 +977,61 @@ impl Machine {
                 },
                 source_span,
             );
-            *input = after_first;
-            // Fast exit when no postfix token follows (most identifiers in expressions/calls).
-            if !matches!(next_code, Some(DOT | LEFT_PAREN | LEFT_BRACKET | AS)) {
+            match next_code {
+                Some(LEFT_PAREN) => {
+                    let after_open = after_first.after_raw_prefix(1);
+                    return match self.begin_arguments(
+                        syntax_trees,
+                        context,
+                        ArgumentsPurpose::Call {
+                            callee: expression,
+                            machine_arguments: StaticCallArguments::default(),
+                            context: PostfixContext {
+                                expression: context,
+                                stage: SuffixStage::AfterPrefixes,
+                            },
+                        },
+                        after_open,
+                        source_span,
+                    ) {
+                        Ok(Step::Value(expression, rest)) => {
+                            *input = rest;
+                            InlineStep::Value(expression)
+                        }
+                        Ok(Step::Descend(descent, rest)) => {
+                            *input = rest;
+                            InlineStep::Descend(descent)
+                        }
+                        Ok(Step::Fields(..)) => {
+                            unreachable!("begin_arguments never returns fields")
+                        }
+                        Err(error) => self.fail(error),
+                    };
+                }
+                Some(DOT | LEFT_BRACKET | AS) => {
+                    *input = after_first;
+                    expression
+                }
+                _ => {
+                    *input = after_first;
+                    return InlineStep::Value(expression);
+                }
+            }
+        } else if code.0 == CompactTokenKind::STRING_LITERAL {
+            let source_span = start_input.current_source_span();
+            let (value, rest) = match start_input.take_string_bytes() {
+                Ok(parsed) => parsed,
+                Err(error) => return self.fail(error),
+            };
+            let expression = syntax_trees
+                .expressions
+                .insert_spanned(ExpressionNode::String(value), source_span);
+            *input = rest;
+            let next_code = input.first_compact_kind().map(|kind| kind.0);
+            if !matches!(
+                next_code,
+                Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+            ) {
                 return InlineStep::Value(expression);
             }
             expression
@@ -1660,6 +1711,12 @@ impl Machine {
         index: ExpressionHandle,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
+        const COLON_COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+        const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+        const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+        const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
+        const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+
         let input = input.take_punctuation(PunctuationKind::RightBracket, "]")?;
         let expression = syntax_trees.expressions.insert_spanned(
             ExpressionNode::Indexed(TableIndexedExpression {
@@ -1668,13 +1725,20 @@ impl Machine {
             }),
             site.operator_span,
         );
-        self.suffixes(
-            syntax_trees,
-            site.context,
-            expression,
-            input,
-            site.source_start,
-        )
+        if matches!(
+            input.first_compact_kind().map(|kind| kind.0),
+            Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+        ) {
+            self.suffixes(
+                syntax_trees,
+                site.context,
+                expression,
+                input,
+                site.source_start,
+            )
+        } else {
+            Ok(Step::Value(expression, input))
+        }
     }
 
     /// Publish the completed list only after its closing delimiter was accepted.
@@ -1813,7 +1877,22 @@ impl Machine {
                 if let Some(qualifiers) = input.file_qualifiers() {
                     qualifiers.mark_build_call(syntax_trees, expression);
                 }
-                self.suffixes(syntax_trees, context, expression, input, frame.source_start)
+                const COLON_COLON: u8 =
+                    CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+                const LEFT_PAREN: u8 =
+                    CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+                const LEFT_BRACKET: u8 =
+                    CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+                const DOT: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Dot);
+                const AS: u8 = CompactTokenKind::encode_keyword(KeywordKind::As);
+                if matches!(
+                    input.first_compact_kind().map(|kind| kind.0),
+                    Some(DOT | LEFT_PAREN | LEFT_BRACKET | COLON_COLON | AS)
+                ) {
+                    self.suffixes(syntax_trees, context, expression, input, frame.source_start)
+                } else {
+                    Ok(Step::Value(expression, input))
+                }
             }
             ArgumentsPurpose::AppliedRequirement {
                 receiver,

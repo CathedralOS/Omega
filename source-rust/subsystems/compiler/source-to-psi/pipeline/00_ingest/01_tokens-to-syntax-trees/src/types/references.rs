@@ -101,17 +101,13 @@ fn try_parse_simple_named_type<'tokens, 'source>(
         return None;
     }
     let source_span = input.current_source_span();
-    let len = source_span.span.end - source_span.span.start;
-    if len == 3 || len == 4 {
-        let bytes = input.first_spelling_str().as_bytes();
-        if bytes == b"bool" || bytes == b"dyn" {
-            return None;
-        }
+    let bytes = input.first_spelling_bytes().unwrap_or_default();
+    if (bytes.len() == 4 && bytes == b"bool") || (bytes.len() == 3 && bytes == b"dyn") {
+        return None;
     }
     if position != TypePosition::WithoutDomainSuffix
         && next_code == Some(CompactTokenKind::IDENTIFIER)
-        && after_first.first_token_len() == 2
-        && after_first.first_spelling_str().as_bytes() == b"in"
+        && after_first.first_spelling_bytes() == Some(b"in")
     {
         return None;
     }

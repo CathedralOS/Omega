@@ -21,6 +21,7 @@ use tokens::{CompactTokenKind, KeywordKind, PunctuationKind};
 ///
 /// A semicolon inside the opening parenthesis selects a proof-output binding.
 /// Ordinary locals fall through to the local declaration parser.
+#[cfg(test)]
 pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -28,8 +29,24 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     if !input.at_keyword(KeywordKind::Let) {
         return Ok(None);
     }
-    let after_let = input.take_keyword(KeywordKind::Let, "let")?;
-    let (head, fields, after_pattern) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
+    let after_let = input.after_raw_prefix(1);
+    parse_data_pattern_let_after_let(syntax_trees, input, after_let)
+}
+
+pub(crate) fn parse_data_pattern_let_after_let<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    after_let: Input<'tokens, 'source>,
+) -> Result<Option<(HandleSpan<StatementHandle>, Input<'tokens, 'source>)>, ParseError> {
+    const LEFT_BRACE: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBrace);
+    const LEFT_PAREN: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftParen);
+    const COLON: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::Colon);
+    const LEFT_BRACKET: u8 = CompactTokenKind::encode_punctuation(PunctuationKind::LeftBracket);
+
+    let Some(first_code) = after_let.first_compact_kind() else {
+        return Ok(None);
+    };
+    let (head, fields, after_pattern) = if first_code.0 == LEFT_BRACE {
         reject_retired_proof_output_binding(input, after_let)?;
         let (rows, rest) = named_rows(syntax_trees, after_let)?;
         (
@@ -37,7 +54,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             rows,
             rest,
         )
-    } else if after_let.at_punctuation(PunctuationKind::LeftParen) {
+    } else if first_code.0 == LEFT_PAREN {
         if opens_proof_output_binding(after_let) {
             // The selectors precede the call. A non-call or a missing terminator
             // must discard both before the ordinary local parser takes over.
@@ -55,6 +72,16 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             pattern.rows,
             rest,
         )
+    } else if first_code.is_identifier_for_parser()
+        && matches!(
+            after_let
+                .after_raw_prefix(1)
+                .first_compact_kind()
+                .map(|code| code.0),
+            Some(COLON | LEFT_BRACKET)
+        )
+    {
+        return Ok(None);
     } else if names_pattern_head(after_let) {
         // The head is the record's type as a local's annotation would write
         // it. Typing compares it with the subject's own record.
