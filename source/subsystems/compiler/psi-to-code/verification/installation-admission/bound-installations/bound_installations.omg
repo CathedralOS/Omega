@@ -1,14 +1,8 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Retained interrupt tables, handler entries, helper operations, and stack requirements.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations/src/lib.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-
-// StaticInterruptOperation codes matching `language_core::static_interrupts::StaticInterruptOperation::code`.
-public const INTERRUPT_OP_INSTALL: u8 = 0u8;
-public const INTERRUPT_OP_CONTEXT: u8 = 1u8;
-public const INTERRUPT_OP_BEGIN_COMPLETION: u8 = 2u8;
-public const INTERRUPT_OP_FINISH_COMPLETION: u8 = 3u8;
-public const INTERRUPT_OP_ARRIVAL_FRAME: u8 = 4u8;
 
 // Outcomes for `require_helper`.
 public const REQUIRE_OK: u8 = 0u8;
@@ -494,10 +488,10 @@ public machine require_helper(
     operation_id: u64,
     kind: u8
 ) -> u8 {
-    match kind == INTERRUPT_OP_INSTALL {
+    match kind == |arch|::STATIC_INT_INSTALL {
         true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
         _ ->
-            match kind > INTERRUPT_OP_ARRIVAL_FRAME {
+            match kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                 true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
                 _ -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
             }

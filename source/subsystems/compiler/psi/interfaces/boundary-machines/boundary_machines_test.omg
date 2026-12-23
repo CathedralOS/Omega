@@ -18,6 +18,17 @@ machine expect(
     }
 }
 
+// Pin the five Psi wire codes independently of the implementation table.
+machine has_interrupt(
+    execution: |bm|::CheckedBoundaryExecution,
+    expected: u8
+) -> bool8 {
+    match |bm|::static_interrupt_operation(execution) {
+        |bm|::InterruptOperation::Absent -> false,
+        |bm|::InterruptOperation::Present { code } -> code == expected
+    }
+}
+
 public machine boundary_execution_and_contract_queries_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap {
@@ -25,15 +36,18 @@ public machine boundary_execution_and_contract_queries_test()
     expect(!|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::Provider));
     expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::NumericPrimitive));
     expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::HostedPrimitive { operation: 2u8, requirement: 99u64 }));
-    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptInstall) == |bm|::INTERRUPT_OP_INSTALL);
-    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame) == |bm|::INTERRUPT_OP_ARRIVAL_FRAME);
-    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::Provider) == |bm|::INTERRUPT_OP_NONE);
+    expect(has_interrupt(|bm|::CheckedBoundaryExecution::StaticInterruptInstall, 0u8));
+    expect(has_interrupt(|bm|::CheckedBoundaryExecution::StaticInterruptContext, 1u8));
+    expect(has_interrupt(|bm|::CheckedBoundaryExecution::StaticInterruptBeginCompletion, 2u8));
+    expect(has_interrupt(|bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion, 3u8));
+    expect(has_interrupt(|bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame, 4u8));
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::Provider) in |bm|::InterruptOperation::Absent);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::AccessView) == |bm|::PLACEMENT_OP_VIEW);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::NumericPrimitive) == |bm|::PLACEMENT_OP_NONE);
     expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreResident { op: 0u8 }));
     expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner: 7u64, field: 9u64 }));
     expect(|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::CoreEach { op: 14u8 }));
-    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner: 7u64, field: 9u64 }) == |bm|::INTERRUPT_OP_NONE);
+    expect(|bm|::static_interrupt_operation(|bm|::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { owner: 7u64, field: 9u64 }) in |bm|::InterruptOperation::Absent);
     expect(|bm|::execution_placement_operation(|bm|::CheckedBoundaryExecution::CoreEach { op: 24u8 }) == |bm|::PLACEMENT_OP_NONE);
 
     // Parameter order, external completion requirement, and structural/scalar results

@@ -6,5 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "provider_admission_static_interrupts" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../callback_entries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/interfaces/boundary-machines" }));
     _ = builder.tests.group::<|sitest|::StaticInterruptsTests::run, |sitest|::run_static_interrupts_test>();
 }

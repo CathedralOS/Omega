@@ -1,18 +1,10 @@
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 // Admission validates each retained installation and selected registrar.
 // Settlement maps the reached operations to executions in the admitted cohort.
 // Pre-install control flow is computed separately in pre_install.omg.
 
 use {provider_admission_callback_entries}/callback_entries.omg as ce;
-
-public const SI_OP_NONE: u64 = 0;
-
-public const SI_OP_INSTALL: u64 = 1;
-
-public const SI_OP_READ_VECTOR: u64 = 2;
-
-public const SI_OP_END_OF_INTERRUPT: u64 = 3;
-
-public const SI_OP_ENABLE: u64 = 4;
 
 public const OP_KIND_OTHER: u64 = 0;
 
@@ -104,7 +96,7 @@ public data OperationSite [copy] {
 
 public data BoundaryDecl [copy] {
     boundary_id: u64;
-    static_interrupt_op: u64;
+    execution: |bm|::CheckedBoundaryExecution;
     policy_allowed: bool8;
     in_catalog: bool8;
 }
@@ -180,7 +172,7 @@ public data InstalledInterruptProposal [copy] {
 public data AdmittedHelperRow [copy] {
     machine_id: u64;
     operation_id: u64;
-    kind: u64;
+    kind: u8;
 }
 
 public data AdmittedScopeRow [copy] {
@@ -198,7 +190,7 @@ public data PlanOperation [copy] {
 
 public data ExecutionPair [copy] {
     boundary_id: u64;
-    operation_kind: u64;
+    operation_kind: u8;
 }
 
 data BinderSearch [copy] {
@@ -569,6 +561,15 @@ machine binary_search_callback(
     }
 }
 
+machine is_helper(
+    boundary: BoundaryDecl
+) -> bool8 {
+    transition |bm|::static_interrupt_operation(boundary.execution) {
+        |bm|::InterruptOperation::Absent -> false,
+        |bm|::InterruptOperation::Present { code } -> code != |arch|::STATIC_INT_INSTALL
+    }
+}
+
 machine has_non_install_static_interrupt_boundary(
     boundaries: @[BoundaryDecl],
     item_index: u64,
@@ -578,7 +579,7 @@ machine has_non_install_static_interrupt_boundary(
     terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
-            match boundaries[item_index].static_interrupt_op != SI_OP_NONE && boundaries[item_index].static_interrupt_op != SI_OP_INSTALL {
+            match is_helper(boundaries[item_index]) {
                 true -> true,
                 _ -> has_non_install_static_interrupt_boundary(boundaries, item_index + 1, item_count)
             },
@@ -606,23 +607,6 @@ machine fill_covered_loop(
     }
 }
 
-machine all_boundaries_valid_static_interrupt_op(
-    boundaries: @[BoundaryDecl],
-    item_index: u64,
-    item_count: u64
-) -> bool8
-    requires item_index <= item_count && item_count <= boundaries.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
-        true ->
-            match boundaries[item_index].static_interrupt_op > SI_OP_ENABLE {
-                true -> false,
-                _ -> all_boundaries_valid_static_interrupt_op(boundaries, item_index + 1, item_count)
-            },
-        _ -> true
-    }
-}
-
 machine all_helpers_valid_static_interrupt_op(
     helpers: @[AdmittedHelperRow],
     item_index: u64,
@@ -632,7 +616,7 @@ machine all_helpers_valid_static_interrupt_op(
     terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
-            match helpers[item_index].kind < SI_OP_READ_VECTOR || helpers[item_index].kind > SI_OP_ENABLE {
+            match helpers[item_index].kind == |arch|::STATIC_INT_INSTALL || helpers[item_index].kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                 true -> false,
                 _ -> all_helpers_valid_static_interrupt_op(helpers, item_index + 1, item_count)
             },
@@ -829,7 +813,7 @@ machine boundaries_have_any_static_interrupt(
     terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
-            match items[item_index].static_interrupt_op != SI_OP_NONE {
+            match |bm|::static_interrupt_operation(items[item_index].execution) in |bm|::InterruptOperation::Present {
                 true -> true,
                 _ -> boundaries_have_any_static_interrupt(items, item_index + 1, item_count)
             },
@@ -1695,113 +1679,40 @@ machine check_reached_helpers(
     requires item_index <= operations.length && (bounds_direct || boundaries.length <= boundary_indices.length) && covered_count <= covered_sorted.length
     terminates by operations.length - item_index {
     transition item_index < operations.length {
+        false -> SI_OK,
         true -> {
-            let operation_record: ModuleOperation = operations[item_index];
-            match operation_record.kind > OP_KIND_BOUNDARY_CALL {
-                true -> SI_ERR_INVALID_KIND,
+            let op: ModuleOperation = operations[item_index];
+            let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.operation_id };
+            let required: bool8 = match op.kind == OP_KIND_BOUNDARY_CALL && site_is_reached(reached, site) {
+                false -> false,
+                true -> {
+                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, op.boundary_id);
+                    index < boundaries.length && is_helper(boundaries[index])
+                }
+            };
+            let covered: bool8 = match {
+                !required -> true,
+                helpers_direct -> binary_search_helper(helpers, 0, helpers.length, site) < helpers.length,
+                _ -> binary_search_operation_site(covered_sorted, 0, covered_count, site)
+            };
+            transition {
+                op.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
+                !covered -> SI_ERR_HELPER_UNCOVERED,
                 _ ->
-                    match operation_record.kind != OP_KIND_BOUNDARY_CALL {
-                        true ->
-                            check_reached_helpers(
-                                operations,
-                                item_index + 1,
-                                reached,
-                                boundaries,
-                                bounds_direct,
-                                boundary_indices,
-                                helpers,
-                                helpers_direct,
-                                covered_sorted,
-                                covered_count
-                            ),
-                        _ -> {
-                            let site: OperationSite = OperationSite {
-                                machine_id: operation_record.machine_id,
-                                operation_id: operation_record.operation_id
-                            };
-                            let is_reached: bool8 = site_is_reached(reached, site);
-                            match !is_reached {
-                                true ->
-                                    check_reached_helpers(
-                                        operations,
-                                        item_index + 1,
-                                        reached,
-                                        boundaries,
-                                        bounds_direct,
-                                        boundary_indices,
-                                        helpers,
-                                        helpers_direct,
-                                        covered_sorted,
-                                        covered_count
-                                    ),
-                                _ -> {
-                                    let boundary_row: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, operation_record.boundary_id);
-                                    match boundary_row >= boundaries.length {
-                                        true ->
-                                            check_reached_helpers(
-                                                operations,
-                                                item_index + 1,
-                                                reached,
-                                                boundaries,
-                                                bounds_direct,
-                                                boundary_indices,
-                                                helpers,
-                                                helpers_direct,
-                                                covered_sorted,
-                                                covered_count
-                                            ),
-                                        _ -> {
-                                            let site_key: u64 = boundaries[boundary_row].static_interrupt_op;
-                                            match site_key > SI_OP_ENABLE {
-                                                true -> SI_ERR_INVALID_KIND,
-                                                _ ->
-                                                    match site_key == SI_OP_NONE || site_key == SI_OP_INSTALL {
-                                                        true ->
-                                                            check_reached_helpers(
-                                                                operations,
-                                                                item_index + 1,
-                                                                reached,
-                                                                boundaries,
-                                                                bounds_direct,
-                                                                boundary_indices,
-                                                                helpers,
-                                                                helpers_direct,
-                                                                covered_sorted,
-                                                                covered_count
-                                                            ),
-                                                        _ -> {
-                                                            let is_covered: bool8 = match helpers_direct {
-                                                                true -> binary_search_helper(helpers, 0, helpers.length, site) < helpers.length,
-                                                                _ -> binary_search_operation_site(covered_sorted, 0, covered_count, site)
-                                                            };
-                                                            match !is_covered {
-                                                                true -> SI_ERR_HELPER_UNCOVERED,
-                                                                _ ->
-                                                                    check_reached_helpers(
-                                                                        operations,
-                                                                        item_index + 1,
-                                                                        reached,
-                                                                        boundaries,
-                                                                        bounds_direct,
-                                                                        boundary_indices,
-                                                                        helpers,
-                                                                        helpers_direct,
-                                                                        covered_sorted,
-                                                                        covered_count
-                                                                    )
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    check_reached_helpers(
+                        operations,
+                        item_index + 1,
+                        reached,
+                        boundaries,
+                        bounds_direct,
+                        boundary_indices,
+                        helpers,
+                        helpers_direct,
+                        covered_sorted,
+                        covered_count
+                    )
             }
-        },
-        _ -> SI_OK
+        }
     }
 }
 
@@ -1816,7 +1727,7 @@ machine require_helper_associations(
     let boundary_count: u64 = boundaries.length;
     let helper_count: u64 = helpers.length;
     let reached_count: u64 = reached.length;
-    transition !all_boundaries_valid_static_interrupt_op(boundaries, 0, boundary_count) || !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
+    transition !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
         true -> SI_ERR_INVALID_KIND,
         _ -> {
             let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
@@ -1902,180 +1813,99 @@ machine collect_settle_executions(
         && sorted_helper_count <= helpers_sorted.length
     terminates by plan_ops.length - item_index {
     transition item_index < plan_ops.length {
+        false -> SI_OK,
         true -> {
-            let operation_record: PlanOperation = plan_ops[item_index];
-            match operation_record.kind > OP_KIND_BOUNDARY_CALL {
-                true -> SI_ERR_INVALID_KIND,
-                _ ->
-                    match operation_record.kind != OP_KIND_BOUNDARY_CALL {
-                        true ->
-                            collect_settle_executions(
-                                plan_ops,
-                                item_index + 1,
-                                boundaries,
-                                bounds_direct,
-                                boundary_indices,
-                                scopes,
-                                scopes_direct,
-                                scope_indices,
-                                helpers,
-                                helpers_direct,
-                                helpers_sorted,
-                                sorted_helper_count,
-                                executions_out,
-                                execution_count
-                            ),
+            let op: PlanOperation = plan_ops[item_index];
+            let operation: |bm|::InterruptOperation = match op.kind == OP_KIND_BOUNDARY_CALL {
+                false -> |bm|::InterruptOperation::Absent,
+                true -> {
+                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, op.boundary_id);
+                    match index < boundaries.length {
+                        false -> |bm|::InterruptOperation::Absent,
+                        true -> |bm|::static_interrupt_operation(boundaries[index].execution)
+                    }
+                }
+            };
+            let status: u32 = match operation {
+                |bm|::InterruptOperation::Absent -> SI_OK,
+                |bm|::InterruptOperation::Present { code } -> {
+                    let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.psi_operation };
+                    let check: u32 = match {
+                        code == |arch|::STATIC_INT_INSTALL -> check_scope(site, op.boundary_id, scopes, scopes_direct, scope_indices),
+                        helpers_direct -> check_helper(site, code, helpers),
+                        _ -> check_helper(site, code, @helpers_sorted[..sorted_helper_count])
+                    };
+                    match {
+                        check != SI_OK -> check,
+                        $execution_count >= executions_out.length -> SI_ERR_CAPACITY,
                         _ -> {
-                            let boundary_row: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, operation_record.boundary_id);
-                            match boundary_row >= boundaries.length {
-                                true ->
-                                    collect_settle_executions(
-                                        plan_ops,
-                                        item_index + 1,
-                                        boundaries,
-                                        bounds_direct,
-                                        boundary_indices,
-                                        scopes,
-                                        scopes_direct,
-                                        scope_indices,
-                                        helpers,
-                                        helpers_direct,
-                                        helpers_sorted,
-                                        sorted_helper_count,
-                                        executions_out,
-                                        execution_count
-                                    ),
-                                _ -> {
-                                    let site_key: u64 = boundaries[boundary_row].static_interrupt_op;
-                                    match site_key > SI_OP_ENABLE {
-                                        true -> SI_ERR_INVALID_KIND,
-                                        _ ->
-                                            match site_key == SI_OP_NONE {
-                                                true ->
-                                                    collect_settle_executions(
-                                                        plan_ops,
-                                                        item_index + 1,
-                                                        boundaries,
-                                                        bounds_direct,
-                                                        boundary_indices,
-                                                        scopes,
-                                                        scopes_direct,
-                                                        scope_indices,
-                                                        helpers,
-                                                        helpers_direct,
-                                                        helpers_sorted,
-                                                        sorted_helper_count,
-                                                        executions_out,
-                                                        execution_count
-                                                    ),
-                                                _ -> {
-                                                    let site: OperationSite = OperationSite {
-                                                        machine_id: operation_record.machine_id,
-                                                        operation_id: operation_record.psi_operation
-                                                    };
-                                                    let check_status: u32 = match site_key == SI_OP_INSTALL {
-                                                        true ->
-                                                            match scopes_direct {
-                                                                true -> {
-                                                                    let scope_position: u64 = binary_search_scope(scopes, 0, scopes.length, site);
-                                                                    match scope_position >= scopes.length {
-                                                                        true -> SI_ERR_NO_ADMITTED_SCOPE,
-                                                                        _ ->
-                                                                            match scopes[scope_position].boundary_id != operation_record.boundary_id {
-                                                                                true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
-                                                                                _ -> SI_OK
-                                                                            }
-                                                                    }
-                                                                },
-                                                                _ -> {
-                                                                    let index_position: u64 = binary_search_site_index(scope_indices, 0, scopes.length, site);
-                                                                    match index_position >= scopes.length {
-                                                                        true -> SI_ERR_NO_ADMITTED_SCOPE,
-                                                                        _ -> {
-                                                                            let scope_row: u64 = scope_indices[index_position].row_index;
-                                                                            match scope_row >= scopes.length {
-                                                                                true -> SI_ERR_NO_ADMITTED_SCOPE,
-                                                                                _ ->
-                                                                                    match scopes[scope_row].boundary_id != operation_record.boundary_id {
-                                                                                        true -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
-                                                                                        _ -> SI_OK
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                        _ ->
-                                                            match helpers_direct {
-                                                                true -> {
-                                                                    let helper_position: u64 = binary_search_helper(helpers, 0, helpers.length, site);
-                                                                    match helper_position >= helpers.length {
-                                                                        true -> SI_ERR_NO_ADMITTED_HELPER,
-                                                                        _ ->
-                                                                            match helpers[helper_position].kind != site_key {
-                                                                                true -> SI_ERR_HELPER_KIND_CHANGED,
-                                                                                _ -> SI_OK
-                                                                            }
-                                                                    }
-                                                                },
-                                                                _ -> {
-                                                                    let helper_position: u64 = binary_search_helper(
-                                                                        helpers_sorted,
-                                                                        0,
-                                                                        sorted_helper_count,
-                                                                        site
-                                                                    );
-                                                                    match helper_position >= sorted_helper_count {
-                                                                        true -> SI_ERR_NO_ADMITTED_HELPER,
-                                                                        _ ->
-                                                                            match helpers_sorted[helper_position].kind != site_key {
-                                                                                true -> SI_ERR_HELPER_KIND_CHANGED,
-                                                                                _ -> SI_OK
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    };
-                                                    match check_status != SI_OK {
-                                                        true -> check_status,
-                                                        _ ->
-                                                            match $execution_count >= executions_out.length {
-                                                                true -> SI_ERR_CAPACITY,
-                                                                _ -> {
-                                                                    let current_count: u64 = $execution_count;
-                                                                    executions_out[current_count] = ExecutionPair {
-                                                                        boundary_id: operation_record.boundary_id,
-                                                                        operation_kind: site_key
-                                                                    };
-                                                                    $execution_count = current_count + 1;
-                                                                    collect_settle_executions(
-                                                                        plan_ops,
-                                                                        item_index + 1,
-                                                                        boundaries,
-                                                                        bounds_direct,
-                                                                        boundary_indices,
-                                                                        scopes,
-                                                                        scopes_direct,
-                                                                        scope_indices,
-                                                                        helpers,
-                                                                        helpers_direct,
-                                                                        helpers_sorted,
-                                                                        sorted_helper_count,
-                                                                        executions_out,
-                                                                        execution_count
-                                                                    )
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+                            let index: u64 = $execution_count;
+                            executions_out[index] = ExecutionPair { boundary_id: op.boundary_id, operation_kind: code };
+                            $execution_count = index + 1;
+                            SI_OK
                         }
                     }
+                }
+            };
+            transition {
+                op.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
+                status != SI_OK -> status,
+                _ ->
+                    collect_settle_executions(
+                        plan_ops,
+                        item_index + 1,
+                        boundaries,
+                        bounds_direct,
+                        boundary_indices,
+                        scopes,
+                        scopes_direct,
+                        scope_indices,
+                        helpers,
+                        helpers_direct,
+                        helpers_sorted,
+                        sorted_helper_count,
+                        executions_out,
+                        execution_count
+                    )
             }
-        },
+        }
+    }
+}
+
+machine check_scope(
+    site: OperationSite,
+    boundary_id: u64,
+    scopes: @[AdmittedScopeRow],
+    direct: bool8,
+    indices: @[SiSiteIndex]
+) -> u32
+    requires direct || scopes.length <= indices.length {
+    let row: u64 = match direct {
+        true -> binary_search_scope(scopes, 0, scopes.length, site),
+        false -> {
+            let pos: u64 = binary_search_site_index(indices, 0, scopes.length, site);
+            match pos < scopes.length {
+                true -> indices[pos].row_index,
+                false -> scopes.length
+            }
+        }
+    };
+    transition {
+        row >= scopes.length -> SI_ERR_NO_ADMITTED_SCOPE,
+        scopes[row].boundary_id != boundary_id -> SI_ERR_SCOPE_BOUNDARY_CHANGED,
+        _ -> SI_OK
+    }
+}
+
+machine check_helper(
+    site: OperationSite,
+    code: u8,
+    helpers: @[AdmittedHelperRow]
+) -> u32 {
+    let row: u64 = binary_search_helper(helpers, 0, helpers.length, site);
+    transition {
+        row >= helpers.length -> SI_ERR_NO_ADMITTED_HELPER,
+        helpers[row].kind != code -> SI_ERR_HELPER_KIND_CHANGED,
         _ -> SI_OK
     }
 }
@@ -2128,7 +1958,7 @@ public machine settle_static_interrupts(
             let scope_count: u64 = scopes.length;
             let helper_count: u64 = helpers.length;
             let boundary_count: u64 = boundaries.length;
-            match !all_boundaries_valid_static_interrupt_op(boundaries, 0, boundary_count) || !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
+            match !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
                 true -> {
                     out.status = SI_ERR_INVALID_KIND;
                     out

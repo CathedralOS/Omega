@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {backend_target}/target_profile.omg as tp;
 use {bound_installations}/bound_installations.omg as bound_inst;
 use {installation_conditions}/interrupt_stack.omg as cond_stack;
@@ -531,7 +532,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
     let _touch_entries: u64 = bufs.entries.length;
 
     // 1. `bound_installations` + `installation_conditions` wired through `admit_bound_interrupt_helper_and_stack_requirement`.
-    let helpers: [|bound_inst|::BoundInterruptHelper; 1] = [|bound_inst|::BoundInterruptHelper { machine_id: 7u64, operation_id: 19u64, kind: |bound_inst|::INTERRUPT_OP_CONTEXT, refusal_code: |bound_inst|::REQUIRE_OK }];
+    let helpers: [|bound_inst|::BoundInterruptHelper; 1] = [|bound_inst|::BoundInterruptHelper { machine_id: 7u64, operation_id: 19u64, kind: |arch|::STATIC_INT_CONTEXT, refusal_code: |bound_inst|::REQUIRE_OK }];
     let stack_keys: [|bound_inst|::StackRequirementKey; 1] = [|bound_inst|::StackRequirementKey { installation_machine: 7u64, operation_id: 19u64, placement_index: 2u64, required_bytes: 512u64 }];
     mutable stack_reqs: [|cond_stack|::InstalledInterruptStackRequirement; 1];
     stack_reqs[0u64].installation_machine = 7u64;
@@ -550,21 +551,21 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        |arch|::STATIC_INT_CONTEXT,
         2u64,
         |tp|::PROFILE_LINUX_X64
     );
     require_true(admitted.status == |grd|::GUARD_OK && admitted.helper_status == |bound_inst|::REQUIRE_OK && admitted.stack_requirement_index == 0u64
         && admitted.required_stack_bytes == 512u64 && admitted.review_profile_tag != |cond_review|::INVALID_PROFILE_TAG);
 
-    // Negative 1: requesting INTERRUPT_OP_INSTALL as a helper fails closed (`REQUIRE_ERR_INSTALL_NOT_HELPER`).
+    // Negative 1: requesting |arch|::STATIC_INT_INSTALL as a helper fails closed (`REQUIRE_ERR_INSTALL_NOT_HELPER`).
     let bad_kind: |grd|::BoundGuardAdmissionOutcome = |grd|::admit_bound_interrupt_helper_and_stack_requirement(
         @helpers[..],
         @stack_keys[..],
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_INSTALL,
+        |arch|::STATIC_INT_INSTALL,
         2u64,
         |tp|::PROFILE_LINUX_X64
     );
@@ -577,7 +578,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        |arch|::STATIC_INT_CONTEXT,
         2u64,
         |tp|::PROFILE_NONE
     );
@@ -590,7 +591,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        |arch|::STATIC_INT_CONTEXT,
         9u64,
         |tp|::PROFILE_LINUX_X64
     );
@@ -604,7 +605,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        |arch|::STATIC_INT_CONTEXT,
         2u64,
         |tp|::PROFILE_LINUX_X64
     );
@@ -618,7 +619,7 @@ public machine test_wired_bound_installations_conditions_control_and_expressions
         @stack_reqs[..],
         7u64,
         19u64,
-        |bound_inst|::INTERRUPT_OP_CONTEXT,
+        |arch|::STATIC_INT_CONTEXT,
         2u64,
         |tp|::PROFILE_LINUX_X64
     );
