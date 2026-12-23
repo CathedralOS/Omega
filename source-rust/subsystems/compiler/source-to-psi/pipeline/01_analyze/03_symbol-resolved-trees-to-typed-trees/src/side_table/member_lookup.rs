@@ -287,6 +287,9 @@ impl<'input> SideTableTyper<'input> {
             return None;
         }
         let name = self.data_names.get(row.data_first).copied()?;
+        if !name.starts_with("Atomic") {
+            return None;
+        }
         if name == "Atomic" && row.kind == TypeKind::GenericInstance && row.data_third >= 1 {
             let args = self
                 .typed
@@ -316,6 +319,9 @@ impl<'input> SideTableTyper<'input> {
                 return None;
             }
             let name = self.data_names.get(row.data_first).copied()?;
+            if !name.starts_with("Atomic") {
+                return None;
+            }
             if name == "Atomic" && row.kind == TypeKind::GenericInstance && row.data_third >= 1 {
                 let args = self
                     .typed
