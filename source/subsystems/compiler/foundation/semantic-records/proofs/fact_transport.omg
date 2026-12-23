@@ -582,38 +582,8 @@ public machine scope_widens_to(
 public machine zero_digest(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -1283,26 +1253,7 @@ machine append_u64_decimal(
     value: u64
 ) {
     mutable digits: [u8; 20] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     match value == 0u64 {
         true -> append_bytes(out_buf, cursor, ok_flag, "0"),
@@ -2045,6 +1996,259 @@ machine slice_contains_subject(
     }
 }
 
+machine hash_subject_slot(
+    subj: FactSubjectIdentity,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let p0: u64 = subj.primary & 65535u64;
+    let p1: u64 = (subj.primary >> 16u64) & 65535u64;
+    let p2: u64 = (subj.primary >> 32u64) & 65535u64;
+    let p3: u64 = (subj.primary >> 48u64) & 65535u64;
+    let s0: u64 = subj.secondary & 65535u64;
+    let s1: u64 = (subj.secondary >> 16u64) & 65535u64;
+    let o0: u64 = (subj.offset as u64) & 65535u64;
+    let c0: u64 = (subj.count as u64) & 65535u64;
+    let k0: u64 = subj.kind as u64;
+    let key_fold: u64 = match k0 == 0u64 {
+        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64),
+        false ->
+            match k0 == 1u64 {
+                true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 17u64,
+                false ->
+                    match k0 == 2u64 {
+                        true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 29u64,
+                        false ->
+                            match k0 == 3u64 {
+                                true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 41u64,
+                                false ->
+                                    match k0 == 4u64 {
+                                        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 53u64,
+                                        false ->
+                                            match k0 == 5u64 {
+                                                true -> o0 + (c0 * 257u64) + 67u64,
+                                                false -> 0u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    };
+    let folded: u64 = key_fold & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine subject_probe_insert(
+    members: @[FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires cand_start <= idx
+        && idx < cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64 {
+    let subj: FactSubjectIdentity = members[idx];
+    let start: u64 = hash_subject_slot(subj, mask);
+    step(members, cand_start, cand_end, idx, subj, slots, mask, start, 0u64);
+
+    machine step(
+        members: @[FactSubjectIdentity],
+        cand_start: u64,
+        cand_end: u64,
+        idx: u64,
+        subj: FactSubjectIdentity,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires cand_start <= idx
+            && idx < cand_end
+            && cand_end <= members.length
+            && cand_end - cand_start <= 2048u64
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        let rel: u64 = idx - cand_start;
+                        match rel < 2048u64 {
+                            true -> {
+                                slots[slot] = (rel as u16) + 1u16;
+                            },
+                            false -> {}
+                        }
+                    },
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let max_rel: u64 = idx - cand_start;
+                        match stored_rel < max_rel {
+                            true -> {
+                                let stored_idx: u64 = idx - (max_rel - stored_rel);
+                                match stored_idx < members.length && subject_eq(members[stored_idx], subj) {
+                                    true -> {},
+                                    false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine subject_probe_build(
+    members: @[FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires cand_start <= idx
+        && idx <= cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64
+    terminates by cand_end - idx {
+    transition idx < cand_end {
+        true -> {
+            subject_probe_insert(members, cand_start, cand_end, idx, slots, mask);
+            subject_probe_build(members, cand_start, cand_end, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine subject_probe_contains(
+    members: @[FactSubjectIdentity],
+    cand_start: u64,
+    cand_end: u64,
+    slots: @[u16],
+    mask: u64,
+    needle: FactSubjectIdentity
+) -> bool8
+    requires cand_start <= cand_end && cand_end <= members.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_subject_slot(needle, mask);
+    step(members, cand_start, cand_end, slots, mask, needle, start, 0u64)
+
+    machine step(
+        members: @[FactSubjectIdentity],
+        cand_start: u64,
+        cand_end: u64,
+        slots: @[u16],
+        mask: u64,
+        needle: FactSubjectIdentity,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires cand_start <= cand_end
+            && cand_end <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot < slots.length
+            && probes <= slots.length
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored_rel: u64 = (enc - 1u16) as u64;
+                        let span: u64 = cand_end - cand_start;
+                        match stored_rel < span {
+                            true -> {
+                                let stored_idx: u64 = cand_end - (span - stored_rel);
+                                match stored_idx < members.length && subject_eq(members[stored_idx], needle) {
+                                    true -> true,
+                                    false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
+                                }
+                            },
+                            false -> step(members, cand_start, cand_end, slots, mask, needle, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_subject(members, cand_start, cand_end, needle)
+        }
+    }
+}
+
+machine members_subset_with_slots(
+    members: @[FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires req_start <= req_end
+        && req_end <= members.length
+        && cand_start <= cand_end
+        && cand_end <= members.length
+        && cand_end - cand_start <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64 {
+    subject_probe_build(members, cand_start, cand_end, cand_start, slots, mask);
+    check_idx(members, req_start, req_end, cand_start, cand_end, @slots[..], mask)
+
+    machine check_idx(
+        members: @[FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64,
+        slots: @[u16],
+        mask: u64
+    ) -> bool8
+        requires req_index <= req_limit
+            && req_limit <= members.length
+            && cand_lo <= cand_hi
+            && cand_hi <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        terminates by req_limit - req_index {
+        transition req_index < req_limit {
+            true ->
+                match subject_probe_contains(members, cand_lo, cand_hi, slots, mask, members[req_index]) {
+                    true -> check_idx(members, req_index + 1u64, req_limit, cand_lo, cand_hi, slots, mask),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
+machine members_subset_wide(
+    members: @[FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64
+) -> bool8
+    requires req_start <= req_end && req_end <= members.length && cand_start <= cand_end && cand_end <= members.length && cand_end - cand_start <= 2048u64 {
+    mutable slots: [u16; 4096];
+    members_subset_with_slots(members, req_start, req_end, cand_start, cand_end, @mutable slots[..], 4095u64)
+}
+
 machine members_subset_of(
     subject_members: @[FactSubjectIdentity],
     req_start: u64,
@@ -2053,7 +2257,19 @@ machine members_subset_of(
     cand_end: u64
 ) -> bool8
     requires req_start <= req_end && req_end <= subject_members.length && cand_start <= cand_end && cand_end <= subject_members.length {
-    check_loop(subject_members, req_start, req_end, cand_start, cand_end)
+    let req_len: u64 = req_end - req_start;
+    let cand_len: u64 = cand_end - cand_start;
+    match req_len > 12u64 && cand_len > 12u64 && cand_len <= 256u64 {
+        true -> {
+            mutable slots: [u16; 512];
+            members_subset_with_slots(subject_members, req_start, req_end, cand_start, cand_end, @mutable slots[..], 511u64)
+        },
+        false ->
+            match req_len > 12u64 && cand_len > 256u64 && cand_len <= 2048u64 {
+                true -> members_subset_wide(subject_members, req_start, req_end, cand_start, cand_end),
+                false -> check_loop(subject_members, req_start, req_end, cand_start, cand_end)
+            }
+    }
 
     machine check_loop(
         members: @[FactSubjectIdentity],
@@ -2068,9 +2284,9 @@ machine members_subset_of(
             true ->
                 match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
                     true -> check_loop(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }

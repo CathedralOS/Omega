@@ -152,11 +152,116 @@ public machine validate_scope_facts(
             match scopes.length == 1u64 {
                 true -> validate_one_scope_facts(scopes[0u64]),
                 false ->
-                    match check_pairs_outer(scopes, 0u64) {
+                    match scopes_agree_fast(scopes) {
                         false -> SCOPE_ERR_DISAGREE_FACTS,
                         true -> check_each_scope(scopes, 0u64)
                     }
             }
+    }
+
+    machine hash_scope_target_slot(
+        target_id: u32,
+        mask: u64
+    ) -> u64
+        reaches none
+        ensures result <= mask {
+        let w: u64 = target_id as u64;
+        let lo: u64 = w & 65535u64;
+        let hi: u64 = (w >> 16u64) & 65535u64;
+        let folded: u64 = (lo + (hi * 37u64)) & 65535u64;
+        let mixed: u64 = folded * 40503u64;
+        (mixed ^ (mixed >> 16u64)) & mask
+    }
+
+    machine scope_probe_insert_agree(
+        rows: @[TargetScopeRow],
+        idx: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires idx < rows.length && rows.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        reaches none {
+        let row: TargetScopeRow = rows[idx];
+        let start: u64 = hash_scope_target_slot(row.target_id, mask);
+        step(rows, idx, row, slots, mask, start, 0u64)
+
+        machine step(
+            rows: @[TargetScopeRow],
+            idx: u64,
+            row: TargetScopeRow,
+            slots: @mutable [u16],
+            mask: u64,
+            slot: u64,
+            probes: u64
+        ) -> bool8
+            requires idx < rows.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            reaches none
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                true -> {
+                    let enc: u16 = slots[slot];
+                    match enc > 0u16 {
+                        false -> {
+                            slots[slot] = (idx as u16) + 1u16;
+                            true
+                        },
+                        true -> {
+                            let stored: u64 = (enc - 1u16) as u64;
+                            match stored < idx && rows[stored].target_id == row.target_id {
+                                true -> scopes_agree_pair(rows[stored], row),
+                                false -> step(rows, idx, row, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine scope_probe_check_all(
+        rows: @[TargetScopeRow],
+        idx: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> bool8
+        requires idx <= rows.length && rows.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        reaches none
+        terminates by rows.length - idx {
+        transition idx < rows.length {
+            true ->
+                match scope_probe_insert_agree(rows, idx, slots, mask) {
+                    false -> false,
+                    true -> scope_probe_check_all(rows, idx + 1u64, slots, mask)
+                },
+            false -> true
+        }
+    }
+
+    machine scopes_agree_wide(
+        rows: @[TargetScopeRow]
+    ) -> bool8
+        requires rows.length <= 2048u64
+        reaches none {
+        mutable slots: [u16; 4096];
+        scope_probe_check_all(rows, 0u64, @mutable slots[..], 4095u64)
+    }
+
+    machine scopes_agree_fast(
+        rows: @[TargetScopeRow]
+    ) -> bool8
+        reaches none {
+        match rows.length > 12u64 && rows.length <= 256u64 {
+            true -> {
+                mutable slots: [u16; 512];
+                scope_probe_check_all(rows, 0u64, @mutable slots[..], 511u64)
+            },
+            false ->
+                match rows.length > 256u64 && rows.length <= 2048u64 {
+                    true -> scopes_agree_wide(rows),
+                    false -> check_pairs_outer(rows, 0u64)
+                }
+        }
     }
 
     machine check_pairs_inner(
