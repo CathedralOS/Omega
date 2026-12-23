@@ -75,28 +75,6 @@ pub trait StructuralDeclarationMap<'a> {
     fn declarations_by_id(&self) -> DeclarationRows<'_, 'a>;
 }
 
-impl<'a, K: Ord + From<StructuralTypeId>> StructuralDeclarationMap<'a>
-    for std::collections::BTreeMap<K, &'a StructuralTypeDeclaration>
-{
-    fn lookup_declaration(&self, id: StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> {
-        self.get(&K::from(id)).copied()
-    }
-
-    fn lookup_leaf(&self, field: &StructuralFieldType) -> Option<&'a StructuralTypeDeclaration> {
-        field.leaf_declaration(self.values().copied())
-    }
-
-    fn declarations_by_id(&self) -> DeclarationRows<'_, 'a> {
-        let mut rows: Vec<_> = self
-            .iter()
-            .filter_map(|(key, &row)| (*key == K::from(row.id)).then_some((row.id, row)))
-            .collect();
-        // The map's key type can order its entries differently from the IDs.
-        rows.sort_unstable_by_key(|row| row.0);
-        Cow::Owned(rows)
-    }
-}
-
 impl<'a> StructuralDeclarationMap<'a>
     for FlatIdMap<StructuralTypeId, &'a StructuralTypeDeclaration>
 {
@@ -327,14 +305,12 @@ mod tests {
         );
         let entries = [(root.id, &root), (child.id, &child)];
         let flat = entries.into_iter().collect::<FlatIdMap<_, _>>();
-        let tree = std::collections::BTreeMap::from(entries);
-        for map in [&flat as &dyn StructuralDeclarationMap, &tree] {
-            assert_eq!(
-                inline_storage_extent_dependencies([root.id; 64], map).unwrap(),
-                [application]
-            );
-            assert!(inline_storage_extent_dependencies([id(77)], map).is_err());
-        }
+        let map: &dyn StructuralDeclarationMap = &flat;
+        assert_eq!(
+            inline_storage_extent_dependencies([root.id; 64], map).unwrap(),
+            [application]
+        );
+        assert!(inline_storage_extent_dependencies([id(77)], map).is_err());
     }
 
     #[test]

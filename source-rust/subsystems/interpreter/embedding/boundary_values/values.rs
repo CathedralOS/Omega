@@ -93,9 +93,14 @@ impl TerminalAggregateValue {
             path: Vec::new(),
             contents: crate::TerminalStorageContents::Case(case),
         });
-        contents.extend(self.fields.iter().cloned().map(|mut field| {
-            field.path.insert(0, Path::Case(case));
-            field
+        contents.extend(self.fields.iter().map(|field| {
+            let mut path = Vec::with_capacity(field.path.len() + 1);
+            path.push(Path::Case(case));
+            path.extend_from_slice(&field.path);
+            crate::TerminalBoundaryStorageValue {
+                path,
+                contents: field.contents.clone(),
+            }
         }));
         contents
     }

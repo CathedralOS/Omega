@@ -69,6 +69,7 @@ mod values;
 mod writer;
 
 pub use reader::{RecordReader, decode_beside, decode_with_budget};
+pub use values::write_in_canonical_key_order;
 pub use writer::{RecordWriter, Renumbering, encode_beside, encode_beside_with, encode_with};
 
 pub use record_storage_derive::Record;

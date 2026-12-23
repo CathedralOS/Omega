@@ -1,7 +1,7 @@
 // Capture-avoiding substitution of scalar values and structural places across
 // propositions, scalar/mathematical terms, and content conservation clauses.
 // We expose lookup-generic entry points (`SubstitutionLookup`) so callers can
-// pass a `BTreeMap`, `FlatIdMap`, or small slice without copying into a new
+// pass a `FlatIdMap` or small slice without copying into a new
 // map. When rebasing structural places, `substitute_scalar_term_places` and
 // `substitute_content_term_places` prepend the replacement prefix onto each
 // path and re-canonicalize separated `ContentTerm::Separate` terms (refusing
@@ -16,8 +16,6 @@
 // substitution with case-test short-circuiting and storage-boundary
 // observations lives in `clauses/`.
 
-use std::collections::BTreeMap;
-
 #[path = "clauses/clauses.rs"]
 pub mod clauses;
 
@@ -29,12 +27,6 @@ use semantic_vocabulary::{
 
 pub trait SubstitutionLookup<K, V> {
     fn lookup(&self, key: &K) -> Option<&V>;
-}
-
-impl<K: Ord, V> SubstitutionLookup<K, V> for BTreeMap<K, V> {
-    fn lookup(&self, key: &K) -> Option<&V> {
-        self.get(key)
-    }
 }
 
 impl<K: Ord, V> SubstitutionLookup<K, V>

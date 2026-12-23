@@ -3,18 +3,7 @@
 # epoch arrays, flat sorted slices, or CSR graphs.
 # Written by `./target/release/xtask check-rules --update-hash-and-btree-sets`.
 1 source-rust/subsystems/compiler/build/planning/package_review/domains.rs
-2 source-rust/subsystems/compiler/foundation/worker-budget/parallel.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/source_guards.rs
-4 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/schemes_and_quotients/quotient_receiver_policies.rs
-2 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/unit_tests/schemes_and_quotients/quotient_schemes.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/storage/regions/storage_dependencies.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/substitution/substitution.rs
-1 source-rust/subsystems/compiler/psi/semantics/work/src/lib.rs
-2 source-rust/subsystems/compiler/source-to-psi/compile_time_invocations/constants/side_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/member_identities.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/opaque_representations.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/reaching/reaching.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/test_pipeline.rs
-1 source-rust/subsystems/compiler/source-to-psi/source_to_psi.rs
 2 source-rust/subsystems/interpreter/host/src/execution/execution.rs
-4 source-rust/subsystems/source/rewrite/transaction.rs

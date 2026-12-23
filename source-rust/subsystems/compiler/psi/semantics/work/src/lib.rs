@@ -426,11 +426,20 @@ impl Eq for WorkAttributionMap {}
 impl Record for WorkAttributionMap {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         // Renumbering can permute IDs out of our current dense/sparse order,
-        // so fall back to `BTreeMap` to preserve canonical sorted wire order.
+        // so sort by encoded key bytes to preserve canonical wire order.
         if output.is_renumbering() {
-            let map: std::collections::BTreeMap<WorkChargeSite, WorkAttribution> =
-                self.iter().collect();
-            return map.write(output);
+            let entries: Vec<(WorkChargeSite, WorkAttribution)> = self.iter().collect();
+            return output.record(|output| {
+                output.sequence(entries.len())?;
+                record_storage::write_in_canonical_key_order(
+                    entries.iter().map(|(site, row)| (site, *row)),
+                    output,
+                    |site, row, output| {
+                        site.write(output)?;
+                        row.write(output)
+                    },
+                )
+            });
         }
         output.sequence(self.len())?;
         for (site, row) in self.iter() {

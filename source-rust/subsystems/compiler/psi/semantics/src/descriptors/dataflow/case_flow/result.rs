@@ -51,13 +51,14 @@ impl ResultCases {
             .collect();
         let mut zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !state.cases.zeroed.is_empty() {
+            let mut descendants = Vec::new();
             for (zeroed_location, subtree) in state.cases.zeroed.descendants(&storage) {
                 let relative_path = &zeroed_location.path[storage.path.len()..];
                 if !relative_path.contains(&DescriptorPathSegment::Referent) {
-                    zeroed.push((relative_path.to_vec(), subtree.clone()));
+                    descendants.push((relative_path.to_vec(), subtree.clone()));
                 }
             }
-            if zeroed.first().is_none_or(|(path, _)| !path.is_empty())
+            if descendants.first().is_none_or(|(path, _)| !path.is_empty())
                 && let Some(sliced) = slice_ancestor_zeroed(
                     &state.cases.zeroed,
                     &*dataflow.type_index,
@@ -65,7 +66,11 @@ impl ResultCases {
                     Some(root_type),
                 )
             {
-                zeroed.insert(0, (Vec::new(), sliced));
+                zeroed.reserve(descendants.len() + 1);
+                zeroed.push((Vec::new(), sliced));
+                zeroed.extend(descendants);
+            } else {
+                zeroed = descendants;
             }
         }
         Self {

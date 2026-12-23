@@ -130,24 +130,24 @@ pub(super) fn projection_at<Endpoint>(
             Some(first.fixed_offset.checked_add(element_shape.byte_size)?);
     }
     if let Some((index, obligation, stride)) = first.selector {
-        geometry.elements.insert(
-            0,
-            RuntimeElement {
-                index,
-                obligation,
-                stride,
-                extent: None,
-            },
-        );
+        let mut elements = Vec::with_capacity(geometry.elements.len() + 1);
+        elements.push(RuntimeElement {
+            index,
+            obligation,
+            stride,
+            extent: None,
+        });
+        elements.extend(geometry.elements);
+        geometry.elements = elements;
     }
-    geometry.pointer_slots.insert(
-        0,
-        PointerSlot {
-            byte_offset: 0,
-            indices: 0..0,
-            scalar_descriptor: false,
-        },
-    );
+    let mut pointer_slots = Vec::with_capacity(geometry.pointer_slots.len() + 1);
+    pointer_slots.push(PointerSlot {
+        byte_offset: 0,
+        indices: 0..0,
+        scalar_descriptor: false,
+    });
+    pointer_slots.extend(geometry.pointer_slots);
+    geometry.pointer_slots = pointer_slots;
     geometry.uses_borrowed_backing = true;
     Some(geometry)
 }
