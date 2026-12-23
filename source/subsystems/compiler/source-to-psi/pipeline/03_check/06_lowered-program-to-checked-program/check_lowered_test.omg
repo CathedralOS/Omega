@@ -2802,12 +2802,17 @@ public machine test_reversed_guard_protects_only_its_original_operands()
 
     // Strict midpoint bound: when `capacity > used` and divisor >= 2,
     // `used + (capacity - used) / 2 <= u64::MAX - 1`, so `+ 1` cannot overflow.
-    // Flipping the guard back to `>=` or setting divisor to `1` must refuse `+ 1`.
+    // Weakening the guard to `used <= capacity` or setting divisor to `1` must refuse `+ 1`.
     program.insts[6].imm_u64 = 0;
     program.insts[2].op = |lpir|::OP_GE;
     let one_const: u32 = |lpir|::append_inst(@mutable program, take, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 1);
     let next_mid: u32 = |lpir|::append_inst(@mutable program, take, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, middle, one_const, 0);
     |lpir|::set_block_terminator(@mutable program, take, |lpir|::TERM_RETURN, next_mid, 0, 0, 0);
+    // Adding the full distance can reach capacity even with a strict guard.
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    program.insts[12].arg_a = step;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.exact_arithmetic_proved[12] && verdict.exact_arithmetic_proved[14]);
     require_ok(verdict.ranges[12].known && verdict.ranges[12].maximum == 18446744073709551614i128);
