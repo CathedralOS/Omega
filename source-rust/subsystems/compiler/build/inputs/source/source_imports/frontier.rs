@@ -716,8 +716,9 @@ impl SourceStorage {
         }
 
         let mut unique_roots: Vec<PathBuf> = Vec::new();
-        let mut prep_by_root: Vec<(PathBuf, usize)> = Vec::new();
+        let mut prep_indices_sorted: Vec<usize> = Vec::new(); // indices into `unique_roots`, sorted by root path
         let mut path_prep_indices: Vec<Option<usize>> = Vec::with_capacity(frontier.len());
+        let mut last_root_slot: Option<usize> = None;
 
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
@@ -734,20 +735,27 @@ impl SourceStorage {
                 path_prep_indices.push(None);
                 continue;
             }
+            if let Some(slot) = last_root_slot
+                && unique_roots[slot] == root
+            {
+                path_prep_indices.push(Some(slot));
+                continue;
+            }
             if search_sorted_by(expanded_owners, |existing| existing.cmp(&root)).is_ok() {
                 path_prep_indices.push(None);
                 continue;
             }
             let prep_index =
-                match search_sorted_by(&prep_by_root, |(existing, _)| existing.cmp(&root)) {
-                    Ok(found) => prep_by_root[found].1,
+                match prep_indices_sorted.binary_search_by(|&slot| unique_roots[slot].cmp(&root)) {
+                    Ok(found) => prep_indices_sorted[found],
                     Err(insert_at) => {
                         let root_slot = unique_roots.len();
-                        prep_by_root.insert(insert_at, (root.clone(), root_slot));
                         unique_roots.push(root);
+                        prep_indices_sorted.insert(insert_at, root_slot);
                         root_slot
                     }
                 };
+            last_root_slot = Some(prep_index);
             path_prep_indices.push(Some(prep_index));
         }
 
@@ -851,16 +859,17 @@ impl SourceStorage {
             .logical_inventories
             .read()
             .unwrap_or_else(|error| error.into_inner());
+        let mut owner_expanded = vec![false; owner_preps.len()];
+        let mut newly_expanded = Vec::new();
         let mut slow_paths: Vec<(usize, &PathBuf, source_provenance::DependencyScope)> = Vec::new();
         for ((path, scope), maybe_prep) in frontier.iter().zip(path_prep_indices) {
             let Some(prep_index) = maybe_prep else {
                 continue;
             };
-            let prep = &owner_preps[prep_index];
-            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&prep.root))
-            else {
+            if owner_expanded[prep_index] {
                 continue;
-            };
+            }
+            let prep = &owner_preps[prep_index];
             if let Some((mount_root, tree)) = &prep.exclusive_mount {
                 let selected_build = prep
                     .owner_index
@@ -875,7 +884,8 @@ impl SourceStorage {
                     selected_build,
                 ) {
                     if let Some(paths) = fast {
-                        expanded_owners.insert(slot, prep.root.clone());
+                        owner_expanded[prep_index] = true;
+                        newly_expanded.push(prep.root.clone());
                         discovered.extend(paths.into_iter().map(|found| (found, *scope)));
                     }
                     continue;
@@ -886,11 +896,10 @@ impl SourceStorage {
         drop(shared_guard);
 
         for (prep_index, path, scope) in slow_paths {
-            let prep = &owner_preps[prep_index];
-            let Err(slot) = search_sorted_by(expanded_owners, |existing| existing.cmp(&prep.root))
-            else {
+            if owner_expanded[prep_index] {
                 continue;
-            };
+            }
+            let prep = &owner_preps[prep_index];
             if let Some(paths) = self.package_roots.operator_family_sources_for_owner(
                 prep.owner_index,
                 &prep.root,
@@ -903,11 +912,17 @@ impl SourceStorage {
                 if self.package_root_index.indexed_len != self.package_roots.len() {
                     self.package_root_index.rebuild(&self.package_roots);
                 }
-                expanded_owners.insert(slot, prep.root.clone());
+                owner_expanded[prep_index] = true;
+                newly_expanded.push(prep.root.clone());
                 discovered.extend(paths.into_iter().map(|found| (found, scope)));
             } else if self.package_root_index.indexed_len != self.package_roots.len() {
                 self.package_root_index.rebuild(&self.package_roots);
             }
+        }
+        if !newly_expanded.is_empty() {
+            expanded_owners.extend(newly_expanded);
+            expanded_owners.sort();
+            expanded_owners.dedup();
         }
         Ok(discovered)
     }
