@@ -19,7 +19,6 @@ public const CONTRACT_DEPENDENCY_COMPATIBILITY: u64 = 1u64;
 public const CONTRACT_APPLICATION_ACTIVATION: u64 = 2u64;
 public const CONTRACT_SHARED_LIBRARY_EXPORTS: u64 = 3u64;
 
-public const NONE_IDX: u64 = 16u64;
 public const NONE_SENTINEL: u64 = 18446744073709551615u64;
 
 public data EdgeRow [copy] {
@@ -43,16 +42,6 @@ public data BfsHeader [copy] {
     bfs_pops: u64;
 }
 
-public data BfsTable [copy] {
-    status: u64;
-    root_idx: u64;
-    root_identity: u64;
-    pkg_count: u64;
-    bfs_pops: u64;
-    parents: [ParentLink; 16];
-    package_identities: [u64; 16];
-}
-
 public data PathStep [copy] {
     requester_identity: u64;
     purpose: u64;
@@ -66,14 +55,6 @@ public data ReconstructedPathHeader [copy] {
     root_identity: u64;
     step_count: u64;
     identity_hashes: u64;
-}
-
-public data ReconstructedPath [copy] {
-    status: u64;
-    root_identity: u64;
-    step_count: u64;
-    identity_hashes: u64;
-    steps: [PathStep; 16];
 }
 
 public data RootAndSourceDiff [copy] {
@@ -541,61 +522,6 @@ public machine build_bfs_parents_with_scratch(
     }
 }
 
-machine empty_parents(
-) -> [ParentLink; 16] {
-    let p: ParentLink = ParentLink { requester_idx: NONE_IDX, edge_idx: 32u64 };
-    [p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p]
-}
-
-public machine build_bfs_parents(
-    pkg_keys: @[u64; 16],
-    pkg_count: u64,
-    edges: @[EdgeRow; 32],
-    edge_count: u64,
-    root_key: u64
-) -> BfsTable {
-    mutable parents: [ParentLink; 16] = empty_parents();
-    mutable identities: [u64; 16];
-    mutable queue: [u64; 16];
-    transition pkg_count == 0u64 || pkg_count > 16u64 || edge_count > 32u64 {
-        true ->
-            BfsTable {
-                status: ERR_INVALID_SOURCE_PATH,
-                root_idx: NONE_IDX,
-                root_identity: 0u64,
-                pkg_count: 0u64,
-                bfs_pops: 0u64,
-                parents: parents,
-                package_identities: identities
-            },
-        false -> {
-            let hdr: BfsHeader = build_bfs_parents_with_scratch(
-                @pkg_keys[..],
-                pkg_count,
-                @edges[..],
-                edge_count,
-                root_key,
-                @mutable parents[..],
-                @mutable identities[..],
-                @mutable queue[..]
-            );
-            let legacy_root: u64 = match hdr.root_idx == NONE_SENTINEL {
-                true -> NONE_IDX,
-                false -> hdr.root_idx
-            };
-            BfsTable {
-                status: hdr.status,
-                root_idx: legacy_root,
-                root_identity: hdr.root_identity,
-                pkg_count: hdr.pkg_count,
-                bfs_pops: hdr.bfs_pops,
-                parents: parents,
-                package_identities: identities
-            }
-        }
-    }
-}
-
 data WalkDepthOutcome [copy] {
     status: u64;
     depth: u64;
@@ -1012,79 +938,6 @@ public machine reconstruct_shortest_path_precomputed_into(
                 }
             }
         }
-    }
-}
-
-public machine reconstruct_shortest_path(
-    table: BfsTable,
-    pkg_keys: @[u64; 16],
-    edges: @[EdgeRow; 32],
-    edge_count: u64,
-    target_key: u64,
-    max_steps: u64
-) -> ReconstructedPath {
-    mutable steps: [PathStep; 16];
-    let header: BfsHeader = BfsHeader {
-        status: table.status,
-        root_idx: table.root_idx,
-        root_identity: table.root_identity,
-        pkg_count: table.pkg_count,
-        bfs_pops: table.bfs_pops
-    };
-    let out: ReconstructedPathHeader = reconstruct_shortest_path_into(
-        header,
-        @table.parents[..],
-        @pkg_keys[..],
-        @edges[..],
-        edge_count,
-        target_key,
-        max_steps,
-        @mutable steps[..]
-    );
-    ReconstructedPath {
-        status: out.status,
-        root_identity: out.root_identity,
-        step_count: out.step_count,
-        identity_hashes: out.identity_hashes,
-        steps: steps
-    }
-}
-
-// Mirrors `Paths::path_at` in `review/compare/paths.rs` using precomputed per-package
-// identities from `BfsTable::package_identities` (0 per-step identity hashes).
-public machine reconstruct_shortest_path_precomputed(
-    table: BfsTable,
-    pkg_keys: @[u64; 16],
-    edges: @[EdgeRow; 32],
-    edge_count: u64,
-    target_key: u64,
-    max_steps: u64
-) -> ReconstructedPath {
-    mutable steps: [PathStep; 16];
-    let header: BfsHeader = BfsHeader {
-        status: table.status,
-        root_idx: table.root_idx,
-        root_identity: table.root_identity,
-        pkg_count: table.pkg_count,
-        bfs_pops: table.bfs_pops
-    };
-    let out: ReconstructedPathHeader = reconstruct_shortest_path_precomputed_into(
-        header,
-        @table.parents[..],
-        @table.package_identities[..],
-        @pkg_keys[..],
-        @edges[..],
-        edge_count,
-        target_key,
-        max_steps,
-        @mutable steps[..]
-    );
-    ReconstructedPath {
-        status: out.status,
-        root_identity: out.root_identity,
-        step_count: out.step_count,
-        identity_hashes: out.identity_hashes,
-        steps: steps
     }
 }
 

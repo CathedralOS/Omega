@@ -306,11 +306,21 @@ machine check_phase4_lockfile_and_policy(
         1u64,
         16u64
     );
-    let keys65: [u64; 16] = [
-        1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
-    ];
-    mutable edges65: [|pm_sub_65|::EdgeRow; 32];
-    let bfs65: |pm_sub_65|::BfsTable = |pm_sub_65|::build_bfs_parents(@keys65, 1u64, @edges65, 0u64, 1u64);
+    let keys65: [u64; 1] = [1u64];
+    let edges65: [|pm_sub_65|::EdgeRow; 0] = [];
+    mutable parents65: [|pm_sub_65|::ParentLink; 1];
+    mutable ids65: [u64; 1];
+    mutable queue65: [u64; 1];
+    let bfs65: |pm_sub_65|::BfsHeader = |pm_sub_65|::build_bfs_parents_with_scratch(
+        @keys65[..],
+        1u64,
+        @edges65[..],
+        0u64,
+        1u64,
+        @mutable parents65[..],
+        @mutable ids65[..],
+        @mutable queue65[..]
+    );
     let sorted66: [u64; 2] = [1u64, 2u64];
     mutable scratch67: [u64; 2] = [0u64, 0u64];
     let uniq67: |pm_sub_67|::UniquenessResult = |pm_sub_67|::check_unique_requirement_ids(@sorted66[..], @mutable scratch67[..]);
