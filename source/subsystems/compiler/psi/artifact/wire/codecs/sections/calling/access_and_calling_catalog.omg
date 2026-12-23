@@ -135,9 +135,6 @@ public data AccessLifecyclePlanRow [copy] {
     base: u64;
     length: u64;
     granted: u64;
-    has_owned_content: bool8;
-    vacant: u64;
-    resident: u64;
     policy_identity: u32;
     policy_plan_machine_identity: u32;
     schema_identity: u32;
@@ -503,6 +500,45 @@ machine read_access_view_plan_rows(
     }
 }
 
+// View plans and lifecycle plans end their placement metadata with the
+// same three identity indices followed by the normalized placement.
+data IdentifiedPlacement [copy] {
+    policy: u32;
+    policy_plan_machine: u32;
+    schema: u32;
+    summary: PlacementSummary;
+}
+
+machine read_identified_placement(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    placement: @mutable IdentifiedPlacement
+) -> u8 {
+    let policy: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+    transition policy.status == |codec|::CODEC_OK {
+        false -> policy.status,
+        true -> {
+            let machine_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            transition machine_id.status == |codec|::CODEC_OK {
+                false -> machine_id.status,
+                true -> {
+                    let schema: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    transition schema.status == |codec|::CODEC_OK {
+                        false -> schema.status,
+                        true -> {
+                            placement.policy = policy.value;
+                            placement.policy_plan_machine = machine_id.value;
+                            placement.schema = schema.value;
+                            placement.summary = decode_validated_placement(reader, bytes);
+                            placement.summary.status
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine read_access_view_plan_row(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
@@ -518,25 +554,14 @@ machine read_access_view_plan_row(
                 true -> schema.status,
                 false -> {
                     let view_identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    let policy_identity: |wire|::ReadU32Result = match view_identity.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(reader, bytes),
-                        false -> |wire|::ReadU32Result { status: view_identity.status, value: 0u32 }
-                    };
-                    let policy_plan_machine_identity: |wire|::ReadU32Result = match policy_identity.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(reader, bytes),
-                        false -> |wire|::ReadU32Result { status: policy_identity.status, value: 0u32 }
-                    };
-                    let schema_identity: |wire|::ReadU32Result = match policy_plan_machine_identity.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(reader, bytes),
-                        false -> |wire|::ReadU32Result { status: policy_plan_machine_identity.status, value: 0u32 }
-                    };
-                    match schema_identity.status != |codec|::CODEC_OK {
-                        true -> schema_identity.status,
-                        false -> {
-                            let placement: PlacementSummary = decode_validated_placement(reader, bytes);
-                            match placement.status != |codec|::CODEC_OK {
-                                true -> placement.status,
-                                false -> {
+                    match view_identity.status == |codec|::CODEC_OK {
+                        false -> view_identity.status,
+                        true -> {
+                            mutable placement: IdentifiedPlacement;
+                            let status: u8 = read_identified_placement(reader, bytes, @mutable placement);
+                            match status == |codec|::CODEC_OK {
+                                false -> status,
+                                true -> {
                                     let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
                                     match field_count.status != |codec|::CODEC_OK {
                                         true -> field_count.status,
@@ -550,12 +575,12 @@ machine read_access_view_plan_row(
                                                     row.carrier = carrier.value;
                                                     row.schema = schema.value;
                                                     row.view_identity = view_identity.value;
-                                                    row.policy_identity = policy_identity.value;
-                                                    row.policy_plan_machine_identity = policy_plan_machine_identity.value;
-                                                    row.schema_identity = schema_identity.value;
-                                                    row.layout_entry_count = placement.layout_entry_count;
-                                                    row.field_access_count = placement.field_access_count;
-                                                    row.reach_service_count = placement.reach_service_count;
+                                                    row.policy_identity = placement.policy;
+                                                    row.policy_plan_machine_identity = placement.policy_plan_machine;
+                                                    row.schema_identity = placement.schema;
+                                                    row.layout_entry_count = placement.summary.layout_entry_count;
+                                                    row.field_access_count = placement.summary.field_access_count;
+                                                    row.reach_service_count = placement.summary.reach_service_count;
                                                     row.field_plan_count = field_count.value;
                                                     |codec|::CODEC_OK
                                                 }
@@ -1077,57 +1102,31 @@ machine read_access_lifecycle_storage_and_tail(
                                                 true -> |wire|::read_id(reader, bytes),
                                                 false -> |wire|::ReadU64Result { status: length.status, value: 0u64 }
                                             };
-                                            match granted.status != |codec|::CODEC_OK {
-                                                true -> granted.status,
-                                                false -> {
-                                                    let has_owned_content: bool8 = false;
-                                                    let vacant: |wire|::ReadU64Result = |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 };
-                                                    let resident: |wire|::ReadU64Result = |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 };
-                                                    match resident.status != |codec|::CODEC_OK {
-                                                        true -> resident.status,
-                                                        false -> {
-                                                            let policy_identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                                                            let policy_plan_machine_identity: |wire|::ReadU32Result = match policy_identity.status == |codec|::CODEC_OK {
-                                                                true -> |wire|::read_u32(reader, bytes),
-                                                                false -> |wire|::ReadU32Result { status: policy_identity.status, value: 0u32 }
-                                                            };
-                                                            let schema_identity: |wire|::ReadU32Result = match policy_plan_machine_identity.status == |codec|::CODEC_OK {
-                                                                true -> |wire|::read_u32(reader, bytes),
-                                                                false -> |wire|::ReadU32Result { status: policy_plan_machine_identity.status, value: 0u32 }
-                                                            };
-                                                            match schema_identity.status != |codec|::CODEC_OK {
-                                                                true -> schema_identity.status,
-                                                                false -> {
-                                                                    let placement: PlacementSummary = decode_validated_placement(reader, bytes);
-                                                                    match placement.status != |codec|::CODEC_OK {
-                                                                        true -> placement.status,
-                                                                        false -> {
-                                                                            row.start = row_start;
-                                                                            row.end = reader.offset;
-                                                                            row.boundary = boundary;
-                                                                            row.has_target = has_target;
-                                                                            row.operation = operation;
-                                                                            row.execution_tag = execution_tag;
-                                                                            row.schema = schema.value;
-                                                                            row.image_field_count = image_count.value;
-                                                                            row.carrier = carrier.value;
-                                                                            row.owner_tag = owner_tag.value;
-                                                                            row.base = base.value;
-                                                                            row.length = length.value;
-                                                                            row.granted = granted.value;
-                                                                            row.has_owned_content = has_owned_content;
-                                                                            row.vacant = vacant.value;
-                                                                            row.resident = resident.value;
-                                                                            row.policy_identity = policy_identity.value;
-                                                                            row.policy_plan_machine_identity = policy_plan_machine_identity.value;
-                                                                            row.schema_identity = schema_identity.value;
-                                                                            |codec|::CODEC_OK
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
+                                            mutable placement: IdentifiedPlacement;
+                                            let status: u8 = match granted.status == |codec|::CODEC_OK {
+                                                true -> read_identified_placement(reader, bytes, @mutable placement),
+                                                false -> granted.status
+                                            };
+                                            match status == |codec|::CODEC_OK {
+                                                false -> status,
+                                                true -> {
+                                                    row.start = row_start;
+                                                    row.end = reader.offset;
+                                                    row.boundary = boundary;
+                                                    row.has_target = has_target;
+                                                    row.operation = operation;
+                                                    row.execution_tag = execution_tag;
+                                                    row.schema = schema.value;
+                                                    row.image_field_count = image_count.value;
+                                                    row.carrier = carrier.value;
+                                                    row.owner_tag = owner_tag.value;
+                                                    row.base = base.value;
+                                                    row.length = length.value;
+                                                    row.granted = granted.value;
+                                                    row.policy_identity = placement.policy;
+                                                    row.policy_plan_machine_identity = placement.policy_plan_machine;
+                                                    row.schema_identity = placement.schema;
+                                                    |codec|::CODEC_OK
                                                 }
                                             }
                                         }
