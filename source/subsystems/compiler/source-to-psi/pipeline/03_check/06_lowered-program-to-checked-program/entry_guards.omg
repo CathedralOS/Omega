@@ -684,6 +684,7 @@ public machine admits(
             |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
                 linear_relation_call_holds(
                     program,
+                    @workspace.collection_lengths[..],
                     facts,
                     verdict,
                     caller_machine_idx,
@@ -1580,54 +1581,54 @@ machine shifted_difference_bound(
             }
         }
     }
+}
 
-    machine exact(
-        program: @|ir|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        value: u32,
-        operation: u8
-    ) -> |ir|::LoweredInst {
-        let id: u32 = |bounds|::unique_immutable_init(program, value);
-        let index: u64 = id as u64;
-        let row: |ir|::LoweredInst = instruction(program, id);
-        match row.op == operation && row.type_id == |types|::TYPE_U64 && row.imm_u64 == 0 && index > 0 && index <= verdict.exact_arithmetic_proved.length
-                && verdict.exact_arithmetic_proved[index - 1] {
-            true -> row,
-            false -> |ir|::LoweredInst { .. }
-        }
+machine exact(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    value: u32,
+    operation: u8
+) -> |ir|::LoweredInst {
+    let id: u32 = |bounds|::unique_immutable_init(program, value);
+    let index: u64 = id as u64;
+    let row: |ir|::LoweredInst = instruction(program, id);
+    match row.op == operation && row.type_id == |types|::TYPE_U64 && row.imm_u64 == 0 && index > 0 && index <= verdict.exact_arithmetic_proved.length
+            && verdict.exact_arithmetic_proved[index - 1] {
+        true -> row,
+        false -> |ir|::LoweredInst { .. }
     }
+}
 
-    machine remove(
-        program: @|ir|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        sum: |ir|::LoweredInst,
-        term: u32
-    ) -> u32 {
-        match {
-            same_scalar_operand(program, verdict, sum.arg_b, term) -> sum.arg_a,
-            same_scalar_operand(program, verdict, sum.arg_a, term) -> sum.arg_b,
-            _ -> 0
-        }
+machine remove(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    sum: |ir|::LoweredInst,
+    term: u32
+) -> u32 {
+    match {
+        same_scalar_operand(program, verdict, sum.arg_b, term) -> sum.arg_a,
+        same_scalar_operand(program, verdict, sum.arg_a, term) -> sum.arg_b,
+        _ -> 0
     }
+}
 
-    machine before_step(
-        program: @|ir|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        next: |ir|::LoweredInst,
-        consumed: u32
-    ) -> u32 {
-        let direct: u32 = remove(program, verdict, next, consumed);
-        transition direct != 0 {
-            true -> direct,
-            false -> {
-                // A split at a pivot spells the same step as
-                // (start + half) + 1 and remaining - (half + 1).
-                let sum: |ir|::LoweredInst = exact(program, verdict, consumed, |ir|::OP_ADD);
-                let first: u32 = remove(program, verdict, next, sum.arg_b);
-                match first != 0 {
-                    true -> remove(program, verdict, exact(program, verdict, first, |ir|::OP_ADD), sum.arg_a),
-                    false -> remove(program, verdict, exact(program, verdict, remove(program, verdict, next, sum.arg_a), |ir|::OP_ADD), sum.arg_b)
-                }
+machine before_step(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    next: |ir|::LoweredInst,
+    consumed: u32
+) -> u32 {
+    let direct: u32 = remove(program, verdict, next, consumed);
+    transition direct != 0 {
+        true -> direct,
+        false -> {
+            // A split at a pivot spells the same step as
+            // (start + half) + 1 and remaining - (half + 1).
+            let sum: |ir|::LoweredInst = exact(program, verdict, consumed, |ir|::OP_ADD);
+            let first: u32 = remove(program, verdict, next, sum.arg_b);
+            match first != 0 {
+                true -> remove(program, verdict, exact(program, verdict, first, |ir|::OP_ADD), sum.arg_a),
+                false -> remove(program, verdict, exact(program, verdict, remove(program, verdict, next, sum.arg_a), |ir|::OP_ADD), sum.arg_b)
             }
         }
     }
@@ -2059,8 +2060,7 @@ data LinearArg [copy] {
     // A missing base can mean a literal or an expression we cannot
     // decompose. Only the former has a known offset from zero.
     exact: bool8;
-    has_local: bool8;
-    local: u32;
+    base: |ir|::GuardSubject;
     offset: i128;
     range: |checks|::Interval;
 }
@@ -2101,8 +2101,7 @@ machine decompose_linear_arg(
         let id: u64 = value as u64;
         let fallback: LinearArg = LinearArg {
             exact: fb_local != 0u32,
-            has_local: fb_local != 0u32,
-            local: fb_local,
+            base: |ir|::GuardSubject { local: fb_local, .. },
             offset: fb_offset,
             range: top_range
         };
@@ -2112,11 +2111,22 @@ machine decompose_linear_arg(
                 let row: |ir|::LoweredInst = program.insts[id - 1u64];
                 let stable: u32 = |bounds|::stable_local(program, value);
                 transition {
+                    row.op == |ir|::OP_COLLECTION_LENGTH -> {
+                        let subject: |ir|::GuardSubject = operand_subject(program, @program.types, value);
+                        match subject.is_length && subject.local != 0 {
+                            true -> LinearArg {
+                                    exact: true,
+                                    base: subject,
+                                    offset: acc_offset,
+                                    range: top_range
+                                },
+                            false -> fallback
+                        }
+                    },
                     row.op == |ir|::OP_CONST_UINT ->
                         LinearArg {
                             exact: true,
-                            has_local: false,
-                            local: 0u32,
+                            base: |ir|::GuardSubject { local: 0u32, .. },
                             offset: acc_offset +% (row.imm_u64 as i128),
                             range: top_range
                         },
@@ -2134,8 +2144,7 @@ machine decompose_linear_arg(
                             true -> step(program, verdict, init, acc_offset, next_fb_local, next_fb_offset, top_range, depth - 1u64),
                             false -> LinearArg {
                                     exact: true,
-                                    has_local: true,
-                                    local: stable,
+                                    base: |ir|::GuardSubject { local: stable, .. },
                                     offset: acc_offset,
                                     range: top_range
                                 }
@@ -2226,6 +2235,13 @@ machine caller_orders_locals(
     }
 }
 
+machine same_base(
+    a: |ir|::GuardSubject,
+    b: |ir|::GuardSubject
+) -> bool8 {
+    a.field == 0 && b.field == 0 && a.local == b.local && a.is_length == b.is_length
+}
+
 machine caller_linear_guard_entails(
     program: @|ir|::LoweredProgram,
     caller_machine_idx: u32,
@@ -2247,23 +2263,14 @@ machine caller_linear_guard_entails(
                 true ->
                     match g.predicate {
                         |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const as c_rc, equal as c_eq } -> {
-                            let a_loc: u32 = match a.has_local {
-                                true -> a.local,
-                                false -> 0u32
-                            };
-                            let b_loc: u32 = match b.has_local {
-                                true -> b.local,
-                                false -> 0u32
-                            };
-                            let r_loc: u32 = match r.has_local {
-                                true -> r.local,
-                                false -> 0u32
-                            };
-                            let same_lhs: bool8 = (a_loc == left_a.local && b_loc == left_b.local) || (a_loc == left_b.local && b_loc == left_a.local);
-                            let same_rhs: bool8 = r_loc == right.local;
+                            let same_lhs: bool8 = (same_base(a.base, left_a) && same_base(b.base, left_b)) || (same_base(a.base, left_b) && same_base(
+                                b.base,
+                                left_a
+                            ));
+                            let same_rhs: bool8 = same_base(r.base, right);
                             let lhs_total: i128 = a.offset +% b.offset +% (c_rc as i128);
                             let rhs_total: i128 = r.offset +% (right_const as i128);
-                            left_a.field == 0u32 && left_b.field == 0u32 && right.field == 0u32 && same_lhs && same_rhs && match equal {
+                            same_lhs && same_rhs && match equal {
                                 true -> c_eq && lhs_total == rhs_total,
                                 false -> lhs_total <= rhs_total
                             }
@@ -2279,8 +2286,60 @@ machine caller_linear_guard_entails(
     }
 }
 
+// Preserve the sum across a transfer. Both operations must have
+// checked exact arithmetic, with the very same amount on each side.
+data Addends [copy] {
+    first: u32;
+    second: u32;
+}
+
+machine cancel_transfer(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    first: u32,
+    second: u32
+) -> Addends {
+    let left: |ir|::LoweredInst = exact(program, verdict, first, |ir|::OP_SUB);
+    let rest: |ir|::LoweredInst = match left.arg_b != 0 {
+        true -> left,
+        false -> exact(program, verdict, second, |ir|::OP_SUB)
+    };
+    let other: u32 = match left.arg_b != 0 {
+        true -> second,
+        false -> first
+    };
+    let prior: u32 = match rest.arg_b != 0 {
+        true -> before_step(program, verdict, exact(program, verdict, other, |ir|::OP_ADD), rest.arg_b),
+        false -> 0
+    };
+    match prior != 0 && rest.arg_a != 0 {
+        true -> Addends { first: prior, second: rest.arg_a },
+        false -> Addends { first: first, second: second }
+    }
+}
+
+machine length_argument(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    lengths: @[|checks|::Interval],
+    value: u32
+) -> LinearArg {
+    let owner: u32 = |bounds|::stable_collection_local(program, facts, value);
+    let range: |checks|::Interval = match value > 0 && value <= lengths.length {
+        true -> lengths[value - 1],
+        false -> |checks|::Interval { .. }
+    };
+    LinearArg {
+        exact: owner != 0,
+        base: |ir|::GuardSubject { local: owner, is_length: true, .. },
+        range: range,
+        ..
+    }
+}
+
 machine linear_relation_call_holds(
     program: @|ir|::LoweredProgram,
+    lengths: @[|checks|::Interval],
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     caller_machine_idx: u32,
@@ -2307,54 +2366,57 @@ machine linear_relation_call_holds(
         false -> 0u32
     };
     let missing_arg: bool8 = (left_a.local != 0u32 && a_val == 0u32) || (left_b.local != 0u32 && b_val == 0u32) || (right.local != 0u32 && r_val == 0u32);
-    transition missing_arg || left_a.field != 0u32 || left_b.field != 0u32 || right.field != 0u32 {
+    transition missing_arg || left_a.is_length || left_b.is_length || left_a.field != 0u32 || left_b.field != 0u32 || right.field != 0u32 {
         true -> false,
         false -> {
-            let a: LinearArg = decompose_linear_arg(program, facts, verdict, a_val);
-            let b: LinearArg = decompose_linear_arg(program, facts, verdict, b_val);
-            let r: LinearArg = decompose_linear_arg(program, facts, verdict, r_val);
+            let terms: Addends = cancel_transfer(program, verdict, a_val, b_val);
+            let a: LinearArg = decompose_linear_arg(program, facts, verdict, terms.first);
+            let b: LinearArg = decompose_linear_arg(program, facts, verdict, terms.second);
+            let r: LinearArg = match right.is_length {
+                true -> length_argument(program, facts, lengths, r_val),
+                false -> decompose_linear_arg(program, facts, verdict, r_val)
+            };
             let offsets_safe: bool8 = a.offset >= -LIN_OFFSET_LIMIT && a.offset <= LIN_OFFSET_LIMIT && b.offset >= -LIN_OFFSET_LIMIT && b.offset <= LIN_OFFSET_LIMIT
                 && r.offset >= -LIN_OFFSET_LIMIT && r.offset <= LIN_OFFSET_LIMIT;
-            let interval_le_ok: bool8 = !equal && a.range.known && b.range.known && r.range.known && a.range.maximum <= LIN_OFFSET_LIMIT && b.range.maximum <= LIN_OFFSET_LIMIT
-                && r.range.minimum >= 0i128 && (a.range.maximum +% b.range.maximum) <= (r.range.minimum +% (right_const as i128));
+            let by_range: bool8 = a.range.known && b.range.known && r.range.known && a.range.maximum <= LIN_OFFSET_LIMIT && b.range.maximum <= LIN_OFFSET_LIMIT
+                && a.range.minimum <= a.range.maximum && b.range.minimum <= b.range.maximum && r.range.minimum <= r.range.maximum && a.range.minimum >= 0
+                && b.range.minimum >= 0 && r.range.minimum >= 0 && r.range.minimum <= LIN_OFFSET_LIMIT && match equal {
+                true ->
+                    a.range.minimum == a.range.maximum && b.range.minimum == b.range.maximum && r.range.minimum == r.range.maximum && a.range.maximum +% b.range.maximum == r.range.minimum +% (right_const as i128),
+                false -> a.range.maximum +% b.range.maximum <= r.range.minimum +% (right_const as i128)
+            };
             transition {
-                interval_le_ok -> true,
+                by_range -> true,
                 !a.exact || !b.exact || !r.exact || !offsets_safe -> false,
                 _ -> {
                     let lhs_c: i128 = a.offset +% b.offset;
                     let rhs_c: i128 = r.offset +% (right_const as i128);
-                    let pure_const_ok: bool8 = !a.has_local && !b.has_local && !r.has_local && match equal {
+                    let common_base: bool8 = (a.base.local == 0 && same_base(b.base, r.base)) || (b.base.local == 0 && same_base(a.base, r.base));
+                    let same_value: bool8 = common_base && match equal {
                         true -> lhs_c == rhs_c,
                         false -> lhs_c <= rhs_c
                     };
-                    let same_var_a_ok: bool8 = a.has_local && !b.has_local && r.has_local && a.local == r.local && match equal {
-                        true -> lhs_c == rhs_c,
-                        false -> lhs_c <= rhs_c
-                    };
-                    let same_var_b_ok: bool8 = !a.has_local && b.has_local && r.has_local && b.local == r.local && match equal {
-                        true -> lhs_c == rhs_c,
-                        false -> lhs_c <= rhs_c
-                    };
-                    let order_le_ok: bool8 = !equal && a.has_local && !b.has_local && r.has_local && ((rhs_c >= lhs_c && caller_orders_locals(
+                    let order_le_ok: bool8 = !equal && a.base.local != 0 && b.base.local == 0 && r.base.local != 0 && !a.base.is_length && !r.base.is_length
+                        && ((rhs_c >= lhs_c && caller_orders_locals(
                         program,
                         caller_machine_idx,
-                        a.local,
-                        r.local,
+                        a.base.local,
+                        r.base.local,
                         false,
                         branches,
                         positive,
                         negative
-                    )) || (rhs_c >= lhs_c -% 1i128 && caller_orders_locals(program, caller_machine_idx, a.local, r.local, true, branches, positive, negative)));
-                    pure_const_ok || same_var_a_ok || same_var_b_ok || order_le_ok || caller_linear_guard_entails(
+                    )) || (rhs_c >= lhs_c -% 1i128 && caller_orders_locals(
                         program,
                         caller_machine_idx,
-                        a,
-                        b,
-                        r,
-                        right_const,
-                        equal,
-                        0u64
-                    )
+                        a.base.local,
+                        r.base.local,
+                        true,
+                        branches,
+                        positive,
+                        negative
+                    )));
+                    same_value || order_le_ok || caller_linear_guard_entails(program, caller_machine_idx, a, b, r, right_const, equal, 0u64)
                 }
             }
         }

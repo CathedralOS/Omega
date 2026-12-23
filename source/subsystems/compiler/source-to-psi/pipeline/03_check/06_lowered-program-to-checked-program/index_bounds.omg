@@ -1,3 +1,4 @@
+use scalar_facts.omg;
 use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_index.omg;
@@ -19,9 +20,26 @@ machine tighten_collection_length(
     base: |cverdict|::Interval
 ) -> |cverdict|::Interval {
     let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
+    // A call through an exclusive slice can overwrite its elements.
+    // The length of the slice parameter still belongs to the binding.
+    let local: u64 = col_local as u64;
+    let seed: |cverdict|::Interval = match local > 0 && local <= program.locals.length && program.locals[local - 1].is_param {
+        false -> base,
+        true ->
+            match program.locals[local - 1].entry_range {
+                |lpir|::EntryRange::Unrestricted -> base,
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let entry: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
+                    match base.known {
+                        true -> |scalar_facts|::intersect_intervals(base, entry),
+                        false -> entry
+                    }
+                }
+            }
+    };
     transition machine_idx == 0u32 || col_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
-        true -> base,
-        false -> tighten_from_comparisons(program, (machine_idx - 1u32) as u64, col_local, states, base, program.comparison_count)
+        true -> seed,
+        false -> tighten_from_comparisons(program, (machine_idx - 1u32) as u64, col_local, states, seed, program.comparison_count)
     }
 
     machine tighten_from_comparisons(

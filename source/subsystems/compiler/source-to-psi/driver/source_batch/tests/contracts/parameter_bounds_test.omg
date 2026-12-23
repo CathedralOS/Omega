@@ -3169,3 +3169,105 @@ public machine test_immutable_field_window_bounds()
         @mutable workspace
     );
 }
+
+public machine test_slice_balance_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8]) { take(s, 0, s.length); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], t: @[u8]) { take(s, 0, t.length); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], t: @[u8], i: u64, n: u64) requires i <= s.length && i <= t.length && n == t.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && s.length - i == n { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64) requires i <= s.length && n <= s.length - i { take(s, i, n); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i { transition k <= n && k <= s.length - i { true -> { let next: u64 = i + k; transition next <= s.length { true -> { take(s, next, n - k); }, false -> {} } }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start(s: @[u8], i: u64, n: u64, k: u64, j: u64) requires i <= s.length && n == s.length - i { transition j <= n && k <= s.length - i { true -> { let next: u64 = i + k; transition next <= s.length { true -> { take(s, next, n - j); }, false -> {} } }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start() { mutable s: [u8; 5]; take(@s[..], 2, 3); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine start() { mutable s: [u8; 5]; take(@s[..], 2, 2); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_unsigned_transfer_preserves_proved_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i < s.length && n == s.length - i && s.length == 8 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(s: @mutable [u8], i: u64, n: u64) requires i <= s.length && n == s.length - i && s.length == 9 {} machine write(s: @mutable [u8]) { transition s.length > 0 { true -> { s[0] = 1; }, false -> {} } } machine step(s: @mutable [u8], i: u64, n: u64, k: u64) requires i <= s.length && n == s.length - i && s.length == 8 { write(s); transition k <= n && k <= s.length - i { true -> { take(s, i + k, n - k); }, false -> {} } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { transition count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - count); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Step { case Read(count: u64, other: u64); case End; } machine take(s: @[u8], i: u64, n: u64) requires i <= s.length && n == s.length - i {} machine step(s: @[u8], i: u64, n: u64, result_step: Step) requires i <= s.length && n == s.length - i { match result_step { Step::End -> {}, Step::Read { count, other } -> { transition count <= n && count <= s.length - i && other <= n { true -> { take(s, i + count, n - other); }, false -> {} } } } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a <= r && b <= r && a + b <= r + 1 {} machine step(a: u64, b: u64, r: u64) requires a + b <= r + 1 { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: u64, b: u64, r: u64) requires a < r && b <= r && a + b <= r {} machine step(a: u64, b: u64, r: u64) requires a + b <= r { take(a, b, r); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}

@@ -143,6 +143,97 @@ machine check_preconditions(
         }
     }
 
+    machine prove_pair(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        owner: u64,
+        pair: |lpir|::ParameterComparison,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires owner < program.machines.length {
+        let target: |lpir|::LoweredMachine = program.machines[owner];
+        let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
+        let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
+        match comparison_holds(
+                program,
+                facts,
+                workspace,
+                machine_idx,
+                block_idx,
+                block,
+                pair.carrier,
+                pair.relation,
+                left,
+                pair.left_length,
+                right,
+                pair.right_length,
+                verdict
+            ) || (left != 0 && right != 0 && pair.owner == owner && implied_order(program, (owner + 1) as u32, pair)) {
+            true -> |check_workspace|::record_discharged_obligation(verdict),
+            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
+        };
+    }
+
+    // The call has already discharged this callee's guards. A checked
+    // unsigned sum a + b <= r (or == r) bounds both a and b by r.
+    // A positive offset on the right would invalidate this implication.
+    machine implied_order(
+        program: @|lpir|::LoweredProgram,
+        callee: u32,
+        pair: |lpir|::ParameterComparison
+    ) -> bool8 {
+        let indexed: bool8 = |lpir|::guard_index_ready(program);
+        let first: u64 = match indexed {
+            true -> |lpir|::first_guard_for_machine(program, callee),
+            false -> program.guard_count
+        };
+        pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::LessOrEqual && !pair.left_length && visit(
+            program,
+            callee,
+            pair,
+            indexed,
+            first,
+            program.guard_count
+        )
+
+        machine visit(
+            program: @|lpir|::LoweredProgram,
+            callee: u32,
+            pair: |lpir|::ParameterComparison,
+            indexed: bool8,
+            slot: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition slot == 0 || slot > program.guards.length || remaining == 0 {
+                true -> false,
+                false -> {
+                    let guard: |lpir|::EntryGuard = program.guards[slot - 1];
+                    let implied: bool8 = guard.machine_id == callee && guard.carrier == pair.carrier && match guard.predicate {
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const,.. } ->
+                            right_const == 0 && right.local == pair.right && right.is_length == pair.right_length && right.field == 0 && !left_a.is_length
+                                && !left_b.is_length && left_a.field == 0 && left_b.field == 0 && (left_a.local == pair.left || left_b.local == pair.left),
+                        _ -> false
+                    };
+                    let next: u64 = match indexed {
+                        true -> |lpir|::next_guard_for_machine(program, slot),
+                        false -> slot - 1
+                    };
+                    transition implied {
+                        true -> true,
+                        false -> visit(program, callee, pair, indexed, next, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
     machine prove_comparisons_chain(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -164,27 +255,7 @@ machine check_preconditions(
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
             _ -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                let target: |lpir|::LoweredMachine = program.machines[owner];
-                let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
-                let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
-                match comparison_holds(
-                        program,
-                        facts,
-                        workspace,
-                        machine_idx,
-                        block_idx,
-                        block,
-                        pair.carrier,
-                        pair.relation,
-                        left,
-                        pair.left_length,
-                        right,
-                        pair.right_length,
-                        verdict
-                    ) {
-                    true -> |check_workspace|::record_discharged_obligation(verdict),
-                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
-                };
+                prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
                 prove_comparisons_chain(
                     program,
                     facts,
@@ -372,27 +443,7 @@ machine check_preconditions(
                     pair.owner >= (program.machine_count as u64) ->
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
                     pair.owner == owner -> {
-                        let target: |lpir|::LoweredMachine = program.machines[owner];
-                        let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
-                        let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
-                        match comparison_holds(
-                                program,
-                                facts,
-                                workspace,
-                                machine_idx,
-                                block_idx,
-                                block,
-                                pair.carrier,
-                                pair.relation,
-                                left,
-                                pair.left_length,
-                                right,
-                                pair.right_length,
-                                verdict
-                            ) {
-                            true -> |check_workspace|::record_discharged_obligation(verdict),
-                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
-                        };
+                        prove_pair(program, facts, workspace, block, base, owner, pair, machine_idx, block_idx, inst_id, verdict);
                     },
                     _ -> {}
                 };

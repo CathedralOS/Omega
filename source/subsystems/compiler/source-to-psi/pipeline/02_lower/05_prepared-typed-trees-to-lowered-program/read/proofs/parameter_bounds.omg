@@ -6814,7 +6814,16 @@ machine retain_linear_relation(
             true -> LinearTerm { .. },
             false -> {
                 let lc: i128 = natural(prepared, lhs);
-                let lp: |ir|::GuardSubject = plain_param_subject(tables, resolved, typed, prepared, program, target, lhs);
+                // A collection length is a distinct base, never a scalar
+                // reference value. Moving the subtrahend to the other
+                // side preserves this subject on the right of the sum.
+                let limit: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, lhs);
+                let local: u64 = limit.local as u64;
+                let lp: |ir|::GuardSubject = match limit.is_length && limit.field == 0 && local > 0 && local <= program.locals.length && program.locals[local - 1].is_param
+                        && (!program.locals[local - 1].is_mutable || |tside|::type_kind(@typed.pool, program.locals[local - 1].type_id) == |tside|::TY_KIND_REFERENCE) {
+                    true -> limit,
+                    false -> plain_param_subject(tables, resolved, typed, prepared, program, target, lhs)
+                };
                 transition {
                     lc >= 0i128 && lc <= 18446744073709551615i128 ->
                         LinearTerm {
