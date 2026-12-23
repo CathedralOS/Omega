@@ -32,7 +32,10 @@ public machine parse_selected(
         !explicit && selection.kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
         first_page == 0u32 -> BatchResult::PageCapacity,
         !explicit && !|paging|::page_directory_fits(first_page as u64, files.length) -> BatchResult::PageCapacity,
-        _ -> scan(files, bytes, selection, first_page, pages, 0, 0, BatchResult::Complete { count: 0 })
+        _ -> {
+            mutable parse_scratch: |syntax|::ParseScratch;
+            scan(files, bytes, selection, first_page, pages, @mutable parse_scratch, 0, 0, BatchResult::Complete { count: 0 })
+        }
     }
 
     machine scan(
@@ -41,6 +44,7 @@ public machine parse_selected(
         selection: @|sources|::SourceSelection,
         first: u32,
         pages: @mutable [ParsedSource],
+        parse_scratch: @mutable |syntax|::ParseScratch,
         index: u64,
         used: u64,
         prior: BatchResult
@@ -51,7 +55,7 @@ public machine parse_selected(
         transition {
             index == files.length -> prior,
             index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,
-            !|sources|::source_selection_includes(selection, index as u32) -> scan(files, bytes, selection, first, pages, index + 1, used, prior),
+            !|sources|::source_selection_includes(selection, index as u32) -> scan(files, bytes, selection, first, pages, parse_scratch, index + 1, used, prior),
             used >= pages.length || used >= |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
             _ -> {
                 let file: |custody|::SourceFile = files[index];
@@ -63,11 +67,12 @@ public machine parse_selected(
                     start > bytes.length || len > bytes.length - start -> BatchResult::InvalidSource,
                     _ -> {
                         pages[used].file = file;
-                        let result: |syntax|::ParseResult = |syntax|::parse_page(
+                        let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
                             @bytes[start..start + len],
                             index as u32,
                             generation as u32,
-                            @mutable pages[used].parsed
+                            @mutable pages[used].parsed,
+                            parse_scratch
                         );
                         let failure: BatchResult = BatchResult::Refused { source_id: index, error: result };
                         // A later lexical error wins over an earlier syntax
@@ -80,7 +85,7 @@ public machine parse_selected(
                                     result in |syntax|::ParseResult::Complete -> BatchResult::Complete { count: used + 1 },
                                     _ -> failure
                                 };
-                                scan(files, bytes, selection, first, pages, index + 1, used + 1, next)
+                                scan(files, bytes, selection, first, pages, parse_scratch, index + 1, used + 1, next)
                             }
                         }
                     }
@@ -129,7 +134,10 @@ public machine parse_range_with_scratch(
     transition {
         first == 0 || first > files.length -> BatchResult::InvalidSource,
         files.length > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
-        _ -> scan(files, bytes, first, blocks, scratch, BatchResult::Complete { count: 0 })
+        _ -> {
+            mutable parse_scratch: |syntax|::ParseScratch;
+            scan(files, bytes, first, blocks, scratch, @mutable parse_scratch, BatchResult::Complete { count: 0 })
+        }
     }
 
     machine scan(
@@ -138,6 +146,7 @@ public machine parse_range_with_scratch(
         index: u64,
         blocks: @mutable [ParsedSource],
         scratch: @mutable |syntax|::ParsedText,
+        parse_scratch: @mutable |syntax|::ParseScratch,
         prior: BatchResult
     ) -> BatchResult
         crashes? Trap
@@ -153,14 +162,20 @@ public machine parse_range_with_scratch(
                 transition {
                     file.source_id.index != index || start > bytes.length || len > bytes.length - start -> BatchResult::InvalidSource,
                     _ -> {
-                        let result: |syntax|::ParseResult = |syntax|::parse_page(@bytes[start..start + len], index as u32, (index + 1) as u32, scratch);
+                        let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
+                            @bytes[start..start + len],
+                            index as u32,
+                            (index + 1) as u32,
+                            scratch,
+                            parse_scratch
+                        );
                         let failed: BatchResult = BatchResult::Refused { source_id: index, error: result };
                         transition {
                             result in |syntax|::ParseResult::Lex || result in |syntax|::ParseResult::TokenCapacity -> failed,
-                            prior in BatchResult::Refused -> scan(files, bytes, index + 1, blocks, scratch, prior),
-                            !(result in |syntax|::ParseResult::Complete) -> scan(files, bytes, index + 1, blocks, scratch, failed),
+                            prior in BatchResult::Refused -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, prior),
+                            !(result in |syntax|::ParseResult::Complete) -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, failed),
                             !|packed|::append(blocks, index - 1, file, scratch) -> BatchResult::PageCapacity,
-                            _ -> scan(files, bytes, index + 1, blocks, scratch, BatchResult::Complete { count: index })
+                            _ -> scan(files, bytes, index + 1, blocks, scratch, parse_scratch, BatchResult::Complete { count: index })
                         }
                     }
                 }

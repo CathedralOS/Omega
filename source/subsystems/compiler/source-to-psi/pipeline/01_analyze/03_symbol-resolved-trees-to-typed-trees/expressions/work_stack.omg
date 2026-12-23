@@ -79,23 +79,7 @@ machine init_local_type_context(
     context.machine_symbol = 0;
     context.predicate = |rel|::PageHandle { .. };
     context.return_type = |rel|::PageHandle { .. };
-    context.table = |local_ty|::local_type_table_new();
-    clear_slots(@mutable context.slots[..], 0u64);
-
-    machine clear_slots(
-        slots: @mutable [|local_ty|::LocalTypeSlot],
-        slot_index: u64
-    )
-        requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
-            true -> {
-                slots[slot_index] = |local_ty|::LocalTypeSlot { occupied: false, row_index: 0u64 };
-                clear_slots(slots, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
+    |local_ty|::local_type_table_reset(@mutable context.table, @mutable context.slots[..]);
 }
 
 machine push_expr_work(

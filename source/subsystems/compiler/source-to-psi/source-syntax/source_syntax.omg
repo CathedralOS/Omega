@@ -10,6 +10,8 @@ public data ParsedText {
     roots: |parser|::ParsedRootItems;
 }
 
+public data ParseScratch = |parser|::ParseScratch;
+
 public data ParseResult [copy] {
     case Complete;
     case Lex(error: |lexer|::LexResult);
@@ -44,7 +46,7 @@ public machine parse_page_reusing(
     source_id: u32,
     generation: u32,
     parsed: @mutable ParsedText,
-    scratch: @mutable |parser|::ParseScratch
+    scratch: @mutable ParseScratch
 ) -> ParseResult
     crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
@@ -69,7 +71,7 @@ public machine parse_scalar_page_reusing(
     source_id: u32,
     generation: u32,
     parsed: @mutable ParsedText,
-    scratch: @mutable |parser|::ParseScratch
+    scratch: @mutable ParseScratch
 ) -> ParseResult
     crashes? Trap {
     |parser|::clear(@mutable parsed.roots);
@@ -82,7 +84,7 @@ machine finish_page_reusing(
     source_id: u32,
     generation: u32,
     parsed: @mutable ParsedText,
-    scratch: @mutable |parser|::ParseScratch,
+    scratch: @mutable ParseScratch,
     lexed: |lexer|::LexResult
 ) -> ParseResult
     crashes? Trap {

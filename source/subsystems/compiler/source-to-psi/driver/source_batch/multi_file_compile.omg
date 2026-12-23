@@ -279,6 +279,7 @@ machine parse_page(
     slot: u64,
     file: MultiFileEntry,
     parsed: @mutable |syntax|::ParsedText,
+    parse_scratch: @mutable |syntax|::ParseScratch,
     queue: @mutable ImportQueue
 ) -> u8
     crashes? Trap {
@@ -289,7 +290,7 @@ machine parse_page(
         slot >= 4294967294u64 -> MULTI_FILE_ERR_CAPACITY,
         _ -> {
             let source: @[u8] = @bytes[start..end];
-            let result: |syntax|::ParseResult = |syntax|::parse_scalar_page(source, slot as u32, (slot + 1) as u32, parsed);
+            let result: |syntax|::ParseResult = |syntax|::parse_scalar_page_reusing(source, slot as u32, (slot + 1) as u32, parsed, parse_scratch);
             transition {
                 !(result in |syntax|::ParseResult::Complete) -> MULTI_FILE_ERR_PARSE,
                 parsed.roots.import_count > parsed.roots.imports.length -> MULTI_FILE_ERR_CAPACITY,
@@ -310,7 +311,8 @@ machine load_pages(
     slot: u64,
     entry: @mutable |syntax|::ParsedText,
     additional: @mutable [|batch|::ParsedSource],
-    scratch: @mutable |syntax|::ParsedText
+    scratch: @mutable |syntax|::ParsedText,
+    parse_scratch: @mutable |syntax|::ParseScratch
 ) -> u8
     crashes? Trap
     requires slot <= queue.catalog.length
@@ -327,13 +329,13 @@ machine load_pages(
                 true -> {
                     let key: [u8; 32] = keys[owner];
                     let status: u8 = match slot == 0 {
-                        true -> parse_page(bytes, files, edges, slot, file, entry, queue),
-                        false -> parse_page(bytes, files, edges, slot, file, scratch, queue)
+                        true -> parse_page(bytes, files, edges, slot, file, entry, parse_scratch, queue),
+                        false -> parse_page(bytes, files, edges, slot, file, scratch, parse_scratch, queue)
                     };
                     transition {
                         status != MULTI_FILE_OK -> status,
                         slot > 0 && !|packed|::append(additional, slot - 1, make_source_file(file, key, slot), scratch) -> MULTI_FILE_ERR_CAPACITY,
-                        _ -> load_pages(bytes, files, keys, edges, queue, slot + 1, entry, additional, scratch)
+                        _ -> load_pages(bytes, files, keys, edges, queue, slot + 1, entry, additional, scratch, parse_scratch)
                     }
                 }
             }
@@ -434,6 +436,7 @@ public machine compile_multi_file(
 ) -> MultiFileCompileResult
     crashes? Trap {
     mutable scratch: |syntax|::ParsedText;
+    mutable parse_scratch: |syntax|::ParseScratch;
     workspace.queue.catalog[0] = entry_index;
     workspace.queue.files = 1;
     workspace.queue.imports = 0;
@@ -446,7 +449,8 @@ public machine compile_multi_file(
         0,
         @mutable workspace.entry_parsed,
         @mutable workspace.additional[..],
-        @mutable scratch
+        @mutable scratch,
+        @mutable parse_scratch
     );
     let count: u64 = workspace.queue.files;
     let imports: u64 = workspace.queue.imports;

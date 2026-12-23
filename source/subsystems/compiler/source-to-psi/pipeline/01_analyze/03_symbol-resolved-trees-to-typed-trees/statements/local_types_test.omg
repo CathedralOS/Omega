@@ -155,7 +155,7 @@ public machine test_local_types_open_table_inline_and_spill()
         has_type: false,
         type_ref: 0u32
     };
-    let empty_slot: |lt|::LocalTypeSlot = |lt|::LocalTypeSlot { occupied: false, row_index: 0u64 };
+    let empty_slot: |lt|::LocalTypeSlot = |lt|::LocalTypeSlot { epoch: 0u32, row_index: 0u64 };
     mutable table: |lt|::LocalTypeTable = |lt|::local_type_table_new();
     mutable rows: [|lt|::LocalTypeRow; 24] = [
         empty_row,

@@ -241,14 +241,17 @@ public machine lookup_local_type(
 */
 public const INLINE_LOCAL_TYPE_LIMIT: u64 = 16u64;
 
+const MAX_LOCAL_TYPE_EPOCH: u32 = 4294967295u32;
+
 public data LocalTypeSlot [copy] {
-    occupied: bool8;
+    epoch: u32;
     row_index: u64;
 }
 
 public data LocalTypeTable [copy] {
     row_count: u64;
     spilled: bool8;
+    epoch: u32;
 }
 
 public machine local_symbol_hash(
@@ -259,7 +262,42 @@ public machine local_symbol_hash(
 
 public machine local_type_table_new(
 ) -> LocalTypeTable {
-    LocalTypeTable { row_count: 0u64, spilled: false }
+    LocalTypeTable { row_count: 0u64, spilled: false, epoch: 1u32 }
+}
+
+public machine local_type_table_reset(
+    table: @mutable LocalTypeTable,
+    slots: @mutable [LocalTypeSlot]
+) {
+    table.row_count = 0u64;
+    table.spilled = false;
+    transition {
+        table.epoch == 0u32 -> {
+            table.epoch = 1u32;
+        },
+        table.epoch < MAX_LOCAL_TYPE_EPOCH -> {
+            table.epoch = table.epoch + 1u32;
+        },
+        _ -> {
+            table.epoch = 1u32;
+            clear_all_slots(slots, 0u64);
+        }
+    }
+
+    machine clear_all_slots(
+        slots: @mutable [LocalTypeSlot],
+        slot_index: u64
+    )
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index {
+        transition slot_index < slots.length {
+            true -> {
+                slots[slot_index] = LocalTypeSlot { epoch: 0u32, row_index: 0u64 };
+                clear_all_slots(slots, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
 
 machine find_inline_local_row_loop(
@@ -285,6 +323,7 @@ machine find_open_local_row_loop(
     rows: @[LocalTypeRow],
     row_count: u64,
     slots: @[LocalTypeSlot],
+    epoch: u32,
     symbol: SymbolKey,
     slot_index: u64,
     remaining_probes: u64
@@ -296,7 +335,7 @@ machine find_open_local_row_loop(
         true -> row_count,
         false -> {
             let current: LocalTypeSlot = slots[slot_index];
-            match current.occupied {
+            match current.epoch == epoch {
                 false -> row_count,
                 true ->
                     match current.row_index < row_count && sym_eq(rows[current.row_index].symbol, symbol) {
@@ -306,7 +345,7 @@ machine find_open_local_row_loop(
                                 true -> slot_index + 1u64,
                                 false -> 0u64
                             };
-                            find_open_local_row_loop(rows, row_count, slots, symbol, next_slot, remaining_probes - 1u64)
+                            find_open_local_row_loop(rows, row_count, slots, epoch, symbol, next_slot, remaining_probes - 1u64)
                         }
                     }
             }
@@ -331,13 +370,14 @@ machine local_type_position_open(
         true -> {
             let slot_count: u64 = slots.length;
             let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
-            find_open_local_row_loop(rows, limit, slots, symbol, start_slot, slot_count)
+            find_open_local_row_loop(rows, limit, slots, table.epoch, symbol, start_slot, slot_count)
         }
     }
 }
 
 machine insert_local_slot_open_loop(
     slots: @mutable [LocalTypeSlot],
+    epoch: u32,
     row_index: u64,
     slot_index: u64,
     remaining_probes: u64
@@ -347,9 +387,9 @@ machine insert_local_slot_open_loop(
     match remaining_probes == 0u64 {
         true -> false,
         false ->
-            match slots[slot_index].occupied {
+            match slots[slot_index].epoch == epoch {
                 false -> {
-                    slots[slot_index] = LocalTypeSlot { occupied: true, row_index: row_index };
+                    slots[slot_index] = LocalTypeSlot { epoch: epoch, row_index: row_index };
                     true
                 },
                 true -> {
@@ -357,7 +397,7 @@ machine insert_local_slot_open_loop(
                         true -> slot_index + 1u64,
                         false -> 0u64
                     };
-                    insert_local_slot_open_loop(slots, row_index, next_slot, remaining_probes - 1u64)
+                    insert_local_slot_open_loop(slots, epoch, row_index, next_slot, remaining_probes - 1u64)
                 }
             }
     }
@@ -367,6 +407,7 @@ machine spill_local_rows_to_slots_loop(
     rows: @[LocalTypeRow],
     row_count: u64,
     slots: @mutable [LocalTypeSlot],
+    epoch: u32,
     row_index: u64
 ) -> bool8
     requires row_count <= rows.length && slots.length > 0u64 && row_index <= row_count
@@ -376,9 +417,9 @@ machine spill_local_rows_to_slots_loop(
         true -> {
             let slot_count: u64 = slots.length;
             let start_slot: u64 = local_symbol_hash(rows[row_index].symbol) % slot_count;
-            match insert_local_slot_open_loop(slots, row_index, start_slot, slot_count) {
+            match insert_local_slot_open_loop(slots, epoch, row_index, start_slot, slot_count) {
                 false -> false,
-                true -> spill_local_rows_to_slots_loop(rows, row_count, slots, row_index + 1u64)
+                true -> spill_local_rows_to_slots_loop(rows, row_count, slots, epoch, row_index + 1u64)
             }
         }
     }
@@ -411,7 +452,7 @@ public machine declare_block_local_open(
                                 false ->
                                     match next_count > INLINE_LOCAL_TYPE_LIMIT {
                                         true -> {
-                                            let spilled_ok: bool8 = spill_local_rows_to_slots_loop(rows, next_count, slots, 0u64);
+                                            let spilled_ok: bool8 = spill_local_rows_to_slots_loop(rows, next_count, slots, table.epoch, 0u64);
                                             match spilled_ok {
                                                 true -> {
                                                     table.row_count = next_count;
@@ -429,7 +470,7 @@ public machine declare_block_local_open(
                                 true -> {
                                     let slot_count: u64 = slots.length;
                                     let start_slot: u64 = local_symbol_hash(symbol) % slot_count;
-                                    match insert_local_slot_open_loop(slots, current_count, start_slot, slot_count) {
+                                    match insert_local_slot_open_loop(slots, table.epoch, current_count, start_slot, slot_count) {
                                         true -> {
                                             table.row_count = next_count;
                                             LT_OK
