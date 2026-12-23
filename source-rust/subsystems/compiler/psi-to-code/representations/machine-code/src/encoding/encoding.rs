@@ -152,7 +152,7 @@ impl SelectedFormEncodedRowStore {
     pub fn with_row_capacity(row_count: usize) -> Self {
         Self {
             bytes: Vec::with_capacity(row_count.saturating_mul(4)),
-            footprints: SharedFootprints::default(),
+            footprints: SharedFootprints::with_initial_capacity(row_count.clamp(16, 4096)),
         }
     }
 
@@ -271,7 +271,7 @@ impl SelectedFormEncodedRowStore {
         self.bytes.extend_from_slice(&other.bytes);
         let mut handle_map = Vec::with_capacity(other.footprints.rows.len());
         for footprint in &other.footprints.rows {
-            let index = self.footprints.intern_shared(Arc::clone(footprint));
+            let index = self.footprints.intern_shared_ref(footprint);
             // :FootprintHandleOneBased
             handle_map.push(SelectedFormDecodedFootprintHandle(
                 u32::try_from(index + 1).expect("footprint handle exceeds u32"),
@@ -419,6 +419,18 @@ pub(super) struct SharedFootprints {
 }
 
 impl SharedFootprints {
+    pub(super) fn with_initial_capacity(min_rows: usize) -> Self {
+        let table_cap = (min_rows.saturating_mul(10) / 7)
+            .max(16)
+            .next_power_of_two()
+            .min(8192);
+        Self {
+            rows: Vec::with_capacity(min_rows.min(4096)),
+            interned: vec![None; table_cap],
+            interned_count: 0,
+        }
+    }
+
     pub(super) fn seal(&mut self) {
         self.interned = Vec::new();
         self.interned_count = 0;
@@ -515,26 +527,29 @@ impl SharedFootprints {
         }
     }
 
-    pub(super) fn intern_shared(&mut self, footprint: Arc<SelectedFormDecodedFootprint>) -> usize {
-        let digest = footprint_bucket::footprint_bucket(&footprint);
+    pub(super) fn intern_shared_ref(
+        &mut self,
+        footprint: &Arc<SelectedFormDecodedFootprint>,
+    ) -> usize {
+        let digest = footprint_bucket::footprint_bucket(footprint);
         self.ensure_intern_capacity();
         match self.probe_slot(digest) {
             Ok(slot) => {
                 let bucket = &mut self.interned[slot].as_mut().expect("occupied slot").1;
                 if let Some(existing) = bucket.find(|footprint_row_index| {
-                    Arc::ptr_eq(&self.rows[footprint_row_index], &footprint)
+                    Arc::ptr_eq(&self.rows[footprint_row_index], footprint)
                         || self.rows[footprint_row_index].as_ref() == footprint.as_ref()
                 }) {
                     return existing;
                 }
                 let index = self.rows.len();
-                self.rows.push(footprint);
+                self.rows.push(Arc::clone(footprint));
                 bucket.push(index);
                 index
             }
             Err(slot) => {
                 let index = self.rows.len();
-                self.rows.push(footprint);
+                self.rows.push(Arc::clone(footprint));
                 self.interned[slot] = Some((digest, FootprintBucket::Single(index)));
                 self.interned_count += 1;
                 index

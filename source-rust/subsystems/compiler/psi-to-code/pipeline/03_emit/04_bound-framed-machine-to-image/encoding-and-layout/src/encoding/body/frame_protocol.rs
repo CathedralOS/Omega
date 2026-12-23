@@ -40,6 +40,7 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
         use worker_budget::prelude::*;
         let encoded_functions = planned
             .par_iter()
+            .with_min_len(64)
             .map(|function| encode_one(function.machine(), function.recipe()))
             .collect::<Result<Vec<_>, _>>()?;
         let total_bytes: usize = encoded_functions
