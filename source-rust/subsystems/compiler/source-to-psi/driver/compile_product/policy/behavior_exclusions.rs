@@ -13,7 +13,7 @@ use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-/// Side-table counterpart of [`AuthoredBehaviorExclusionKind`] decoupled from `TypedTrees`.
+/// Kind of an authored service or enum behavior exclusion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableBehaviorExclusionKind {
     CrashCause(CrashCause), // Evaluated `CrashCause` enum discriminant.
@@ -24,7 +24,7 @@ pub enum SideTableBehaviorExclusionKind {
     },
 }
 
-/// Side-table counterpart of [`AuthoredBehaviorExclusion`] keyed by Stage 02 [`SymbolId`].
+/// Authored behavior exclusion keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAuthoredBehaviorExclusion {
     pub kind: SideTableBehaviorExclusionKind,
@@ -132,9 +132,8 @@ fn evaluated_case_from_vocabulary(
     }
 }
 
-/// Side-table counterpart of [`admit`]: validates and retains service and enum
-/// behavior exclusions directly over frozen `SyntaxTrees` + `ResolvedSideTable`
-/// + `SourceMap`, with zero `TypedTrees` dependency.
+/// Validates and retains service and enum behavior exclusions over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn admit_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

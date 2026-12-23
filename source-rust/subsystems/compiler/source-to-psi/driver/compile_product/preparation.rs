@@ -8,9 +8,8 @@ use super::{
     providers, rejoin_provider_defaults_from_side_tables,
 };
 
-/// End-to-end Product front-end preparation result assembled entirely from
-/// frozen `SyntaxTrees` + Stage 02 `ResolvedSideTable` + `SourceMap`, with
-/// zero `TypedTrees` dependency.
+/// End-to-end Product front-end preparation result assembled from frozen
+/// `SyntaxTrees`, Stage 02 `ResolvedSideTable`, and `SourceMap`.
 #[derive(Debug, Clone)]
 pub struct SideTablePreparedProduct {
     pub policy: SideTableAdmittedProductPolicy,

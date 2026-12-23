@@ -20,7 +20,7 @@ use symbol_resolved_trees::side_table::SymbolId;
 #[cfg(test)]
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`AdmittedNativeExportMachine`] keyed by Stage 02 [`SymbolId`].
+/// Admitted native export machine keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedNativeExportMachine {
     pub symbol: SymbolId, // Stage 02 symbol of the non-generic, non-boundary Product machine.
@@ -29,8 +29,8 @@ pub struct SideTableAdmittedNativeExportMachine {
     pub source_span: source_text::SourceSpan,                          // Build export request span.
 }
 
-/// Side-table counterpart of [`AdmittedProductPolicy`] assembled directly from
-/// frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
+/// Admitted Product policy assembled from frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 #[derive(Debug, Default, Clone)]
 pub struct SideTableAdmittedProductPolicy {
     pub representations: Vec<SideTableOpaqueRepresentationSelection>, // Admitted opaque-to-carrier mappings.
@@ -42,10 +42,9 @@ pub struct SideTableAdmittedProductPolicy {
     pub exclusions: Vec<SideTableAuthoredBehaviorExclusion>, // Admitted service and enum behavior exclusions.
 }
 
-/// Side-table counterpart of [`admit_product_policy`]: admits declarations,
-/// root grants, opaque representations, native bindings, and behavior exclusions
-/// directly over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with
-/// zero `TypedTrees` dependency.
+/// Admits declarations, root grants, opaque representations, native bindings,
+/// and behavior exclusions over frozen `SyntaxTrees`, `ResolvedSideTable`, and
+/// `SourceMap`.
 pub(in super::super) fn admit_product_policy_from_side_tables(
     services: &mut BoundaryServices<'_>,
     activation: Option<SymbolId>,
@@ -439,9 +438,8 @@ HandleStorage satisfies |representation|::OpaqueRepresentation<Handle, RawHandle
     }
 }
 
-/// Side-table counterpart of [`capture_package_native_bindings`]: validates
-/// native binding formation operands and delegates directly to
-/// `capture_package_intents_from_side_tables` with zero `TypedTrees` dependency.
+/// Validates native binding formation operands and delegates to
+/// `capture_package_intents_from_side_tables`.
 #[cfg(test)]
 pub(crate) fn capture_package_native_bindings_from_side_tables(
     syntax: &SyntaxTrees,

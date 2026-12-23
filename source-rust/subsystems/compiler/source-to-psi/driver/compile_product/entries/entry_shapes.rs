@@ -1,4 +1,4 @@
-// Support projection that resolves each Build-bound entry slot to its arrival trait signature and visible formals without `TypedTrees`.
+// Support projection that resolves each Build-bound entry slot to its arrival trait signature and visible formals.
 use super::entry_roots::SideTableRootBinding;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
@@ -12,8 +12,8 @@ pub struct SideTableParameterOccurrence {
     pub name: String,   // Declared formal name from frozen `SyntaxTrees`.
 }
 
-/// Source-free bound entry shape projected directly from frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
+/// Source-free bound entry shape projected from frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableBoundCallableShape {
     pub slot: String, // Target-qualified entry slot `<owner>::<slot_name>`.
@@ -26,9 +26,8 @@ pub struct SideTableBoundCallableShape {
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Target address width carrier.
 }
 
-/// Side-table counterpart of [`bound_program_entry_shapes`]: resolves every
-/// bound slot's owner and arrival requirement directly from frozen
-/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Resolves every bound slot's owner and arrival requirement from frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn bound_program_entry_shapes_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

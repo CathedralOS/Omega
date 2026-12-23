@@ -221,7 +221,7 @@ pub struct SideTableDescribedEntry {
     pub slot: String,
 }
 
-/// Side-table counterpart of [`ProductScope`]: determines whether a declaration
+/// Determines whether a declaration
 /// in frozen `SyntaxTrees` is named by `path` and visible from `occurrence`
 /// using only `SourceMap` package custody and item visibility.
 pub(in super::super) struct SideTableProductScope<'path> {
@@ -296,9 +296,8 @@ impl<'path> SideTableProductScope<'path> {
     }
 }
 
-/// Side-table counterpart of [`ProductDeclarations`]: resolves Build declaration
-/// queries directly over frozen `SyntaxTrees`, `DenseSyntaxIndex`,
-/// `ResolvedSideTable`, and `SourceMap` with zero `TypedTrees` dependency.
+/// Resolves Build declaration queries over frozen `SyntaxTrees`,
+/// `DenseSyntaxIndex`, `ResolvedSideTable`, and `SourceMap`.
 #[cfg(test)]
 #[derive(Clone)]
 pub struct SideTableProductDeclarations {

@@ -327,9 +327,8 @@ fn find_unique_product_data_in_syntax<'syntax>(
     }
 }
 
-/// Side-table counterpart of [`collect_opaque_representations`]: validates
-/// opaque representation choices directly over frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+/// Validates opaque representation choices over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub fn collect_opaque_representations_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

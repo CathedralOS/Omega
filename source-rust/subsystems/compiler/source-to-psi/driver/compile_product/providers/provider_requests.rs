@@ -11,9 +11,8 @@ use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`admit_product_provider_requests`]: admits
-/// `BuildOperation::ProviderSelection` requests directly over frozen
-/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Admits `BuildOperation::ProviderSelection` requests over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn admit_product_provider_requests_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

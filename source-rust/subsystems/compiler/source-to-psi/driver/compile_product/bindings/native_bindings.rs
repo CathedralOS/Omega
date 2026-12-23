@@ -7,8 +7,8 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::CapturedNativeDeclaration;
 use std::sync::Arc;
 
-/// Side-table counterpart of [`NativeBuildSupply`] pairing a
-/// [`SideTableNativeBindingSelection`] with its completed Build evaluation.
+/// Native build supply pairing a [`SideTableNativeBindingSelection`] with its
+/// completed Build evaluation.
 #[derive(Debug, Clone)]
 pub struct SideTableNativeBuildSupply {
     pub selection: SideTableNativeBindingSelection,
@@ -31,9 +31,8 @@ pub struct NativeBindingInputs<'a> {
 }
 
 impl NativeBindingInputs<'_> {
-    /// Side-table counterpart of [`Self::resolve`]: attaches local and
-    /// dependency native supplies directly over frozen `SyntaxTrees` +
-    /// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+    /// Attaches local and dependency native supplies over frozen `SyntaxTrees`,
+    /// `ResolvedSideTable`, and `SourceMap`.
     pub(in super::super) fn resolve_from_side_tables(
         &self,
         services: &mut BoundaryServices<'_>,

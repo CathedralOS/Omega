@@ -1974,8 +1974,8 @@ fn capture_applied_provider_operand(
 
 impl crate::InterpretedProviderSelections {
     /// Resolve and capture interpreter-targeted Build provider selections for an
-    /// immediate returned successor Build over frozen `SyntaxTrees` + Stage 02
-    /// side-tables without constructing legacy `TypedTrees`.
+    /// immediate returned successor Build over frozen `SyntaxTrees` and Stage 02
+    /// side-tables.
     pub fn capture_for_successor(
         parsed: &crate::ParsedStageSources,
         activation: Option<&RetainedDeclaration>,

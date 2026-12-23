@@ -9,14 +9,14 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`DeclaredRequest`] keyed by Stage 02 [`SymbolId`].
+/// Declared Build request keyed by Stage 02 [`SymbolId`].
 pub struct SideTableDeclaredRequest<'request> {
     pub request: &'request ProductDeclarationRequest, // Original declared Build request.
     pub author: SymbolId, // Stage 02 symbol of the unique Build-scope machine containing `request`.
 }
 
-/// Side-table counterpart of [`AuthoredRequests`]: resolves Build request authors
-/// directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
+/// Resolves Build request authors from frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub struct SideTableAuthoredRequests<'request> {
     row_keys: Vec<OccurrenceKey>, // Sorted `(source_id, start, end)` keys parallel to `rows` for binary search.
     rows: Vec<SideTableDeclaredRequest<'request>>, // Authenticated requests in `row_keys` order.

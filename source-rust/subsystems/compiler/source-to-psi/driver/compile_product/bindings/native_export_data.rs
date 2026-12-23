@@ -10,7 +10,7 @@ use syntax_trees::item::Item;
 use syntax_trees::types::TypeReferenceNode as SyntaxTypeReferenceNode;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`AdmittedNativeExportConstant`] keyed by Stage 02 [`SymbolId`].
+/// Admitted native export constant keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedNativeExportConstant {
     pub symbol: SymbolId,
@@ -19,7 +19,7 @@ pub struct SideTableAdmittedNativeExportConstant {
     pub source_span: SourceSpan,
 }
 
-/// Side-table counterpart of [`PrivateCallbackSlotBinding`] keyed by Stage 02 [`SymbolId`]s.
+/// Private callback slot binding keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTablePrivateCallbackSlotBinding {
     pub slot_path: String,
@@ -62,8 +62,8 @@ fn resolves_to_layout_storage(
     })
 }
 
-/// Side-table counterpart of [`validate_exported_data_const`]: verifies directly
-/// over frozen `SyntaxTrees` + `ResolvedSideTable` that `symbol` is a `const`
+/// Verifies over frozen `SyntaxTrees` and `ResolvedSideTable` that `symbol` is a
+/// `const`
 /// carrying a closed non-generic `CLayout<T>` / `LayoutStorage<T, Policy>` record.
 pub fn validate_exported_data_const_from_side_tables(
     syntax: &SyntaxTrees,
@@ -169,9 +169,8 @@ pub fn validate_exported_data_const_from_side_tables(
     Ok(())
 }
 
-/// Side-table counterpart of [`partition_root_and_callback_bindings`]: splits
-/// target `ProgramEntry` requests from `PrivateCallbackSlot` bindings directly
-/// over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Splits target `ProgramEntry` requests from `PrivateCallbackSlot` bindings over
+/// frozen `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn partition_root_and_callback_bindings_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

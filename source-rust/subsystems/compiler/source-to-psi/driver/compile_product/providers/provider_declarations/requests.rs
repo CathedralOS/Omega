@@ -12,10 +12,9 @@ use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`collect_product_provider_selections`]: joins
-/// executed Build provider selections to their authored requests and resolves
-/// slot/provider operands directly over frozen `SyntaxTrees` + `ResolvedSideTable`
-/// + `SourceMap`, with zero `TypedTrees` dependency.
+/// Joins executed Build provider selections to their authored requests and
+/// resolves slot and provider operands over frozen `SyntaxTrees`,
+/// `ResolvedSideTable`, and `SourceMap`.
 pub fn collect_product_provider_selections_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,

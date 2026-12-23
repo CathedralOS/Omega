@@ -8,9 +8,8 @@ use source_admission::RetainedDeclaration;
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`rejoin_provider_defaults`]: rejoins retained
-/// dependency default provider selections directly over frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+/// Rejoins retained dependency default provider selections over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn rejoin_provider_defaults_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
@@ -29,7 +28,7 @@ pub fn rejoin_provider_defaults_from_side_tables(
     )
 }
 
-/// Side-table counterpart of [`rejoin_in_scope`]: rejoins retained provider
+/// Rejoins retained provider
 /// selections in `scope` directly over frozen `SyntaxTrees` +
 /// `ResolvedSideTable` + `SourceMap`. When `defaults` is `true`, entries whose
 /// subject source file is not loaded in `scope` are skipped; otherwise every
@@ -228,10 +227,9 @@ pub(crate) fn rejoin_in_scope_from_side_tables(
     Ok(rejoined)
 }
 
-/// Side-table counterpart of [`capture_provider_selection`]: captures a
-/// [`SideTableProviderSelection`] (and optional static operand application
-/// graphs) into a [`RetainedProviderSelection`] directly over frozen
-/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+/// Captures a [`SideTableProviderSelection`] (and optional static operand
+/// application graphs) into a [`RetainedProviderSelection`] over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn capture_provider_selection_from_side_tables(
     syntax: &SyntaxTrees,

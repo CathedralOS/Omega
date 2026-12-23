@@ -10,7 +10,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`RootGrantSubject`] keyed by Stage 02 [`SymbolId`].
+/// Root grant subject keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableRootGrantSubject {
     Provider { symbol: SymbolId, path: String }, // Named conformance alias in Product scope.
@@ -18,7 +18,7 @@ pub enum SideTableRootGrantSubject {
     AcceptedMachine { symbol: SymbolId, path: String }, // Bodyless `boundary machine` declaration.
 }
 
-/// Side-table counterpart of [`AuthoredRootGrant`] keyed by Stage 02 [`SymbolId`]s.
+/// Authored root grant keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAuthoredRootGrant {
     pub subject: SideTableRootGrantSubject,
@@ -189,9 +189,8 @@ fn resolve_root_grant_in_syntax(
     }
 }
 
-/// Side-table counterpart of [`collect_product_root_grants`]: validates authored
-/// root grants and retains executed ones directly over frozen `SyntaxTrees` +
-/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+/// Validates authored root grants and retains executed ones over frozen
+/// `SyntaxTrees`, `ResolvedSideTable`, and `SourceMap`.
 pub fn collect_product_root_grants_from_side_tables(
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
