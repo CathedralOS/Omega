@@ -678,10 +678,123 @@ machine has_duplicate_call_pair_loop(
     }
 }
 
+const CALL_PAIR_PROBE_LINEAR_THRESHOLD: u64 = 12u64;
+const CALL_PAIR_PROBE_SMALL_CAP: u64 = 256u64;
+const CALL_PAIR_PROBE_SMALL_MASK: u64 = 511u64;
+const CALL_PAIR_PROBE_WIDE_CAP: u64 = 2048u64;
+const CALL_PAIR_PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_call_pair_slot(
+    public_machine: u64,
+    call_op_id: u64,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let f0: u64 = public_machine & 65535u64;
+    let f1: u64 = (public_machine >> 16u64) & 65535u64;
+    let f2: u64 = (public_machine >> 32u64) & 65535u64;
+    let f3: u64 = (public_machine >> 48u64) & 65535u64;
+    let s0: u64 = call_op_id & 65535u64;
+    let s1: u64 = (call_op_id >> 16u64) & 65535u64;
+    let s2: u64 = (call_op_id >> 32u64) & 65535u64;
+    let s3: u64 = (call_op_id >> 48u64) & 65535u64;
+    let folded: u64 = (f0 + (f1 * 37u64) + (f2 * 131u64) + (f3 * 257u64) + (s0 * 521u64) + (s1 * 1031u64) + (s2 * 2053u64) + (s3 * 4099u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine call_pair_probe_insert_unique(
+    operations: @[QuotientOperationRow],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires idx < operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let machine_id: u64 = operations[idx].public_machine;
+    let op_id: u64 = operations[idx].call_op_id;
+    let start_slot: u64 = hash_call_pair_slot(machine_id, op_id, mask);
+    step(operations, idx, machine_id, op_id, slots, mask, start_slot, 0u64)
+
+    machine step(
+        operations: @[QuotientOperationRow],
+        idx: u64,
+        machine_id: u64,
+        op_id: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot_index: u64,
+        probe_count: u64
+    ) -> bool8
+        requires idx < operations.length
+            && idx < CALL_PAIR_PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot_index < slots.length
+            && probe_count <= slots.length
+        terminates by slots.length - probe_count {
+        transition probe_count < slots.length {
+            true -> {
+                let encoded: u16 = slots[slot_index];
+                match encoded > 0u16 {
+                    false -> {
+                        slots[slot_index] = (idx as u16) + 1u16;
+                        false
+                    },
+                    true -> {
+                        let stored_index: u64 = (encoded - 1u16) as u64;
+                        match stored_index < idx && operations[stored_index].public_machine == machine_id && operations[stored_index].call_op_id == op_id {
+                            true -> true,
+                            false -> step(operations, idx, machine_id, op_id, slots, mask, (slot_index + 1u64) & mask, probe_count + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+machine call_pair_probe_check_all(
+    operations: @[QuotientOperationRow],
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> bool8
+    requires idx <= operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by operations.length - idx {
+    transition idx < operations.length {
+        true ->
+            match call_pair_probe_insert_unique(operations, idx, slots, mask) {
+                true -> true,
+                false -> call_pair_probe_check_all(operations, idx + 1u64, slots, mask)
+            },
+        false -> false
+    }
+}
+
+machine has_duplicate_call_pair_wide(
+    operations: @[QuotientOperationRow]
+) -> bool8
+    requires operations.length <= CALL_PAIR_PROBE_WIDE_CAP {
+    mutable slots: [u16; 4096];
+    call_pair_probe_check_all(operations, 0u64, @mutable slots[..], CALL_PAIR_PROBE_WIDE_MASK)
+}
+
 public machine has_duplicate_quotient_call_correspondence(
     operations: @[QuotientOperationRow]
 ) -> bool8 {
-    has_duplicate_call_pair_loop(operations, 0u64)
+    match operations.length > CALL_PAIR_PROBE_LINEAR_THRESHOLD && operations.length <= CALL_PAIR_PROBE_SMALL_CAP {
+        true -> {
+            mutable slots: [u16; 512];
+            call_pair_probe_check_all(operations, 0u64, @mutable slots[..], CALL_PAIR_PROBE_SMALL_MASK)
+        },
+        false ->
+            match operations.length > CALL_PAIR_PROBE_SMALL_CAP && operations.length <= CALL_PAIR_PROBE_WIDE_CAP {
+                true -> has_duplicate_call_pair_wide(operations),
+                false -> has_duplicate_call_pair_loop(operations, 0u64)
+            }
+    }
 }
 
 machine param_source_clean_loop(

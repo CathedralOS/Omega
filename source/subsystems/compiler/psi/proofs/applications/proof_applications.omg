@@ -588,6 +588,324 @@ machine lower_bound_decl_dep_row(
     }
 }
 
+const PROBE_LINEAR_THRESHOLD: u64 = 12u64;
+const PROBE_SMALL_CAP: u64 = 256u64;
+const PROBE_SMALL_MASK: u64 = 511u64;
+const PROBE_WIDE_CAP: u64 = 2048u64;
+const PROBE_WIDE_MASK: u64 = 4095u64;
+
+machine hash_u32_probe_slot(
+    value: u32,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let widened: u64 = value as u64;
+    let low_limb: u64 = widened & 65535u64;
+    let high_limb: u64 = (widened >> 16u64) & 65535u64;
+    let folded: u64 = (low_limb + (high_limb * 37u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine u32_probe_contains(
+    values: @[u32],
+    count: u64,
+    slots: @[u16],
+    mask: u64,
+    target: u32
+) -> bool8
+    requires count <= values.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start_slot: u64 = hash_u32_probe_slot(target, mask);
+    step(values, count, slots, mask, target, start_slot, 0u64)
+
+    machine step(
+        values: @[u32],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        target: u32,
+        slot_index: u64,
+        probe_count: u64
+    ) -> bool8
+        requires count <= values.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot_index < slots.length && probe_count <= slots.length
+        terminates by slots.length - probe_count {
+        transition probe_count < slots.length {
+            true -> {
+                let encoded: u16 = slots[slot_index];
+                match encoded > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored_index: u64 = (encoded - 1u16) as u64;
+                        match stored_index < count && values[stored_index] == target {
+                            true -> true,
+                            false -> step(values, count, slots, mask, target, (slot_index + 1u64) & mask, probe_count + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> slice_contains_u32(values, count, target)
+        }
+    }
+}
+
+machine u32_probe_insert(
+    values: @[u32],
+    entry_index: u64,
+    value: u32,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires entry_index < values.length && entry_index <= PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start_slot: u64 = hash_u32_probe_slot(value, mask);
+    step(values, entry_index, value, slots, mask, start_slot, 0u64);
+
+    machine step(
+        values: @[u32],
+        entry_index: u64,
+        value: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot_index: u64,
+        probe_count: u64
+    )
+        requires entry_index < values.length
+            && entry_index <= PROBE_WIDE_CAP
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && slot_index < slots.length
+            && probe_count <= slots.length
+        terminates by slots.length - probe_count {
+        transition probe_count < slots.length {
+            true -> {
+                let encoded: u16 = slots[slot_index];
+                match encoded > 0u16 {
+                    false -> {
+                        slots[slot_index] = (entry_index as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored_index: u64 = (encoded - 1u16) as u64;
+                        match stored_index < entry_index && values[stored_index] == value {
+                            true -> {},
+                            false -> step(values, entry_index, value, slots, mask, (slot_index + 1u64) & mask, probe_count + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine u32_probe_seed(
+    values: @[u32],
+    count: u64,
+    index: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires count <= values.length && count <= PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - index {
+    transition index < count {
+        true -> {
+            u32_probe_insert(values, index, values[index], slots, mask);
+            u32_probe_seed(values, count, index + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine plan_deps_with_slots(
+    decl_deps: @[ProofDeclarationDependencies],
+    row_count: u64,
+    active_symbols: @[u32],
+    rows_sorted: bool8,
+    out: @mutable [u32],
+    seeded_count: u64,
+    seen_slots: @mutable [u16],
+    mask: u64
+) -> u64
+    requires row_count <= decl_deps.length
+        && seeded_count <= out.length
+        && out.length <= PROBE_WIDE_CAP
+        && seen_slots.length > 0u64
+        && mask == seen_slots.length - 1u64
+    ensures result <= out.length {
+    u32_probe_seed(@out[..], seeded_count, 0u64, seen_slots, mask);
+    bfs_loop_indexed(decl_deps, row_count, active_symbols, rows_sorted, out, seen_slots, mask, 0u64, seeded_count)
+
+    machine append_dep_span_indexed(
+        active_symbols: @[u32],
+        dependency_span: SymSpan,
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        written_count: u64
+    ) -> u64
+        requires written_count <= out.length && out.length <= PROBE_WIDE_CAP && seen_slots.length > 0u64 && mask == seen_slots.length - 1u64
+        ensures result <= out.length {
+        let start: u64 = dependency_span.start as u64;
+        let span_length: u64 = dependency_span.len as u64;
+        match start <= active_symbols.length && span_length <= active_symbols.length - start {
+            true -> loop_span(active_symbols, start, span_length, out, seen_slots, mask, 0u64, written_count),
+            false -> written_count
+        }
+
+        machine loop_span(
+            active_symbols: @[u32],
+            start: u64,
+            span_length: u64,
+            out: @mutable [u32],
+            seen_slots: @mutable [u16],
+            mask: u64,
+            element_index: u64,
+            written_count: u64
+        ) -> u64
+            requires start <= active_symbols.length
+                && span_length <= active_symbols.length - start
+                && element_index <= span_length
+                && written_count <= out.length
+                && out.length <= PROBE_WIDE_CAP
+                && seen_slots.length > 0u64
+                && mask == seen_slots.length - 1u64
+            ensures result <= out.length
+            terminates by span_length - element_index {
+            transition element_index < span_length {
+                true -> {
+                    let dependency: u32 = active_symbols[start + element_index];
+                    match written_count < out.length && !u32_probe_contains(@out[..], written_count, @seen_slots[..], mask, dependency) {
+                        true -> {
+                            out[written_count] = dependency;
+                            u32_probe_insert(@out[..], written_count, dependency, seen_slots, mask);
+                            loop_span(active_symbols, start, span_length, out, seen_slots, mask, element_index + 1u64, written_count + 1u64)
+                        },
+                        false -> loop_span(active_symbols, start, span_length, out, seen_slots, mask, element_index + 1u64, written_count)
+                    }
+                },
+                false -> written_count
+            }
+        }
+    }
+
+    machine scan_sorted_rows_indexed(
+        decl_deps: @[ProofDeclarationDependencies],
+        active_symbols: @[u32],
+        owner: u32,
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        row_count: u64,
+        row_index: u64,
+        written_count: u64
+    ) -> u64
+        requires row_count <= decl_deps.length
+            && row_index <= row_count
+            && written_count <= out.length
+            && out.length <= PROBE_WIDE_CAP
+            && seen_slots.length > 0u64
+            && mask == seen_slots.length - 1u64
+        ensures result <= out.length
+        terminates by row_count - row_index {
+        transition row_index < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = decl_deps[row_index];
+                match row.declaration == owner {
+                    true -> {
+                        let next_count: u64 = append_dep_span_indexed(active_symbols, row.dependencies, out, seen_slots, mask, written_count);
+                        scan_sorted_rows_indexed(decl_deps, active_symbols, owner, out, seen_slots, mask, row_count, row_index + 1u64, next_count)
+                    },
+                    false -> written_count
+                }
+            },
+            false -> written_count
+        }
+    }
+
+    machine scan_rows_indexed(
+        decl_deps: @[ProofDeclarationDependencies],
+        active_symbols: @[u32],
+        owner: u32,
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        row_count: u64,
+        row_index: u64,
+        written_count: u64
+    ) -> u64
+        requires row_count <= decl_deps.length
+            && row_index <= row_count
+            && written_count <= out.length
+            && out.length <= PROBE_WIDE_CAP
+            && seen_slots.length > 0u64
+            && mask == seen_slots.length - 1u64
+        ensures result <= out.length
+        terminates by row_count - row_index {
+        transition row_index < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = decl_deps[row_index];
+                let next_count: u64 = match row.declaration == owner {
+                    true -> append_dep_span_indexed(active_symbols, row.dependencies, out, seen_slots, mask, written_count),
+                    false -> written_count
+                };
+                scan_rows_indexed(decl_deps, active_symbols, owner, out, seen_slots, mask, row_count, row_index + 1u64, next_count)
+            },
+            false -> written_count
+        }
+    }
+
+    machine bfs_loop_indexed(
+        decl_deps: @[ProofDeclarationDependencies],
+        row_count: u64,
+        active_symbols: @[u32],
+        rows_sorted: bool8,
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        next_index: u64,
+        written_count: u64
+    ) -> u64
+        requires row_count <= decl_deps.length
+            && next_index <= written_count
+            && written_count <= out.length
+            && out.length <= PROBE_WIDE_CAP
+            && seen_slots.length > 0u64
+            && mask == seen_slots.length - 1u64
+        ensures result <= out.length
+        terminates by out.length - next_index {
+        transition next_index < written_count {
+            true -> {
+                let owner: u32 = out[next_index];
+                let new_count: u64 = match rows_sorted {
+                    true -> {
+                        let start_row: u64 = lower_bound_decl_dep_row(decl_deps, row_count, owner);
+                        scan_sorted_rows_indexed(decl_deps, active_symbols, owner, out, seen_slots, mask, row_count, start_row, written_count)
+                    },
+                    false -> scan_rows_indexed(decl_deps, active_symbols, owner, out, seen_slots, mask, row_count, 0u64, written_count)
+                };
+                match next_index + 1u64 <= new_count {
+                    true -> bfs_loop_indexed(decl_deps, row_count, active_symbols, rows_sorted, out, seen_slots, mask, next_index + 1u64, new_count),
+                    false -> written_count
+                }
+            },
+            false -> written_count
+        }
+    }
+}
+
+machine plan_deps_wide(
+    decl_deps: @[ProofDeclarationDependencies],
+    row_count: u64,
+    active_symbols: @[u32],
+    rows_sorted: bool8,
+    out: @mutable [u32],
+    seeded_count: u64
+) -> u64
+    requires row_count <= decl_deps.length && seeded_count <= out.length && out.length <= PROBE_WIDE_CAP
+    ensures result <= out.length {
+    mutable seen_slots: [u16; 4096];
+    plan_deps_with_slots(decl_deps, row_count, active_symbols, rows_sorted, out, seeded_count, @mutable seen_slots[..], PROBE_WIDE_MASK)
+}
+
 public machine plan_declaration_dependencies_slice(
     decl_deps: @[ProofDeclarationDependencies],
     decl_dep_count: u64,
@@ -600,10 +918,20 @@ public machine plan_declaration_dependencies_slice(
     let seeded_count: u64 = seed_loop(seeds, out, 0u64, 0u64);
     match decl_dep_count == 0u64 || seeded_count == 0u64 || decl_dep_count > decl_deps.length || symbol_count > symbols.length {
         true -> seeded_count,
-        _ -> {
+        false -> {
             let active_symbols: @[u32] = @symbols[0u64..symbol_count];
             let rows_sorted: bool8 = decl_deps_sorted_by_declaration_slice(decl_deps, decl_dep_count);
-            bfs_loop(decl_deps, decl_dep_count, active_symbols, rows_sorted, out, 0u64, seeded_count)
+            match out.length > PROBE_LINEAR_THRESHOLD && out.length <= PROBE_SMALL_CAP {
+                true -> {
+                    mutable seen_slots: [u16; 512];
+                    plan_deps_with_slots(decl_deps, decl_dep_count, active_symbols, rows_sorted, out, seeded_count, @mutable seen_slots[..], PROBE_SMALL_MASK)
+                },
+                false ->
+                    match out.length > PROBE_SMALL_CAP && out.length <= PROBE_WIDE_CAP {
+                        true -> plan_deps_wide(decl_deps, decl_dep_count, active_symbols, rows_sorted, out, seeded_count),
+                        false -> bfs_loop(decl_deps, decl_dep_count, active_symbols, rows_sorted, out, 0u64, seeded_count)
+                    }
+            }
         }
     }
 
@@ -623,9 +951,9 @@ public machine plan_declaration_dependencies_slice(
                         out[written_count] = seeds[seed_index];
                         seed_loop(seeds, out, seed_index + 1u64, written_count + 1u64)
                     },
-                    _ -> written_count
+                    false -> written_count
                 },
-            _ -> written_count
+            false -> written_count
         }
     }
 
@@ -641,7 +969,7 @@ public machine plan_declaration_dependencies_slice(
         let span_length: u64 = dependency_span.len as u64;
         match start <= active_symbols.length && span_length <= active_symbols.length - start {
             true -> loop_span(active_symbols, start, span_length, out, 0u64, written_count),
-            _ -> written_count
+            false -> written_count
         }
 
         machine loop_span(
@@ -666,10 +994,10 @@ public machine plan_declaration_dependencies_slice(
                             out[written_count] = dependency;
                             loop_span(active_symbols, start, span_length, out, element_index + 1u64, written_count + 1u64)
                         },
-                        _ -> loop_span(active_symbols, start, span_length, out, element_index + 1u64, written_count)
+                        false -> loop_span(active_symbols, start, span_length, out, element_index + 1u64, written_count)
                     }
                 },
-                _ -> written_count
+                false -> written_count
             }
         }
     }
@@ -694,10 +1022,10 @@ public machine plan_declaration_dependencies_slice(
                         let next_count: u64 = append_dep_span(active_symbols, row.dependencies, out, written_count);
                         scan_sorted_rows_for_owner(decl_deps, active_symbols, owner, out, row_count, row_index + 1u64, next_count)
                     },
-                    _ -> written_count
+                    false -> written_count
                 }
             },
-            _ -> written_count
+            false -> written_count
         }
     }
 
@@ -718,11 +1046,11 @@ public machine plan_declaration_dependencies_slice(
                 let row: ProofDeclarationDependencies = decl_deps[row_index];
                 let next_count: u64 = match row.declaration == owner {
                     true -> append_dep_span(active_symbols, row.dependencies, out, written_count),
-                    _ -> written_count
+                    false -> written_count
                 };
                 scan_rows_for_owner(decl_deps, active_symbols, owner, out, row_count, row_index + 1u64, next_count)
             },
-            _ -> written_count
+            false -> written_count
         }
     }
 
@@ -746,14 +1074,14 @@ public machine plan_declaration_dependencies_slice(
                         let start_row: u64 = lower_bound_decl_dep_row(decl_deps, row_count, owner);
                         scan_sorted_rows_for_owner(decl_deps, active_symbols, owner, out, row_count, start_row, written_count)
                     },
-                    _ -> scan_rows_for_owner(decl_deps, active_symbols, owner, out, row_count, 0u64, written_count)
+                    false -> scan_rows_for_owner(decl_deps, active_symbols, owner, out, row_count, 0u64, written_count)
                 };
                 match next_index + 1u64 <= new_count {
                     true -> bfs_loop(decl_deps, row_count, active_symbols, rows_sorted, out, next_index + 1u64, new_count),
-                    _ -> written_count
+                    false -> written_count
                 }
             },
-            _ -> written_count
+            false -> written_count
         }
     }
 }
@@ -765,6 +1093,121 @@ public machine plan_declaration_dependencies(
 ) -> u64
     ensures result <= out.length {
     plan_declaration_dependencies_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
+}
+
+machine retain_signatures_with_slots(
+    decl_deps: @[ProofDeclarationDependencies],
+    active_symbols: @[u32],
+    out: @mutable [u32],
+    row_count: u64,
+    initial_count: u64,
+    seen_slots: @mutable [u16],
+    mask: u64
+) -> u64
+    requires row_count <= decl_deps.length
+        && initial_count <= out.length
+        && out.length <= PROBE_WIDE_CAP
+        && seen_slots.length > 0u64
+        && mask == seen_slots.length - 1u64
+    ensures result <= out.length {
+    u32_probe_seed(@out[..], initial_count, 0u64, seen_slots, mask);
+    row_loop(decl_deps, active_symbols, out, seen_slots, mask, row_count, 0u64, initial_count)
+
+    machine append_all_indexed(
+        active_symbols: @[u32],
+        signature_span: SymSpan,
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        written_count: u64
+    ) -> u64
+        requires written_count <= out.length && out.length <= PROBE_WIDE_CAP && seen_slots.length > 0u64 && mask == seen_slots.length - 1u64
+        ensures result <= out.length {
+        let start: u64 = signature_span.start as u64;
+        let span_length: u64 = signature_span.len as u64;
+        match start <= active_symbols.length && span_length <= active_symbols.length - start {
+            true -> copy_loop(active_symbols, start, span_length, out, seen_slots, mask, 0u64, written_count),
+            false -> written_count
+        }
+
+        machine copy_loop(
+            active_symbols: @[u32],
+            start: u64,
+            span_length: u64,
+            out: @mutable [u32],
+            seen_slots: @mutable [u16],
+            mask: u64,
+            element_index: u64,
+            written_count: u64
+        ) -> u64
+            requires start <= active_symbols.length
+                && span_length <= active_symbols.length - start
+                && element_index <= span_length
+                && written_count <= out.length
+                && out.length <= PROBE_WIDE_CAP
+                && seen_slots.length > 0u64
+                && mask == seen_slots.length - 1u64
+            ensures result <= out.length
+            terminates by span_length - element_index {
+            transition element_index < span_length {
+                true ->
+                    match written_count < out.length {
+                        true -> {
+                            let symbol: u32 = active_symbols[start + element_index];
+                            out[written_count] = symbol;
+                            u32_probe_insert(@out[..], written_count, symbol, seen_slots, mask);
+                            copy_loop(active_symbols, start, span_length, out, seen_slots, mask, element_index + 1u64, written_count + 1u64)
+                        },
+                        false -> written_count
+                    },
+                false -> written_count
+            }
+        }
+    }
+
+    machine row_loop(
+        decl_deps: @[ProofDeclarationDependencies],
+        active_symbols: @[u32],
+        out: @mutable [u32],
+        seen_slots: @mutable [u16],
+        mask: u64,
+        row_count: u64,
+        row_index: u64,
+        written_count: u64
+    ) -> u64
+        requires row_count <= decl_deps.length
+            && row_index <= row_count
+            && written_count <= out.length
+            && out.length <= PROBE_WIDE_CAP
+            && seen_slots.length > 0u64
+            && mask == seen_slots.length - 1u64
+        ensures result <= out.length
+        terminates by row_count - row_index {
+        transition row_index < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = decl_deps[row_index];
+                let next_count: u64 = match u32_probe_contains(@out[..], written_count, @seen_slots[..], mask, row.declaration) {
+                    true -> append_all_indexed(active_symbols, row.signatures, out, seen_slots, mask, written_count),
+                    false -> written_count
+                };
+                row_loop(decl_deps, active_symbols, out, seen_slots, mask, row_count, row_index + 1u64, next_count)
+            },
+            false -> written_count
+        }
+    }
+}
+
+machine retain_signatures_wide(
+    decl_deps: @[ProofDeclarationDependencies],
+    active_symbols: @[u32],
+    out: @mutable [u32],
+    row_count: u64,
+    initial_count: u64
+) -> u64
+    requires row_count <= decl_deps.length && initial_count <= out.length && out.length <= PROBE_WIDE_CAP
+    ensures result <= out.length {
+    mutable seen_slots: [u16; 4096];
+    retain_signatures_with_slots(decl_deps, active_symbols, out, row_count, initial_count, @mutable seen_slots[..], PROBE_WIDE_MASK)
 }
 
 machine retain_signatures_slice(
@@ -779,7 +1222,20 @@ machine retain_signatures_slice(
     ensures result <= out.length {
     match decl_dep_count == 0u64 || initial_count == 0u64 || decl_dep_count > decl_deps.length || symbol_count > symbols.length {
         true -> initial_count,
-        _ -> row_loop(decl_deps, @symbols[0u64..symbol_count], out, decl_dep_count, 0u64, initial_count)
+        false -> {
+            let active_symbols: @[u32] = @symbols[0u64..symbol_count];
+            match out.length > PROBE_LINEAR_THRESHOLD && out.length <= PROBE_SMALL_CAP {
+                true -> {
+                    mutable seen_slots: [u16; 512];
+                    retain_signatures_with_slots(decl_deps, active_symbols, out, decl_dep_count, initial_count, @mutable seen_slots[..], PROBE_SMALL_MASK)
+                },
+                false ->
+                    match out.length > PROBE_SMALL_CAP && out.length <= PROBE_WIDE_CAP {
+                        true -> retain_signatures_wide(decl_deps, active_symbols, out, decl_dep_count, initial_count),
+                        false -> row_loop(decl_deps, active_symbols, out, decl_dep_count, 0u64, initial_count)
+                    }
+            }
+        }
     }
 
     machine append_all(
@@ -794,7 +1250,7 @@ machine retain_signatures_slice(
         let span_length: u64 = signature_span.len as u64;
         match start <= active_symbols.length && span_length <= active_symbols.length - start {
             true -> copy_loop(active_symbols, start, span_length, out, 0u64, written_count),
-            _ -> written_count
+            false -> written_count
         }
 
         machine copy_loop(
@@ -818,9 +1274,9 @@ machine retain_signatures_slice(
                             out[written_count] = active_symbols[start + element_index];
                             copy_loop(active_symbols, start, span_length, out, element_index + 1u64, written_count + 1u64)
                         },
-                        _ -> written_count
+                        false -> written_count
                     },
-                _ -> written_count
+                false -> written_count
             }
         }
     }
@@ -841,11 +1297,11 @@ machine retain_signatures_slice(
                 let row: ProofDeclarationDependencies = decl_deps[row_index];
                 let next_count: u64 = match slice_contains_u32(out, written_count, row.declaration) {
                     true -> append_all(active_symbols, row.signatures, out, written_count),
-                    _ -> written_count
+                    false -> written_count
                 };
                 row_loop(decl_deps, active_symbols, out, row_count, row_index + 1u64, next_count)
             },
-            _ -> written_count
+            false -> written_count
         }
     }
 }
@@ -872,6 +1328,61 @@ public machine plan_declaration_closure(
     plan_declaration_closure_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
 }
 
+machine filter_out_machines_with_slots(
+    machines: @[u32],
+    machine_slots: @mutable [u16],
+    mask: u64,
+    out: @mutable [u32],
+    total_count: u64
+) -> u64
+    requires machines.length <= PROBE_WIDE_CAP && total_count <= out.length && machine_slots.length > 0u64 && mask == machine_slots.length - 1u64
+    ensures result <= out.length {
+    u32_probe_seed(machines, machines.length, 0u64, machine_slots, mask);
+    filter_loop(machines, @machine_slots[..], mask, out, total_count, 0u64, 0u64)
+
+    machine filter_loop(
+        machines: @[u32],
+        machine_slots: @[u16],
+        mask: u64,
+        out: @mutable [u32],
+        total_count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires total_count <= out.length
+            && read_index <= total_count
+            && write_index <= read_index
+            && machine_slots.length > 0u64
+            && mask == machine_slots.length - 1u64
+        ensures result <= out.length
+        terminates by total_count - read_index {
+        transition read_index < total_count {
+            true -> {
+                let declaration: u32 = out[read_index];
+                match !u32_probe_contains(machines, machines.length, machine_slots, mask, declaration) {
+                    true -> {
+                        out[write_index] = declaration;
+                        filter_loop(machines, machine_slots, mask, out, total_count, read_index + 1u64, write_index + 1u64)
+                    },
+                    false -> filter_loop(machines, machine_slots, mask, out, total_count, read_index + 1u64, write_index)
+                }
+            },
+            false -> write_index
+        }
+    }
+}
+
+machine filter_out_machines_wide(
+    machines: @[u32],
+    out: @mutable [u32],
+    total_count: u64
+) -> u64
+    requires machines.length <= PROBE_WIDE_CAP && total_count <= out.length
+    ensures result <= out.length {
+    mutable machine_slots: [u16; 4096];
+    filter_out_machines_with_slots(machines, @mutable machine_slots[..], PROBE_WIDE_MASK, out, total_count)
+}
+
 public machine plan_declaration_membership_slice(
     decl_deps: @[ProofDeclarationDependencies],
     decl_dep_count: u64,
@@ -882,7 +1393,17 @@ public machine plan_declaration_membership_slice(
 ) -> u64
     ensures result <= out.length {
     let dependency_count: u64 = plan_declaration_dependencies_slice(decl_deps, decl_dep_count, symbols, symbol_count, machines, out);
-    let kept_count: u64 = filter_out_machines(machines, out, dependency_count, 0u64, 0u64);
+    let kept_count: u64 = match machines.length > PROBE_LINEAR_THRESHOLD && machines.length <= PROBE_SMALL_CAP && dependency_count > PROBE_LINEAR_THRESHOLD {
+        true -> {
+            mutable machine_slots: [u16; 512];
+            filter_out_machines_with_slots(machines, @mutable machine_slots[..], PROBE_SMALL_MASK, out, dependency_count)
+        },
+        false ->
+            match machines.length > PROBE_SMALL_CAP && machines.length <= PROBE_WIDE_CAP && dependency_count > PROBE_LINEAR_THRESHOLD {
+                true -> filter_out_machines_wide(machines, out, dependency_count),
+                false -> filter_out_machines(machines, out, dependency_count, 0u64, 0u64)
+            }
+    };
     retain_signatures_slice(decl_deps, decl_dep_count, symbols, symbol_count, out, kept_count)
 
     machine filter_out_machines(
@@ -903,10 +1424,10 @@ public machine plan_declaration_membership_slice(
                         out[write_index] = declaration;
                         filter_out_machines(machines, out, total_count, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> filter_out_machines(machines, out, total_count, read_index + 1u64, write_index)
+                    false -> filter_out_machines(machines, out, total_count, read_index + 1u64, write_index)
                 }
             },
-            _ -> write_index
+            false -> write_index
         }
     }
 }
