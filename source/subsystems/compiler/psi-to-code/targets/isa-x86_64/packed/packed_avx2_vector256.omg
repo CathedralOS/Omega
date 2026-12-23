@@ -459,6 +459,7 @@ public machine encode_avx2_pack_or_narrow_linear(
 public data Avx2UnaryShiftWidenConvertKind [copy] {
     case ShiftRightArithmeticI16x16;
     case ShiftLeftI16x16;
+    case ShiftRightLogicalI16x16;
     case ShiftRightArithmeticI32x8;
     case ShiftRightLogicalI32x8;
     case WidenU8x16ToI16x16;
@@ -486,6 +487,8 @@ public machine encode_avx2_unary_shift_widen_or_convert(
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 4u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftLeftI16x16 ->
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 6u8, destination_register, source_register, shift_count),
+                Avx2UnaryShiftWidenConvertKind::ShiftRightLogicalI16x16 ->
+                    |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 113u8, 2u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftRightArithmeticI32x8 ->
                     |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, destination_register, source_register, shift_count),
                 Avx2UnaryShiftWidenConvertKind::ShiftRightLogicalI32x8 ->
@@ -505,6 +508,19 @@ public machine encode_avx2_unary_shift_widen_or_convert(
             };
             |ps|::append_vex_spec(output, 0u64, spec)
         }
+    }
+}
+
+// Mirrors `PackedMovemaskU8x32Reg` (`VpmovmskbYmm`: VEX.256.66.0F.WIG D7 /r).
+public machine encode_avx2_movemask_u8x32(
+    source_ymm: u8,
+    destination_gpr: u8,
+    output: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= output.length {
+    transition source_ymm < 16u8 && destination_gpr < 16u8 {
+        false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
+        true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 215u8, destination_gpr, 0u8, source_ymm))
     }
 }
 

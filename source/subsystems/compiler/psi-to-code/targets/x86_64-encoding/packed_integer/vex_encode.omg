@@ -341,6 +341,7 @@ public machine vex_spec_of(
             |pt|::OP_VPSLLD_IMM_YMM -> vex_reg_imm(1u8, 1u8, false, true, 114u8, 6u8, r0, r1, imm),
             |pt|::OP_VCVTDQ2PS_YMM -> vex_reg(1u8, 0u8, false, true, 91u8, r0, 0u8, r1),
             |pt|::OP_VCVTTPS2DQ_YMM -> vex_reg(1u8, 2u8, false, true, 91u8, r0, 0u8, r1),
+            |pt|::OP_VPMOVMSKB_YMM -> vex_reg(1u8, 1u8, false, true, 215u8, r0, 0u8, r1),
             _ -> |pt|::vex_none()
         }
     }

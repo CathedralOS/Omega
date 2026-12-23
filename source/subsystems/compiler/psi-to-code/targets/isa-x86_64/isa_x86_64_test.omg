@@ -1443,6 +1443,26 @@ public machine test_packed_avx2_vector256(
         16u8,
         @mutable bufs.sel_buf[..]
     ).ok);
+    let srl16: |sfe|::AppendResult = |pa256|::encode_avx2_unary_shift_widen_or_convert(
+        |pa256|::Avx2UnaryShiftWidenConvertKind::ShiftRightLogicalI16x16,
+        2u8,
+        3u8,
+        4u8,
+        @mutable bufs.sel_buf[..]
+    );
+    assert_true(srl16.ok && srl16.next_len == 5u64 && bufs.sel_buf[0u64] == 0xc5u8 && bufs.sel_buf[1u64] == 0xe5u8 && bufs.sel_buf[2u64] == 0x71u8
+        && bufs.sel_buf[3u64] == 0xd2u8 && bufs.sel_buf[4u64] == 0x04u8);
+    assert_true(!|pa256|::encode_avx2_unary_shift_widen_or_convert(
+        |pa256|::Avx2UnaryShiftWidenConvertKind::ShiftRightLogicalI16x16,
+        2u8,
+        3u8,
+        16u8,
+        @mutable bufs.sel_buf[..]
+    ).ok);
+    let mm32_avx: |sfe|::AppendResult = |pa256|::encode_avx2_movemask_u8x32(6u8, 8u8, @mutable bufs.sel_buf[..]);
+    assert_true(mm32_avx.ok && mm32_avx.next_len == 4u64 && bufs.sel_buf[0u64] == 0xc5u8 && bufs.sel_buf[1u64] == 0x7du8 && bufs.sel_buf[2u64] == 0xd7u8
+        && bufs.sel_buf[3u64] == 0xc6u8);
+    assert_true(!|pa256|::encode_avx2_movemask_u8x32(16u8, 0u8, @mutable bufs.sel_buf[..]).ok);
 
     // Software AVX2 byte dot (12 insns: signed ends with vpsubd+vpaddd, unsigned with vpaddd+vpaddd) and VNNI VEX dot (8 insns).
     let sdot_sw: |sfe|::AppendResult = |pa256|::encode_avx2_byte_dot_software(true, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, @mutable bufs.sel_buf[..]);

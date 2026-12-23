@@ -216,6 +216,13 @@ public machine test_vex128_and_vex256_round_trips()
     round_trip(|pt|::insn_rrri(|pt|::OP_VPBLENDD_YMM, 10u8, 11u8, 12u8, 170u8));
     round_trip(|pt|::insn_mem(|pt|::OP_VPBROADCASTQ_YMM_LOAD, 13u8, 14u8, 64i32));
     round_trip(|pt|::insn_mem(|pt|::OP_VBROADCASTI128_LOAD, 15u8, 4u8, -256i32));
+    let mm_ymm: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_VPMOVMSKB_YMM, 8u8, 6u8));
+    assert_true(mm_ymm.ok && mm_ymm.len == 4u8 && mm_ymm.bytes[0u64] == 0xc5u8 && mm_ymm.bytes[1u64] == 0x7du8 && mm_ymm.bytes[2u64] == 0xd7u8
+        && mm_ymm.bytes[3u64] == 0xc6u8);
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVMSKB_YMM, 0u8, 0u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVMSKB_YMM, 8u8, 6u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVMSKB_YMM, 7u8, 15u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVMSKB_YMM, 15u8, 11u8));
 
     // Negative cases: predicate >= 32, shift >= 16, non-canonical 3-byte VEX for map=1 w=0 rm<8.
     assert_true(!|pi|::encode_instruction(|pt|::insn_rrri(|pt|::OP_VCMPPS, 0u8, 1u8, 2u8, 32u8)).ok);
@@ -488,17 +495,7 @@ public machine test_evex_ymm_and_zmm_encodings()
     let zmm_vec_6: [u8; 6] = [98u8, 2u8, 53u8, 64u8, 80u8, 199u8];
     let zmm_vec_7: [u8; 6] = [98u8, 129u8, 124u8, 72u8, 16u8, 199u8];
     let zmm_vec_8: [u8; 11] = [
-        98u8,
-        193u8,
-        124u8,
-        72u8,
-        16u8,
-        132u8,
-        36u8,
-        192u8,
-        255u8,
-        255u8,
-        255u8
+        98u8, 193u8, 124u8, 72u8, 16u8, 132u8, 36u8, 192u8, 255u8, 255u8, 255u8
     ];
     let zmm_vec_9: [u8; 6] = [98u8, 241u8, 124u8, 72u8, 16u8, 8u8];
     let zmm_vec_10: [u8; 7] = [98u8, 241u8, 124u8, 72u8, 17u8, 85u8, 0u8];
