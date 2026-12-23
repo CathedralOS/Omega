@@ -101,7 +101,7 @@ machine argument_bound(
         caller == 0 || caller > program.machine_count || caller > program.machines.length || field == 0 || block_local >= workspace.dominators.length -> false,
         |records|::proves(program, facts, verdict, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
             true,
-        load.op != |ir|::OP_LOAD_LOCAL || !owned_record(program, facts, load) -> false,
+        |types|::type_kind(@facts.pool, load.type_id) != |types|::TY_KIND_DATA -> false,
         _ -> {
             let param: u32 = match length {
                 true -> |bounds|::stable_collection_local(program, facts, limit),
@@ -475,8 +475,17 @@ machine visit_call_record(
             false -> {
                 let eb: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
                 let actual_arg: u32 = |records|::result_bound_argument(program, call_inst, callee_slot, goal.prefix_offsets[0], eb);
-                transition actual_arg == 0 {
-                    true ->
+                // A constant upper endpoint can discharge this obligation
+                // independently of the caller's unsigned count or length.
+                let zero: bool8 = eb.owner == callee_slot && eb.param_local == 0 && eb.prefix_depth == 1 && eb.prefix_offsets[0] == goal.prefix_offsets[0]
+                    && !eb.has_index && eb.suffix_depth == 0 && eb.upper && eb.value_param == 0 && eb.result_peer == 0 && !eb.value_param_is_length
+                    && eb.endpoint == match eb.strict {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                transition {
+                    zero -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                    actual_arg == 0 ->
                         scan_callee_bounds(
                             program,
                             facts,
@@ -493,7 +502,7 @@ machine visit_call_record(
                             index + 1u64,
                             limit
                         ),
-                    false -> {
+                    _ -> {
                         match eb.value_param_is_length {
                             true -> {
                                 let owner_id: u32 = match goal.owner < 4294967295u64 {

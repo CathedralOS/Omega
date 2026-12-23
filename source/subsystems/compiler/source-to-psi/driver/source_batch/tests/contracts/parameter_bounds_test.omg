@@ -2739,3 +2739,67 @@ public machine test_reverse_collection_indices()
     expect("machine back(s: @[u8]) -> u8 { s[s.length - 0u64 - 0u64] }", bounds, @mutable workspace);
     expect("machine back(s: @[u8], i: u64) -> u8 { transition i < s.length { true -> s[s.length -% i -% 1u64], false -> 0 } }", bounds, @mutable workspace);
 }
+
+public machine test_constant_result_field_paths()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bad: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    expect("data R [copy] { x: u64; y: u64; } machine make() -> R ensures result.x == 0u64 && result.y == 0u64 { R { x: 0, y: 0 } }", ok, @mutable workspace);
+    check(!workspace.lowered.residual_ensures[0] && workspace.lowered.ensures_field_bound_count == 2);
+    expect("data R [copy] { x: u64; y: u64; } machine make() -> R ensures result.x == 0u64 && result.y == 0u64 { R { x: 0, y: 1 } }", bad, @mutable workspace);
+    expect(
+        "data R [copy] { x: u64; } data S [copy] { row: R; } machine make() -> S ensures result.row.x == 7 { S { row: R { x: 7 } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; } data S [copy] { row: R; } machine make() -> S ensures result.row.x == 7 { S { row: R { x: 6 } } }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; } data S [copy] { rows: [R; 2]; } machine make(y: u64) -> S ensures result.rows[0].x == 7 && result.rows[1].x == y { S { rows: [R { x: 7 }, R { x: y }] } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; } data S [copy] { rows: [R; 2]; } machine make(y: u64) -> S ensures result.rows[0].x == 7 && result.rows[1].x == y { S { rows: [R { x: 8 }, R { x: y }] } }",
+        bad,
+        @mutable workspace
+    );
+}
+
+public machine test_joined_record_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let bad: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data R [copy] { n: u64; } machine reset() -> R ensures result.n == 0 { R { n: 0 } } machine take(r: R, s: @[u8]) requires r.n <= s.length {} machine use_value(r: R, s: @[u8]) requires r.n <= s.length { let next: R = match r.n < s.length { true -> { mutable advanced: R = r; advanced.n = r.n + 1; advanced }, false -> reset() }; take(next, s); }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine reset() -> R ensures result.n < 1 { R { n: 0 } } machine take(r: R, s: @[u8]) requires r.n <= s.length {} machine use_value(r: R, s: @[u8]) requires r.n <= s.length { let next: R = match r.n < s.length { true -> { mutable advanced: R = r; advanced.n = r.n + 1; advanced }, false -> reset() }; take(next, s); }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine reset() -> R ensures result.n <= 1 { R { n: 1 } } machine take(r: R, s: @[u8]) requires r.n <= s.length {} machine use_value(r: R, s: @[u8]) requires r.n <= s.length { let next: R = match r.n < s.length { true -> { mutable advanced: R = r; advanced.n = r.n + 1; advanced }, false -> reset() }; take(next, s); }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { n: u64; } machine reset() -> R ensures result.n >= 0 { R { n: 1 } } machine take(r: R, s: @[u8]) requires r.n <= s.length {} machine use_value(r: R, s: @[u8]) requires r.n <= s.length { let next: R = match r.n < s.length { true -> { mutable advanced: R = r; advanced.n = r.n + 1; advanced }, false -> reset() }; take(next, s); }",
+        bad,
+        @mutable workspace
+    );
+    expect(
+        "data R [copy] { x: u64; n: u64; } machine reset() -> R ensures result.x == 0 { R { x: 0, n: 1 } } machine take(r: R, s: @[u8]) requires r.n <= s.length {} machine use_value(s: @[u8]) { take(reset(), s); }",
+        bad,
+        @mutable workspace
+    );
+}
