@@ -23,15 +23,6 @@ public machine prepare_opaque_carriers(
     |op|::prepare_opaque_carriers(selections, record_sources, out_carriers)
 }
 
-public machine sort_and_dedup_opaque_carriers(
-    carriers: @mutable [|op|::OpaqueCarrierEntry],
-    count: u64
-) -> u64
-    requires count <= carriers.length
-    ensures result <= count {
-    |op|::sort_and_dedup_opaque_carriers(carriers, count)
-}
-
 public machine sort_and_dedup_opaque_carriers_with_scratch(
     carriers: @mutable [|op|::OpaqueCarrierEntry],
     count: u64,

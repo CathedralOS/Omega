@@ -374,51 +374,6 @@ public machine validate_target_geometry(
     }
 }
 
-machine insert_target_fact_down(
-    rows: @mutable [TargetFactsRow],
-    entry: TargetFactsRow,
-    insert_index: u64
-)
-    requires insert_index < rows.length
-    terminates by insert_index {
-    match insert_index == 0u64 {
-        true -> {
-            rows[0u64] = entry;
-        },
-        false -> {
-            let prev_index: u64 = insert_index - 1u64;
-            let prev_row: TargetFactsRow = rows[prev_index];
-            match prev_row.target_id <= entry.target_id {
-                true -> {
-                    rows[insert_index] = entry;
-                },
-                false -> {
-                    rows[insert_index] = prev_row;
-                    insert_target_fact_down(rows, entry, prev_index)
-                }
-            }
-        }
-    }
-}
-
-machine sort_target_facts_loop(
-    rows: @mutable [TargetFactsRow],
-    count: u64,
-    cursor: u64
-)
-    requires count <= rows.length
-    requires cursor <= count
-    terminates by count - cursor {
-    match cursor >= count {
-        true -> {},
-        false -> {
-            let entry: TargetFactsRow = rows[cursor];
-            insert_target_fact_down(rows, entry, cursor);
-            sort_target_facts_loop(rows, count, cursor + 1u64)
-        }
-    }
-}
-
 machine dedup_sorted_target_facts_loop(
     rows: @mutable [TargetFactsRow],
     count: u64,
@@ -465,29 +420,6 @@ machine target_facts_nondecreasing_loop(
                 true -> target_facts_nondecreasing_loop(rows, count, idx + 1u64),
                 false -> false
             }
-    }
-}
-
-// Sorts target layout rows into strictly increasing target_id order and deduplicates
-// repeated target profiles in place, keeping the first occurrence for each target_id.
-// Mirrors `matching_entries.sort_by(...)` + `dedup_by(...)` in side_table_lowering.rs.
-public machine sort_and_dedup_target_facts(
-    rows: @mutable [TargetFactsRow],
-    count: u64
-) -> u64
-    requires count <= rows.length
-    ensures result <= count {
-    match count <= 1u64 {
-        true -> count,
-        false -> {
-            match target_facts_nondecreasing_loop(@rows[..], count, 1u64) {
-                true -> {},
-                false -> {
-                    sort_target_facts_loop(rows, count, 1u64);
-                }
-            };
-            dedup_sorted_target_facts_loop(rows, count, 0u64, 0u64)
-        }
     }
 }
 

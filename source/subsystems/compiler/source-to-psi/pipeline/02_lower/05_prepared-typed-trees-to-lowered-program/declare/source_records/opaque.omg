@@ -621,51 +621,6 @@ public machine publish_opaque_carriers(
     }
 }
 
-machine insert_opaque_carrier_down(
-    carriers: @mutable [OpaqueCarrierEntry],
-    entry: OpaqueCarrierEntry,
-    insert_index: u64
-)
-    requires insert_index < carriers.length
-    terminates by insert_index {
-    match insert_index == 0u64 {
-        true -> {
-            carriers[0u64] = entry;
-        },
-        false -> {
-            let prev_index: u64 = insert_index - 1u64;
-            let prev_entry: OpaqueCarrierEntry = carriers[prev_index];
-            match prev_entry.opaque_type_id <= entry.opaque_type_id {
-                true -> {
-                    carriers[insert_index] = entry;
-                },
-                false -> {
-                    carriers[insert_index] = prev_entry;
-                    insert_opaque_carrier_down(carriers, entry, prev_index)
-                }
-            }
-        }
-    }
-}
-
-machine sort_opaque_carriers_loop(
-    carriers: @mutable [OpaqueCarrierEntry],
-    count: u64,
-    cursor: u64
-)
-    requires count <= carriers.length
-    requires cursor <= count
-    terminates by count - cursor {
-    match cursor >= count {
-        true -> {},
-        false -> {
-            let entry: OpaqueCarrierEntry = carriers[cursor];
-            insert_opaque_carrier_down(carriers, entry, cursor);
-            sort_opaque_carriers_loop(carriers, count, cursor + 1u64)
-        }
-    }
-}
-
 machine dedup_sorted_opaque_carriers_loop(
     carriers: @mutable [OpaqueCarrierEntry],
     count: u64,
@@ -712,29 +667,6 @@ machine opaque_carriers_nondecreasing_loop(
                 true -> opaque_carriers_nondecreasing_loop(carriers, count, idx + 1u64),
                 false -> false
             }
-    }
-}
-
-// Sorts opaque carrier entries by `opaque_type_id` and deduplicates repeated
-// opaque declarations in place, matching `pairs.sort_by_key` + `dedup_by_key`
-// in `side_table_lowering.rs`.
-public machine sort_and_dedup_opaque_carriers(
-    carriers: @mutable [OpaqueCarrierEntry],
-    count: u64
-) -> u64
-    requires count <= carriers.length
-    ensures result <= count {
-    match count <= 1u64 {
-        true -> count,
-        false -> {
-            match opaque_carriers_nondecreasing_loop(@carriers[..], count, 1u64) {
-                true -> {},
-                false -> {
-                    sort_opaque_carriers_loop(carriers, count, 1u64);
-                }
-            };
-            dedup_sorted_opaque_carriers_loop(carriers, count, 0u64, 0u64)
-        }
     }
 }
 
