@@ -220,10 +220,22 @@ machine is_hex_digit(
     |identifiers|::is_digit(current_byte) || (current_byte >= 97 && current_byte <= 102) || (current_byte >= 65 && current_byte <= 70)
 }
 
+const WS_LUT: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
 machine is_whitespace_byte(
     current_byte: u8
 ) -> bool8 {
-    current_byte == 32 || current_byte == 9 || current_byte == 13 || current_byte == 10
+    WS_LUT[current_byte as u64] != 0u8
 }
 
 data ScanStep [copy] {
@@ -586,7 +598,8 @@ data ModelState [copy] {
 }
 
 // Single-pass scanner that builds the flat `CodeToken[]` + `Comment[]` model
-// directly from `src` bytes with zero intermediate token buffer or heap Vecs.
+// directly from `src` bytes with zero intermediate token buffer, heap Vecs,
+// or per-token 72-byte `ModelState` value copies.
 public machine build_token_model(
     source_bytes: @[u8],
     tokens: @mutable [CodeToken],
@@ -596,7 +609,7 @@ public machine build_token_model(
     transition utf8_error_pos < source_bytes.length {
         true -> metadata_error_result(STREAM_ERR_UTF8, utf8_error_pos),
         _ -> {
-            let initial_state: ModelState = ModelState {
+            mutable state: ModelState = ModelState {
                 pos: 0,
                 tok_cnt: 0,
                 cmt_cnt: 0,
@@ -611,33 +624,32 @@ public machine build_token_model(
                 err_code: STREAM_OK,
                 ok: true
             };
-            loop_scan(source_bytes, tokens, comments, initial_state)
+            loop_scan(source_bytes, tokens, comments, 0u64, @mutable state)
         }
     }
 
     machine mark_scan_error(
+        model_state: @mutable ModelState,
         code: u8,
         byte_position: u64
-    ) -> ModelState {
-        ModelState {
-            pos: byte_position,
-            tok_cnt: 0,
-            cmt_cnt: 0,
-            pend_lead_start: 0,
-            pend_lead_len: 0,
-            pend_inl_start: 0,
-            pend_inl_len: 0,
-            nl_prev_code: 0,
-            nl_last_trivia: 0,
-            saw_trivia: false,
-            err_pos: byte_position,
-            err_code: code,
-            ok: false
-        }
+    ) {
+        model_state.pos = byte_position;
+        model_state.tok_cnt = 0;
+        model_state.cmt_cnt = 0;
+        model_state.pend_lead_start = 0;
+        model_state.pend_lead_len = 0;
+        model_state.pend_inl_start = 0;
+        model_state.pend_inl_len = 0;
+        model_state.nl_prev_code = 0;
+        model_state.nl_last_trivia = 0;
+        model_state.saw_trivia = false;
+        model_state.err_pos = byte_position;
+        model_state.err_code = code;
+        model_state.ok = false;
     }
 
     machine finish_token_model(
-        model_state: ModelState
+        model_state: @ModelState
     ) -> TokenModelMeta {
         TokenModelMeta {
             token_count: model_state.tok_cnt,
@@ -656,22 +668,23 @@ public machine build_token_model(
         source_bytes: @[u8],
         tokens: @mutable [CodeToken],
         comments: @mutable [Comment],
-        model_state: ModelState
+        byte_position: u64,
+        model_state: @mutable ModelState
     ) -> TokenModelMeta
-        requires model_state.pos <= source_bytes.length
-        terminates by source_bytes.length - model_state.pos {
-        transition model_state.pos < source_bytes.length {
+        requires byte_position <= source_bytes.length
+        terminates by source_bytes.length - byte_position {
+        transition byte_position < source_bytes.length {
             true -> {
-                let next_state: ModelState = dispatch(source_bytes, tokens, comments, model_state);
-                let next_pos: u64 = next_state.pos;
-                transition next_state.ok {
+                dispatch(source_bytes, tokens, comments, byte_position, model_state);
+                let next_pos: u64 = model_state.pos;
+                transition model_state.ok {
                     true -> {
-                        transition next_pos <= source_bytes.length && source_bytes.length - next_pos < source_bytes.length - model_state.pos {
-                            true -> loop_scan(source_bytes, tokens, comments, next_state),
-                            _ -> metadata_error_result(STREAM_ERR_LEX, model_state.pos)
+                        transition next_pos <= source_bytes.length && source_bytes.length - next_pos < source_bytes.length - byte_position {
+                            true -> loop_scan(source_bytes, tokens, comments, next_pos, model_state),
+                            _ -> metadata_error_result(STREAM_ERR_LEX, byte_position)
                         }
                     },
-                    _ -> metadata_error_result(next_state.err_code, next_state.err_pos)
+                    _ -> metadata_error_result(model_state.err_code, model_state.err_pos)
                 }
             },
             _ -> finish_token_model(model_state)
@@ -682,10 +695,10 @@ public machine build_token_model(
         source_bytes: @[u8],
         tokens: @mutable [CodeToken],
         comments: @mutable [Comment],
-        model_state: ModelState
-    ) -> ModelState
-        requires model_state.pos < source_bytes.length {
-        let byte_position: u64 = model_state.pos;
+        byte_position: u64,
+        model_state: @mutable ModelState
+    )
+        requires byte_position < source_bytes.length {
         let first_byte: u8 = source_bytes[byte_position];
         let has_second_byte: bool8 = byte_position + 1 < source_bytes.length;
         let second_byte: u8 = match has_second_byte {
@@ -695,61 +708,50 @@ public machine build_token_model(
         transition {
             is_whitespace_byte(first_byte) -> {
                 let whitespace_scan: WsScan = scan_whitespace(source_bytes, byte_position, 0);
-                ModelState {
-                    pos: whitespace_scan.next_pos,
-                    tok_cnt: model_state.tok_cnt,
-                    cmt_cnt: model_state.cmt_cnt,
-                    pend_lead_start: model_state.pend_lead_start,
-                    pend_lead_len: model_state.pend_lead_len,
-                    pend_inl_start: model_state.pend_inl_start,
-                    pend_inl_len: model_state.pend_inl_len,
-                    nl_prev_code: add_newline_capped(model_state.nl_prev_code, whitespace_scan.nl_count),
-                    nl_last_trivia: add_newline_capped(model_state.nl_last_trivia, whitespace_scan.nl_count),
-                    saw_trivia: true,
-                    err_pos: 0,
-                    err_code: STREAM_OK,
-                    ok: true
-                }
+                model_state.pos = whitespace_scan.next_pos;
+                model_state.nl_prev_code = add_newline_capped(model_state.nl_prev_code, whitespace_scan.nl_count);
+                model_state.nl_last_trivia = add_newline_capped(model_state.nl_last_trivia, whitespace_scan.nl_count);
+                model_state.saw_trivia = true;
             },
             first_byte == 47 && second_byte == 47 && byte_position + 2 <= source_bytes.length -> {
                 let comment_end: u64 = scan_line_comment(source_bytes, byte_position + 2);
                 let stored_end: u64 = strip_trailing_cr(source_bytes, byte_position + 2, comment_end);
-                on_comment(tokens, comments, byte_position, stored_end, comment_end, COMMENT_LINE, model_state)
+                on_comment(tokens, comments, byte_position, stored_end, comment_end, COMMENT_LINE, model_state);
             },
             first_byte == 47 && second_byte == 42 && byte_position + 2 <= source_bytes.length -> {
                 let scan_step: ScanStep = scan_block_comment(source_bytes, byte_position, byte_position + 2, 1);
                 transition scan_step.ok {
                     true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, scan_step.next_pos, COMMENT_BLOCK, model_state),
-                    false -> mark_scan_error(STREAM_ERR_LEX, scan_step.err_pos)
+                    false -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
                 }
             },
             first_byte == 34 -> {
                 let scan_step: ScanStep = scan_string(source_bytes, byte_position, byte_position + 1);
                 transition scan_step.ok {
                     true -> on_code_token(tokens, byte_position, scan_step.next_pos, FK_STRING, model_state),
-                    _ -> mark_scan_error(STREAM_ERR_LEX, scan_step.err_pos)
+                    _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
                 }
             },
             |identifiers|::is_ident_start(first_byte) -> {
                 transition first_byte == 114 && is_raw_quote_start(source_bytes, byte_position + 1) {
-                    true -> mark_scan_error(STREAM_ERR_LEX, byte_position),
+                    true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     _ -> {
                         let i_end: u64 = |identifiers|::identifier_end(source_bytes, byte_position + 1);
                         let kw: u8 = |keywords_mod|::classify_keyword(source_bytes, byte_position, i_end - byte_position);
-                        on_code_token(tokens, byte_position, i_end, kw, model_state)
+                        on_code_token(tokens, byte_position, i_end, kw, model_state);
                     }
                 }
             },
             |identifiers|::is_digit(first_byte) || (first_byte == 46 && |identifiers|::is_digit(second_byte)) -> {
                 let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
                 transition number.empty_digits || number.empty_exponent {
-                    true -> mark_scan_error(STREAM_ERR_LEX, byte_position),
+                    true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     false -> {
                         let kind: u8 = match number.is_float {
                             true -> FK_FLOAT,
                             false -> FK_INT
                         };
-                        on_code_token(tokens, byte_position, number.end_offset, kind, model_state)
+                        on_code_token(tokens, byte_position, number.end_offset, kind, model_state);
                     }
                 }
             },
@@ -757,7 +759,7 @@ public machine build_token_model(
                 let scan_step: ScanStep = scan_punctuation(source_bytes, byte_position, first_byte);
                 transition scan_step.ok {
                     true -> on_code_token(tokens, byte_position, scan_step.next_pos, scan_step.kind, model_state),
-                    _ -> mark_scan_error(STREAM_ERR_LEX, scan_step.err_pos)
+                    _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
                 }
             }
         }
@@ -795,13 +797,13 @@ public machine build_token_model(
         stored_end: u64,
         next_pos: u64,
         comment_kind: u8,
-        model_state: ModelState
-    ) -> ModelState {
+        model_state: @mutable ModelState
+    ) {
         let comment_count: u64 = model_state.cmt_cnt;
         transition comment_count < comments.length && comment_count < 4294967294u64 && model_state.pend_lead_len < 65535u32 && model_state.pend_inl_len < 65535u32
                 && comment_start <= 4294967295u64 && stored_end >= comment_start && (stored_end - comment_start) <= 4294967295u64 {
             true -> push_comment_record(tokens, comments, comment_start, stored_end, next_pos, comment_kind, model_state),
-            false -> mark_scan_error(STREAM_ERR_COMMENT_CAP, comment_start)
+            false -> mark_scan_error(model_state, STREAM_ERR_COMMENT_CAP, comment_start)
         }
     }
 
@@ -812,8 +814,8 @@ public machine build_token_model(
         stored_end: u64,
         next_pos: u64,
         comment_kind: u8,
-        model_state: ModelState
-    ) -> ModelState
+        model_state: @mutable ModelState
+    )
         requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
@@ -828,21 +830,10 @@ public machine build_token_model(
                     blank_line_before: 0
                 };
                 set_trailing(tokens, token_count - 1, (comment_count + 1) as u32);
-                ModelState {
-                    pos: next_pos,
-                    tok_cnt: token_count,
-                    cmt_cnt: comment_count + 1,
-                    pend_lead_start: model_state.pend_lead_start,
-                    pend_lead_len: model_state.pend_lead_len,
-                    pend_inl_start: model_state.pend_inl_start,
-                    pend_inl_len: model_state.pend_inl_len,
-                    nl_prev_code: model_state.nl_prev_code,
-                    nl_last_trivia: 0,
-                    saw_trivia: true,
-                    err_pos: 0,
-                    err_code: STREAM_OK,
-                    ok: true
-                }
+                model_state.pos = next_pos;
+                model_state.cmt_cnt = comment_count + 1;
+                model_state.nl_last_trivia = 0;
+                model_state.saw_trivia = true;
             },
             model_state.nl_prev_code == 0 && model_state.pend_lead_len == 0 && token_count > 0 && comment_kind == COMMENT_BLOCK -> {
                 comments[comment_count] = Comment {
@@ -855,21 +846,12 @@ public machine build_token_model(
                     true -> comment_count as u32,
                     false -> model_state.pend_inl_start
                 };
-                ModelState {
-                    pos: next_pos,
-                    tok_cnt: token_count,
-                    cmt_cnt: comment_count + 1,
-                    pend_lead_start: model_state.pend_lead_start,
-                    pend_lead_len: model_state.pend_lead_len,
-                    pend_inl_start: n_inl_s,
-                    pend_inl_len: model_state.pend_inl_len + 1,
-                    nl_prev_code: model_state.nl_prev_code,
-                    nl_last_trivia: 0,
-                    saw_trivia: true,
-                    err_pos: 0,
-                    err_code: STREAM_OK,
-                    ok: true
-                }
+                model_state.pos = next_pos;
+                model_state.cmt_cnt = comment_count + 1;
+                model_state.pend_inl_start = n_inl_s;
+                model_state.pend_inl_len = model_state.pend_inl_len + 1;
+                model_state.nl_last_trivia = 0;
+                model_state.saw_trivia = true;
             },
             _ -> {
                 let bb: u8 = match token_count > 0 && model_state.nl_last_trivia >= 2 {
@@ -882,8 +864,6 @@ public machine build_token_model(
                     kind: comment_kind,
                     blank_line_before: bb
                 };
-                // Promote any preceding same-line block comments into the leading slice
-                // so comments always stay strictly ordered in the emitted output.
                 let promoted_inline: bool8 = model_state.pend_inl_len > 0;
                 let n_lead_s: u32 = match promoted_inline {
                     true -> model_state.pend_inl_start,
@@ -897,21 +877,14 @@ public machine build_token_model(
                     true -> model_state.pend_inl_len,
                     false -> model_state.pend_lead_len
                 };
-                ModelState {
-                    pos: next_pos,
-                    tok_cnt: token_count,
-                    cmt_cnt: comment_count + 1,
-                    pend_lead_start: n_lead_s,
-                    pend_lead_len: base_lead_len + 1,
-                    pend_inl_start: 0,
-                    pend_inl_len: 0,
-                    nl_prev_code: model_state.nl_prev_code,
-                    nl_last_trivia: 0,
-                    saw_trivia: true,
-                    err_pos: 0,
-                    err_code: STREAM_OK,
-                    ok: true
-                }
+                model_state.pos = next_pos;
+                model_state.cmt_cnt = comment_count + 1;
+                model_state.pend_lead_start = n_lead_s;
+                model_state.pend_lead_len = base_lead_len + 1;
+                model_state.pend_inl_start = 0;
+                model_state.pend_inl_len = 0;
+                model_state.nl_last_trivia = 0;
+                model_state.saw_trivia = true;
             }
         }
     }
@@ -930,18 +903,7 @@ public machine build_token_model(
         cmt_id1: u32
     )
         requires token_index < tokens.length {
-        let previous_token: CodeToken = tokens[token_index];
-        tokens[token_index] = CodeToken {
-            kind: previous_token.kind,
-            flags: previous_token.flags,
-            leading_len: previous_token.leading_len,
-            inline_len: previous_token.inline_len,
-            start: previous_token.start,
-            len: previous_token.len,
-            leading_start: previous_token.leading_start,
-            inline_start: previous_token.inline_start,
-            trailing_idx: cmt_id1
-        };
+        tokens[token_index].trailing_idx = cmt_id1;
     }
 
     machine on_code_token(
@@ -949,13 +911,13 @@ public machine build_token_model(
         token_start: u64,
         token_end: u64,
         token_kind: u8,
-        model_state: ModelState
-    ) -> ModelState {
+        model_state: @mutable ModelState
+    ) {
         let token_count: u64 = model_state.tok_cnt;
         transition token_count < tokens.length && model_state.pend_lead_len <= 65535u32 && model_state.pend_inl_len <= 65535u32 && token_start <= 4294967295u64
                 && token_end >= token_start && (token_end - token_start) <= 4294967295u64 {
             true -> push_token_record(tokens, token_start, token_end, token_kind, model_state),
-            _ -> mark_scan_error(STREAM_ERR_TOKEN_CAP, token_start)
+            _ -> mark_scan_error(model_state, STREAM_ERR_TOKEN_CAP, token_start)
         }
     }
 
@@ -964,8 +926,8 @@ public machine build_token_model(
         token_start: u64,
         token_end: u64,
         token_kind: u8,
-        model_state: ModelState
-    ) -> ModelState
+        model_state: @mutable ModelState
+    )
         requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64 {
         let token_count: u64 = model_state.tok_cnt;
         let touched: bool8 = token_count > 0 && !model_state.saw_trivia;
@@ -1005,21 +967,15 @@ public machine build_token_model(
                 },
             _ -> {}
         };
-        ModelState {
-            pos: token_end,
-            tok_cnt: token_count + 1,
-            cmt_cnt: model_state.cmt_cnt,
-            pend_lead_start: 0,
-            pend_lead_len: 0,
-            pend_inl_start: 0,
-            pend_inl_len: 0,
-            nl_prev_code: 0,
-            nl_last_trivia: 0,
-            saw_trivia: false,
-            err_pos: 0,
-            err_code: STREAM_OK,
-            ok: true
-        }
+        model_state.pos = token_end;
+        model_state.tok_cnt = token_count + 1;
+        model_state.pend_lead_start = 0;
+        model_state.pend_lead_len = 0;
+        model_state.pend_inl_start = 0;
+        model_state.pend_inl_len = 0;
+        model_state.nl_prev_code = 0;
+        model_state.nl_last_trivia = 0;
+        model_state.saw_trivia = false;
     }
 
     machine mark_pipe_alias_part(
@@ -1027,17 +983,6 @@ public machine build_token_model(
         token_index: u64
     )
         requires token_index < tokens.length {
-        let previous_token: CodeToken = tokens[token_index];
-        tokens[token_index] = CodeToken {
-            kind: previous_token.kind,
-            flags: previous_token.flags | FLAG_PIPE_ALIAS,
-            leading_len: previous_token.leading_len,
-            inline_len: previous_token.inline_len,
-            start: previous_token.start,
-            len: previous_token.len,
-            leading_start: previous_token.leading_start,
-            inline_start: previous_token.inline_start,
-            trailing_idx: previous_token.trailing_idx
-        };
+        tokens[token_index].flags = tokens[token_index].flags | FLAG_PIPE_ALIAS;
     }
 }
