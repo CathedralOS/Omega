@@ -649,32 +649,9 @@ impl<'a> DescriptorDataflow<'a> {
                 if let Some(origins) = originations {
                     let completed = Some((machine.id, (position.0, position.1.checked_add(1)?)));
                     let empty_projection = Projection::new(&[]);
-                    if let [(location, origin)] = origins.as_slice() {
-                        let origin = if location.path.is_empty()
-                            && matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && projection == &empty_projection)
-                            && machine.place_types.get(&location.root).is_some_and(|ty| {
-                                !self.is_descriptor(*ty)
-                                    || machine
-                                        .sequence_construction_indexed(
-                                            &self.type_index,
-                                            location.root,
-                                            completed,
-                                        )
-                                        .is_some()
-                            }) {
-                            Origin::Storage(location.clone())
-                        } else {
-                            Origin::Backing(origin.clone())
-                        };
-                        if !after.slots.has_singleton(location, &origin) {
-                            after
-                                .slots_mut()
-                                .insert(location.clone(), Some(OriginSet::singleton(origin)));
-                        }
-                    } else if !origins.is_empty() {
-                        let mut updates = Vec::with_capacity(origins.len());
-                        for (location, origin) in origins {
-                            let origin = if location.path.is_empty()
+                    let is_storage_origin =
+                        |location: &DescriptorLocation, origin: &DescriptorCallOrigin| {
+                            location.path.is_empty()
                                 && matches!(origin, DescriptorCallOrigin::Argument { source, projection } if *source == location.root && projection == &empty_projection)
                                 && machine.place_types.get(&location.root).is_some_and(|ty| {
                                     !self.is_descriptor(*ty)
@@ -685,17 +662,62 @@ impl<'a> DescriptorDataflow<'a> {
                                                 completed,
                                             )
                                             .is_some()
-                                }) {
+                                })
+                        };
+                    let matches_existing =
+                        |location: &DescriptorLocation,
+                         origin: &DescriptorCallOrigin,
+                         as_storage: bool| {
+                            matches!(
+                                after.slots.get(location),
+                                Some(Some(existing))
+                                    if existing.len() == 1
+                                        && if as_storage {
+                                            matches!(existing.first(), Some(Origin::Storage(current)) if current == location)
+                                        } else {
+                                            matches!(existing.first(), Some(Origin::Backing(current)) if current == origin)
+                                        }
+                            )
+                        };
+                    if let [(location, origin)] = origins.as_slice() {
+                        let as_storage = is_storage_origin(location, origin);
+                        if !matches_existing(location, origin, as_storage) {
+                            let value = if as_storage {
                                 Origin::Storage(location.clone())
                             } else {
                                 Origin::Backing(origin.clone())
                             };
-                            if !after.slots.has_singleton(location, &origin) {
-                                updates
-                                    .push((location.clone(), Some(OriginSet::singleton(origin))));
+                            after
+                                .slots_mut()
+                                .insert(location.clone(), Some(OriginSet::singleton(value)));
+                        }
+                    } else if !origins.is_empty() {
+                        let mut first_update: Option<(DescriptorLocation, Value)> = None;
+                        let mut updates: Vec<(DescriptorLocation, Value)> = Vec::new();
+                        for (location, origin) in origins {
+                            let as_storage = is_storage_origin(location, origin);
+                            if matches_existing(location, origin, as_storage) {
+                                continue;
+                            }
+                            let value = if as_storage {
+                                Origin::Storage(location.clone())
+                            } else {
+                                Origin::Backing(origin.clone())
+                            };
+                            let entry = (location.clone(), Some(OriginSet::singleton(value)));
+                            if !updates.is_empty() {
+                                updates.push(entry);
+                            } else if let Some(first) = first_update.take() {
+                                updates.reserve(origins.len());
+                                updates.push(first);
+                                updates.push(entry);
+                            } else {
+                                first_update = Some(entry);
                             }
                         }
-                        if !updates.is_empty() {
+                        if let Some((location, value)) = first_update {
+                            after.slots_mut().insert(location, value);
+                        } else if !updates.is_empty() {
                             sort_and_merge_assigned(&mut updates);
                             after.slots_mut().insert_sorted_batch(updates);
                         }
