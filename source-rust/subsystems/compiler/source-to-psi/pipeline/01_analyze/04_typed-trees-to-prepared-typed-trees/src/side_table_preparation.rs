@@ -58,6 +58,7 @@ mod const_eval;
 mod const_ops;
 mod declaration_index;
 mod layout_queries;
+mod parallel_close;
 mod providers_and_binders;
 mod specialization;
 mod static_arguments;
@@ -118,6 +119,10 @@ impl SpecializationWorklist {
         }
         self.child_depth = depth + 1;
         Some(Ok(id))
+    }
+
+    fn pending_specs(&self) -> &[SpecId] {
+        &self.pending
     }
 }
 

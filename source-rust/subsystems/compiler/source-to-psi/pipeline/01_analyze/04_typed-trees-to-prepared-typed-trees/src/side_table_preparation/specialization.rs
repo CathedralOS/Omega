@@ -7,7 +7,7 @@ use syntax_trees::statement::StatementHandle;
 // Pass 3: Specialization closure & per-specialization dense slice population
 // =============================================================================
 
-fn collect_machine_expressions<'a>(
+pub(super) fn collect_machine_expressions<'a>(
     syntax: &'a SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     machine: &Machine,
@@ -595,6 +595,85 @@ fn collect_expression_tree<'a>(
     }
 }
 
+pub(super) type CloseScratch<'a> = (
+    Vec<(SymbolId, ConstValueId)>,
+    Vec<u32>,
+    Vec<u32>,
+    Vec<TypeParameter>,
+    Vec<u32>,
+    Vec<u64>,
+    CompoundTypeIndex,
+    Vec<(ExpressionHandle, u32, &'a ExpressionNode)>,
+);
+
+pub(super) fn caller_conformance_owner_for(
+    prepared: &PreparedSideTable,
+    spec_header: &prepared_source::side_table::SpecializationEntry,
+) -> u32 {
+    prepared_source::side_table::decode_conformance_method_symbol(spec_header.declaration_symbol_id)
+        .or_else(|| {
+            spec_header
+                .enclosing_method
+                .and_then(|method| prepared.specialization(method))
+                .and_then(|enclosing| {
+                    prepared_source::side_table::decode_conformance_method_symbol(
+                        enclosing.declaration_symbol_id,
+                    )
+                })
+        })
+        .map_or(0, |(conf_sym, _)| conf_sym)
+}
+
+pub(super) fn enclosing_conf_params_for<'a>(
+    syntax: &'a SyntaxTrees,
+    index: &'a DeclarationIndex,
+    template_record: MachineTemplateRecord,
+) -> &'a [TypeParameter] {
+    if template_record.enclosing_type_params_len > 0 {
+        let start = template_record.enclosing_type_params_start as usize;
+        let end = start + template_record.enclosing_type_params_len as usize;
+        &index.catalog().enclosing_type_params[start..end]
+    } else {
+        match template_record.body_source {
+            MachineBodySource::ConformanceMember {
+                conformance_item, ..
+            } => match syntax.items.item(conformance_item) {
+                Item::Conformance(conformance) => {
+                    syntax.items.type_parameters(conformance.type_parameters)
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Data(_)
+                | Item::Domain(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Use(_)
+                | Item::Machine(_)
+                | Item::Trait(_)
+                | Item::TypeAlias(_) => &[],
+            },
+            MachineBodySource::TraitDefault { trait_item, .. } => {
+                match syntax.items.item(trait_item) {
+                    Item::Trait(definition) => {
+                        syntax.items.type_parameters(definition.type_parameters)
+                    }
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::TypeAlias(_) => &[],
+                }
+            }
+            MachineBodySource::RootItem(_) => &[],
+        }
+    }
+}
+
 pub(super) fn close_specializations(
     inputs: PreparationInputs<'_>,
     index: &mut DeclarationIndex,
@@ -606,16 +685,19 @@ pub(super) fn close_specializations(
     let PreparationInputs {
         syntax,
         dense_index,
-        resolved,
         typed,
+        ..
     } = inputs;
-    let mut spec_const_env = Vec::new();
-    let mut active_spec_args: Vec<u32> = Vec::new();
-    let mut call_type_args: Vec<u32> = Vec::new();
-    let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
-    let mut effective_args: Vec<u32> = Vec::new();
-    let mut call_arg_refs = Vec::new();
-    let mut compound_types = CompoundTypeIndex::default();
+    let mut scratch: CloseScratch<'_> = (
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        CompoundTypeIndex::default(),
+        Vec::new(),
+    );
     // Each visit needs only the kind. Scatter the sparse entries once in
     // insertion order, preserving the last coercion at a repeated slot.
     let total_expressions = dense_index.table_counts().expression_count;
@@ -635,7 +717,24 @@ pub(super) fn close_specializations(
     }
     let has_trait_defaults =
         !typed.trait_default_calls.is_empty() || !typed.inherited_conformance_defaults.is_empty();
-    let mut machine_expressions: Vec<(ExpressionHandle, u32, &ExpressionNode)> = Vec::new();
+    let worker_count = worker_budget::current_workers();
+    let _ = syntax;
+    let precomputed = if worker_count > 1
+        && worklist.pending_specs().len() >= parallel_close::PARALLEL_SPEC_THRESHOLD
+    {
+        Some(parallel_close::precompute_seeded_specs(
+            inputs,
+            index,
+            prepared,
+            &coercions,
+            coercion_base,
+            has_trait_defaults,
+            worklist.pending_specs(),
+            worker_count,
+        ))
+    } else {
+        None
+    };
 
     while let Some(next) = worklist.pop() {
         let caller_spec = match next {
@@ -645,957 +744,965 @@ pub(super) fn close_specializations(
                 break;
             }
         };
-
-        let Some(spec_header) = prepared.specialization(caller_spec).copied() else {
-            continue;
-        };
-        let caller_conformance_owner =
-            prepared_source::side_table::decode_conformance_method_symbol(
-                spec_header.declaration_symbol_id,
+        if let Some((chunk_outputs, lookup)) = precomputed.as_ref()
+            && parallel_close::try_replay_precomputed(
+                inputs,
+                index,
+                prepared,
+                worklist,
+                has_trait_defaults,
+                caller_spec,
+                chunk_outputs,
+                lookup,
+                &mut scratch,
             )
-            .or_else(|| {
-                spec_header
-                    .enclosing_method
-                    .and_then(|method| prepared.specialization(method))
-                    .and_then(|enclosing| {
-                        prepared_source::side_table::decode_conformance_method_symbol(
-                            enclosing.declaration_symbol_id,
-                        )
-                    })
-            })
-            .map_or(0, |(conf_sym, _)| conf_sym);
-        let Some(template_record) = index.machine_by_symbol(spec_header.declaration_symbol_id)
-        else {
-            continue;
-        };
-        let Some(machine) = index.machine_syntax(syntax, template_record) else {
-            continue;
-        };
-
-        // Copy active specialization type arguments into a reused scratch buffer so
-        // `prepared` can be mutated freely while visiting the frozen body.
-        active_spec_args.clear();
-        active_spec_args.extend_from_slice(prepared.specialization_type_args(caller_spec));
-        let enclosing_conf_params: &[TypeParameter] =
-            if template_record.enclosing_type_params_len > 0 {
-                let start = template_record.enclosing_type_params_start as usize;
-                let end = start + template_record.enclosing_type_params_len as usize;
-                &index.catalog().enclosing_type_params[start..end]
-            } else {
-                match template_record.body_source {
-                    MachineBodySource::ConformanceMember {
-                        conformance_item, ..
-                    } => match syntax.items.item(conformance_item) {
-                        Item::Conformance(conformance) => {
-                            syntax.items.type_parameters(conformance.type_parameters)
-                        }
-                        Item::Capability(_)
-                        | Item::Const(_)
-                        | Item::Data(_)
-                        | Item::Domain(_)
-                        | Item::Measure(_)
-                        | Item::Package(_)
-                        | Item::Use(_)
-                        | Item::Machine(_)
-                        | Item::Trait(_)
-                        | Item::TypeAlias(_) => &[],
-                    },
-                    MachineBodySource::TraitDefault { trait_item, .. } => {
-                        match syntax.items.item(trait_item) {
-                            Item::Trait(definition) => {
-                                syntax.items.type_parameters(definition.type_parameters)
-                            }
-                            Item::Capability(_)
-                            | Item::Conformance(_)
-                            | Item::Const(_)
-                            | Item::Data(_)
-                            | Item::Domain(_)
-                            | Item::Measure(_)
-                            | Item::Package(_)
-                            | Item::Use(_)
-                            | Item::Machine(_)
-                            | Item::TypeAlias(_) => &[],
-                        }
-                    }
-                    MachineBodySource::RootItem(_) => &[],
-                }
-            };
-        let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
-        effective_caller_type_params.clear();
-        effective_caller_type_params.extend_from_slice(enclosing_conf_params);
-        effective_caller_type_params.extend_from_slice(machine_type_params);
-        build_spec_const_env(
-            &mut spec_const_env,
-            resolved,
-            typed,
-            prepared,
-            enclosing_conf_params,
-            machine_type_params,
-            &active_spec_args,
-        );
-
-        // Walk the frozen template body once to collect `(expression, global_slot, node)` and
-        // compute its dense `[base, base + count)` span, then iterate flat in memory.
-        let default_body = match template_record.body_source {
-            MachineBodySource::TraitDefault { signature, .. } => {
-                syntax.items.state_signature(signature).default_body
-            }
-            MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
-        };
-        machine_expressions.clear();
-        let mut minimum_slot = u32::MAX;
-        let mut maximum_slot = 0u32;
-        if active_spec_args.is_empty() {
-            collect_machine_expressions(
-                syntax,
-                dense_index,
-                machine,
-                default_body,
-                None::<&fn(ExpressionHandle) -> Option<bool>>,
-                &mut machine_expressions,
-                &mut minimum_slot,
-                &mut maximum_slot,
-            );
-        } else {
-            let guard_value = |guard| {
-                specialized_type_guard(
-                    inputs,
-                    guard,
-                    &effective_caller_type_params,
-                    &active_spec_args,
-                )
-            };
-            collect_machine_expressions(
-                syntax,
-                dense_index,
-                machine,
-                default_body,
-                Some(&guard_value),
-                &mut machine_expressions,
-                &mut minimum_slot,
-                &mut maximum_slot,
-            );
-        }
-        if machine_expressions.is_empty() {
-            continue;
-        }
-        let body_expression_base = minimum_slot;
-        let body_expression_count = maximum_slot - minimum_slot + 1;
-        let Some(spec_header) = prepared.initialize_specialization_body_span(
-            caller_spec,
-            body_expression_base,
-            body_expression_count,
-        ) else {
-            continue;
-        };
-        let spec_base = spec_header.body_expression_base;
-        let spec_count = spec_header.body_expression_count;
-        let types_offset = spec_header.specialized_types.offset as usize;
-        let symbols_offset = spec_header.specialized_symbols.offset as usize;
-        let coercions_offset = spec_header.specialized_coercions.offset as usize;
-        let consts_offset = spec_header.specialized_consts.offset as usize;
-
-        // Pass A (reverse pre-order: children before parents): fold constant expressions
-        // directly into this specialization's L1-hot `spec_expr_consts` slice.
         {
-            let indexed_inputs = inputs.with_index(index);
-            for &(expression, global_slot, expr_node) in machine_expressions.iter().rev() {
-                let Some(local_index) = global_slot
-                    .checked_sub(spec_base)
-                    .filter(|&local| local < spec_count)
-                else {
-                    continue;
-                };
-                if let Some(const_id) = fold_body_expression_const(
-                    indexed_inputs,
-                    prepared,
-                    expression,
-                    global_slot,
-                    expr_node,
-                    spec_base,
-                    spec_count,
-                    consts_offset,
-                    spec_header.declaration_symbol_id,
-                    &spec_const_env,
-                ) {
-                    prepared.spec_expr_consts[consts_offset + local_index as usize] =
-                        const_id.raw();
-                }
-            }
+            continue;
         }
+        close_single_specialization_serial(
+            inputs,
+            index,
+            prepared,
+            worklist,
+            &coercions,
+            coercion_base,
+            has_trait_defaults,
+            caller_spec,
+            &mut scratch,
+        );
+    }
+}
 
-        // Pass B (forward pre-order): populate specialized type/symbol/coercion slices
-        // and close call targets in deterministic discovery order.
-        for &(expression, global_slot, expr_node) in &machine_expressions {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn close_single_specialization_serial<'a>(
+    inputs: PreparationInputs<'a>,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    worklist: &mut SpecializationWorklist,
+    coercions: &[Option<typed_trees::side_table::CoercionKind>],
+    coercion_base: usize,
+    has_trait_defaults: bool,
+    caller_spec: SpecId,
+    scratch: &mut CloseScratch<'a>,
+) {
+    let PreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    } = inputs;
+    let Some(spec_header) = prepared.specialization(caller_spec).copied() else {
+        return;
+    };
+    let caller_conformance_owner = caller_conformance_owner_for(prepared, &spec_header);
+    let Some(template_record) = index.machine_by_symbol(spec_header.declaration_symbol_id) else {
+        return;
+    };
+    let Some(machine) = index.machine_syntax(syntax, template_record) else {
+        return;
+    };
+
+    // Copy active specialization type arguments into a reused scratch buffer so
+    // `prepared` can be mutated freely while visiting the frozen body.
+    scratch.1.clear();
+    scratch
+        .1
+        .extend_from_slice(prepared.specialization_type_args(caller_spec));
+    let enclosing_conf_params = enclosing_conf_params_for(syntax, index, template_record);
+    let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
+    scratch.3.clear();
+    scratch.3.extend_from_slice(enclosing_conf_params);
+    scratch.3.extend_from_slice(machine_type_params);
+    build_spec_const_env(
+        &mut scratch.0,
+        resolved,
+        typed,
+        prepared,
+        enclosing_conf_params,
+        machine_type_params,
+        &scratch.1,
+    );
+
+    // Walk the frozen template body once to collect `(expression, global_slot, node)` and
+    // compute its dense `[base, base + count)` span, then iterate flat in memory.
+    let default_body = match template_record.body_source {
+        MachineBodySource::TraitDefault { signature, .. } => {
+            syntax.items.state_signature(signature).default_body
+        }
+        MachineBodySource::RootItem(_) | MachineBodySource::ConformanceMember { .. } => None,
+    };
+    scratch.7.clear();
+    let mut minimum_slot = u32::MAX;
+    let mut maximum_slot = 0u32;
+    if scratch.1.is_empty() {
+        collect_machine_expressions(
+            syntax,
+            dense_index,
+            machine,
+            default_body,
+            None::<&fn(ExpressionHandle) -> Option<bool>>,
+            &mut scratch.7,
+            &mut minimum_slot,
+            &mut maximum_slot,
+        );
+    } else {
+        let guard_value = |guard| specialized_type_guard(inputs, guard, &scratch.3, &scratch.1);
+        collect_machine_expressions(
+            syntax,
+            dense_index,
+            machine,
+            default_body,
+            Some(&guard_value),
+            &mut scratch.7,
+            &mut minimum_slot,
+            &mut maximum_slot,
+        );
+    }
+    if scratch.7.is_empty() {
+        return;
+    }
+    let body_expression_base = minimum_slot;
+    let body_expression_count = maximum_slot - minimum_slot + 1;
+    let Some(spec_header) = prepared.initialize_specialization_body_span(
+        caller_spec,
+        body_expression_base,
+        body_expression_count,
+    ) else {
+        return;
+    };
+    let spec_base = spec_header.body_expression_base;
+    let spec_count = spec_header.body_expression_count;
+    let types_offset = spec_header.specialized_types.offset as usize;
+    let symbols_offset = spec_header.specialized_symbols.offset as usize;
+    let coercions_offset = spec_header.specialized_coercions.offset as usize;
+    let consts_offset = spec_header.specialized_consts.offset as usize;
+
+    // Pass A (reverse pre-order: children before parents): fold constant expressions
+    // directly into this specialization's L1-hot `spec_expr_consts` slice.
+    {
+        let indexed_inputs = inputs.with_index(index);
+        for &(expression, global_slot, expr_node) in scratch.7.iter().rev() {
             let Some(local_index) = global_slot
                 .checked_sub(spec_base)
                 .filter(|&local| local < spec_count)
             else {
                 continue;
             };
-            let local_usize = local_index as usize;
-
-            // 1. Specialized type (substitute GenericParam when present).
-            let specialized_type =
-                typed
-                    .expression_type(global_slot)
-                    .map_or(NONE_SENTINEL, |raw| {
-                        if active_spec_args.is_empty() {
-                            raw.raw()
-                        } else {
-                            substitute_type_id_with_params(
-                                raw,
-                                Some(resolved),
-                                typed,
-                                &effective_caller_type_params,
-                                &active_spec_args,
-                                Some(&mut compound_types),
-                            )
-                        }
-                    });
-            if specialized_type != NONE_SENTINEL {
-                prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
+            if let Some(const_id) = fold_body_expression_const(
+                indexed_inputs,
+                prepared,
+                expression,
+                global_slot,
+                expr_node,
+                spec_base,
+                spec_count,
+                consts_offset,
+                spec_header.declaration_symbol_id,
+                &scratch.0,
+            ) {
+                prepared.spec_expr_consts[consts_offset + local_index as usize] = const_id.raw();
             }
+        }
+    }
 
-            // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
-            let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
-                typed
-                    .call_target_for_expression(global_slot)
-                    .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
-                    .unwrap_or(NONE_SENTINEL)
-            } else {
-                resolved_expression_symbol_by_slot(resolved, global_slot).unwrap_or(NONE_SENTINEL)
-            };
-            if specialized_symbol != NONE_SENTINEL {
-                prepared.spec_expr_symbols[symbols_offset + local_usize] = specialized_symbol;
-            }
+    // Pass B (forward pre-order): populate specialized type/symbol/coercion slices
+    // and close call targets in deterministic discovery order.
+    let mut expr_index = 0usize;
+    while expr_index < scratch.7.len() {
+        let (expression, global_slot, expr_node) = scratch.7[expr_index];
+        expr_index += 1;
+        let Some(local_index) = global_slot
+            .checked_sub(spec_base)
+            .filter(|&local| local < spec_count)
+        else {
+            continue;
+        };
+        let local_usize = local_index as usize;
 
-            // 3. Specialized coercion.
-            let specialized_coercion = (global_slot as usize)
-                .checked_sub(coercion_base)
-                .and_then(|offset| coercions.get(offset).copied().flatten())
-                .map_or(NONE_SENTINEL, |kind| kind as u32);
-            if specialized_coercion != NONE_SENTINEL {
-                prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
-            }
-
-            // 4. Call site target closure and generic specialization discovery.
-            if let ExpressionNode::Call(call) = expr_node {
-                if let Some(route) = resolved.call_route_for_slot(global_slot)
-                    && route.is_selection()
-                {
-                    prepared.record_closed_call(
-                        caller_spec,
-                        local_index,
-                        PreparedCallTarget::Selection {
-                            request_id: u32::from(route.operation),
-                        },
-                    );
-                    continue;
-                }
-
-                let mut pre_resolved_direct: Option<MachineTemplateRecord> = None;
-                let inherited = if has_trait_defaults {
-                    typed.trait_default_call(global_slot).or_else(|| {
-                        // A bare requirement inside a default's lexical subtree uses
-                        // the selected conformance, including inherited defaults.
-                        if call.receiver.is_valid()
-                            || !call.callee.is_valid()
-                            || typed.inherited_conformance_defaults.is_empty()
-                        {
-                            return None;
-                        }
-                        if specialized_symbol != NONE_SENTINEL {
-                            pre_resolved_direct = index.machine_by_symbol(specialized_symbol);
-                            if pre_resolved_direct.is_some() {
-                                return None;
-                            }
-                        }
-                        let ExpressionNode::Name { members, .. } =
-                            syntax.expressions.expression(call.callee)
-                        else {
-                            return None;
-                        };
-                        let [name] = syntax.expressions.identifier_path_members(*members) else {
-                            return None;
-                        };
-                        let owner = spec_header.enclosing_method.unwrap_or(caller_spec);
-                        let (conformance, _) =
-                            prepared_source::side_table::decode_conformance_method_symbol(
-                                prepared.specialization(owner)?.declaration_symbol_id,
-                            )?;
-                        let mut candidates =
-                            typed
-                                .inherited_conformance_defaults
-                                .iter()
-                                .filter(|default| {
-                                    if default.conformance_symbol != conformance {
-                                        return false;
-                                    }
-                                    let symbol = synthesized_conformance_method_symbol(
-                                        conformance,
-                                        default.member_index as usize,
-                                    );
-                                    index
-                                        .machine_by_symbol(symbol)
-                                        .and_then(|method| index.machine_syntax(syntax, method))
-                                        .is_some_and(|candidate| {
-                                            candidate.name.as_str(syntax) == name.as_str(syntax)
-                                        })
-                                });
-                        let selected = candidates.next()?;
-                        candidates.next().is_none().then_some(selected)
-                    })
+        // 1. Specialized type (substitute GenericParam when present).
+        let specialized_type = typed
+            .expression_type(global_slot)
+            .map_or(NONE_SENTINEL, |raw| {
+                if scratch.1.is_empty() {
+                    raw.raw()
                 } else {
-                    None
-                };
-                let mut callee_symbol_id = inherited
-                    .map(|call| {
-                        synthesized_conformance_method_symbol(
-                            call.conformance_symbol,
-                            call.member_index as usize,
-                        )
-                    })
-                    .or_else(|| (specialized_symbol != NONE_SENTINEL).then_some(specialized_symbol))
-                    .or_else(|| {
-                        call.callee
-                            .is_valid()
-                            .then(|| resolved.expression_symbol(dense_index, call.callee))
-                            .flatten()
-                            .map(|symbol| symbol.raw())
-                    })
-                    .unwrap_or(NONE_SENTINEL);
-
-                if !active_spec_args.is_empty()
-                    && !call.receiver.is_valid()
-                    && call.callee.is_valid()
-                    && let ExpressionNode::Name { members, .. } =
-                        syntax.expressions.expression(call.callee)
-                    && let [ident] = syntax.expressions.identifier_path_members(*members)
-                    && let Some(param_idx) = effective_caller_type_params
-                        .iter()
-                        .position(|tp| tp.name.as_str(syntax) == ident.as_str(syntax))
-                    && let Some(&raw_bound) = active_spec_args.get(param_idx)
-                {
-                    if let Some(target_spec) =
-                        prepared_source::side_table::decode_spec_callable(raw_bound)
-                    {
-                        prepared.record_closed_call(
-                            caller_spec,
-                            local_index,
-                            PreparedCallTarget::Machine {
-                                spec_id: target_spec,
-                            },
-                        );
-                        continue;
-                    }
-                    if let Some(poly_sym) =
-                        prepared_source::side_table::decode_spec_symbol(raw_bound).or_else(|| {
-                            if let Some(
-                            prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
-                                machine_symbol,
-                                ..
-                            },
-                        ) = prepared.decode_syntax_argument(raw_bound)
-                        {
-                            Some(machine_symbol)
-                        } else {
-                            None
-                        }
-                        })
-                        && let Some(poly_template) = index.machine_by_symbol(poly_sym)
-                    {
-                        callee_symbol_id = poly_sym;
-                        pre_resolved_direct = Some(poly_template);
-                    }
-                }
-
-                if callee_symbol_id == NONE_SENTINEL {
-                    if call.callee.is_valid()
-                        && let Some(callee_slot) = dense_index.expression_slot(call.callee)
-                        && let Some(callee_type) = typed.expression_type(callee_slot)
-                    {
-                        let specialized_callee =
-                            substitute_type_id(callee_type, typed, &active_spec_args);
-                        if is_callable_type(specialized_callee, typed) {
-                            prepared.record_closed_call(
-                                caller_spec,
-                                local_index,
-                                PreparedCallTarget::Boundary { application_id: 0 },
-                            );
-                            continue;
-                        }
-                    }
-                    if call.receiver.is_valid() {
-                        if call.target_is_static {
-                            // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
-                            // dispatched at the trait boundary rather than as a direct machine symbol.
-                            prepared.record_closed_call(
-                                caller_spec,
-                                local_index,
-                                PreparedCallTarget::Boundary { application_id: 0 },
-                            );
-                            continue;
-                        }
-                        let method_name = call.target.as_str(syntax);
-                        let receiver_type = dense_index
-                            .expression_slot(call.receiver)
-                            .and_then(|slot| typed.expression_type(slot))
-                            .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
-                            .and_then(|ty| unwrap_reference_carrier(ty, typed));
-                        if let Some(carrier_type) = receiver_type
-                            && let Some(carrier_row) = typed.type_pool.row(carrier_type)
-                        {
-                            let is_builtin_slice_len =
-                                matches!(carrier_row.kind, TypeKind::Slice | TypeKind::Array)
-                                    && method_name == "len"
-                                    && syntax
-                                        .expressions
-                                        .expression_handles(call.arguments)
-                                        .is_empty();
-                            let is_data_carrier = matches!(
-                                carrier_row.kind,
-                                TypeKind::Data | TypeKind::GenericInstance
-                            );
-                            if is_builtin_slice_len
-                                || (is_data_carrier
-                                    && ((index.is_atomic_type_symbol(carrier_row.data_first)
-                                        && is_builtin_atomic_method(method_name))
-                                        || typed.build_method(global_slot).is_some()
-                                        || data_symbol_has_callable_field(
-                                            syntax,
-                                            dense_index,
-                                            typed,
-                                            index,
-                                            carrier_row.data_first,
-                                            method_name,
-                                        )
-                                        || trait_symbol_has_method(
-                                            syntax,
-                                            dense_index,
-                                            resolved,
-                                            index,
-                                            carrier_row.data_first,
-                                            method_name,
-                                        )))
-                            {
-                                prepared.record_closed_call(
-                                    caller_spec,
-                                    local_index,
-                                    PreparedCallTarget::Boundary { application_id: 0 },
-                                );
-                                continue;
-                            }
-                        }
-                    }
-                    let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                    prepared.record_refusal(PrepareRefusal {
-                        kind: PrepareRefusalKind::UnresolvedCallTarget,
-                        span_start,
-                        span_end,
-                        related_symbol_id: spec_header.declaration_symbol_id,
-                        specialization: Some(caller_spec),
-                    });
-                    continue;
-                }
-
-                // Collect explicit static type/const arguments from `call.machine_arguments`
-                // and (if present) from an applied `call.callee` name.
-                let caller_type_params: &[TypeParameter] = &effective_caller_type_params;
-                let explicit_static_args: &[StaticMachineArgument] =
-                    if !call.machine_arguments.is_empty() {
-                        &call.machine_arguments
-                    } else if call.callee.is_valid()
-                        && let ExpressionNode::Name {
-                            application: Some(application),
-                            ..
-                        } = syntax.expressions.expression(call.callee)
-                    {
-                        &application.arguments
-                    } else {
-                        &[]
-                    };
-                let direct_template = if let Some(found) = pre_resolved_direct
-                    && found.symbol_id == callee_symbol_id
-                {
-                    Some(found)
-                } else {
-                    index.machine_by_symbol(callee_symbol_id)
-                };
-
-                // Fast path: monomorphic direct call with no explicit static arguments,
-                // no inherited trait default, and an already-registered monomorphic SpecId.
-                if explicit_static_args.is_empty()
-                    && inherited.is_none()
-                    && let Some(callee_template) = direct_template
-                    && !callee_template.is_bodyless
-                    && callee_template.generic_param_count == 0
-                    && callee_template.enclosing_generic_param_count == 0
-                    && let Some(callee_spec_id) = callee_template.monomorphic_spec_id
-                    && !(callee_template.is_nested
-                        && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
-                        && (matches!(
-                            template_record.body_source,
-                            MachineBodySource::TraitDefault { .. }
-                                | MachineBodySource::ConformanceMember { .. }
-                        ) || spec_header.enclosing_method.is_some()))
-                {
-                    if matches!(
-                        callee_template.body_source,
-                        MachineBodySource::ConformanceMember { .. }
-                    ) {
-                        prepared.metrics.conformance_checks_count =
-                            prepared.metrics.conformance_checks_count.saturating_add(1);
-                    }
-                    prepared.record_closed_call(
-                        caller_spec,
-                        local_index,
-                        PreparedCallTarget::Machine {
-                            spec_id: callee_spec_id,
-                        },
-                    );
-                    continue;
-                }
-
-                let specialization_scope = ActiveSpecializationScope {
-                    caller_type_params,
-                    active_spec_args: &active_spec_args,
-                    spec_const_env: &spec_const_env,
-                    owner_symbol_id: spec_header.declaration_symbol_id,
-                };
-                call_type_args.clear();
-                if !explicit_static_args.is_empty() {
-                    collect_static_call_args(
-                        inputs.with_index(index),
-                        prepared,
-                        StaticCallArguments {
-                            arguments: explicit_static_args,
-                            call_slot: Some(global_slot),
-                        },
-                        specialization_scope,
-                        &mut call_type_args,
-                    );
-                }
-                if !explicit_static_args.is_empty()
-                    && let Some(callee_template) = direct_template
-                    && let Some(callee_decl) = index.machine_syntax(syntax, callee_template)
-                {
-                    let callee_tparams = syntax.items.type_parameters(callee_decl.type_parameters);
-                    for ((argument, encoded), callee_tp) in explicit_static_args
-                        .iter()
-                        .zip(&mut call_type_args)
-                        .zip(callee_tparams.iter())
-                    {
-                        if matches!(callee_tp.kind, TypeParameterKind::Const { .. })
-                            && prepared_source::side_table::decode_spec_symbol(*encoded).is_none()
-                            && decode_spec_const_value(*encoded).is_none()
-                            && prepared.decode_syntax_argument(*encoded).is_none()
-                            && let Some(symbol) =
-                                resolved.static_argument_symbol(dense_index, argument)
-                            && index.machine_by_symbol(symbol.raw()).is_some()
-                            && let Some(spec_sym) =
-                                prepared_source::side_table::encode_spec_symbol(symbol.raw())
-                        {
-                            *encoded = spec_sym;
-                        }
-                    }
-                }
-
-                // An applied machine argument must carry its own specialization.
-                // Its enclosing call can have no type arguments at all, or a
-                // different ordering, so reconstructing the target there loses information.
-                for (argument, encoded) in explicit_static_args.iter().zip(&mut call_type_args) {
-                    let Some(template) = resolved
-                        .static_argument_symbol(dense_index, argument)
-                        .and_then(|symbol| index.machine_by_symbol(symbol.raw()))
-                    else {
-                        continue;
-                    };
-                    if template.is_bodyless {
-                        continue;
-                    }
-                    let enclosing_count = template.enclosing_generic_param_count;
-                    let has_enclosing =
-                        enclosing_count > 0 && active_spec_args.len() >= enclosing_count;
-                    if let Some(application) = argument.application.as_ref() {
-                        if application.arguments.is_empty()
-                            || template.generic_param_count != application.arguments.len()
-                        {
-                            continue;
-                        }
-                        effective_args.clear();
-                        if has_enclosing {
-                            effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
-                        }
-                        collect_static_call_args(
-                            inputs.with_index(index),
-                            prepared,
-                            StaticCallArguments {
-                                arguments: &application.arguments,
-                                call_slot: None,
-                            },
-                            specialization_scope,
-                            &mut effective_args,
-                        );
-                        let expected_len = template.generic_param_count
-                            + if has_enclosing { enclosing_count } else { 0 };
-                        if effective_args.len() != expected_len {
-                            continue;
-                        }
-                    } else if has_enclosing && template.generic_param_count == 0 {
-                        effective_args.clear();
-                        effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
-                    } else {
-                        continue;
-                    }
-                    let before = prepared.specialization_count();
-                    if let Some(target) = prepared.register_specialization(
-                        template.symbol_id,
-                        template.declaration_index,
-                        template.is_nested,
-                        &effective_args,
-                        0,
-                        0,
-                    ) {
-                        if prepared.specialization_count() > before {
-                            worklist.push(target);
-                        }
-                        *encoded = prepared_source::side_table::encode_spec_callable(target);
-                    }
-                }
-
-                if matches!(
-                    resolved.intrinsic(callee_symbol_id),
-                    Some(
-                        symbol_resolved_trees::side_table::IntrinsicDeclaration::CodeLayout
-                            | symbol_resolved_trees::side_table::IntrinsicDeclaration::Address
+                    substitute_type_id_with_params(
+                        raw,
+                        Some(resolved),
+                        typed,
+                        &scratch.3,
+                        &scratch.1,
+                        Some(&mut scratch.6),
                     )
-                ) && call_type_args.len() == 1
-                {
-                    let target_spec =
-                        prepared_source::side_table::decode_spec_callable(call_type_args[0])
-                            .or_else(|| {
-                                let symbol = prepared_source::side_table::decode_spec_symbol(
-                                    call_type_args[0],
-                                )?;
-                                let template = index.machine_by_symbol(symbol)?;
-                                if template.is_bodyless || template.generic_param_count != 0 {
-                                    return None;
-                                }
-                                let before = prepared.specialization_count();
-                                let spec = prepared.register_specialization(
-                                    template.symbol_id,
-                                    template.declaration_index,
-                                    template.is_nested,
-                                    &[],
-                                    0,
-                                    0,
-                                )?;
-                                if prepared.specialization_count() > before {
-                                    worklist.push(spec);
-                                }
-                                Some(spec)
-                            });
-                    if let Some(target_spec) = target_spec {
-                        prepared.record_closed_call(
-                            caller_spec,
-                            local_index,
-                            PreparedCallTarget::Machine {
-                                spec_id: target_spec,
-                            },
-                        );
-                        continue;
-                    }
                 }
+            });
+        if specialized_type != NONE_SENTINEL {
+            prepared.spec_expr_types[types_offset + local_usize] = specialized_type;
+        }
 
-                if let Some(default) = inherited {
-                    let template = direct_template;
-                    let application = typed.type_pool.row(default.trait_application);
-                    if let (Some(template), Some(application)) = (template, application)
-                        && matches!(template.body_source, MachineBodySource::TraitDefault { .. })
-                        && prepared_source::side_table::decode_conformance_method_symbol(
-                            callee_symbol_id,
-                        ) == Some((default.conformance_symbol, default.member_index as usize))
-                        && template.generic_param_count
-                            == application.data_third as usize + call_type_args.len()
-                    {
-                        let captured = typed
-                            .type_pool
-                            .arguments_slice(application.data_second, application.data_third);
-                        call_type_args.splice(
-                            0..0,
-                            captured.iter().map(|&raw| {
-                                TypeId::new(raw).map_or(NONE_SENTINEL, |ty| {
-                                    substitute_type_id(ty, typed, &active_spec_args)
-                                })
-                            }),
-                        );
-                    } else {
-                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                        prepared.record_refusal(PrepareRefusal {
-                            kind: PrepareRefusalKind::ConformanceMismatch,
-                            span_start,
-                            span_end,
-                            related_symbol_id: default.conformance_symbol,
-                            specialization: Some(caller_spec),
-                        });
-                        continue;
-                    }
+        // 2. Specialized resolved symbol (overloaded call target or resolved expr symbol).
+        let specialized_symbol = if matches!(expr_node, ExpressionNode::Call(_)) {
+            typed
+                .call_target_for_expression(global_slot)
+                .or_else(|| resolved_expression_symbol_by_slot(resolved, global_slot))
+                .unwrap_or(NONE_SENTINEL)
+        } else {
+            resolved_expression_symbol_by_slot(resolved, global_slot).unwrap_or(NONE_SENTINEL)
+        };
+        if specialized_symbol != NONE_SENTINEL {
+            prepared.spec_expr_symbols[symbols_offset + local_usize] = specialized_symbol;
+        }
+
+        // 3. Specialized coercion.
+        let specialized_coercion = (global_slot as usize)
+            .checked_sub(coercion_base)
+            .and_then(|offset| coercions.get(offset).copied().flatten())
+            .map_or(NONE_SENTINEL, |kind| kind as u32);
+        if specialized_coercion != NONE_SENTINEL {
+            prepared.spec_expr_coercions[coercions_offset + local_usize] = specialized_coercion;
+        }
+
+        // 4. Call site target closure and generic specialization discovery.
+        if let ExpressionNode::Call(call) = expr_node {
+            close_call_site(
+                inputs,
+                index,
+                prepared,
+                worklist,
+                has_trait_defaults,
+                caller_spec,
+                &spec_header,
+                caller_conformance_owner,
+                template_record,
+                machine,
+                expression,
+                global_slot,
+                local_index,
+                call,
+                specialized_symbol,
+                scratch,
+            );
+        } else if let ExpressionNode::Name {
+            members,
+            application: Some(app),
+        } = expr_node
+            && !app.arguments.is_empty()
+        {
+            close_name_application(
+                inputs,
+                index,
+                prepared,
+                worklist,
+                caller_spec,
+                &spec_header,
+                global_slot,
+                local_index,
+                *members,
+                app,
+                specialized_symbol,
+                scratch,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn close_call_site(
+    inputs: PreparationInputs<'_>,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    worklist: &mut SpecializationWorklist,
+    has_trait_defaults: bool,
+    caller_spec: SpecId,
+    spec_header: &prepared_source::side_table::SpecializationEntry,
+    caller_conformance_owner: u32,
+    template_record: MachineTemplateRecord,
+    machine: &Machine,
+    expression: ExpressionHandle,
+    global_slot: u32,
+    local_index: u32,
+    call: &syntax_trees::expression::TableCallExpression,
+    specialized_symbol: u32,
+    scratch: &mut CloseScratch<'_>,
+) {
+    let PreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+    } = inputs;
+    let spec_const_env = &mut scratch.0;
+    let active_spec_args = &mut scratch.1;
+    let call_type_args = &mut scratch.2;
+    let effective_caller_type_params = &mut scratch.3;
+    let effective_args = &mut scratch.4;
+    let call_arg_refs = &mut scratch.5;
+    if let Some(route) = resolved.call_route_for_slot(global_slot)
+        && route.is_selection()
+    {
+        prepared.record_closed_call(
+            caller_spec,
+            local_index,
+            PreparedCallTarget::Selection {
+                request_id: u32::from(route.operation),
+            },
+        );
+        return;
+    }
+
+    let mut pre_resolved_direct: Option<MachineTemplateRecord> = None;
+    let inherited = if has_trait_defaults {
+        typed.trait_default_call(global_slot).or_else(|| {
+            // A bare requirement inside a default's lexical subtree uses
+            // the selected conformance, including inherited defaults.
+            if call.receiver.is_valid()
+                || !call.callee.is_valid()
+                || typed.inherited_conformance_defaults.is_empty()
+            {
+                return None;
+            }
+            if specialized_symbol != NONE_SENTINEL {
+                pre_resolved_direct = index.machine_by_symbol(specialized_symbol);
+                if pre_resolved_direct.is_some() {
+                    return None;
                 }
-                // A trait call with an explicit witness (Trait::method::<I>)
-                // selects a member of I. The witness is consumed by dispatch,
-                // before applying the remaining arguments to the member itself.
-                let traits = ResolvedTraits {
-                    syntax,
-                    dense_index,
-                    resolved,
-                    declarations: index,
-                };
-                let witness = if inherited.is_none()
-                    && !explicit_static_args.is_empty()
-                    && explicit_static_args.len() == call_type_args.len()
+            }
+            let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+            else {
+                return None;
+            };
+            let [name] = syntax.expressions.identifier_path_members(*members) else {
+                return None;
+            };
+            let owner = spec_header.enclosing_method.unwrap_or(caller_spec);
+            let (conformance, _) = prepared_source::side_table::decode_conformance_method_symbol(
+                prepared.specialization(owner)?.declaration_symbol_id,
+            )?;
+            let mut candidates = typed
+                .inherited_conformance_defaults
+                .iter()
+                .filter(|default| {
+                    if default.conformance_symbol != conformance {
+                        return false;
+                    }
+                    let symbol = synthesized_conformance_method_symbol(
+                        conformance,
+                        default.member_index as usize,
+                    );
+                    index
+                        .machine_by_symbol(symbol)
+                        .and_then(|method| index.machine_syntax(syntax, method))
+                        .is_some_and(|candidate| {
+                            candidate.name.as_str(syntax) == name.as_str(syntax)
+                        })
+                });
+            let selected = candidates.next()?;
+            candidates.next().is_none().then_some(selected)
+        })
+    } else {
+        None
+    };
+    let mut callee_symbol_id = inherited
+        .map(|call| {
+            synthesized_conformance_method_symbol(
+                call.conformance_symbol,
+                call.member_index as usize,
+            )
+        })
+        .or_else(|| (specialized_symbol != NONE_SENTINEL).then_some(specialized_symbol))
+        .or_else(|| {
+            call.callee
+                .is_valid()
+                .then(|| resolved.expression_symbol(dense_index, call.callee))
+                .flatten()
+                .map(|symbol| symbol.raw())
+        })
+        .unwrap_or(NONE_SENTINEL);
+
+    if !active_spec_args.is_empty()
+        && !call.receiver.is_valid()
+        && call.callee.is_valid()
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+        && let [ident] = syntax.expressions.identifier_path_members(*members)
+        && let Some(param_idx) = effective_caller_type_params
+            .iter()
+            .position(|tp| tp.name.as_str(syntax) == ident.as_str(syntax))
+        && let Some(&raw_bound) = active_spec_args.get(param_idx)
+    {
+        if let Some(target_spec) = prepared_source::side_table::decode_spec_callable(raw_bound) {
+            prepared.record_closed_call(
+                caller_spec,
+                local_index,
+                PreparedCallTarget::Machine {
+                    spec_id: target_spec,
+                },
+            );
+            return;
+        }
+        if let Some(poly_sym) =
+            prepared_source::side_table::decode_spec_symbol(raw_bound).or_else(|| {
+                if let Some(
+                    prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+                        machine_symbol,
+                        ..
+                    },
+                ) = prepared.decode_syntax_argument(raw_bound)
                 {
-                    typed.trait_method(global_slot).and_then(|method| {
-                        let argument = *call_type_args.first()?;
-                        let implementation = prepared_source::side_table::decode_spec_symbol(
-                            argument,
-                        )
-                        .or_else(|| {
-                            let descriptor = typed.type_pool.row(TypeId::new(argument)?)?;
-                            (descriptor.kind == TypeKind::Data).then_some(descriptor.data_first)
-                        })?;
-                        let symbol =
-                            symbol_resolved_trees::side_table::SymbolId::new(implementation)?;
-                        let implemented = resolved.conformance_trait(symbol)?;
-                        if !traits.satisfies(implemented.raw(), method.trait_symbol) {
-                            return None;
-                        }
-                        let definition = traits.definition(method.trait_symbol)?;
-                        let signature = *syntax
-                            .items
-                            .state_signatures(definition.machines)
-                            .get(method.signature_index as usize)?;
-                        let member_name =
-                            syntax.items.state_signature(signature).name.as_str(syntax);
-                        let (template, _) = index.find_conformance_method_for_argument(
-                            syntax,
-                            typed,
-                            argument,
-                            member_name,
-                        )?;
-                        Some(template)
-                    })
+                    Some(machine_symbol)
                 } else {
                     None
-                };
-                let explicit_static_args = if witness.is_some() {
-                    call_type_args.remove(0);
-                    &explicit_static_args[1..]
-                } else {
-                    explicit_static_args
-                };
-
-                let mut direct_or_conformance_template =
-                    witness.or(direct_template).or_else(|| {
-                        if !call.receiver.is_valid() {
-                            return None;
-                        }
-                        let receiver_specialized_type = dense_index
-                            .expression_slot(call.receiver)
-                            .and_then(|slot| typed.expression_type(slot))
-                            .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
-                            .unwrap_or(NONE_SENTINEL);
-                        let method_name = call.target.as_str(syntax);
-                        index.find_conformance_method(
-                            syntax,
-                            receiver_specialized_type,
-                            method_name,
-                        )
-                    });
-
-                // Inside a copied trait default or its nested helper, a bare call to a sibling
-                // trait requirement (e.g. `next(7u64)`) dispatches to the owning conformance.
-                if direct_or_conformance_template.is_none()
-                    && caller_conformance_owner != 0
-                    && !call.receiver.is_valid()
-                {
-                    let bare_name = if !call.target.as_str(syntax).is_empty() {
-                        Some(call.target.as_str(syntax))
-                    } else if call.callee.is_valid()
-                        && let ExpressionNode::Name { members, .. } =
-                            syntax.expressions.expression(call.callee)
-                        && let [single] = syntax.expressions.identifier_path_members(*members)
-                    {
-                        Some(single.as_str(syntax))
-                    } else {
-                        None
-                    };
-                    if let Some(method_name) = bare_name
-                        && let Some(encoded_owner) = prepared_source::side_table::encode_spec_symbol(
-                            caller_conformance_owner,
-                        )
-                        && let Some((sibling_tmpl, _)) = index.find_conformance_method_for_argument(
-                            syntax,
-                            typed,
-                            encoded_owner,
-                            method_name,
-                        )
-                    {
-                        if sibling_tmpl.generic_param_count > 0
-                            && call_type_args.is_empty()
-                            && active_spec_args.len() >= sibling_tmpl.generic_param_count
-                        {
-                            call_type_args.extend_from_slice(
-                                &active_spec_args[..sibling_tmpl.generic_param_count],
-                            );
-                        }
-                        direct_or_conformance_template = Some(sibling_tmpl);
-                    }
                 }
+            })
+            && let Some(poly_template) = index.machine_by_symbol(poly_sym)
+        {
+            callee_symbol_id = poly_sym;
+            pre_resolved_direct = Some(poly_template);
+        }
+    }
 
-                // Resolve static calls on a named conformance (`TraversalCode::traverse::<quiet>`)
-                // or on a `const` generic trait parameter (`Implementation::read()`,
-                // `Implementation::value::<7>(7)`) to their concrete conformance member template.
-                if direct_or_conformance_template.is_none() {
-                    let static_qualifier: Option<(&str, &str)> = if call.receiver.is_valid()
-                        && call.target_is_static
-                        && let ExpressionNode::Name { members, .. } =
-                            syntax.expressions.expression(call.receiver)
-                        && let Some(recv_ident) =
-                            syntax.expressions.identifier_path_members(*members).last()
+    if callee_symbol_id == NONE_SENTINEL {
+        if call.callee.is_valid()
+            && let Some(callee_slot) = dense_index.expression_slot(call.callee)
+            && let Some(callee_type) = typed.expression_type(callee_slot)
+        {
+            let specialized_callee = substitute_type_id(callee_type, typed, active_spec_args);
+            if is_callable_type(specialized_callee, typed) {
+                prepared.record_closed_call(
+                    caller_spec,
+                    local_index,
+                    PreparedCallTarget::Boundary { application_id: 0 },
+                );
+                return;
+            }
+        }
+        if call.receiver.is_valid() {
+            if call.target_is_static {
+                // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
+                // dispatched at the trait boundary rather than as a direct machine symbol.
+                prepared.record_closed_call(
+                    caller_spec,
+                    local_index,
+                    PreparedCallTarget::Boundary { application_id: 0 },
+                );
+                return;
+            }
+            let method_name = call.target.as_str(syntax);
+            let receiver_type = dense_index
+                .expression_slot(call.receiver)
+                .and_then(|slot| typed.expression_type(slot))
+                .map(|raw_type| substitute_type_id(raw_type, typed, active_spec_args))
+                .and_then(|ty| unwrap_reference_carrier(ty, typed));
+            if let Some(carrier_type) = receiver_type
+                && let Some(carrier_row) = typed.type_pool.row(carrier_type)
+            {
+                let is_builtin_slice_len =
+                    matches!(carrier_row.kind, TypeKind::Slice | TypeKind::Array)
+                        && method_name == "len"
+                        && syntax
+                            .expressions
+                            .expression_handles(call.arguments)
+                            .is_empty();
+                let is_data_carrier =
+                    matches!(carrier_row.kind, TypeKind::Data | TypeKind::GenericInstance);
+                if is_builtin_slice_len
+                    || (is_data_carrier
+                        && ((index.is_atomic_type_symbol(carrier_row.data_first)
+                            && is_builtin_atomic_method(method_name))
+                            || typed.build_method(global_slot).is_some()
+                            || data_symbol_has_callable_field(
+                                syntax,
+                                dense_index,
+                                typed,
+                                index,
+                                carrier_row.data_first,
+                                method_name,
+                            )
+                            || trait_symbol_has_method(
+                                syntax,
+                                dense_index,
+                                resolved,
+                                index,
+                                carrier_row.data_first,
+                                method_name,
+                            )))
+                {
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Boundary { application_id: 0 },
+                    );
+                    return;
+                }
+            }
+        }
+        let (span_start, span_end) = expression_span_bounds(syntax, expression);
+        prepared.record_refusal(PrepareRefusal {
+            kind: PrepareRefusalKind::UnresolvedCallTarget,
+            span_start,
+            span_end,
+            related_symbol_id: spec_header.declaration_symbol_id,
+            specialization: Some(caller_spec),
+        });
+        return;
+    }
+
+    // Collect explicit static type/const arguments from `call.machine_arguments`
+    // and (if present) from an applied `call.callee` name.
+    let caller_type_params: &[TypeParameter] = effective_caller_type_params;
+    let explicit_static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
+        &call.machine_arguments
+    } else if call.callee.is_valid()
+        && let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = syntax.expressions.expression(call.callee)
+    {
+        &application.arguments
+    } else {
+        &[]
+    };
+    let direct_template = if let Some(found) = pre_resolved_direct
+        && found.symbol_id == callee_symbol_id
+    {
+        Some(found)
+    } else {
+        index.machine_by_symbol(callee_symbol_id)
+    };
+
+    // Fast path: monomorphic direct call with no explicit static arguments,
+    // no inherited trait default, and an already-registered monomorphic SpecId.
+    if explicit_static_args.is_empty()
+        && inherited.is_none()
+        && let Some(callee_template) = direct_template
+        && !callee_template.is_bodyless
+        && callee_template.generic_param_count == 0
+        && callee_template.enclosing_generic_param_count == 0
+        && let Some(callee_spec_id) = callee_template.monomorphic_spec_id
+        && !(callee_template.is_nested
+            && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
+            && (matches!(
+                template_record.body_source,
+                MachineBodySource::TraitDefault { .. }
+                    | MachineBodySource::ConformanceMember { .. }
+            ) || spec_header.enclosing_method.is_some()))
+    {
+        if matches!(
+            callee_template.body_source,
+            MachineBodySource::ConformanceMember { .. }
+        ) {
+            prepared.metrics.conformance_checks_count =
+                prepared.metrics.conformance_checks_count.saturating_add(1);
+        }
+        prepared.record_closed_call(
+            caller_spec,
+            local_index,
+            PreparedCallTarget::Machine {
+                spec_id: callee_spec_id,
+            },
+        );
+        return;
+    }
+
+    let specialization_scope = ActiveSpecializationScope {
+        caller_type_params,
+        active_spec_args,
+        spec_const_env,
+        owner_symbol_id: spec_header.declaration_symbol_id,
+    };
+    call_type_args.clear();
+    if !explicit_static_args.is_empty() {
+        collect_static_call_args(
+            inputs.with_index(index),
+            prepared,
+            StaticCallArguments {
+                arguments: explicit_static_args,
+                call_slot: Some(global_slot),
+            },
+            specialization_scope,
+            call_type_args,
+        );
+    }
+    if !explicit_static_args.is_empty()
+        && let Some(callee_template) = direct_template
+        && let Some(callee_decl) = index.machine_syntax(syntax, callee_template)
+    {
+        let callee_tparams = syntax.items.type_parameters(callee_decl.type_parameters);
+        for ((argument, encoded), callee_tp) in explicit_static_args
+            .iter()
+            .zip(call_type_args.iter_mut())
+            .zip(callee_tparams.iter())
+        {
+            if matches!(callee_tp.kind, TypeParameterKind::Const { .. })
+                && prepared_source::side_table::decode_spec_symbol(*encoded).is_none()
+                && decode_spec_const_value(*encoded).is_none()
+                && prepared.decode_syntax_argument(*encoded).is_none()
+                && let Some(symbol) = resolved.static_argument_symbol(dense_index, argument)
+                && index.machine_by_symbol(symbol.raw()).is_some()
+                && let Some(spec_sym) =
+                    prepared_source::side_table::encode_spec_symbol(symbol.raw())
+            {
+                *encoded = spec_sym;
+            }
+        }
+    }
+
+    // An applied machine argument must carry its own specialization.
+    // Its enclosing call can have no type arguments at all, or a
+    // different ordering, so reconstructing the target there loses information.
+    for (argument, encoded) in explicit_static_args.iter().zip(call_type_args.iter_mut()) {
+        let Some(template) = resolved
+            .static_argument_symbol(dense_index, argument)
+            .and_then(|symbol| index.machine_by_symbol(symbol.raw()))
+        else {
+            continue;
+        };
+        if template.is_bodyless {
+            continue;
+        }
+        let enclosing_count = template.enclosing_generic_param_count;
+        let has_enclosing = enclosing_count > 0 && active_spec_args.len() >= enclosing_count;
+        if let Some(application) = argument.application.as_ref() {
+            if application.arguments.is_empty()
+                || template.generic_param_count != application.arguments.len()
+            {
+                continue;
+            }
+            effective_args.clear();
+            if has_enclosing {
+                effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
+            }
+            collect_static_call_args(
+                inputs.with_index(index),
+                prepared,
+                StaticCallArguments {
+                    arguments: &application.arguments,
+                    call_slot: None,
+                },
+                specialization_scope,
+                effective_args,
+            );
+            let expected_len =
+                template.generic_param_count + if has_enclosing { enclosing_count } else { 0 };
+            if effective_args.len() != expected_len {
+                continue;
+            }
+        } else if has_enclosing && template.generic_param_count == 0 {
+            effective_args.clear();
+            effective_args.extend_from_slice(&active_spec_args[..enclosing_count]);
+        } else {
+            continue;
+        }
+        let before = prepared.specialization_count();
+        if let Some(target) = prepared.register_specialization(
+            template.symbol_id,
+            template.declaration_index,
+            template.is_nested,
+            effective_args,
+            0,
+            0,
+        ) {
+            if prepared.specialization_count() > before {
+                worklist.push(target);
+            }
+            *encoded = prepared_source::side_table::encode_spec_callable(target);
+        }
+    }
+
+    if matches!(
+        resolved.intrinsic(callee_symbol_id),
+        Some(
+            symbol_resolved_trees::side_table::IntrinsicDeclaration::CodeLayout
+                | symbol_resolved_trees::side_table::IntrinsicDeclaration::Address
+        )
+    ) && call_type_args.len() == 1
+    {
+        let target_spec = prepared_source::side_table::decode_spec_callable(call_type_args[0])
+            .or_else(|| {
+                let symbol = prepared_source::side_table::decode_spec_symbol(call_type_args[0])?;
+                let template = index.machine_by_symbol(symbol)?;
+                if template.is_bodyless || template.generic_param_count != 0 {
+                    return None;
+                }
+                let before = prepared.specialization_count();
+                let spec = prepared.register_specialization(
+                    template.symbol_id,
+                    template.declaration_index,
+                    template.is_nested,
+                    &[],
+                    0,
+                    0,
+                )?;
+                if prepared.specialization_count() > before {
+                    worklist.push(spec);
+                }
+                Some(spec)
+            });
+        if let Some(target_spec) = target_spec {
+            prepared.record_closed_call(
+                caller_spec,
+                local_index,
+                PreparedCallTarget::Machine {
+                    spec_id: target_spec,
+                },
+            );
+            return;
+        }
+    }
+
+    if let Some(default) = inherited {
+        let template = direct_template;
+        let application = typed.type_pool.row(default.trait_application);
+        if let (Some(template), Some(application)) = (template, application)
+            && matches!(template.body_source, MachineBodySource::TraitDefault { .. })
+            && prepared_source::side_table::decode_conformance_method_symbol(callee_symbol_id)
+                == Some((default.conformance_symbol, default.member_index as usize))
+            && template.generic_param_count
+                == application.data_third as usize + call_type_args.len()
+        {
+            let captured = typed
+                .type_pool
+                .arguments_slice(application.data_second, application.data_third);
+            call_type_args.splice(
+                0..0,
+                captured.iter().map(|&raw| {
+                    TypeId::new(raw).map_or(NONE_SENTINEL, |ty| {
+                        substitute_type_id(ty, typed, active_spec_args)
+                    })
+                }),
+            );
+        } else {
+            let (span_start, span_end) = expression_span_bounds(syntax, expression);
+            prepared.record_refusal(PrepareRefusal {
+                kind: PrepareRefusalKind::ConformanceMismatch,
+                span_start,
+                span_end,
+                related_symbol_id: default.conformance_symbol,
+                specialization: Some(caller_spec),
+            });
+            return;
+        }
+    }
+    // A trait call with an explicit witness (Trait::method::<I>)
+    // selects a member of I. The witness is consumed by dispatch,
+    // before applying the remaining arguments to the member itself.
+    let traits = ResolvedTraits {
+        syntax,
+        dense_index,
+        resolved,
+        declarations: index,
+    };
+    let witness = if inherited.is_none()
+        && !explicit_static_args.is_empty()
+        && explicit_static_args.len() == call_type_args.len()
+    {
+        typed.trait_method(global_slot).and_then(|method| {
+            let argument = *call_type_args.first()?;
+            let implementation = prepared_source::side_table::decode_spec_symbol(argument)
+                .or_else(|| {
+                    let descriptor = typed.type_pool.row(TypeId::new(argument)?)?;
+                    (descriptor.kind == TypeKind::Data).then_some(descriptor.data_first)
+                })?;
+            let symbol = symbol_resolved_trees::side_table::SymbolId::new(implementation)?;
+            let implemented = resolved.conformance_trait(symbol)?;
+            if !traits.satisfies(implemented.raw(), method.trait_symbol) {
+                return None;
+            }
+            let definition = traits.definition(method.trait_symbol)?;
+            let signature = *syntax
+                .items
+                .state_signatures(definition.machines)
+                .get(method.signature_index as usize)?;
+            let member_name = syntax.items.state_signature(signature).name.as_str(syntax);
+            let (template, _) =
+                index.find_conformance_method_for_argument(syntax, typed, argument, member_name)?;
+            Some(template)
+        })
+    } else {
+        None
+    };
+    let explicit_static_args = if witness.is_some() {
+        call_type_args.remove(0);
+        &explicit_static_args[1..]
+    } else {
+        explicit_static_args
+    };
+
+    let mut direct_or_conformance_template = witness.or(direct_template).or_else(|| {
+        if !call.receiver.is_valid() {
+            return None;
+        }
+        let receiver_specialized_type = dense_index
+            .expression_slot(call.receiver)
+            .and_then(|slot| typed.expression_type(slot))
+            .map(|raw_type| substitute_type_id(raw_type, typed, active_spec_args))
+            .unwrap_or(NONE_SENTINEL);
+        let method_name = call.target.as_str(syntax);
+        index.find_conformance_method(syntax, receiver_specialized_type, method_name)
+    });
+
+    // Inside a copied trait default or its nested helper, a bare call to a sibling
+    // trait requirement (e.g. `next(7u64)`) dispatches to the owning conformance.
+    if direct_or_conformance_template.is_none()
+        && caller_conformance_owner != 0
+        && !call.receiver.is_valid()
+    {
+        let bare_name = if !call.target.as_str(syntax).is_empty() {
+            Some(call.target.as_str(syntax))
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+            && let [single] = syntax.expressions.identifier_path_members(*members)
+        {
+            Some(single.as_str(syntax))
+        } else {
+            None
+        };
+        if let Some(method_name) = bare_name
+            && let Some(encoded_owner) =
+                prepared_source::side_table::encode_spec_symbol(caller_conformance_owner)
+            && let Some((sibling_tmpl, _)) = index.find_conformance_method_for_argument(
+                syntax,
+                typed,
+                encoded_owner,
+                method_name,
+            )
+        {
+            if sibling_tmpl.generic_param_count > 0
+                && call_type_args.is_empty()
+                && active_spec_args.len() >= sibling_tmpl.generic_param_count
+            {
+                call_type_args
+                    .extend_from_slice(&active_spec_args[..sibling_tmpl.generic_param_count]);
+            }
+            direct_or_conformance_template = Some(sibling_tmpl);
+        }
+    }
+
+    // Resolve static calls on a named conformance (`TraversalCode::traverse::<quiet>`)
+    // or on a `const` generic trait parameter (`Implementation::read()`,
+    // `Implementation::value::<7>(7)`) to their concrete conformance member template.
+    if direct_or_conformance_template.is_none() {
+        let static_qualifier: Option<(&str, &str)> = if call.receiver.is_valid()
+            && call.target_is_static
+            && let ExpressionNode::Name { members, .. } =
+                syntax.expressions.expression(call.receiver)
+            && let Some(recv_ident) = syntax.expressions.identifier_path_members(*members).last()
+        {
+            Some((recv_ident.as_str(syntax), call.target.as_str(syntax)))
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+        {
+            let idents = syntax.expressions.identifier_path_members(*members);
+            if idents.len() >= 2 {
+                Some((
+                    idents[idents.len() - 2].as_str(syntax),
+                    idents[idents.len() - 1].as_str(syntax),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some((qualifier, method_name)) = static_qualifier {
+            let binder = caller_type_params
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| parameter.name.as_str(syntax) == qualifier);
+            if let Some((param_idx, caller_param)) = binder
+                && let Some(&raw_tag) = active_spec_args.get(param_idx)
+                && let Some((template, conf_item)) =
+                    index.find_conformance_method_for_argument(syntax, typed, raw_tag, method_name)
+            {
+                // Match conformance header type/const parameters from the caller's
+                // `const Implementation: Trait<Args...>` constraint against
+                // `Conformance<Params...> satisfies Trait<TraitArgs...>`.
+                effective_args.clear();
+                if let Item::Conformance(conformance) = syntax.items.item(conf_item) {
+                    let conf_tparams = syntax.items.type_parameters(conformance.type_parameters);
+                    if !conf_tparams.is_empty()
+                        && let Some(tag_ty) = TypeId::new(raw_tag)
+                        && let Some(tag_row) = typed.type_pool.row(tag_ty)
+                        && tag_row.kind == TypeKind::GenericInstance
                     {
-                        Some((recv_ident.as_str(syntax), call.target.as_str(syntax)))
-                    } else if call.callee.is_valid()
-                        && let ExpressionNode::Name { members, .. } =
-                            syntax.expressions.expression(call.callee)
-                    {
-                        let idents = syntax.expressions.identifier_path_members(*members);
-                        if idents.len() >= 2 {
-                            Some((
-                                idents[idents.len() - 2].as_str(syntax),
-                                idents[idents.len() - 1].as_str(syntax),
-                            ))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-                    if let Some((qualifier, method_name)) = static_qualifier {
-                        let binder = caller_type_params
-                            .iter()
-                            .enumerate()
-                            .find(|(_, parameter)| parameter.name.as_str(syntax) == qualifier);
-                        if let Some((param_idx, caller_param)) = binder
-                            && let Some(&raw_tag) = active_spec_args.get(param_idx)
-                            && let Some((template, conf_item)) = index
-                                .find_conformance_method_for_argument(
-                                    syntax,
-                                    typed,
-                                    raw_tag,
-                                    method_name,
-                                )
-                        {
-                            // Match conformance header type/const parameters from the caller's
-                            // `const Implementation: Trait<Args...>` constraint against
-                            // `Conformance<Params...> satisfies Trait<TraitArgs...>`.
-                            effective_args.clear();
-                            if let Item::Conformance(conformance) = syntax.items.item(conf_item) {
-                                let conf_tparams =
-                                    syntax.items.type_parameters(conformance.type_parameters);
-                                if !conf_tparams.is_empty()
-                                    && let Some(tag_ty) = TypeId::new(raw_tag)
-                                    && let Some(tag_row) = typed.type_pool.row(tag_ty)
-                                    && tag_row.kind == TypeKind::GenericInstance
-                                {
-                                    let applied = typed
-                                        .type_pool
-                                        .arguments_slice(tag_row.data_second, tag_row.data_third);
-                                    if applied.len() == conf_tparams.len() {
-                                        // Only accept pre-applied conformance arguments when every
-                                        // parameter is already closed. When an outer generic
-                                        // forwards an open expression such as `Selected<Base + 4>`
-                                        // or `Selected<([Base, Base + 4])>`, Stage 03 leaves the
-                                        // operand's raw `TypeId` on the `GenericInstance`; copying
-                                        // it here leaks a type index as a constant value instead of
-                                        // matching against the specialized trait arguments below.
-                                        let all_closed =
-                                            conf_tparams.iter().zip(applied.iter()).all(
-                                                |(conf_tp, &arg)| match conf_tp.kind {
-                                                    TypeParameterKind::Const { .. }
-                                                    | TypeParameterKind::Value { .. } => {
-                                                        prepared_source::side_table::decode_spec_const_value(arg)
-                                                            .is_some()
-                                                            || TypeId::new(arg)
-                                                                .and_then(|ty| {
-                                                                    typed.type_pool.row(ty)
-                                                                })
-                                                                .is_some_and(|row| {
-                                                                    row.kind
-                                                                        == TypeKind::ConstInteger
-                                                                })
-                                                    }
-                                                    TypeParameterKind::Type => TypeId::new(arg)
-                                                        .and_then(|ty| typed.type_pool.row(ty))
-                                                        .is_some_and(|row| {
-                                                            row.kind != TypeKind::GenericParam
-                                                        }),
-                                                    TypeParameterKind::Implementation
-                                                    | TypeParameterKind::Proof { .. }
-                                                    | TypeParameterKind::Machine { .. }
-                                                    | TypeParameterKind::Proposition { .. }
-                                                    | TypeParameterKind::SomeType => true,
-                                                },
-                                            );
-                                        if all_closed {
-                                            effective_args.extend_from_slice(applied);
+                        let applied = typed
+                            .type_pool
+                            .arguments_slice(tag_row.data_second, tag_row.data_third);
+                        if applied.len() == conf_tparams.len() {
+                            // Only accept pre-applied conformance arguments when every
+                            // parameter is already closed. When an outer generic
+                            // forwards an open expression such as `Selected<Base + 4>`
+                            // or `Selected<([Base, Base + 4])>`, Stage 03 leaves the
+                            // operand's raw `TypeId` on the `GenericInstance`; copying
+                            // it here leaks a type index as a constant value instead of
+                            // matching against the specialized trait arguments below.
+                            let all_closed =
+                                conf_tparams
+                                    .iter()
+                                    .zip(applied.iter())
+                                    .all(|(conf_tp, &arg)| match conf_tp.kind {
+                                        TypeParameterKind::Const { .. }
+                                        | TypeParameterKind::Value { .. } => {
+                                            prepared_source::side_table::decode_spec_const_value(
+                                                arg,
+                                            )
+                                            .is_some()
+                                                || TypeId::new(arg)
+                                                    .and_then(|ty| typed.type_pool.row(ty))
+                                                    .is_some_and(|row| {
+                                                        row.kind == TypeKind::ConstInteger
+                                                    })
                                         }
+                                        TypeParameterKind::Type => TypeId::new(arg)
+                                            .and_then(|ty| typed.type_pool.row(ty))
+                                            .is_some_and(|row| row.kind != TypeKind::GenericParam),
+                                        TypeParameterKind::Implementation
+                                        | TypeParameterKind::Proof { .. }
+                                        | TypeParameterKind::Machine { .. }
+                                        | TypeParameterKind::Proposition { .. }
+                                        | TypeParameterKind::SomeType => true,
+                                    });
+                            if all_closed {
+                                effective_args.extend_from_slice(applied);
+                            }
+                        }
+                    }
+                    if !conf_tparams.is_empty() && effective_args.is_empty() {
+                        let conf_trait_args = syntax
+                            .type_references
+                            .type_reference_handles(conformance.trait_arguments);
+                        let param_trait_args: &[TypeReferenceHandle] = match caller_param.kind {
+                            TypeParameterKind::Const { type_reference }
+                                if type_reference.is_valid() =>
+                            {
+                                match syntax.type_references.type_reference(type_reference) {
+                                    TypeReferenceNode::Generic { arguments, .. } => {
+                                        syntax.type_references.type_reference_handles(*arguments)
                                     }
+                                    TypeReferenceNode::Reference { .. }
+                                    | TypeReferenceNode::Constrained { .. }
+                                    | TypeReferenceNode::FixedArray { .. }
+                                    | TypeReferenceNode::Slice { .. }
+                                    | TypeReferenceNode::StaticSelection(_)
+                                    | TypeReferenceNode::ConstructorCarrier(_)
+                                    | TypeReferenceNode::Callable { .. }
+                                    | TypeReferenceNode::ConstExpression(_)
+                                    | TypeReferenceNode::Named(_)
+                                    | TypeReferenceNode::SomeOpening(_)
+                                    | TypeReferenceNode::Unit => &[],
                                 }
-                                if !conf_tparams.is_empty() && effective_args.is_empty() {
-                                    let conf_trait_args = syntax
-                                        .type_references
-                                        .type_reference_handles(conformance.trait_arguments);
-                                    let param_trait_args: &[TypeReferenceHandle] =
-                                        match caller_param.kind {
-                                            TypeParameterKind::Const { type_reference }
-                                                if type_reference.is_valid() =>
-                                            {
-                                                match syntax
-                                                    .type_references
-                                                    .type_reference(type_reference)
-                                                {
-                                                    TypeReferenceNode::Generic {
-                                                        arguments,
-                                                        ..
-                                                    } => syntax
-                                                        .type_references
-                                                        .type_reference_handles(*arguments),
-                                                    TypeReferenceNode::Reference { .. }
-                                                    | TypeReferenceNode::Constrained { .. }
-                                                    | TypeReferenceNode::FixedArray { .. }
-                                                    | TypeReferenceNode::Slice { .. }
-                                                    | TypeReferenceNode::StaticSelection(_)
-                                                    | TypeReferenceNode::ConstructorCarrier(_)
-                                                    | TypeReferenceNode::Callable { .. }
-                                                    | TypeReferenceNode::ConstExpression(_)
-                                                    | TypeReferenceNode::Named(_)
-                                                    | TypeReferenceNode::SomeOpening(_)
-                                                    | TypeReferenceNode::Unit => &[],
-                                                }
-                                            }
-                                            TypeParameterKind::Type
-                                            | TypeParameterKind::Implementation
-                                            | TypeParameterKind::Const { .. }
-                                            | TypeParameterKind::Value { .. }
-                                            | TypeParameterKind::Proof { .. }
-                                            | TypeParameterKind::Machine { .. }
-                                            | TypeParameterKind::Proposition { .. }
-                                            | TypeParameterKind::SomeType => &[],
-                                        };
-                                    for conf_tp in conf_tparams {
-                                        let conf_tp_name = conf_tp.name.as_str(syntax);
-                                        let matched_arg = conf_trait_args
+                            }
+                            TypeParameterKind::Type
+                            | TypeParameterKind::Implementation
+                            | TypeParameterKind::Const { .. }
+                            | TypeParameterKind::Value { .. }
+                            | TypeParameterKind::Proof { .. }
+                            | TypeParameterKind::Machine { .. }
+                            | TypeParameterKind::Proposition { .. }
+                            | TypeParameterKind::SomeType => &[],
+                        };
+                        for conf_tp in conf_tparams {
+                            let conf_tp_name = conf_tp.name.as_str(syntax);
+                            let matched_arg = conf_trait_args
                                             .iter()
                                             .zip(param_trait_args.iter())
                                             .find_map(|(&c_arg, &p_arg)| {
@@ -1659,7 +1766,7 @@ pub(super) fn close_specializations(
                                                             substitute_type_id(
                                                                 raw_ty,
                                                                 typed,
-                                                                &active_spec_args,
+                                                                active_spec_args,
                                                             )
                                                         })
                                                         .filter(|&ty| ty != NONE_SENTINEL)
@@ -1672,700 +1779,672 @@ pub(super) fn close_specializations(
                                                     conf_tp_name,
                                                 )
                                             });
-                                        if let Some(arg_val) = matched_arg {
-                                            effective_args.push(arg_val);
-                                        }
-                                    }
-                                }
+                            if let Some(arg_val) = matched_arg {
+                                effective_args.push(arg_val);
                             }
-                            if !effective_args.is_empty() {
-                                effective_args.extend_from_slice(&call_type_args);
-                                std::mem::swap(&mut call_type_args, &mut effective_args);
-                            }
-                            direct_or_conformance_template = Some(template);
-                        } else if binder.is_none()
-                            && let Some((template, _)) = index.find_conformance_method_by_name(
-                                syntax,
-                                qualifier,
-                                method_name,
-                            )
-                        {
-                            direct_or_conformance_template = Some(template);
                         }
                     }
                 }
+                if !effective_args.is_empty() {
+                    effective_args.extend_from_slice(call_type_args);
+                    std::mem::swap(call_type_args, effective_args);
+                }
+                direct_or_conformance_template = Some(template);
+            } else if binder.is_none()
+                && let Some((template, _)) =
+                    index.find_conformance_method_by_name(syntax, qualifier, method_name)
+            {
+                direct_or_conformance_template = Some(template);
+            }
+        }
+    }
 
-                if let Some(callee_template) = direct_or_conformance_template {
-                    let callee_machine = index.machine_syntax(syntax, callee_template);
-                    let enclosing_method = if callee_template.is_nested
-                        && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
-                    {
-                        match template_record.body_source {
-                            MachineBodySource::TraitDefault { .. }
-                            | MachineBodySource::ConformanceMember { .. } => Some(caller_spec),
-                            MachineBodySource::RootItem(_) => spec_header.enclosing_method,
-                        }
-                    } else {
-                        None
+    if let Some(callee_template) = direct_or_conformance_template {
+        let callee_machine = index.machine_syntax(syntax, callee_template);
+        let enclosing_method = if callee_template.is_nested
+            && matches!(callee_template.body_source, MachineBodySource::RootItem(_))
+        {
+            match template_record.body_source {
+                MachineBodySource::TraitDefault { .. }
+                | MachineBodySource::ConformanceMember { .. } => Some(caller_spec),
+                MachineBodySource::RootItem(_) => spec_header.enclosing_method,
+            }
+        } else {
+            None
+        };
+        if let Some(callee_machine) = callee_machine
+            && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
+                ResolvedTraits {
+                    syntax,
+                    dense_index,
+                    resolved,
+                    declarations: index,
+                },
+                prepared,
+                caller_type_params,
+                active_spec_args,
+                callee_machine,
+                callee_symbol_id,
+                explicit_static_args,
+            )
+            .map(|kind| (kind, None))
+            .or_else(|| {
+                let detail = validate_applied_conformance_const_arguments(
+                    inputs.with_index(index),
+                    prepared,
+                    callee_machine,
+                    explicit_static_args,
+                    call_type_args,
+                    spec_const_env,
+                    spec_header.declaration_symbol_id,
+                )?;
+                Some((PrepareRefusalKind::ConformanceMismatch, Some(detail)))
+            })
+        {
+            let (span_start, span_end) = expression_span_bounds(syntax, expression);
+            let refusal = PrepareRefusal {
+                kind: refusal_kind,
+                span_start,
+                span_end,
+                related_symbol_id: callee_symbol_id,
+                specialization: Some(caller_spec),
+            };
+            if let Some(detail) = detail {
+                prepared.record_detailed_refusal(refusal, detail);
+            } else {
+                prepared.record_refusal(refusal);
+            }
+            return;
+        }
+        let visitors = if callee_machine.is_some() {
+            seed_reflection_visitor_specializations(
+                inputs.with_index(index),
+                callee_symbol_id,
+                global_slot,
+                call_type_args.first().copied(),
+                explicit_static_args,
+                prepared,
+                worklist,
+            )
+        } else {
+            Vec::new()
+        };
+        if matches!(
+            callee_template.body_source,
+            MachineBodySource::ConformanceMember { .. }
+        ) {
+            prepared.metrics.conformance_checks_count =
+                prepared.metrics.conformance_checks_count.saturating_add(1);
+        }
+        let is_layout_private_field_slot_intrinsic = callee_template.generic_param_count == 0
+            && explicit_static_args.len() == 1
+            && callee_machine.is_some_and(|machine| {
+                machine.name.as_str(syntax) == "layout_plan_place_private_field"
+            });
+        if callee_template.is_bodyless {
+            prepared.record_closed_call(
+                caller_spec,
+                local_index,
+                PreparedCallTarget::Boundary {
+                    application_id: callee_symbol_id,
+                },
+            );
+        } else if is_layout_private_field_slot_intrinsic {
+            let before_count = prepared.specialization_count();
+            if let Some(callee_spec_id) = prepared.register_specialization(
+                callee_template.symbol_id,
+                callee_template.declaration_index,
+                callee_template.is_nested,
+                &[],
+                0,
+                0,
+            ) {
+                if prepared.specialization_count() > before_count {
+                    worklist.push(callee_spec_id);
+                }
+                prepared.record_closed_call(
+                    caller_spec,
+                    local_index,
+                    PreparedCallTarget::Machine {
+                        spec_id: callee_spec_id,
+                    },
+                );
+            }
+        } else if callee_template.generic_param_count != call_type_args.len() {
+            let arg_handles = syntax.expressions.expression_handles(call.arguments);
+            let can_infer_all = explicit_static_args.is_empty() && call_type_args.is_empty();
+            let can_infer_trailing = call_type_args.len() < callee_template.generic_param_count
+                && call_type_args.len() == explicit_static_args.len()
+                && !arg_handles.is_empty();
+            let requires_inferred_trailing: Option<Vec<u32>> = if !can_infer_all
+                && !can_infer_trailing
+                && call_type_args.len() < callee_template.generic_param_count
+                && call_type_args.len() == explicit_static_args.len()
+                && let Some(callee) = callee_machine
+            {
+                let mut probe = call_type_args.clone();
+                let callee_params = syntax.items.type_parameters(callee.type_parameters);
+                let mut all_ok = true;
+                for param_index in call_type_args.len()..callee_template.generic_param_count {
+                    let Some(param_name) = callee_params
+                        .get(param_index)
+                        .map(|p| p.name.as_str(syntax))
+                    else {
+                        all_ok = false;
+                        break;
                     };
-                    if let Some(callee_machine) = callee_machine
-                        && let Some((refusal_kind, detail)) = validate_call_static_binder_contracts(
-                            ResolvedTraits {
+                    if let Some(inferred) = infer_generic_argument_from_requires_equations(
+                        syntax, typed, prepared, callee, param_name, &probe,
+                    ) {
+                        let inferred = named_const_index(typed, prepared, inferred)
+                            .map(encode_spec_const_value)
+                            .unwrap_or(inferred);
+                        probe.push(inferred);
+                    } else {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                all_ok.then_some(probe)
+            } else {
+                None
+            };
+            if let Some(inferred_args) = requires_inferred_trailing {
+                *call_type_args = inferred_args;
+                effective_args.clear();
+                if callee_template.enclosing_generic_param_count > 0
+                    && active_spec_args.len() >= callee_template.enclosing_generic_param_count
+                {
+                    effective_args.extend_from_slice(
+                        &active_spec_args[..callee_template.enclosing_generic_param_count],
+                    );
+                }
+                effective_args.extend_from_slice(call_type_args);
+                let before_count = prepared.specialization_count();
+                if let Some(callee_spec_id) = prepared.register_method_specialization(
+                    enclosing_method,
+                    callee_template.symbol_id,
+                    callee_template.declaration_index,
+                    callee_template.is_nested,
+                    effective_args,
+                    &[],
+                    0,
+                    0,
+                ) {
+                    if prepared.specialization_count() > before_count {
+                        worklist.push(callee_spec_id);
+                    }
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Machine {
+                            spec_id: callee_spec_id,
+                        },
+                    );
+                }
+            } else if can_infer_all || can_infer_trailing {
+                // Generic call with inferred static arguments (all omitted, or trailing
+                // type parameters inferred from value operands such as
+                // `inspect_record_fields::<Subject, describe>(once(@mutable counts))` or
+                // `visit_runtime_fields::<T, Visitor>(@value, @mutable ctx)`).
+                let start_param = call_type_args.len();
+                let mut inferred_arg_refs: Vec<u64> =
+                    vec![0; callee_template.enclosing_generic_param_count + start_param];
+                let mut has_inferred_ref = false;
+                for param_index in start_param..callee_template.generic_param_count {
+                    let inferred = callee_machine
+                        .and_then(|callee| {
+                            infer_domain_const_index_from_call(
                                 syntax,
                                 dense_index,
                                 resolved,
-                                declarations: index,
-                            },
-                            prepared,
-                            caller_type_params,
-                            &active_spec_args,
-                            callee_machine,
-                            callee_symbol_id,
-                            explicit_static_args,
-                        )
-                        .map(|kind| (kind, None))
-                        .or_else(|| {
-                            let detail = validate_applied_conformance_const_arguments(
-                                inputs.with_index(index),
+                                typed,
+                                index,
                                 prepared,
-                                callee_machine,
-                                explicit_static_args,
-                                &call_type_args,
-                                &spec_const_env,
-                                spec_header.declaration_symbol_id,
-                            )?;
-                            Some((PrepareRefusalKind::ConformanceMismatch, Some(detail)))
+                                machine,
+                                callee,
+                                param_index,
+                                arg_handles,
+                            )
                         })
-                    {
-                        let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                        let refusal = PrepareRefusal {
-                            kind: refusal_kind,
-                            span_start,
-                            span_end,
-                            related_symbol_id: callee_symbol_id,
-                            specialization: Some(caller_spec),
-                        };
-                        if let Some(detail) = detail {
-                            prepared.record_detailed_refusal(refusal, detail);
-                        } else {
-                            prepared.record_refusal(refusal);
-                        }
-                        continue;
-                    }
-                    let visitors = if callee_machine.is_some() {
-                        seed_reflection_visitor_specializations(
-                            inputs.with_index(index),
-                            callee_symbol_id,
-                            global_slot,
-                            call_type_args.first().copied(),
-                            explicit_static_args,
-                            prepared,
-                            worklist,
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    if matches!(
-                        callee_template.body_source,
-                        MachineBodySource::ConformanceMember { .. }
-                    ) {
-                        prepared.metrics.conformance_checks_count =
-                            prepared.metrics.conformance_checks_count.saturating_add(1);
-                    }
-                    let is_layout_private_field_slot_intrinsic =
-                        callee_template.generic_param_count == 0
-                            && explicit_static_args.len() == 1
-                            && callee_machine.is_some_and(|machine| {
-                                machine.name.as_str(syntax) == "layout_plan_place_private_field"
-                            });
-                    if callee_template.is_bodyless {
-                        prepared.record_closed_call(
-                            caller_spec,
-                            local_index,
-                            PreparedCallTarget::Boundary {
-                                application_id: callee_symbol_id,
-                            },
-                        );
-                    } else if is_layout_private_field_slot_intrinsic {
-                        let before_count = prepared.specialization_count();
-                        if let Some(callee_spec_id) = prepared.register_specialization(
-                            callee_template.symbol_id,
-                            callee_template.declaration_index,
-                            callee_template.is_nested,
-                            &[],
-                            0,
-                            0,
-                        ) {
-                            if prepared.specialization_count() > before_count {
-                                worklist.push(callee_spec_id);
+                        .or_else(|| {
+                            callee_machine.and_then(|callee| {
+                                infer_generic_argument_from_call(
+                                    syntax,
+                                    dense_index,
+                                    typed,
+                                    prepared,
+                                    callee,
+                                    param_index,
+                                    arg_handles,
+                                    active_spec_args,
+                                    call_type_args,
+                                )
+                            })
+                        })
+                        .or_else(|| {
+                            arg_handles
+                                .get(param_index)
+                                .or_else(|| arg_handles.last())
+                                .and_then(|&arg_expr| dense_index.expression_slot(arg_expr))
+                                .and_then(|slot| typed.expression_type(slot))
+                                .map(|raw_ty| substitute_type_id(raw_ty, typed, active_spec_args))
+                                .filter(|&ty| ty != NONE_SENTINEL)
+                        })
+                        .unwrap_or(1);
+                    let inferred = named_const_index(typed, prepared, inferred)
+                        .map(encode_spec_const_value)
+                        .unwrap_or(inferred);
+                    call_type_args.push(inferred);
+                    let packed_ref = callee_machine
+                        .and_then(|callee| {
+                            let tparam = syntax
+                                .items
+                                .type_parameters(callee.type_parameters)
+                                .get(param_index)?;
+                            if !matches!(tparam.kind, TypeParameterKind::Type) {
+                                return None;
                             }
-                            prepared.record_closed_call(
-                                caller_spec,
-                                local_index,
-                                PreparedCallTarget::Machine {
-                                    spec_id: callee_spec_id,
-                                },
-                            );
-                        }
-                    } else if callee_template.generic_param_count != call_type_args.len() {
-                        let arg_handles = syntax.expressions.expression_handles(call.arguments);
-                        let can_infer_all =
-                            explicit_static_args.is_empty() && call_type_args.is_empty();
-                        let can_infer_trailing = call_type_args.len()
-                            < callee_template.generic_param_count
-                            && call_type_args.len() == explicit_static_args.len()
-                            && !arg_handles.is_empty();
-                        let requires_inferred_trailing: Option<Vec<u32>> = if !can_infer_all
-                            && !can_infer_trailing
-                            && call_type_args.len() < callee_template.generic_param_count
-                            && call_type_args.len() == explicit_static_args.len()
-                            && let Some(callee) = callee_machine
-                        {
-                            let mut probe = call_type_args.clone();
-                            let callee_params =
-                                syntax.items.type_parameters(callee.type_parameters);
-                            let mut all_ok = true;
-                            for param_index in
-                                call_type_args.len()..callee_template.generic_param_count
-                            {
-                                let Some(param_name) = callee_params
-                                    .get(param_index)
-                                    .map(|p| p.name.as_str(syntax))
-                                else {
-                                    all_ok = false;
-                                    break;
-                                };
-                                if let Some(inferred) =
-                                    infer_generic_argument_from_requires_equations(
-                                        syntax, typed, prepared, callee, param_name, &probe,
+                            let tp_name = tparam.name.as_str(syntax);
+                            let first_state = *syntax.items.state_handles(callee.states).first()?;
+                            let formals = syntax
+                                .items
+                                .state_parameters(syntax.items.state(first_state).parameters);
+                            for (&formal_h, &arg_expr) in formals.iter().zip(arg_handles.iter()) {
+                                let formal = syntax.items.state_parameter(formal_h);
+                                if formal.type_reference.is_valid()
+                                    && matches!(
+                                        syntax
+                                            .type_references
+                                            .type_reference(formal.type_reference),
+                                        TypeReferenceNode::Named(id)
+                                            if id.as_str(syntax) == tp_name
                                     )
-                                {
-                                    let inferred = named_const_index(typed, prepared, inferred)
-                                        .map(encode_spec_const_value)
-                                        .unwrap_or(inferred);
-                                    probe.push(inferred);
-                                } else {
-                                    all_ok = false;
-                                    break;
-                                }
-                            }
-                            all_ok.then_some(probe)
-                        } else {
-                            None
-                        };
-                        if let Some(inferred_args) = requires_inferred_trailing {
-                            call_type_args = inferred_args;
-                            effective_args.clear();
-                            if callee_template.enclosing_generic_param_count > 0
-                                && active_spec_args.len()
-                                    >= callee_template.enclosing_generic_param_count
-                            {
-                                effective_args.extend_from_slice(
-                                    &active_spec_args
-                                        [..callee_template.enclosing_generic_param_count],
-                                );
-                            }
-                            effective_args.extend_from_slice(&call_type_args);
-                            let before_count = prepared.specialization_count();
-                            if let Some(callee_spec_id) = prepared.register_method_specialization(
-                                enclosing_method,
-                                callee_template.symbol_id,
-                                callee_template.declaration_index,
-                                callee_template.is_nested,
-                                &effective_args,
-                                &[],
-                                0,
-                                0,
-                            ) {
-                                if prepared.specialization_count() > before_count {
-                                    worklist.push(callee_spec_id);
-                                }
-                                prepared.record_closed_call(
-                                    caller_spec,
-                                    local_index,
-                                    PreparedCallTarget::Machine {
-                                        spec_id: callee_spec_id,
-                                    },
-                                );
-                            }
-                        } else if can_infer_all || can_infer_trailing {
-                            // Generic call with inferred static arguments (all omitted, or trailing
-                            // type parameters inferred from value operands such as
-                            // `inspect_record_fields::<Subject, describe>(once(@mutable counts))` or
-                            // `visit_runtime_fields::<T, Visitor>(@value, @mutable ctx)`).
-                            let start_param = call_type_args.len();
-                            let mut inferred_arg_refs: Vec<u64> = vec![
-                                0;
-                                callee_template.enclosing_generic_param_count
-                                    + start_param
-                            ];
-                            let mut has_inferred_ref = false;
-                            for param_index in start_param..callee_template.generic_param_count {
-                                let inferred = callee_machine
-                                    .and_then(|callee| {
-                                        infer_domain_const_index_from_call(
-                                            syntax,
-                                            dense_index,
-                                            resolved,
-                                            typed,
-                                            index,
-                                            prepared,
-                                            machine,
-                                            callee,
-                                            param_index,
-                                            arg_handles,
-                                        )
-                                    })
-                                    .or_else(|| {
-                                        callee_machine.and_then(|callee| {
-                                            infer_generic_argument_from_call(
-                                                syntax,
-                                                dense_index,
-                                                typed,
-                                                prepared,
-                                                callee,
-                                                param_index,
-                                                arg_handles,
-                                                &active_spec_args,
-                                                &call_type_args,
-                                            )
-                                        })
-                                    })
-                                    .or_else(|| {
-                                        arg_handles
-                                            .get(param_index)
-                                            .or_else(|| arg_handles.last())
-                                            .and_then(|&arg_expr| {
-                                                dense_index.expression_slot(arg_expr)
-                                            })
-                                            .and_then(|slot| typed.expression_type(slot))
-                                            .map(|raw_ty| {
-                                                substitute_type_id(raw_ty, typed, &active_spec_args)
-                                            })
-                                            .filter(|&ty| ty != NONE_SENTINEL)
-                                    })
-                                    .unwrap_or(1);
-                                let inferred = named_const_index(typed, prepared, inferred)
-                                    .map(encode_spec_const_value)
-                                    .unwrap_or(inferred);
-                                call_type_args.push(inferred);
-                                let packed_ref = callee_machine
-                                    .and_then(|callee| {
-                                        let tparam = syntax
-                                            .items
-                                            .type_parameters(callee.type_parameters)
-                                            .get(param_index)?;
-                                        if !matches!(tparam.kind, TypeParameterKind::Type) {
-                                            return None;
-                                        }
-                                        let tp_name = tparam.name.as_str(syntax);
-                                        let first_state =
-                                            *syntax.items.state_handles(callee.states).first()?;
-                                        let formals = syntax.items.state_parameters(
-                                            syntax.items.state(first_state).parameters,
-                                        );
-                                        for (&formal_h, &arg_expr) in
-                                            formals.iter().zip(arg_handles.iter())
-                                        {
-                                            let formal = syntax.items.state_parameter(formal_h);
-                                            if formal.type_reference.is_valid()
-                                                && matches!(
-                                                    syntax
-                                                        .type_references
-                                                        .type_reference(formal.type_reference),
-                                                    TypeReferenceNode::Named(id)
-                                                        if id.as_str(syntax) == tp_name
-                                                )
-                                                && let Some(arg_ref) = expression_declared_type_ref(
-                                                    syntax,
-                                                    dense_index,
-                                                    resolved,
-                                                    typed,
-                                                    index,
-                                                    machine,
-                                                    arg_expr,
-                                                )
-                                                && prep_type_reference_has_constrained_descendant_indexed(
-                                                    syntax,
-                                                    Some(index),
-                                                    arg_ref,
-                                                )
-                                            {
-                                                return Some(pack_type_reference_handle(arg_ref));
-                                            }
-                                        }
-                                        None
-                                    })
-                                    .unwrap_or(0);
-                                if packed_ref != 0 {
-                                    has_inferred_ref = true;
-                                }
-                                inferred_arg_refs.push(packed_ref);
-                            }
-                            effective_args.clear();
-                            if callee_template.enclosing_generic_param_count > 0
-                                && active_spec_args.len()
-                                    >= callee_template.enclosing_generic_param_count
-                            {
-                                effective_args.extend_from_slice(
-                                    &active_spec_args
-                                        [..callee_template.enclosing_generic_param_count],
-                                );
-                            }
-                            effective_args.extend_from_slice(&call_type_args);
-                            let arg_refs_slice = if has_inferred_ref
-                                && inferred_arg_refs.len() == effective_args.len()
-                            {
-                                inferred_arg_refs.as_slice()
-                            } else {
-                                &[]
-                            };
-                            let before_count = prepared.specialization_count();
-                            if let Some(callee_spec_id) = prepared
-                                .register_specialization_with_arg_refs(
-                                    callee_template.symbol_id,
-                                    callee_template.declaration_index,
-                                    callee_template.is_nested,
-                                    &effective_args,
-                                    arg_refs_slice,
-                                    0,
-                                    0,
-                                )
-                            {
-                                if prepared.specialization_count() > before_count {
-                                    worklist.push(callee_spec_id);
-                                }
-                                prepared.record_closed_call(
-                                    caller_spec,
-                                    local_index,
-                                    PreparedCallTarget::Machine {
-                                        spec_id: callee_spec_id,
-                                    },
-                                );
-                            }
-                        } else if !call_type_args.is_empty()
-                            && let Some(callee_m) = callee_machine
-                            && {
-                                let callee_tparams =
-                                    syntax.items.type_parameters(callee_m.type_parameters);
-                                call_type_args.len() < callee_tparams.len()
-                                    && callee_tparams[call_type_args.len()..].iter().all(|param| {
-                                        matches!(param.kind, TypeParameterKind::Const { .. })
-                                    })
-                                    && !callee_m.contracts.is_empty()
-                            }
-                        {
-                            // A call like `size::<bool>()` omitted a trailing const index whose
-                            // `requires` type-equation (`T == First::<N> || T == Second::<N>`)
-                            // did not match `T`. Supply a sentinel `0u64` so Stage 05/06 lowers
-                            // the `requires` predicate and emits the exact contract refusal.
-                            let callee_tparams_len =
-                                syntax.items.type_parameters(callee_m.type_parameters).len();
-                            let zero_id = prepared.push_const_value(PreparedConstValue::Uint(0));
-                            let zero_arg = encode_spec_const_value(zero_id);
-                            while call_type_args.len() < callee_tparams_len {
-                                call_type_args.push(zero_arg);
-                            }
-                            effective_args.clear();
-                            if callee_template.enclosing_generic_param_count > 0
-                                && active_spec_args.len()
-                                    >= callee_template.enclosing_generic_param_count
-                            {
-                                effective_args.extend_from_slice(
-                                    &active_spec_args
-                                        [..callee_template.enclosing_generic_param_count],
-                                );
-                            }
-                            effective_args.extend_from_slice(&call_type_args);
-                            let before_count = prepared.specialization_count();
-                            if let Some(callee_spec_id) = prepared
-                                .register_specialization_with_arg_refs(
-                                    callee_template.symbol_id,
-                                    callee_template.declaration_index,
-                                    callee_template.is_nested,
-                                    &effective_args,
-                                    &[],
-                                    0,
-                                    0,
-                                )
-                            {
-                                if prepared.specialization_count() > before_count {
-                                    worklist.push(callee_spec_id);
-                                }
-                                prepared.record_closed_call(
-                                    caller_spec,
-                                    local_index,
-                                    PreparedCallTarget::Machine {
-                                        spec_id: callee_spec_id,
-                                    },
-                                );
-                            }
-                        } else {
-                            let (span_start, span_end) = expression_span_bounds(syntax, expression);
-                            prepared.record_refusal(PrepareRefusal {
-                                kind: PrepareRefusalKind::StaticArityMismatch,
-                                span_start,
-                                span_end,
-                                related_symbol_id: callee_symbol_id,
-                                specialization: Some(caller_spec),
-                            });
-                        }
-                    } else {
-                        let callee_spec_args: &[u32] = if callee_template
-                            .enclosing_generic_param_count
-                            > 0
-                            && active_spec_args.len()
-                                >= callee_template.enclosing_generic_param_count
-                        {
-                            effective_args.clear();
-                            effective_args.extend_from_slice(
-                                &active_spec_args[..callee_template.enclosing_generic_param_count],
-                            );
-                            effective_args.extend_from_slice(&call_type_args);
-                            &effective_args
-                        } else {
-                            &call_type_args
-                        };
-                        call_arg_refs.clear();
-                        if !explicit_static_args.is_empty() {
-                            let caller_arg_refs =
-                                prepared.specialization_type_arg_refs(caller_spec);
-                            call_arg_refs.resize(callee_template.enclosing_generic_param_count, 0);
-                            let mut has_any_ref = false;
-                            for arg in explicit_static_args {
-                                let packed = if arg.type_reference.is_valid()
+                                    && let Some(arg_ref) = expression_declared_type_ref(
+                                        syntax,
+                                        dense_index,
+                                        resolved,
+                                        typed,
+                                        index,
+                                        machine,
+                                        arg_expr,
+                                    )
                                     && prep_type_reference_has_constrained_descendant_indexed(
                                         syntax,
                                         Some(index),
-                                        arg.type_reference,
-                                    ) {
-                                    pack_type_reference_handle(arg.type_reference)
-                                } else if let [single] = arg.path.as_ref()
-                                    && arg.application.is_none()
-                                    && let Some(pos) =
-                                        effective_caller_type_params.iter().position(|tp| {
-                                            tp.name.as_str(syntax) == single.as_str(syntax)
-                                        })
-                                    && let Some(&forwarded) = caller_arg_refs.get(pos)
-                                    && forwarded != 0
+                                        arg_ref,
+                                    )
                                 {
-                                    forwarded
-                                } else if !arg.type_reference.is_valid()
-                                    && let [single] = arg.path.as_ref()
-                                    && arg.application.is_none()
-                                    && let Some(alias_target) =
-                                        index.local_alias_targets(syntax, single).find(|&target| {
-                                            target.is_valid()
-                                                && prep_type_reference_has_constrained_descendant_indexed(
-                                                    syntax,
-                                                    Some(index),
-                                                    target,
-                                                )
-                                        })
-                                {
-                                    pack_type_reference_handle(alias_target)
-                                } else {
-                                    0
-                                };
-                                if packed != 0 {
-                                    has_any_ref = true;
+                                    return Some(pack_type_reference_handle(arg_ref));
                                 }
-                                call_arg_refs.push(packed);
                             }
-                            if !has_any_ref {
-                                call_arg_refs.clear();
-                            }
-                        }
-                        let arg_refs_slice = if call_arg_refs.len() == callee_spec_args.len() {
-                            call_arg_refs.as_slice()
-                        } else {
-                            &[]
-                        };
-                        let before_count = prepared.specialization_count();
-                        if let Some(callee_spec_id) = prepared.register_method_specialization(
-                            enclosing_method,
-                            callee_template.symbol_id,
-                            callee_template.declaration_index,
-                            callee_template.is_nested,
-                            callee_spec_args,
-                            arg_refs_slice,
-                            0,
-                            0,
-                        ) {
-                            if prepared.specialization_count() > before_count {
-                                worklist.push(callee_spec_id);
-                            }
-                            prepared.record_closed_call(
-                                caller_spec,
-                                local_index,
-                                PreparedCallTarget::Machine {
-                                    spec_id: callee_spec_id,
-                                },
-                            );
-                        }
-                    }
-                    if !visitors.is_empty()
-                        && let Some(PreparedCallTarget::Machine { spec_id }) =
-                            prepared.closed_call_target(caller_spec, local_index)
-                    {
-                        prepared
-                            .record_visitors
-                            .extend(visitors.into_iter().map(|visitor| (spec_id, visitor)));
-                    }
-                } else if let Some(binding) = prepared
-                    .provider_binding(callee_symbol_id, Some(caller_spec))
-                    .or_else(|| prepared.provider_binding(callee_symbol_id, None))
-                {
-                    // If the bound provider resolves to a concrete machine template, ensure
-                    // its specialization is closed on the worklist as well.
-                    if binding.provider_symbol_id != callee_symbol_id
-                        && let Some(provider_template) =
-                            index.machine_by_symbol(binding.provider_symbol_id)
-                        && !provider_template.is_bodyless
-                    {
-                        let provider_conf_param_count = match provider_template.body_source {
-                            MachineBodySource::ConformanceMember {
-                                conformance_item, ..
-                            } => match syntax.items.item(conformance_item) {
-                                Item::Conformance(conformance) => syntax
-                                    .items
-                                    .type_parameters(conformance.type_parameters)
-                                    .len(),
-                                Item::Capability(_)
-                                | Item::Const(_)
-                                | Item::Data(_)
-                                | Item::Domain(_)
-                                | Item::Measure(_)
-                                | Item::Package(_)
-                                | Item::Use(_)
-                                | Item::Machine(_)
-                                | Item::Trait(_)
-                                | Item::TypeAlias(_) => 0,
-                            },
-                            MachineBodySource::RootItem(_)
-                            | MachineBodySource::TraitDefault { .. } => 0,
-                        };
-                        let provider_spec_args: Option<&[u32]> =
-                            if provider_template.generic_param_count == call_type_args.len() {
-                                Some(&call_type_args)
-                            } else if provider_template.generic_param_count == 0 {
-                                Some(&[])
-                            } else if provider_conf_param_count > 0
-                                && provider_template.generic_param_count
-                                    == provider_conf_param_count + call_type_args.len()
-                                && active_spec_args.len() >= provider_conf_param_count
-                            {
-                                effective_args.clear();
-                                effective_args.extend_from_slice(
-                                    &active_spec_args[..provider_conf_param_count],
-                                );
-                                effective_args.extend_from_slice(&call_type_args);
-                                Some(&effective_args)
-                            } else {
-                                None
-                            };
-                        if let Some(provider_spec_args) = provider_spec_args {
-                            let before_count = prepared.specialization_count();
-                            if let Some(provider_spec_id) = prepared.register_specialization(
-                                provider_template.symbol_id,
-                                provider_template.declaration_index,
-                                provider_template.is_nested,
-                                provider_spec_args,
-                                0,
-                                0,
-                            ) && prepared.specialization_count() > before_count
-                            {
-                                worklist.push(provider_spec_id);
-                            }
-                        }
-                    }
-                    prepared.record_closed_call(
-                        caller_spec,
-                        local_index,
-                        PreparedCallTarget::Provider {
-                            binding_index: binding.binding_slot,
-                        },
-                    );
-                } else {
-                    prepared.record_closed_call(
-                        caller_spec,
-                        local_index,
-                        PreparedCallTarget::Boundary {
-                            application_id: callee_symbol_id,
-                        },
-                    );
-                }
-            } else if let ExpressionNode::Name {
-                members,
-                application: Some(app),
-            } = expr_node
-                && !app.arguments.is_empty()
-            {
-                let template = if app.member.is_valid() {
-                    syntax
-                        .expressions
-                        .static_member(app.member)
-                        .and_then(|member| member.selected_members(syntax).last())
-                        .and_then(|member_ident| {
-                            let method_name = member_ident.as_str(syntax);
-                            let qualifier = syntax
-                                .expressions
-                                .identifier_path_members(*members)
-                                .last()?
-                                .as_str(syntax);
-                            index
-                                .find_conformance_method_by_name(syntax, qualifier, method_name)
-                                .map(|(template, _)| template)
+                            None
                         })
-                } else if specialized_symbol != NONE_SENTINEL {
-                    index.machine_by_symbol(specialized_symbol)
-                } else {
-                    None
-                };
-                if let Some(template) = template
-                    && !template.is_bodyless
-                    && template.generic_param_count > 0
-                {
-                    let specialization_scope = ActiveSpecializationScope {
-                        caller_type_params: &effective_caller_type_params,
-                        active_spec_args: &active_spec_args,
-                        spec_const_env: &spec_const_env,
-                        owner_symbol_id: spec_header.declaration_symbol_id,
-                    };
-                    call_type_args.clear();
-                    collect_static_call_args(
-                        inputs.with_index(index),
-                        prepared,
-                        StaticCallArguments {
-                            arguments: &app.arguments,
-                            call_slot: Some(global_slot),
-                        },
-                        specialization_scope,
-                        &mut call_type_args,
-                    );
-                    if call_type_args.len() == template.generic_param_count {
-                        let before_count = prepared.specialization_count();
-                        if let Some(target_spec_id) = prepared.register_specialization(
-                            template.symbol_id,
-                            template.declaration_index,
-                            template.is_nested,
-                            &call_type_args,
-                            0,
-                            0,
-                        ) {
-                            if prepared.specialization_count() > before_count {
-                                worklist.push(target_spec_id);
-                            }
-                            prepared.record_closed_call(
-                                caller_spec,
-                                local_index,
-                                PreparedCallTarget::Machine {
-                                    spec_id: target_spec_id,
-                                },
-                            );
-                        }
+                        .unwrap_or(0);
+                    if packed_ref != 0 {
+                        has_inferred_ref = true;
                     }
+                    inferred_arg_refs.push(packed_ref);
                 }
+                effective_args.clear();
+                if callee_template.enclosing_generic_param_count > 0
+                    && active_spec_args.len() >= callee_template.enclosing_generic_param_count
+                {
+                    effective_args.extend_from_slice(
+                        &active_spec_args[..callee_template.enclosing_generic_param_count],
+                    );
+                }
+                effective_args.extend_from_slice(call_type_args);
+                let arg_refs_slice =
+                    if has_inferred_ref && inferred_arg_refs.len() == effective_args.len() {
+                        inferred_arg_refs.as_slice()
+                    } else {
+                        &[]
+                    };
+                let before_count = prepared.specialization_count();
+                if let Some(callee_spec_id) = prepared.register_specialization_with_arg_refs(
+                    callee_template.symbol_id,
+                    callee_template.declaration_index,
+                    callee_template.is_nested,
+                    effective_args,
+                    arg_refs_slice,
+                    0,
+                    0,
+                ) {
+                    if prepared.specialization_count() > before_count {
+                        worklist.push(callee_spec_id);
+                    }
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Machine {
+                            spec_id: callee_spec_id,
+                        },
+                    );
+                }
+            } else if !call_type_args.is_empty()
+                && let Some(callee_m) = callee_machine
+                && {
+                    let callee_tparams = syntax.items.type_parameters(callee_m.type_parameters);
+                    call_type_args.len() < callee_tparams.len()
+                        && callee_tparams[call_type_args.len()..]
+                            .iter()
+                            .all(|param| matches!(param.kind, TypeParameterKind::Const { .. }))
+                        && !callee_m.contracts.is_empty()
+                }
+            {
+                // A call like `size::<bool>()` omitted a trailing const index whose
+                // `requires` type-equation (`T == First::<N> || T == Second::<N>`)
+                // did not match `T`. Supply a sentinel `0u64` so Stage 05/06 lowers
+                // the `requires` predicate and emits the exact contract refusal.
+                let callee_tparams_len =
+                    syntax.items.type_parameters(callee_m.type_parameters).len();
+                let zero_id = prepared.push_const_value(PreparedConstValue::Uint(0));
+                let zero_arg = encode_spec_const_value(zero_id);
+                while call_type_args.len() < callee_tparams_len {
+                    call_type_args.push(zero_arg);
+                }
+                effective_args.clear();
+                if callee_template.enclosing_generic_param_count > 0
+                    && active_spec_args.len() >= callee_template.enclosing_generic_param_count
+                {
+                    effective_args.extend_from_slice(
+                        &active_spec_args[..callee_template.enclosing_generic_param_count],
+                    );
+                }
+                effective_args.extend_from_slice(call_type_args);
+                let before_count = prepared.specialization_count();
+                if let Some(callee_spec_id) = prepared.register_specialization_with_arg_refs(
+                    callee_template.symbol_id,
+                    callee_template.declaration_index,
+                    callee_template.is_nested,
+                    effective_args,
+                    &[],
+                    0,
+                    0,
+                ) {
+                    if prepared.specialization_count() > before_count {
+                        worklist.push(callee_spec_id);
+                    }
+                    prepared.record_closed_call(
+                        caller_spec,
+                        local_index,
+                        PreparedCallTarget::Machine {
+                            spec_id: callee_spec_id,
+                        },
+                    );
+                }
+            } else {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::StaticArityMismatch,
+                    span_start,
+                    span_end,
+                    related_symbol_id: callee_symbol_id,
+                    specialization: Some(caller_spec),
+                });
+            }
+        } else {
+            let callee_spec_args: &[u32] = if callee_template.enclosing_generic_param_count > 0
+                && active_spec_args.len() >= callee_template.enclosing_generic_param_count
+            {
+                effective_args.clear();
+                effective_args.extend_from_slice(
+                    &active_spec_args[..callee_template.enclosing_generic_param_count],
+                );
+                effective_args.extend_from_slice(call_type_args);
+                effective_args
+            } else {
+                call_type_args
+            };
+            call_arg_refs.clear();
+            if !explicit_static_args.is_empty() {
+                let caller_arg_refs = prepared.specialization_type_arg_refs(caller_spec);
+                call_arg_refs.resize(callee_template.enclosing_generic_param_count, 0);
+                let mut has_any_ref = false;
+                for arg in explicit_static_args {
+                    let packed = if arg.type_reference.is_valid()
+                        && prep_type_reference_has_constrained_descendant_indexed(
+                            syntax,
+                            Some(index),
+                            arg.type_reference,
+                        ) {
+                        pack_type_reference_handle(arg.type_reference)
+                    } else if let [single] = arg.path.as_ref()
+                        && arg.application.is_none()
+                        && let Some(pos) = effective_caller_type_params
+                            .iter()
+                            .position(|tp| tp.name.as_str(syntax) == single.as_str(syntax))
+                        && let Some(&forwarded) = caller_arg_refs.get(pos)
+                        && forwarded != 0
+                    {
+                        forwarded
+                    } else if !arg.type_reference.is_valid()
+                        && let [single] = arg.path.as_ref()
+                        && arg.application.is_none()
+                        && let Some(alias_target) =
+                            index.local_alias_targets(syntax, single).find(|&target| {
+                                target.is_valid()
+                                    && prep_type_reference_has_constrained_descendant_indexed(
+                                        syntax,
+                                        Some(index),
+                                        target,
+                                    )
+                            })
+                    {
+                        pack_type_reference_handle(alias_target)
+                    } else {
+                        0
+                    };
+                    if packed != 0 {
+                        has_any_ref = true;
+                    }
+                    call_arg_refs.push(packed);
+                }
+                if !has_any_ref {
+                    call_arg_refs.clear();
+                }
+            }
+            let arg_refs_slice = if call_arg_refs.len() == callee_spec_args.len() {
+                call_arg_refs.as_slice()
+            } else {
+                &[]
+            };
+            let before_count = prepared.specialization_count();
+            if let Some(callee_spec_id) = prepared.register_method_specialization(
+                enclosing_method,
+                callee_template.symbol_id,
+                callee_template.declaration_index,
+                callee_template.is_nested,
+                callee_spec_args,
+                arg_refs_slice,
+                0,
+                0,
+            ) {
+                if prepared.specialization_count() > before_count {
+                    worklist.push(callee_spec_id);
+                }
+                prepared.record_closed_call(
+                    caller_spec,
+                    local_index,
+                    PreparedCallTarget::Machine {
+                        spec_id: callee_spec_id,
+                    },
+                );
+            }
+        }
+        if !visitors.is_empty()
+            && let Some(PreparedCallTarget::Machine { spec_id }) =
+                prepared.closed_call_target(caller_spec, local_index)
+        {
+            prepared
+                .record_visitors
+                .extend(visitors.into_iter().map(|visitor| (spec_id, visitor)));
+        }
+    } else if let Some(binding) = prepared
+        .provider_binding(callee_symbol_id, Some(caller_spec))
+        .or_else(|| prepared.provider_binding(callee_symbol_id, None))
+    {
+        // If the bound provider resolves to a concrete machine template, ensure
+        // its specialization is closed on the worklist as well.
+        if binding.provider_symbol_id != callee_symbol_id
+            && let Some(provider_template) = index.machine_by_symbol(binding.provider_symbol_id)
+            && !provider_template.is_bodyless
+        {
+            let provider_conf_param_count = match provider_template.body_source {
+                MachineBodySource::ConformanceMember {
+                    conformance_item, ..
+                } => match syntax.items.item(conformance_item) {
+                    Item::Conformance(conformance) => syntax
+                        .items
+                        .type_parameters(conformance.type_parameters)
+                        .len(),
+                    Item::Capability(_)
+                    | Item::Const(_)
+                    | Item::Data(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Use(_)
+                    | Item::Machine(_)
+                    | Item::Trait(_)
+                    | Item::TypeAlias(_) => 0,
+                },
+                MachineBodySource::RootItem(_) | MachineBodySource::TraitDefault { .. } => 0,
+            };
+            let provider_spec_args: Option<&[u32]> = if provider_template.generic_param_count
+                == call_type_args.len()
+            {
+                Some(call_type_args)
+            } else if provider_template.generic_param_count == 0 {
+                Some(&[])
+            } else if provider_conf_param_count > 0
+                && provider_template.generic_param_count
+                    == provider_conf_param_count + call_type_args.len()
+                && active_spec_args.len() >= provider_conf_param_count
+            {
+                effective_args.clear();
+                effective_args.extend_from_slice(&active_spec_args[..provider_conf_param_count]);
+                effective_args.extend_from_slice(call_type_args);
+                Some(effective_args)
+            } else {
+                None
+            };
+            if let Some(provider_spec_args) = provider_spec_args {
+                let before_count = prepared.specialization_count();
+                if let Some(provider_spec_id) = prepared.register_specialization(
+                    provider_template.symbol_id,
+                    provider_template.declaration_index,
+                    provider_template.is_nested,
+                    provider_spec_args,
+                    0,
+                    0,
+                ) && prepared.specialization_count() > before_count
+                {
+                    worklist.push(provider_spec_id);
+                }
+            }
+        }
+        prepared.record_closed_call(
+            caller_spec,
+            local_index,
+            PreparedCallTarget::Provider {
+                binding_index: binding.binding_slot,
+            },
+        );
+    } else {
+        prepared.record_closed_call(
+            caller_spec,
+            local_index,
+            PreparedCallTarget::Boundary {
+                application_id: callee_symbol_id,
+            },
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn close_name_application(
+    inputs: PreparationInputs<'_>,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    worklist: &mut SpecializationWorklist,
+    caller_spec: SpecId,
+    spec_header: &prepared_source::side_table::SpecializationEntry,
+    global_slot: u32,
+    local_index: u32,
+    members: arena::HandleSpan<syntax_trees::identifier::Identifier>,
+    app: &syntax_trees::expression::StaticSymbolApplication,
+    specialized_symbol: u32,
+    scratch: &mut CloseScratch<'_>,
+) {
+    let syntax = inputs.syntax;
+    let spec_const_env = &scratch.0;
+    let active_spec_args = &scratch.1;
+    let call_type_args = &mut scratch.2;
+    let effective_caller_type_params = &scratch.3;
+    let template = if app.member.is_valid() {
+        syntax
+            .expressions
+            .static_member(app.member)
+            .and_then(|member| member.selected_members(syntax).last())
+            .and_then(|member_ident| {
+                let method_name = member_ident.as_str(syntax);
+                let qualifier = syntax
+                    .expressions
+                    .identifier_path_members(members)
+                    .last()?
+                    .as_str(syntax);
+                index
+                    .find_conformance_method_by_name(syntax, qualifier, method_name)
+                    .map(|(template, _)| template)
+            })
+    } else if specialized_symbol != NONE_SENTINEL {
+        index.machine_by_symbol(specialized_symbol)
+    } else {
+        None
+    };
+    if let Some(template) = template
+        && !template.is_bodyless
+        && template.generic_param_count > 0
+    {
+        let specialization_scope = ActiveSpecializationScope {
+            caller_type_params: effective_caller_type_params,
+            active_spec_args,
+            spec_const_env,
+            owner_symbol_id: spec_header.declaration_symbol_id,
+        };
+        call_type_args.clear();
+        collect_static_call_args(
+            inputs.with_index(index),
+            prepared,
+            StaticCallArguments {
+                arguments: &app.arguments,
+                call_slot: Some(global_slot),
+            },
+            specialization_scope,
+            call_type_args,
+        );
+        if call_type_args.len() == template.generic_param_count {
+            let before_count = prepared.specialization_count();
+            if let Some(target_spec_id) = prepared.register_specialization(
+                template.symbol_id,
+                template.declaration_index,
+                template.is_nested,
+                call_type_args,
+                0,
+                0,
+            ) {
+                if prepared.specialization_count() > before_count {
+                    worklist.push(target_spec_id);
+                }
+                prepared.record_closed_call(
+                    caller_spec,
+                    local_index,
+                    PreparedCallTarget::Machine {
+                        spec_id: target_spec_id,
+                    },
+                );
             }
         }
     }
