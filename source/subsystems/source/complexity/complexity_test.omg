@@ -29,6 +29,151 @@ machine require_true(
     }
 }
 
+machine test_analyze_paths(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|ie|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    initial_args: @[|ls|::SummaryArg],
+    initial_arg_count: u64,
+    initial_lengths: @[|ls|::SummaryLength],
+    initial_length_count: u64,
+    summary_table: @mutable [|ls|::SummaryRecord],
+    config: |paths|::WalkConfig,
+    initial_fuel: |wa|::FuelState
+) -> |paths|::WalkOutcome
+    requires machine_count <= machines.length
+    requires initial_arg_count <= initial_args.length
+    requires initial_arg_count <= 8u64
+    requires initial_length_count <= initial_lengths.length
+    requires initial_length_count <= 8u64 {
+    mutable call_frames: [|paths|::CallFrameState; 16];
+    mutable walk_frames: [|paths|::WalkFrame; 24];
+    mutable active_loops: [|paths|::LoopEntry; 16];
+    |paths|::analyze_machine_paths_slice(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
+        entry_machine_id,
+        initial_args,
+        initial_arg_count,
+        initial_lengths,
+        initial_length_count,
+        summary_table,
+        config,
+        initial_fuel,
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..]
+    )
+}
+
+machine test_detect_cycle(
+    blocks: @[|paths|::PathBlock],
+    blocks_start: u64,
+    blocks_count: u64,
+    edges: @[|paths|::PathEdge],
+    out_cycle_blocks: @mutable [u64],
+    out_start: u64
+) -> |report|::CycleDetectOutcome
+    requires blocks_start <=
+    blocks.length
+    requires blocks_count <=
+    blocks.length - blocks_start
+    requires out_start <= out_cycle_blocks.length {
+    mutable disc_index_scratch: [u64; 16];
+    mutable lowlink_scratch: [u64; 16];
+    mutable flags_scratch: [u8; 16];
+    mutable tarjan_stack_scratch: [u64; 16];
+    mutable dfs_node_scratch: [u64; 16];
+    mutable dfs_edge_cursor_scratch: [u64; 16];
+    |report|::detect_machine_control_cycle_slices(
+        blocks,
+        blocks_start,
+        blocks_count,
+        edges,
+        @mutable disc_index_scratch[..],
+        @mutable lowlink_scratch[..],
+        @mutable flags_scratch[..],
+        @mutable tarjan_stack_scratch[..],
+        @mutable dfs_node_scratch[..],
+        @mutable dfs_edge_cursor_scratch[..],
+        out_cycle_blocks,
+        out_start
+    )
+}
+
+machine test_analyze_program(
+    machines: @[|paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|paths|::PathBlock],
+    header_params: @[|ie|::HeaderParam],
+    structural_params: @[|paths|::StructuralParam],
+    operations: @[|paths|::PathOperation],
+    edges: @[|paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|paths|::StructuralViewArg],
+    cleanup_actions: @[|paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    has_entry: bool8,
+    entry_machine_index: u64,
+    entry_machine_id: u64,
+    has_budget: bool8,
+    budget: u64,
+    has_analysis_limit: bool8,
+    analysis_limit: u64,
+    config: |paths|::WalkConfig,
+    summary_table: @mutable [|ls|::SummaryRecord],
+    partial_helpers_out: @mutable [|report|::PartialHelperEntry]
+) -> |report|::ComplexityReport
+    requires machine_count <= machines.length {
+    mutable call_frames: [|paths|::CallFrameState; 16];
+    mutable walk_frames: [|paths|::WalkFrame; 24];
+    mutable active_loops: [|paths|::LoopEntry; 16];
+    |report|::analyze_complexity_program_slices(
+        machines,
+        machine_count,
+        blocks,
+        header_params,
+        structural_params,
+        operations,
+        edges,
+        scalar_args,
+        view_args,
+        cleanup_actions,
+        cycle_blocks,
+        has_entry,
+        entry_machine_index,
+        entry_machine_id,
+        has_budget,
+        budget,
+        has_analysis_limit,
+        analysis_limit,
+        config,
+        summary_table,
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..],
+        partial_helpers_out
+    )
+}
+
 public machine test_work_algebra_channels_and_report_review()
     satisfies SourceComplexityTests::run
     crashes? Trap {
@@ -476,7 +621,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     mutable summary_table: [|ls|::SummaryRecord; 16];
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
-    let diamond_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let diamond_out: |paths|::WalkOutcome = test_analyze_paths(
         @diamond_machines[..],
         1u64,
         @diamond_blocks[..],
@@ -600,7 +745,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     let loop_cycle_blocks: [u64; 2] = [1u64, 2u64];
     let loop_machines: [|paths|::PathMachine; 1] = [|paths|::PathMachine { machine_id: 2u64, entry_block_id: 1u64, blocks_start: 0u64, blocks_count: 3u64, cycle_start: 0u64, cycle_count: 2u64 }];
     let init_counter_five: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(5u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let loop_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let loop_out: |paths|::WalkOutcome = test_analyze_paths(
         @loop_machines[..],
         1u64,
         @loop_blocks[..],
@@ -627,7 +772,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
 
     // 3. Zero-trip countdown loop (counter = 0): skips body edge entirely, pays only exit cost = 5u!
     let init_counter_zero: [|ls|::SummaryArg; 1] = [|ls|::SummaryArg { present: true, bound: |wa|::bound_units(0u64), has_transfer: false, transfer_origin: 0u64, transfer_step: 0i8, has_successor: false, successor_serial: 0u64 }];
-    let zero_trip_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let zero_trip_out: |paths|::WalkOutcome = test_analyze_paths(
         @loop_machines[..],
         1u64,
         @loop_blocks[..],
@@ -659,7 +804,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
         simple_path_op(op_const_one, 1u64, true),
         simple_path_op(op_dec_counter, 2u64, true)
     ];
-    let bad_header_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let bad_header_out: |paths|::WalkOutcome = test_analyze_paths(
         @loop_machines[..],
         1u64,
         @loop_blocks[..],
@@ -866,7 +1011,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     let config: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 16u64, max_steps: 200u64 };
 
     // Interprocedural calls + cleanup note.
-    let call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let call_out: |paths|::WalkOutcome = test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -892,7 +1037,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     require_true(call_total.status == |wa|::STATUS_OK && call_total.bound.has_maximum && call_total.bound.maximum == 21u64);
 
     // InvokeNoNormal routes callee total into `stopped` channel (no `normal`).
-    let no_normal_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let no_normal_out: |paths|::WalkOutcome = test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -916,7 +1061,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     require_true(no_normal_out.status == |wa|::STATUS_OK && !no_normal_out.channels.normal.present && no_normal_out.channels.stopped.present && no_normal_out.channels.stopped.bound.maximum == 9u64);
 
     // Blocking boundary -> STATUS_EXTERNAL, pure boundary -> STATUS_MISSING_SUMMARY, indirect -> STATUS_UNSUPPORTED, recursion -> STATUS_UNSUPPORTED, ExternalCompletion -> STATUS_MISSING_SUMMARY.
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -937,7 +1082,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         config,
         |wa|::FuelState { remaining: 500u64 }
     ).status == |wa|::STATUS_EXTERNAL);
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -958,7 +1103,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         config,
         |wa|::FuelState { remaining: 500u64 }
     ).status == |wa|::STATUS_MISSING_SUMMARY);
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -979,7 +1124,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         config,
         |wa|::FuelState { remaining: 500u64 }
     ).status == |wa|::STATUS_UNSUPPORTED);
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -1000,7 +1145,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
         config,
         |wa|::FuelState { remaining: 500u64 }
     ).status == |wa|::STATUS_UNSUPPORTED);
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -1025,7 +1170,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     // Depth limit exhaustion (depth_limit == 0 on machine 10 which invokes machine 11 at depth 1).
     let tight_depth: |paths|::WalkConfig = |paths|::WalkConfig { depth_limit: 0u64, max_steps: 200u64 };
     mutable fresh_summary: [|ls|::SummaryRecord; 16];
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -1048,7 +1193,7 @@ public machine test_paths_calls_cleanup_terminators_and_limits()
     ).status == |paths|::STATUS_DEPTH);
 
     // Fuel exhaustion -> STATUS_LIMIT.
-    require_true(|paths|::analyze_machine_paths(
+    require_true(test_analyze_paths(
         @all_machines[..],
         9u64,
         @all_blocks[..],
@@ -1185,14 +1330,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
         |paths|::PathBlock { block_id: 103u64, terminator_kind: |paths|::TERM_RETURN, .. }
     ];
     mutable detected_cycles: [u64; 16];
-    let single_detect: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
-        @single_blocks[..],
-        0u64,
-        4u64,
-        @single_edges[..],
-        @mutable detected_cycles[..],
-        0u64
-    );
+    let single_detect: |report|::CycleDetectOutcome = test_detect_cycle(@single_blocks[..], 0u64, 4u64, @single_edges[..], @mutable detected_cycles[..], 0u64);
     require_true(single_detect.status == |report|::CYCLE_OK && single_detect.cycle_count == 2u64 && detected_cycles[0u64] == 101u64 && detected_cycles[1u64] == 102u64);
 
     // Graph B (negative twin — two disjoint self-loops: b0 -> b0, b0 -> b1, b1 -> b1).
@@ -1217,14 +1355,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
             ..
         }
     ];
-    let multi_detect: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
-        @multi_blocks[..],
-        0u64,
-        2u64,
-        @multi_edges[..],
-        @mutable detected_cycles[..],
-        0u64
-    );
+    let multi_detect: |report|::CycleDetectOutcome = test_detect_cycle(@multi_blocks[..], 0u64, 2u64, @multi_edges[..], @mutable detected_cycles[..], 0u64);
     require_true(multi_detect.status == |report|::CYCLE_MULTIPLE_CYCLES);
 
     // 3. Full entry analysis, budget rendering, review comparison, no-entry twin,
@@ -1318,7 +1449,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
     mutable partial_helpers: [|report|::PartialHelperEntry; 8];
 
     // Positive: numeric report with covered budget (ceiling 5 <= budget 10).
-    let main_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+    let main_report: |report|::ComplexityReport = test_analyze_program(
         @machines[..],
         3u64,
         @blocks[..],
@@ -1386,7 +1517,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
 
     // Review comparison: same report -> unchanged; cheaper helper (3 vs 5) -> decreased;
     // more expensive (5 vs 3) -> increased.
-    let helper_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+    let helper_report: |report|::ComplexityReport = test_analyze_program(
         @machines[..],
         3u64,
         @blocks[..],
@@ -1419,7 +1550,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
     require_true(increased_line.ok && bytes_equal_test(@text_buf[0u64..increased_line.written_length], "Review required \xC2\xB7 work ceiling increased\n"));
 
     // No-entry report twin.
-    let no_entry_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+    let no_entry_report: |report|::ComplexityReport = test_analyze_program(
         @machines[..],
         3u64,
         @blocks[..],
@@ -1457,7 +1588,7 @@ public machine test_report_cycles_partial_helpers_and_rendering()
 
     // Failed entry (blocking boundary call on machine 30) triggers partial-helper
     // fallback over machines 10 (5 units) and 20 (3 units) with fair fuel splitting.
-    let failed_report: |report|::ComplexityReport = |report|::analyze_complexity_program(
+    let failed_report: |report|::ComplexityReport = test_analyze_program(
         @machines[..],
         3u64,
         @blocks[..],
@@ -1741,7 +1872,7 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
 
     // Negative twin: legacy fixed-24-frame wrapper fails closed with TABLE_ERR_CAPACITY.
     mutable legacy_chain_summaries: [|ls|::SummaryRecord; 8];
-    let legacy_chain_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let legacy_chain_out: |paths|::WalkOutcome = test_analyze_paths(
         @chain_machines[..],
         1u64,
         @chain_blocks[..],
@@ -1857,7 +1988,7 @@ public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
 
     // Negative twin: legacy 16-frame wrapper fails closed on 18-deep call chain.
     mutable legacy_call_summaries: [|ls|::SummaryRecord; 32];
-    let legacy_call_out: |paths|::WalkOutcome = |paths|::analyze_machine_paths(
+    let legacy_call_out: |paths|::WalkOutcome = test_analyze_paths(
         @call_machines[..],
         18u64,
         @call_blocks[..],
@@ -2171,14 +2302,7 @@ public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
     require_true(multi_cycle.status == |report|::CYCLE_MULTIPLE_CYCLES);
 
     // 1d. Legacy 16-block wrapper fails closed with CYCLE_CAPACITY on 40 blocks.
-    let legacy_cycle: |report|::CycleDetectOutcome = |report|::detect_machine_control_cycle(
-        @blocks[..],
-        0u64,
-        40u64,
-        @edges[..],
-        @mutable out_cycle_blocks[..],
-        0u64
-    );
+    let legacy_cycle: |report|::CycleDetectOutcome = test_detect_cycle(@blocks[..], 0u64, 40u64, @edges[..], @mutable out_cycle_blocks[..], 0u64);
     require_true(legacy_cycle.status == |report|::CYCLE_CAPACITY);
 
     // 2. Unbounded analyze_complexity_program_slices over 70 partial helpers (> 64 legacy MAX_PARTIAL_HELPERS) + 18-deep call chain (> 16 legacy MAX_CALL_STACK).

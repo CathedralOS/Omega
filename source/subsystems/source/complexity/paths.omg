@@ -27,9 +27,6 @@ public const TERM_STRUCTURAL_CASE: u8 = 6u8;
 public const MAX_FACT_SLOTS: u64 = 32u64;
 public const MAX_LENGTH_ENTRIES: u64 = 8u64;
 public const MAX_FRAME_BLOCKS: u64 = 16u64;
-public const MAX_WALK_STACK: u64 = 24u64;
-public const MAX_CALL_STACK: u64 = 16u64;
-public const MAX_ACTIVE_LOOPS: u64 = 16u64;
 public const MAX_CALL_ARGS: u64 = 8u64;
 
 public data StructuralParam [copy] {
@@ -3881,59 +3878,4 @@ public machine analyze_machine_paths_slice(
             }
         }
     }
-}
-
-public machine analyze_machine_paths(
-    machines: @[PathMachine],
-    machine_count: u64,
-    blocks: @[PathBlock],
-    header_params: @[|inputs_and_estimate|::HeaderParam],
-    structural_params: @[StructuralParam],
-    operations: @[PathOperation],
-    edges: @[PathEdge],
-    scalar_args: @[u64],
-    view_args: @[StructuralViewArg],
-    cleanup_actions: @[CleanupAction],
-    cycle_blocks: @[u64],
-    entry_machine_id: u64,
-    initial_args: @[|lengths_and_summaries|::SummaryArg],
-    initial_arg_count: u64,
-    initial_lengths: @[|lengths_and_summaries|::SummaryLength],
-    initial_length_count: u64,
-    summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
-    config: WalkConfig,
-    initial_fuel: |work_algebra|::FuelState
-) -> WalkOutcome
-    requires machine_count <= machines.length
-    requires initial_arg_count <= initial_args.length
-    requires initial_arg_count <= 8u64
-    requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64 {
-    mutable call_frames: [CallFrameState; 16];
-    mutable walk_frames: [WalkFrame; 24];
-    mutable active_loops: [LoopEntry; 16];
-    analyze_machine_paths_slice(
-        machines,
-        machine_count,
-        blocks,
-        header_params,
-        structural_params,
-        operations,
-        edges,
-        scalar_args,
-        view_args,
-        cleanup_actions,
-        cycle_blocks,
-        entry_machine_id,
-        initial_args,
-        initial_arg_count,
-        initial_lengths,
-        initial_length_count,
-        summary_table,
-        config,
-        initial_fuel,
-        @mutable call_frames[..],
-        @mutable walk_frames[..],
-        @mutable active_loops[..]
-    )
 }

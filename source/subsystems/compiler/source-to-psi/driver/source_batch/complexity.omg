@@ -22,6 +22,12 @@ public data ExtractionWorkspace {
     view_args: [|complexity_paths|::StructuralViewArg; 1];
     cleanup_actions: [|complexity_paths|::CleanupAction; 1];
     cycle_blocks: [u64; 512];
+    cycle_disc_index: [u64; 512];
+    cycle_lowlink: [u64; 512];
+    cycle_flags: [u8; 512];
+    cycle_tarjan_stack: [u64; 512];
+    cycle_dfs_node: [u64; 512];
+    cycle_dfs_edge_cursor: [u64; 512];
     name_bytes: [u8; 32768];
     machine_ids: [u64; 512];
     name_starts: [u64; 512];
@@ -277,6 +283,12 @@ machine extract_all_machines_loop(
                         blocks_start,
                         blocks_written,
                         @ws.edges[..],
+                        @mutable ws.cycle_disc_index[..],
+                        @mutable ws.cycle_lowlink[..],
+                        @mutable ws.cycle_flags[..],
+                        @mutable ws.cycle_tarjan_stack[..],
+                        @mutable ws.cycle_dfs_node[..],
+                        @mutable ws.cycle_dfs_edge_cursor[..],
                         @mutable ws.cycle_blocks[..],
                         cycle_start
                     );

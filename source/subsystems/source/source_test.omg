@@ -718,6 +718,9 @@ public machine test_canonical_complexity_pipeline_twins(
     mutable empty_view_args: [|cx_paths|::StructuralViewArg; 1];
     mutable empty_cleanups: [|cx_paths|::CleanupAction; 1];
     mutable empty_cycles: [u64; 1];
+    mutable call_frames: [|cx_paths|::CallFrameState; 8];
+    mutable walk_frames: [|cx_paths|::WalkFrame; 16];
+    mutable active_loops: [|cx_paths|::LoopEntry; 8];
     let walk_ok: |cx_paths|::WalkOutcome = |src|::analyze_complexity_paths(
         @path_machines[..],
         1u64,
@@ -737,7 +740,10 @@ public machine test_canonical_complexity_pipeline_twins(
         0u64,
         @mutable workspace.summary_table[..],
         |cx_paths|::WalkConfig { depth_limit: 8u64, max_steps: 64u64 },
-        fuel_start
+        fuel_start,
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..]
     );
     require_true(walk_ok.status == |cx_work|::STATUS_OK);
     let walked_total: |cx_work|::BoundOutcome = |cx_work|::channels_total(walk_ok.channels);
@@ -763,7 +769,10 @@ public machine test_canonical_complexity_pipeline_twins(
         0u64,
         @mutable workspace.summary_table[..],
         |cx_paths|::WalkConfig { depth_limit: 0u64, max_steps: 64u64 },
-        fuel_start
+        fuel_start,
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..]
     );
     require_true(walk_bad_depth.status == |cx_work|::STATUS_LIMIT);
 
@@ -787,7 +796,10 @@ public machine test_canonical_complexity_pipeline_twins(
         0u64,
         @mutable workspace.summary_table[..],
         |cx_paths|::WalkConfig { depth_limit: 8u64, max_steps: 64u64 },
-        |cx_work|::FuelState { remaining: 0u64 }
+        |cx_work|::FuelState { remaining: 0u64 },
+        @mutable call_frames[..],
+        @mutable walk_frames[..],
+        @mutable active_loops[..]
     );
     require_true(walk_no_fuel.status == |cx_work|::STATUS_LIMIT);
 }
