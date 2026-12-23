@@ -556,20 +556,12 @@ machine permits_facade_geometry_and_test_support(
             match |byte_buffers|::slice_equal(input, "source-to-psi") {
                 true -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
                 false ->
-                    match |byte_buffers|::slice_equal(input, publish_path()) {
-                        true -> reads_one(has_imported, imported, "production/build_requests.omg"),
-                        false ->
-                            match |byte_buffers|::slice_equal(input, symbols_path()) {
-                                true -> reads_one(has_imported, imported, "resolved_syntax_side_table.omg"),
-                                false ->
-                                    match |byte_buffers|::slice_equal(input, "source-to-psi/representations/checked-program") || |byte_buffers|::slice_equal(
-                                            input,
-                                            "source-to-psi/representations/lowered-program"
-                                        ) || |byte_buffers|::slice_equal(input, "source-to-psi/representations/typed-trees/type_records/type_system_indices") {
-                                        true -> !has_imported,
-                                        false -> false
-                                    }
-                            }
+                    match |byte_buffers|::slice_equal(input, "source-to-psi/representations/checked-program") || |byte_buffers|::slice_equal(
+                            input,
+                            "source-to-psi/representations/lowered-program"
+                        ) {
+                        true -> !has_imported,
+                        false -> false
                     }
             },
         false ->
