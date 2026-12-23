@@ -3578,14 +3578,9 @@ machine tighten_slot_endpoint(
                             match bound_improves(DIRECTION_UPPER, candidate, current_slot.has_upper, current_slot.upper) {
                                 false -> false,
                                 true -> {
-                                    slots[value_id] = ValueBoundSlot {
-                                        state: SLOT_IN_PROGRESS,
-                                        carrier: current_slot.carrier,
-                                        has_lower: current_slot.has_lower,
-                                        lower: current_slot.lower,
-                                        has_upper: true,
-                                        upper: candidate
-                                    };
+                                    slots[value_id].state = SLOT_IN_PROGRESS;
+                                    slots[value_id].has_upper = true;
+                                    slots[value_id].upper = candidate;
                                     true
                                 }
                             },
@@ -3593,14 +3588,9 @@ machine tighten_slot_endpoint(
                             match bound_improves(DIRECTION_LOWER, candidate, current_slot.has_lower, current_slot.lower) {
                                 false -> false,
                                 true -> {
-                                    slots[value_id] = ValueBoundSlot {
-                                        state: SLOT_IN_PROGRESS,
-                                        carrier: current_slot.carrier,
-                                        has_lower: true,
-                                        lower: candidate,
-                                        has_upper: current_slot.has_upper,
-                                        upper: current_slot.upper
-                                    };
+                                    slots[value_id].state = SLOT_IN_PROGRESS;
+                                    slots[value_id].has_lower = true;
+                                    slots[value_id].lower = candidate;
                                     true
                                 }
                             }
@@ -4474,15 +4464,7 @@ machine mark_slots_done_step(
     match slot_index < slot_count {
         false -> {},
         true -> {
-            let entry: ValueBoundSlot = slots[slot_index];
-            slots[slot_index] = ValueBoundSlot {
-                state: SLOT_DONE,
-                carrier: entry.carrier,
-                has_lower: entry.has_lower,
-                lower: entry.lower,
-                has_upper: entry.has_upper,
-                upper: entry.upper
-            };
+            slots[slot_index].state = SLOT_DONE;
             mark_slots_done_step(slots, slot_count, slot_index + 1u64)
         }
     }

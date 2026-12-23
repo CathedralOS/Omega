@@ -688,14 +688,7 @@ machine attach_requirements_step(
             match mid > 0u64 && mid - 1u64 < machine_count && mid - 1u64 < out_inputs.length {
                 true -> {
                     let pos: u64 = mid - 1u64;
-                    let cur: MachineInputRow = out_inputs[pos];
-                    out_inputs[pos] = MachineInputRow {
-                        branches_off: cur.branches_off,
-                        branches_len: cur.branches_len,
-                        has_carried: cur.has_carried,
-                        carried_index: cur.carried_index,
-                        requirement: true
-                    };
+                    out_inputs[pos].requirement = true;
                 },
                 false -> {}
             };
@@ -721,16 +714,10 @@ machine attach_carried_step(
             match mid > 0u64 && mid - 1u64 < machine_count && mid - 1u64 < out_inputs.length {
                 true -> {
                     let pos: u64 = mid - 1u64;
-                    let cur: MachineInputRow = out_inputs[pos];
-                    match !cur.has_carried {
+                    match !out_inputs[pos].has_carried {
                         true -> {
-                            out_inputs[pos] = MachineInputRow {
-                                branches_off: cur.branches_off,
-                                branches_len: cur.branches_len,
-                                has_carried: true,
-                                carried_index: offer.offer_index,
-                                requirement: cur.requirement
-                            };
+                            out_inputs[pos].has_carried = true;
+                            out_inputs[pos].carried_index = offer.offer_index;
                         },
                         false -> {}
                     };

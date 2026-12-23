@@ -137,14 +137,7 @@ machine mark_one_requirement(
             match slot < machine_count {
                 false -> {},
                 true -> {
-                    let cur: MachineInputRow = out_inputs[slot];
-                    out_inputs[slot] = MachineInputRow {
-                        branch_start: cur.branch_start,
-                        branch_len: cur.branch_len,
-                        has_carried: cur.has_carried,
-                        carried_index: cur.carried_index,
-                        requirement: 1u8
-                    };
+                    out_inputs[slot].requirement = 1u8;
                 }
             }
         }
@@ -186,17 +179,11 @@ machine bind_one_carried(
             match slot < machine_count {
                 false -> {},
                 true -> {
-                    let cur: MachineInputRow = out_inputs[slot];
-                    match cur.has_carried == 0u8 {
+                    match out_inputs[slot].has_carried == 0u8 {
                         false -> {},
                         true -> {
-                            out_inputs[slot] = MachineInputRow {
-                                branch_start: cur.branch_start,
-                                branch_len: cur.branch_len,
-                                has_carried: 1u8,
-                                carried_index: offer_pos,
-                                requirement: cur.requirement
-                            };
+                            out_inputs[slot].has_carried = 1u8;
+                            out_inputs[slot].carried_index = offer_pos;
                         }
                     }
                 }

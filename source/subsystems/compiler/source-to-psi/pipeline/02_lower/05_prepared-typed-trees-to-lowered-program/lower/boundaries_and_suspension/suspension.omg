@@ -95,9 +95,7 @@ machine scan_all_machines(
     match (m_idx < machine_count) && (m_idx < machines.length) {
         false -> true,
         true -> {
-            mutable row: MachineOps = machines[m_idx];
-            _ = scan_machine_ops(@mutable row, m_idx, 0u64, callable_values_computed, coords, coord_count);
-            machines[m_idx] = row;
+            _ = scan_machine_ops(@mutable machines[m_idx], m_idx, 0u64, callable_values_computed, coords, coord_count);
             scan_all_machines(machines, machine_count, m_idx + 1u64, callable_values_computed, coords, coord_count)
         }
     }
