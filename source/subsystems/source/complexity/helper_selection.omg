@@ -1,5 +1,6 @@
 // Resolve --helper in the packed table of published names. Only Found
 // identifies a row. Its table position and machine ID need not coincide.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public data Selection [copy] {
     case NotFound;
     case Ambiguous;
@@ -97,6 +98,16 @@ machine equal_bytes(
     requires left.length == right.length && index <= left.length
     terminates by left.length - index {
     transition {
+        left.length >= 8u64 && index <= left.length - 8u64 ->
+            match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
+                true -> equal_bytes(left, right, index + 8u64),
+                false -> false
+            },
+        left.length >= 4u64 && index <= left.length - 4u64 ->
+            match |byte_obs|::load_u32_le(left, index) == |byte_obs|::load_u32_le(right, index) {
+                true -> equal_bytes(left, right, index + 4u64),
+                false -> false
+            },
         index == left.length -> true,
         left[index] != right[index] -> false,
         _ -> equal_bytes(left, right, index + 1u64)

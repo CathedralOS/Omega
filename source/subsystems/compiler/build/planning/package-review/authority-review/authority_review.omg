@@ -8,6 +8,7 @@
 // - `authority_review/unsafe_authority/admission.rs`
 // - `package_review.rs` (`reviewed_build_requests`)
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_build_providers}/validation/acceptance.omg as acc;
 
@@ -45,8 +46,18 @@ public machine bytes_eq(
     ) -> bool8
         requires x.length == y.length && i <= x.length
         terminates by x.length - i {
-        transition i < x.length {
-            true ->
+        transition {
+            x.length >= 8u64 && i <= x.length - 8u64 ->
+                match |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) {
+                    true -> walk(x, y, i + 8u64),
+                    _ -> false
+                },
+            x.length >= 4u64 && i <= x.length - 4u64 ->
+                match |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) {
+                    true -> walk(x, y, i + 4u64),
+                    _ -> false
+                },
+            i < x.length ->
                 match x[i] == y[i] {
                     true -> walk(x, y, i + 1u64),
                     _ -> false
@@ -129,38 +140,8 @@ public data HostedMethodExpectation [copy] {
 machine zero_digest(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 

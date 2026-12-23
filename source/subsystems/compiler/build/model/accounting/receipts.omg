@@ -3,6 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/model/receipts.rs` and
 // `receipts/dependencies.rs` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/hashes/digest_encoder.omg as dde;
 use contracts.omg as c;
 
@@ -179,22 +180,6 @@ public machine digest_eq(
     b: @[u8]
 ) -> bool8
     requires a.length == 32u64 && b.length == 32u64 {
-    loop_eq(a, b, 0u64)
-
-    machine loop_eq(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool8
-        requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
-            true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
+    |byte_obs|::load_u64_le(a, 0u64) == |byte_obs|::load_u64_le(b, 0u64) && |byte_obs|::load_u64_le(a, 8u64) == |byte_obs|::load_u64_le(b, 8u64)
+        && |byte_obs|::load_u64_le(a, 16u64) == |byte_obs|::load_u64_le(b, 16u64) && |byte_obs|::load_u64_le(a, 24u64) == |byte_obs|::load_u64_le(b, 24u64)
 }

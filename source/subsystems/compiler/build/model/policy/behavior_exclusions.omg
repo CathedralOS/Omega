@@ -2,6 +2,7 @@
 // from source publication into native admission.
 // Mirrors `source-rust/subsystems/compiler/build/model/behavior_exclusions.rs` 1:1.
 // Exclusion kind tags (mirrors `AuthoredBehaviorExclusionKind` / `PublishedBehaviorExclusionKind`).
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const EXCLUSION_CRASH_CAUSE: u8 = 0u8;
 public const EXCLUSION_PHYSICAL_AUTHORITY_CLASS: u8 = 1u8;
 public const EXCLUSION_SERVICE: u8 = 2u8;
@@ -256,13 +257,34 @@ machine span_bytes_eq(
     requires y_start <= ys.length && n <= ys.length - y_start
     requires i <= n
     terminates by n - i {
-    transition i < n {
-        true ->
-            match xs[x_start + i] == ys[y_start + i] {
-                true -> span_bytes_eq(xs, x_start, ys, y_start, n, i + 1u64),
-                _ -> false
-            },
-        _ -> true
+    word_eq(@xs[x_start..x_start + n], @ys[y_start..y_start + n], n, i)
+
+    machine word_eq(
+        left: @[u8],
+        right: @[u8],
+        total: u64,
+        offset: u64
+    ) -> bool8
+        requires total <= left.length && total <= right.length && offset <= total
+        terminates by total - offset {
+        transition {
+            total >= 8u64 && offset <= total - 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> word_eq(left, right, total, offset + 8u64),
+                    _ -> false
+                },
+            total >= 4u64 && offset <= total - 4u64 ->
+                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
+                    true -> word_eq(left, right, total, offset + 4u64),
+                    _ -> false
+                },
+            offset < total ->
+                match left[offset] == right[offset] {
+                    true -> word_eq(left, right, total, offset + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 }
 
