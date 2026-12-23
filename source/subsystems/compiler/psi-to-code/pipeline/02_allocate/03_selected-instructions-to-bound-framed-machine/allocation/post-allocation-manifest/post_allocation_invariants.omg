@@ -150,20 +150,42 @@ public machine footprints_intersect(
     (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
 }
 
-machine first_set_bit_u64_loop(
-    mask: u64,
-    bit: u32
-) -> u32
-    requires bit <= 64u32
-    terminates by 64u32 - bit {
-    transition bit < 64u32 {
-        false -> NO_SHARED_UNIT,
-        true -> {
-            let shifted: u64 = mask >>(bit as u64);
-            match (shifted & 1u64) != 0u64 {
-                true -> bit,
-                false -> first_set_bit_u64_loop(mask, bit + 1u32)
-            }
+machine first_set_bit_u64(
+    mask: u64
+) -> u32 {
+    match mask == 0u64 {
+        true -> NO_SHARED_UNIT,
+        false -> {
+            let s0: u32 = match (mask & 0x00000000ffffffffu64) == 0u64 {
+                true -> 32u32,
+                false -> 0u32
+            };
+            let m1: u64 = mask >>(s0 as u64);
+            let s1: u32 = match (m1 & 0x0000ffffu64) == 0u64 {
+                true -> 16u32,
+                false -> 0u32
+            };
+            let m2: u64 = m1 >>(s1 as u64);
+            let s2: u32 = match (m2 & 0x00ffu64) == 0u64 {
+                true -> 8u32,
+                false -> 0u32
+            };
+            let m3: u64 = m2 >>(s2 as u64);
+            let s3: u32 = match (m3 & 0x0fu64) == 0u64 {
+                true -> 4u32,
+                false -> 0u32
+            };
+            let m4: u64 = m3 >>(s3 as u64);
+            let s4: u32 = match (m4 & 0x3u64) == 0u64 {
+                true -> 2u32,
+                false -> 0u32
+            };
+            let m5: u64 = m4 >>(s4 as u64);
+            let s5: u32 = match (m5 & 0x1u64) == 0u64 {
+                true -> 1u32,
+                false -> 0u32
+            };
+            s0 + s1 + s2 + s3 + s4 + s5
         }
     }
 }
@@ -174,12 +196,12 @@ public machine first_shared_unit(
 ) -> u32 {
     let lo_shared: u64 = a.lo & b.lo;
     match lo_shared != 0u64 {
-        true -> first_set_bit_u64_loop(lo_shared, 0u32),
+        true -> first_set_bit_u64(lo_shared),
         false -> {
             let hi_shared: u64 = a.hi & b.hi;
             match hi_shared != 0u64 {
                 true -> {
-                    let hi_bit: u32 = first_set_bit_u64_loop(hi_shared, 0u32);
+                    let hi_bit: u32 = first_set_bit_u64(hi_shared);
                     match hi_bit < 64u32 {
                         true -> 64u32 + hi_bit,
                         false -> NO_SHARED_UNIT
@@ -427,15 +449,49 @@ machine find_inst_pos_loop(
     idx: u64
 ) -> u64
     requires base <= idx && idx <= end && end <= insts.length
-    ensures base <= result && result <= end
-    terminates by end - idx {
-    transition idx < end {
-        false -> end,
-        true ->
-            match insts[idx].inst_id == needle {
-                true -> idx,
-                false -> find_inst_pos_loop(insts, base, end, needle, idx + 1u64)
+    ensures base <= result && result <= end {
+    match idx == base && base < end {
+        true -> {
+            let first_id: u64 = insts[base].inst_id as u64;
+            let n64: u64 = needle as u64;
+            match n64 >= first_id {
+                true -> {
+                    let delta: u64 = n64 - first_id;
+                    match delta < end - base {
+                        true -> {
+                            let probe: u64 = base + delta;
+                            match probe < insts.length && insts[probe].inst_id == needle {
+                                true -> probe,
+                                false -> scan(insts, base, end, needle, base)
+                            }
+                        },
+                        false -> scan(insts, base, end, needle, base)
+                    }
+                },
+                false -> scan(insts, base, end, needle, base)
             }
+        },
+        false -> scan(insts, base, end, needle, idx)
+    }
+
+    machine scan(
+        rows: @[BlockInstRow],
+        lo: u64,
+        hi: u64,
+        wanted: u32,
+        pos: u64
+    ) -> u64
+        requires lo <= pos && pos <= hi && hi <= rows.length
+        ensures lo <= result && result <= hi
+        terminates by hi - pos {
+        transition pos < hi {
+            false -> hi,
+            true ->
+                match rows[pos].inst_id == wanted {
+                    true -> pos,
+                    false -> scan(rows, lo, hi, wanted, pos + 1u64)
+                }
+        }
     }
 }
 
