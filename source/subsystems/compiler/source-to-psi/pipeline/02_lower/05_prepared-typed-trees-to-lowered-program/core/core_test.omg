@@ -310,7 +310,13 @@ public machine test_canonical_clauses_and_float_sources()
             associated_id: 400u32
         }
     ];
-    let deduped: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses(@mutable clauses[..], 4u64, |canon|::REPEATED_DEDUP);
+    mutable scratch: [|canon|::AssociatedClause; 4];
+    let deduped: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable clauses[..],
+        4u64,
+        |canon|::REPEATED_DEDUP,
+        @mutable scratch[..]
+    );
     require_true(deduped.status == |canon|::CANON_OK && deduped.out_len == 3u64);
     require_true(clauses[0].order_key == 10u64 && clauses[1].order_key == 20u64 && clauses[2].order_key == 30u64);
     require_true(clauses[2].associated_id == 100u32);
@@ -321,7 +327,12 @@ public machine test_canonical_clauses_and_float_sources()
         |canon|::AssociatedClause { order_key: 2u64, proposition_id: 2u32, associated_id: 2u32 },
         |canon|::AssociatedClause { order_key: 5u64, proposition_id: 3u32, associated_id: 3u32 }
     ];
-    let refused: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses(@mutable dup_clauses[..], 3u64, |canon|::REPEATED_REFUSE);
+    let refused: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses_with_scratch(
+        @mutable dup_clauses[..],
+        3u64,
+        |canon|::REPEATED_REFUSE,
+        @mutable scratch[..]
+    );
     require_true(refused.status == |canon|::CANON_ERR_DUPLICATE);
 
     // Float meaning source validation against lowered value rows.

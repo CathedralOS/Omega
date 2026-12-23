@@ -403,22 +403,7 @@ public machine test_service_reach_fixed_point_propagation()
     let boundaries: [|rch|::BoundaryReachInput; 1] = [|rch|::BoundaryReachInput { boundary_id: 10u64, ceiling_start: 0u64, ceiling_count: 1u64, has_install_work: true, install_work_machine: 3u64 }];
     let boundary_pool: [u64; 1] = [8u64];
     mutable rows: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        3u64,
-        0u64,
-        0u64,
-        0u64,
-        5u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 3u64, 0u64, 0u64, 0u64, 5u64, 0u64, 0u64, 0u64
     ];
     mutable row_counts: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
 
@@ -1110,22 +1095,7 @@ public machine test_static_claim_read_sets_with_generation_stamps()
     let z_hdr: |clm|::ClosureRowHeader = |clm|::ClosureRowHeader { complete: false, start: 0u64, count: 0u64 };
     mutable out_headers: [|clm|::ClosureRowHeader; 4] = [z_hdr, z_hdr, z_hdr, z_hdr];
     mutable out_closures: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
 
     mutable ordinals: [|clm|::MachineOrdinalPair; 4];
@@ -1233,9 +1203,10 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
             template_index: 3u32
         }
     ];
-    let c_hit: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 0u32);
-    let c_none: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 2u32);
-    let c_cyc: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner(@nodes[..], 3u32);
+    mutable visited: [bool8; 5];
+    let c_hit: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner_with_scratch(@nodes[..], 0u32, @mutable visited[..]);
+    let c_none: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner_with_scratch(@nodes[..], 2u32, @mutable visited[..]);
+    let c_cyc: |psc|::CeilingOwnerResult = |psc|::authored_ceiling_owner_with_scratch(@nodes[..], 3u32, @mutable visited[..]);
     fail_if(c_hit.status != |psc|::CEILING_FOUND || c_hit.owner_index != 1u32);
     fail_if(c_none.status != |psc|::CEILING_NONE);
     fail_if(c_cyc.status != |psc|::CEILING_ERR_CYCLE_OR_STALE);
@@ -1256,54 +1227,8 @@ public machine test_calling_roster_and_visited_type_refs_fast_paths()
     fail_if(|psc|::validate_sorted_signature_rosters(@b_dup[..], @b_dup[..]) != |psc|::ROSTER_ERR_DUPLICATE_OR_MISMATCH);
 
     mutable visited: [u64; 48] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     let e: u64 = |psc|::VISITED_EMPTY_SLOT;
     mutable slots: [u64; 64] = [
@@ -1997,18 +1922,7 @@ public machine test_boundary_trait_invokes_validation_and_propagation()
     let boundaries: [|rch|::BoundaryReachInput; 1] = [|rch|::BoundaryReachInput { boundary_id: 1u64, ceiling_start: 0u64, ceiling_count: 1u64, has_install_work: false, install_work_machine: 0u64 }];
     let boundary_invokes_pool: [u64; 1] = [11u64];
     mutable rows: [u64; 12] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        7u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 7u64, 0u64, 0u64, 0u64
     ];
     mutable row_counts: [u64; 3] = [0u64, 0u64, 1u64];
     mutable slots: [|rch|::ReachSlot; 3] = zero_value::<[|rch|::ReachSlot; 3]>();

@@ -60,32 +60,6 @@ public machine canonicalize_equality_pair(
     }
 }
 
-machine insert_at(
-    clauses: @mutable [AssociatedClause],
-    j: u64,
-    current: AssociatedClause
-)
-    requires j < clauses.length
-    terminates by j {
-    transition j > 0u64 {
-        true -> {
-            let prev: AssociatedClause = clauses[j - 1u64];
-            match prev.order_key > current.order_key {
-                true -> {
-                    clauses[j] = prev;
-                    insert_at(clauses, j - 1u64, current)
-                },
-                false -> {
-                    clauses[j] = current;
-                }
-            }
-        },
-        _ -> {
-            clauses[0] = current;
-        }
-    }
-}
-
 machine clauses_sorted_loop(
     clauses: @[AssociatedClause],
     count: u64,
@@ -133,43 +107,6 @@ machine compact_clauses_loop(
             }
         },
         _ -> CanonicalClausesResult { status: CANON_OK, out_len: write }
-    }
-}
-
-// Sorts associated clauses stably by `order_key` in place, refusing duplicate
-// keys under `REPEATED_REFUSE` and deduplicating adjacent equal keys (keeping
-// the first associated payload) under `REPEATED_DEDUP`.
-public machine canonicalize_associated_clauses(
-    clauses: @mutable [AssociatedClause],
-    count: u64,
-    repeated: u8
-) -> CanonicalClausesResult
-    requires count <= clauses.length {
-    match count <= 1u64 {
-        true -> CanonicalClausesResult { status: CANON_OK, out_len: count },
-        false ->
-            match clauses_sorted_loop(@clauses[..], count, 1u64) {
-                true -> compact_clauses_loop(clauses, count, repeated, 1u64, 1u64),
-                false -> sort_outer(clauses, count, repeated, 1u64)
-            }
-    }
-
-    machine sort_outer(
-        clauses: @mutable [AssociatedClause],
-        count: u64,
-        repeated: u8,
-        i: u64
-    ) -> CanonicalClausesResult
-        requires count <= clauses.length && count >= 2u64 && i <= count
-        terminates by count - i {
-        transition i < count {
-            true -> {
-                let current: AssociatedClause = clauses[i];
-                insert_at(clauses, i, current);
-                sort_outer(clauses, count, repeated, i + 1u64)
-            },
-            _ -> compact_clauses_loop(clauses, count, repeated, 1u64, 1u64)
-        }
     }
 }
 

@@ -325,16 +325,6 @@ public machine mentions_value_slice(
     }
 }
 
-public machine mentions_value(
-    nodes: @[ScalarTermNode],
-    node_args: @[u64],
-    node_idx: u64
-) -> bool8 {
-    mutable stack: [u64; 64];
-    mutable visited: [bool8; 128];
-    mentions_value_slice(nodes, node_args, node_idx, @mutable stack[..], @mutable visited[..])
-}
-
 data LowerScalarStepOut [copy] {
     ok: bool8;
     position: u64;
@@ -1329,46 +1319,6 @@ public machine flatten_identity_slice(
     }
 }
 
-public machine flatten_identity(
-    in_values: @[ClauseValue],
-    in_args: @[u64],
-    nodes: @[ScalarTermNode],
-    node_args: @[u64],
-    span: ClauseIdentitySpan,
-    out_values: @mutable [ClauseValue],
-    out_args: @mutable [u64],
-    val_cursor: u64,
-    arg_cursor: u64
-) -> FlattenResult {
-    mutable remap_present: [bool8; 64];
-    mutable remap_pos: [u64; 64];
-    mutable frame_slot: [u64; 64];
-    mutable frame_next_arg: [u64; 64];
-    mutable scalar_frame_node: [u64; 32];
-    mutable scalar_frame_next_arg: [u64; 32];
-    mutable scalar_frame_buf_base: [u64; 32];
-    mutable scalar_arg_buf: [u64; 128];
-    flatten_identity_slice(
-        in_values,
-        in_args,
-        nodes,
-        node_args,
-        span,
-        out_values,
-        out_args,
-        val_cursor,
-        arg_cursor,
-        @mutable remap_present[..],
-        @mutable remap_pos[..],
-        @mutable frame_slot[..],
-        @mutable frame_next_arg[..],
-        @mutable scalar_frame_node[..],
-        @mutable scalar_frame_next_arg[..],
-        @mutable scalar_frame_buf_base[..],
-        @mutable scalar_arg_buf[..]
-    )
-}
-
 public machine identity_from_proposition_slice(
     prop: PropositionRecord,
     in_values: @[ClauseValue],
@@ -1466,46 +1416,6 @@ public machine identity_from_proposition_slice(
                 false -> flatten_fail(val_cursor, arg_cursor)
             }
     }
-}
-
-public machine identity_from_proposition(
-    prop: PropositionRecord,
-    in_values: @[ClauseValue],
-    in_args: @[u64],
-    nodes: @[ScalarTermNode],
-    node_args: @[u64],
-    out_values: @mutable [ClauseValue],
-    out_args: @mutable [u64],
-    val_cursor: u64,
-    arg_cursor: u64
-) -> FlattenResult {
-    mutable remap_present: [bool8; 64];
-    mutable remap_pos: [u64; 64];
-    mutable frame_slot: [u64; 64];
-    mutable frame_next_arg: [u64; 64];
-    mutable scalar_frame_node: [u64; 32];
-    mutable scalar_frame_next_arg: [u64; 32];
-    mutable scalar_frame_buf_base: [u64; 32];
-    mutable scalar_arg_buf: [u64; 128];
-    identity_from_proposition_slice(
-        prop,
-        in_values,
-        in_args,
-        nodes,
-        node_args,
-        out_values,
-        out_args,
-        val_cursor,
-        arg_cursor,
-        @mutable remap_present[..],
-        @mutable remap_pos[..],
-        @mutable frame_slot[..],
-        @mutable frame_next_arg[..],
-        @mutable scalar_frame_node[..],
-        @mutable scalar_frame_next_arg[..],
-        @mutable scalar_frame_buf_base[..],
-        @mutable scalar_arg_buf[..]
-    )
 }
 
 machine contains_u64_step(
@@ -2242,49 +2152,6 @@ public machine build_law_over_values_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine build_law_over_values(
-    contract: LawContractSpec,
-    structural_params: @[u64],
-    scalar_params: @[u64],
-    nodes: @[ScalarTermNode],
-    node_args: @[u64],
-    values: @mutable [ClauseValue],
-    val_start: u64,
-    val_count: u64,
-    out_formals: @mutable [ClauseCarrier],
-    formal_cursor: u64
-) -> BuildLawOut {
-    match contract.structural_count > 32u64 {
-        true -> BuildLawOut { ok: false, formal_count: 0u64 },
-        false -> {
-            mutable mentioned_flags: [bool8; 64];
-            mutable named_scalars: [u64; 32];
-            mutable formal_present: [bool8; 64];
-            mutable formal_carriers: [ClauseCarrier; 64];
-            mutable mentions_stack: [u64; 64];
-            mutable mentions_visited: [bool8; 128];
-            build_law_over_values_slice(
-                contract,
-                structural_params,
-                scalar_params,
-                nodes,
-                node_args,
-                values,
-                val_start,
-                val_count,
-                out_formals,
-                formal_cursor,
-                @mutable mentioned_flags[..],
-                @mutable named_scalars[..],
-                @mutable formal_present[..],
-                @mutable formal_carriers[..],
-                @mutable mentions_stack[..],
-                @mutable mentions_visited[..]
-            )
         }
     }
 }
@@ -3238,92 +3105,6 @@ public machine build_identity_table_of_form_slice(
             }
         }
     }
-}
-
-public machine build_identity_table_of_form(
-    form_decl: u64,
-    form_index: u64,
-    bindings: @[StaticBindingSpec],
-    applied_ops: @[IdentityOperation],
-    applied_domains: @[ClauseCarrier],
-    binding_instances: @[u64],
-    forwards: @[ForwardedBinderSpec],
-    contracts: @[LawContractSpec],
-    structural_params: @[u64],
-    scalar_params: @[u64],
-    ensures: @[PropositionRecord],
-    in_values: @[ClauseValue],
-    in_args: @[u64],
-    nodes: @[ScalarTermNode],
-    node_args: @[u64],
-    out_suppliers: @mutable [u64],
-    out_carriers: @mutable [ClauseCarrier],
-    out_ops: @mutable [IdentityOperation],
-    out_op_domains: @mutable [ClauseCarrier],
-    out_laws: @mutable [IdentityLaw],
-    out_law_formals: @mutable [ClauseCarrier],
-    out_law_values: @mutable [ClauseValue],
-    out_law_args: @mutable [u64]
-) -> TableBuildResult {
-    mutable pairs: [InstanceSupplierPair; 64];
-    mutable remap_present: [bool8; 64];
-    mutable remap_pos: [u64; 64];
-    mutable frame_slot: [u64; 64];
-    mutable frame_next_arg: [u64; 64];
-    mutable scalar_frame_node: [u64; 32];
-    mutable scalar_frame_next_arg: [u64; 32];
-    mutable scalar_frame_buf_base: [u64; 32];
-    mutable scalar_arg_buf: [u64; 128];
-    mutable mentioned_flags: [bool8; 64];
-    mutable named_scalars: [u64; 32];
-    mutable formal_present: [bool8; 64];
-    mutable formal_carriers: [ClauseCarrier; 64];
-    mutable mentions_stack: [u64; 64];
-    mutable mentions_visited: [bool8; 128];
-    mutable tmp_domains: [ClauseCarrier; 16];
-    mutable scratch_values: [ClauseValue; 64];
-    build_identity_table_of_form_slice(
-        form_decl,
-        form_index,
-        bindings,
-        applied_ops,
-        applied_domains,
-        binding_instances,
-        forwards,
-        contracts,
-        structural_params,
-        scalar_params,
-        ensures,
-        in_values,
-        in_args,
-        nodes,
-        node_args,
-        out_suppliers,
-        out_carriers,
-        out_ops,
-        out_op_domains,
-        out_laws,
-        out_law_formals,
-        out_law_values,
-        out_law_args,
-        @mutable pairs[..],
-        @mutable remap_present[..],
-        @mutable remap_pos[..],
-        @mutable frame_slot[..],
-        @mutable frame_next_arg[..],
-        @mutable scalar_frame_node[..],
-        @mutable scalar_frame_next_arg[..],
-        @mutable scalar_frame_buf_base[..],
-        @mutable scalar_arg_buf[..],
-        @mutable mentioned_flags[..],
-        @mutable named_scalars[..],
-        @mutable formal_present[..],
-        @mutable formal_carriers[..],
-        @mutable mentions_stack[..],
-        @mutable mentions_visited[..],
-        @mutable tmp_domains[..],
-        @mutable scratch_values[..]
-    )
 }
 
 // Mirrors the empty-operations fast-path guard in `identity_tables.rs::of_form`.
