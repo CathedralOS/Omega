@@ -208,6 +208,68 @@ public data Result [copy] {
     case Refused;
 }
 
+// Clears one registered operation's hash slot without touching unused slots.
+// Must only be called in reverse registration order so earlier probe chains stay intact.
+machine clear_operation_slot(
+    host: @mutable Activation,
+    site: Site
+) {
+    let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
+    let slot: u64 = find_existing(host, site, hash % SITE_SLOTS, SITE_SLOTS);
+    transition slot < host.sites.length {
+        true -> {
+            host.sites[slot] = 0u16;
+        },
+        false -> {}
+    }
+
+    machine find_existing(
+        host: @Activation,
+        site: Site,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || slot >= host.sites.length -> SITE_SLOTS,
+            _ -> {
+                let row: u64 = host.sites[slot] as u64;
+                transition {
+                    row == 0 -> SITE_SLOTS,
+                    row > host.count || row > host.pairs.length -> SITE_SLOTS,
+                    same_operation(host.pairs[row - 1].prepare, site) || same_operation(host.pairs[row - 1].commit, site) -> slot,
+                    _ -> find_existing(host, site, (slot + 1) % SITE_SLOTS, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine clear_registered_sites_reverse(
+    host: @mutable Activation,
+    retained: u64
+) {
+    step(host, retained, host.count)
+
+    machine step(
+        host: @mutable Activation,
+        retained: u64,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining > retained && remaining <= host.pairs.length && remaining > 0u64 {
+            true -> {
+                let pair_index: u64 = remaining - 1u64;
+                let pair: Pair = host.pairs[pair_index];
+                clear_operation_slot(host, pair.commit);
+                clear_operation_slot(host, pair.prepare);
+                step(host, retained, pair_index)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine begin(
     host: @mutable Activation,
     owner: Owner,
@@ -215,7 +277,12 @@ public machine begin(
 ) {
     host.owner = owner;
     host.original = original;
-    host.sites = zero_value::<[u16; SITE_SLOTS]>();
+    match host.count <= host.pairs.length {
+        true -> clear_registered_sites_reverse(host, 0u64),
+        false -> {
+            host.sites = zero_value::<[u16; SITE_SLOTS]>();
+        }
+    };
     host.issued = 0;
     host.consumed = 0;
     host.catalog.count = 0;
@@ -330,33 +397,12 @@ public machine discard_unissued_pairs(
     host: @mutable Activation,
     retained: u64
 ) {
-    transition host.active && host.issued == 0 && retained < host.count {
+    transition host.active && host.issued == 0 && retained < host.count && host.count <= host.pairs.length {
         true -> {
-            clear_suffix(@mutable host.sites[..], retained, 0);
+            clear_registered_sites_reverse(host, retained);
             host.count = retained;
         },
         false -> {}
-    }
-
-    machine clear_suffix(
-        slots: @mutable [u16],
-        retained: u64,
-        at: u64
-    )
-        requires at <= slots.length
-        terminates by slots.length - at {
-        transition at < slots.length {
-            true -> {
-                match (slots[at] as u64) > retained {
-                    true -> {
-                        slots[at] = 0;
-                    },
-                    false -> {}
-                };
-                clear_suffix(slots, retained, at + 1)
-            },
-            false -> {}
-        }
     }
 }
 
