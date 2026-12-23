@@ -5,7 +5,7 @@
 use super::*;
 
 pub(crate) fn access_call_custody(
-    caller: &AbstractFunction,
+    caller: &optimization_unit::PsiOptimizationFunction,
     callee: &AbstractFunction,
     invocation: semantic_vocabulary::InvocationSite,
     arguments: &[StructuralArgument],
@@ -101,7 +101,7 @@ pub(crate) fn access_call_custody(
 }
 
 fn incoming_access_view_field(
-    caller: &AbstractFunction,
+    caller: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     argument: &StructuralArgument,
@@ -142,7 +142,7 @@ fn incoming_access_view_field(
 }
 
 pub(crate) fn normalized_source(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
@@ -187,7 +187,7 @@ pub(crate) fn normalized_source(
 }
 
 fn normalized_direct_source(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
@@ -284,7 +284,7 @@ pub(crate) fn commit_argument_moves(live: &mut LiveDefinitions, moved: &Referenc
 }
 
 pub(crate) fn boundary_result_references(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     result: &StructuralOperationResult,
     live: &mut LiveDefinitions,
@@ -324,7 +324,7 @@ pub(crate) fn boundary_result_references(
 }
 
 pub(crate) fn call_results(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     declaration: abstract_operations::AbstractCallSignature<'_>,
     types: &StructuralTypeLookup<'_>,
     result: &StructuralOperationResult,
@@ -568,7 +568,7 @@ pub(crate) fn call_results(
 }
 
 pub(super) fn combine_alternatives(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     candidates: Vec<ReferenceStorage>,
 ) -> Result<ReferenceStorage, LoweringError> {
     let mut candidates = candidates.into_iter();
@@ -587,7 +587,7 @@ pub(super) fn combine_alternatives(
 }
 
 pub(super) fn combine_candidate_origins(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     candidates: Vec<ReferenceRoot>,
 ) -> Result<ReferenceRoot, LoweringError> {
     let mut candidates = candidates.into_iter();

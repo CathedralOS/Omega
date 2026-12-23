@@ -12,7 +12,7 @@ pub(crate) struct Staged {
 }
 
 pub(crate) fn stage(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     operation: semantic_vocabulary::OperationId,
     callee: Option<&AbstractFunction>,
     types: &StructuralTypeLookup<'_>,

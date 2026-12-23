@@ -3,11 +3,10 @@
 
 use super::LiveDefinitions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractFunction;
 use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
 
 pub(crate) type RowParts<'s, 'a> = (
-    &'a AbstractFunction,
+    &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
     &'s mut LiveDefinitions,
     &'s mut Vec<TargetUnitOperation>,
@@ -15,7 +14,7 @@ pub(crate) type RowParts<'s, 'a> = (
 );
 
 pub(crate) type RowView<'s, 'a> = (
-    &'a AbstractFunction,
+    &'a optimization_unit::PsiOptimizationFunction,
     &'a StructuralTypeLookup<'a>,
     &'s LiveDefinitions,
     &'s mut Vec<TargetUnitOperation>,
@@ -23,16 +22,18 @@ pub(crate) type RowView<'s, 'a> = (
 );
 
 pub(crate) struct RowSite<'a> {
-    pub(crate) function: &'a AbstractFunction, // Enclosing function being lowered.
+    pub(crate) function: &'a optimization_unit::PsiOptimizationFunction, // Enclosing function being lowered.
+    pub(crate) inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins, // Caller inlined provenance origins.
     pub(crate) types: &'a StructuralTypeLookup<'a>, // Unit structural type and layout catalog.
-    pub(crate) live: &'a mut LiveDefinitions,  // Dominator-scoped and flow-sensitive live state.
+    pub(crate) live: &'a mut LiveDefinitions, // Dominator-scoped and flow-sensitive live state.
     pub(crate) operations: &'a mut Vec<TargetUnitOperation>, // Output buffer for the current basic block.
     pub(crate) provenance: &'a mut TerminalPsiProvenance, // Psi operation/edge provenance recorded for this block.
 }
 
 impl<'a> RowSite<'a> {
     pub(crate) fn new(
-        function: &'a AbstractFunction,
+        function: &'a optimization_unit::PsiOptimizationFunction,
+        inlined_origins: &'a abstract_operations::InlinedProvenanceOrigins,
         types: &'a StructuralTypeLookup<'a>,
         live: &'a mut LiveDefinitions,
         operations: &'a mut Vec<TargetUnitOperation>,
@@ -40,6 +41,7 @@ impl<'a> RowSite<'a> {
     ) -> Self {
         Self {
             function,
+            inlined_origins,
             types,
             live,
             operations,

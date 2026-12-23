@@ -44,34 +44,172 @@ fn is_boundary_occurrence(operation: &Operation) -> bool {
     )
 }
 
+#[derive(Copy, Clone)]
+enum FunctionOperations<'a> {
+    #[cfg(any(test, feature = "test-support"))]
+    Abstract(&'a AbstractFunction),
+    Unit(&'a optimization_unit::PsiOptimizationFunction),
+}
+
+impl<'a> FunctionOperations<'a> {
+    fn machine(self) -> MachineId {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract(function) => function.machine,
+            Self::Unit(function) => function.machine,
+        }
+    }
+
+    fn operation_count(self) -> Option<usize> {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract(function) => function.blocks.iter().try_fold(0usize, |count, block| {
+                count.checked_add(block.operations.len())
+            }),
+            Self::Unit(function) => function
+                .blocks
+                .iter()
+                .try_fold(0usize, |count, block| count.checked_add(block.nodes.len())),
+        }
+    }
+
+    fn iter(self) -> FunctionOperationsIter<'a> {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract(function) => FunctionOperationsIter::Abstract {
+                blocks: function.blocks.as_slice(),
+                block_index: 0,
+                operation_index: 0,
+            },
+            Self::Unit(function) => FunctionOperationsIter::Unit {
+                blocks: function.blocks.as_slice(),
+                block_index: 0,
+                node_index: 0,
+            },
+        }
+    }
+}
+
+enum FunctionOperationsIter<'a> {
+    #[cfg(any(test, feature = "test-support"))]
+    Abstract {
+        blocks: &'a [abstract_operations::AbstractBlock],
+        block_index: usize,
+        operation_index: usize,
+    },
+    Unit {
+        blocks: &'a [optimization_unit::OptimizationBlock],
+        block_index: usize,
+        node_index: usize,
+    },
+}
+
+impl<'a> Iterator for FunctionOperationsIter<'a> {
+    type Item = &'a Operation;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Abstract {
+                blocks,
+                block_index,
+                operation_index,
+            } => {
+                while let Some(block) = blocks.get(*block_index) {
+                    if let Some(operation) = block.operations.get(*operation_index) {
+                        *operation_index += 1;
+                        return Some(operation);
+                    }
+                    *block_index += 1;
+                    *operation_index = 0;
+                }
+                None
+            }
+            Self::Unit {
+                blocks,
+                block_index,
+                node_index,
+            } => {
+                while let Some(block) = blocks.get(*block_index) {
+                    if let Some(node) = block.nodes.get(*node_index) {
+                        *node_index += 1;
+                        return Some(&node.operation);
+                    }
+                    *block_index += 1;
+                    *node_index = 0;
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub fn capture_source_publication(
     plan: &AbstractOperationPlan,
 ) -> Result<NativePublicationFacts, String> {
+    let sources: Vec<(&AbstractFunction, FunctionOperations<'_>)> = plan
+        .functions
+        .iter()
+        .map(|function| (function, FunctionOperations::Abstract(function)))
+        .collect();
+    capture_source_publication_with_sources(plan, &sources)
+}
+
+pub fn capture_source_publication_from_unit(
+    plan: &AbstractOperationPlan,
+    unit: &optimization_unit::PsiOptimizationUnit,
+) -> Result<NativePublicationFacts, String> {
+    if plan.functions.len() != unit.functions.len() {
+        return Err("publication function roster differs from its unit".into());
+    }
+    let sources: Vec<(&AbstractFunction, FunctionOperations<'_>)> = plan
+        .functions
+        .iter()
+        .zip(&unit.functions)
+        .map(|(header, unit_fn)| {
+            if header.machine != unit_fn.machine {
+                return Err("publication function identity differs from its unit".into());
+            }
+            Ok((header, FunctionOperations::Unit(unit_fn)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    capture_source_publication_with_sources(plan, &sources)
+}
+
+fn capture_source_publication_with_sources(
+    plan: &AbstractOperationPlan,
+    sources: &[(&AbstractFunction, FunctionOperations<'_>)],
+) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let escape_facts = analyze_shared_borrow_escapes(plan);
+    let escape_facts = analyze_shared_borrow_escapes(sources);
     let capture_one = |layouts: Option<&StructuralLayouts<'_>>,
-                       function: &AbstractFunction|
+                       function: &AbstractFunction,
+                       ops: FunctionOperations<'_>|
      -> Result<(NativeFunctionPublication, bool), String> {
-        let count = function
-            .blocks
-            .iter()
-            .try_fold(0usize, |count, block| {
-                count.checked_add(block.operations.len())
-            })
+        let count = ops
+            .operation_count()
             .ok_or("publication operation count overflows")?;
         let operation_count = u32::try_from(count)
             .map_err(|_| "publication operation count exceeds its wire range")?;
         let mut sites = Vec::with_capacity(count);
-        let constant_aggregates = if has_poolable_aggregate_candidates(function) {
-            let constants = scalar_constant_definitions(function);
-            constant_aggregate_literals(plan, function, layouts, constants.as_ref(), &escape_facts)
+        let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
+            let constants = scalar_constant_definitions(ops);
+            constant_aggregate_literals(
+                plan,
+                function,
+                ops,
+                layouts,
+                constants.as_ref(),
+                &escape_facts,
+            )
         } else {
             DenseIdMap::new()
         };
         let mut byte_literals = Vec::new();
         let mut call_targets = Vec::new();
         let mut owns_boundary = false;
-        for (ordinal, operation) in function.operations().enumerate() {
+        for (ordinal, operation) in ops.iter().enumerate() {
             owns_boundary |= is_boundary_occurrence(operation);
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "publication source ordinal exceeds its wire range")?;
@@ -152,19 +290,21 @@ pub fn capture_source_publication(
         ))
     };
     let captured: Vec<(NativeFunctionPublication, bool)> =
-        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+        if worker_budget::current_workers() > 1 && sources.len() >= 2 {
             use worker_budget::prelude::*;
-            plan.functions
+            sources
                 .par_iter()
                 .map_init(
                     || StructuralLayouts::new(plan.structural_types.as_slice()).ok(),
-                    |worker_layouts, function| capture_one(worker_layouts.as_ref(), function),
+                    |worker_layouts, &(function, ops)| {
+                        capture_one(worker_layouts.as_ref(), function, ops)
+                    },
                 )
                 .collect::<Result<Vec<_>, String>>()?
         } else {
-            plan.functions
+            sources
                 .iter()
-                .map(|function| capture_one(layouts.as_ref(), function))
+                .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
                 .collect::<Result<Vec<_>, String>>()?
         };
     let mut functions = Vec::with_capacity(captured.len());
@@ -181,36 +321,65 @@ pub fn capture_source_publication(
         .map_err(str::to_owned)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn verify_source_publication(
     plan: &AbstractOperationPlan,
+    facts: &NativePublicationFacts,
+) -> Result<(), &'static str> {
+    let sources: Vec<(&AbstractFunction, FunctionOperations<'_>)> = plan
+        .functions
+        .iter()
+        .map(|function| (function, FunctionOperations::Abstract(function)))
+        .collect();
+    verify_source_publication_with_sources(plan, &sources, facts)
+}
+
+pub(crate) fn verify_source_publication_from_unit(
+    plan: &AbstractOperationPlan,
+    unit: &optimization_unit::PsiOptimizationUnit,
+    facts: &NativePublicationFacts,
+) -> Result<(), &'static str> {
+    if plan.functions.len() != unit.functions.len() {
+        return Err("publication function roster differs from its unit");
+    }
+    let mut sources = Vec::with_capacity(plan.functions.len());
+    for (header, unit_fn) in plan.functions.iter().zip(&unit.functions) {
+        if header.machine != unit_fn.machine {
+            return Err("publication function identity differs from its unit");
+        }
+        sources.push((header, FunctionOperations::Unit(unit_fn)));
+    }
+    verify_source_publication_with_sources(plan, &sources, facts)
+}
+
+fn verify_source_publication_with_sources(
+    plan: &AbstractOperationPlan,
+    sources: &[(&AbstractFunction, FunctionOperations<'_>)],
     facts: &NativePublicationFacts,
 ) -> Result<(), &'static str> {
     if facts.code_catalogs().callables() != &plan.callables {
         return Err("publication code catalogs differ from their source");
     }
-    if plan.functions.len() != facts.functions().len() {
+    if sources.len() != facts.functions().len() {
         return Err("publication function roster differs from its source");
     }
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
-    let escape_facts = analyze_shared_borrow_escapes(plan);
-    for (source, current) in plan.functions.iter().zip(facts.functions()) {
-        let operation_count = source
-            .blocks
-            .iter()
-            .try_fold(0usize, |count, block| {
-                count.checked_add(block.operations.len())
-            })
+    let escape_facts = analyze_shared_borrow_escapes(sources);
+    for (&(source, ops), current) in sources.iter().zip(facts.functions()) {
+        let operation_count = ops
+            .operation_count()
             .ok_or("publication function or operation count differs from its source")?;
         if source.machine != current.machine
             || usize::try_from(current.operation_count).ok() != Some(operation_count)
         {
             return Err("publication function or operation count differs from its source");
         }
-        let constant_aggregates = if has_poolable_aggregate_candidates(source) {
-            let constants = scalar_constant_definitions(source);
+        let constant_aggregates = if has_poolable_aggregate_candidates(ops) {
+            let constants = scalar_constant_definitions(ops);
             constant_aggregate_literals(
                 plan,
                 source,
+                ops,
                 layouts.as_ref(),
                 constants.as_ref(),
                 &escape_facts,
@@ -223,7 +392,7 @@ pub(crate) fn verify_source_publication(
         let mut expected_call_count = 0usize;
         let mut edges = Vec::new();
         let mut owns_boundary = false;
-        for (ordinal, operation) in source.operations().enumerate() {
+        for (ordinal, operation) in ops.iter().enumerate() {
             owns_boundary |= is_boundary_occurrence(operation);
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| "publication source ordinal exceeds its wire range")?;
@@ -328,8 +497,8 @@ pub(crate) fn verify_source_publication(
     Ok(())
 }
 
-fn has_poolable_aggregate_candidates(function: &AbstractFunction) -> bool {
-    function.operations().any(|operation| {
+fn has_poolable_aggregate_candidates(ops: FunctionOperations<'_>) -> bool {
+    ops.iter().any(|operation| {
         matches!(
             operation,
             Operation::EstablishScalarArray { .. }
@@ -340,10 +509,10 @@ fn has_poolable_aggregate_candidates(function: &AbstractFunction) -> bool {
 }
 
 fn scalar_constant_definitions(
-    function: &AbstractFunction,
+    ops: FunctionOperations<'_>,
 ) -> Option<DenseIdMap<ValueId, &Operation>> {
     let mut definitions = DenseIdMap::new();
-    for operation in function.operations() {
+    for operation in ops.iter() {
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 100+ variant operation catalog"
@@ -370,8 +539,10 @@ struct SharedBorrowEscapeFacts {
     returned_borrow_escapes: DenseIdSet<MachineId>, // Machines whose returned shared borrows can reach an escaping caller, closed forward over `CallStructural` edges.
 }
 
-fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEscapeFacts {
-    let function_count = plan.functions.len();
+fn analyze_shared_borrow_escapes(
+    sources: &[(&AbstractFunction, FunctionOperations<'_>)],
+) -> SharedBorrowEscapeFacts {
+    let function_count = sources.len();
     let mut escaping_machines = DenseIdSet::new();
     if function_count == 0 {
         return SharedBorrowEscapeFacts {
@@ -380,16 +551,16 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
         };
     }
     let mut machine_to_index: DenseIdMap<MachineId, u32> = DenseIdMap::new();
-    for (function_index, function) in plan.functions.iter().enumerate() {
-        machine_to_index.insert(function.machine, function_index as u32);
+    for (function_index, &(_, ops)) in sources.iter().enumerate() {
+        machine_to_index.insert(ops.machine(), function_index as u32);
     }
     // Scan all functions to seed directly-escaping machines and extract compact
     // inter-procedural call edges (in parallel when multiple workers are available).
-    let scan_function = |function: &AbstractFunction| {
+    let scan_function = |ops: FunctionOperations<'_>| {
         let mut directly_escapes = false;
         let mut forward: Vec<MachineId> = Vec::new();
         let mut reverse: Vec<u32> = Vec::new();
-        for operation in function.operations() {
+        for operation in ops.iter() {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "subset dispatch over full 100+ variant operation catalog"
@@ -425,23 +596,27 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
     let scanned: Vec<(bool, Vec<MachineId>, Vec<u32>)> =
         if worker_budget::current_workers() > 1 && function_count >= 2 {
             use worker_budget::prelude::*;
-            plan.functions.par_iter().map(scan_function).collect()
+            sources
+                .par_iter()
+                .map(|&(_, ops)| scan_function(ops))
+                .collect()
         } else {
-            plan.functions.iter().map(scan_function).collect()
+            sources.iter().map(|&(_, ops)| scan_function(ops)).collect()
         };
     let mut escape_worklist: Vec<MachineId> = Vec::new();
     let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
     let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
     let mut forward_targets: Vec<MachineId> = Vec::new();
     forward_offsets.push(0u32);
-    for (function, (directly_escapes, forward, reverse)) in plan.functions.iter().zip(scanned) {
+    for (&(_, ops), (directly_escapes, forward, reverse)) in sources.iter().zip(scanned) {
+        let machine = ops.machine();
         forward_targets.extend(forward);
         forward_offsets.push(forward_targets.len() as u32);
         for callee_index in reverse {
-            reverse_edges.push((callee_index, function.machine));
+            reverse_edges.push((callee_index, machine));
         }
-        if directly_escapes && escaping_machines.insert(function.machine) {
-            escape_worklist.push(function.machine);
+        if directly_escapes && escaping_machines.insert(machine) {
+            escape_worklist.push(machine);
         }
     }
     if escape_worklist.is_empty() {
@@ -466,7 +641,7 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
         running += count;
         rev_offsets.push(running);
     }
-    let mut rev_callers = vec![plan.functions[0].machine; reverse_edges.len()];
+    let mut rev_callers = vec![sources[0].1.machine(); reverse_edges.len()];
     for &(callee_index, caller_machine) in &reverse_edges {
         let idx = callee_index as usize;
         let slot = rev_counts[idx] as usize;
@@ -490,8 +665,8 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
     // O(V + E) forward propagation over `CallStructural` edges.
     let mut returned_borrow_escapes = escaping_machines.clone();
     let mut forward_worklist: Vec<u32> = Vec::new();
-    for (function_index, function) in plan.functions.iter().enumerate() {
-        if returned_borrow_escapes.contains(&function.machine) {
+    for (function_index, &(_, ops)) in sources.iter().enumerate() {
+        if returned_borrow_escapes.contains(&ops.machine()) {
             forward_worklist.push(function_index as u32);
         }
     }
@@ -547,6 +722,7 @@ fn checked_align_up_u32(offset: u32, alignment: u32) -> Option<u32> {
 fn constant_aggregate_literals(
     plan: &AbstractOperationPlan,
     function: &AbstractFunction,
+    ops: FunctionOperations<'_>,
     layouts: Option<&StructuralLayouts<'_>>,
     constants: Option<&DenseIdMap<ValueId, &Operation>>,
     escape_facts: &SharedBorrowEscapeFacts,
@@ -555,8 +731,8 @@ fn constant_aggregate_literals(
     let (Some(layouts), Some(constants)) = (layouts, constants) else {
         return literals;
     };
-    let candidates: Vec<(OperationId, &Operation)> = function
-        .operations()
+    let candidates: Vec<(OperationId, &Operation)> = ops
+        .iter()
         .filter_map(|operation| {
             let psi_operation = operation.psi_operation()?;
             matches!(
@@ -736,7 +912,7 @@ fn constant_aggregate_literals(
             continue;
         };
         let index = read_only_index
-            .get_or_insert_with(|| ReadOnlyAliasIndex::new(plan, function, escape_facts));
+            .get_or_insert_with(|| ReadOnlyAliasIndex::new(plan, function, ops, escape_facts));
         if !index.is_read_only(psi_operation, place) {
             continue;
         }
@@ -1095,9 +1271,10 @@ impl<'a> ReadOnlyAliasIndex<'a> {
     fn new(
         plan: &'a AbstractOperationPlan,
         function: &'a AbstractFunction,
+        ops: FunctionOperations<'a>,
         escape_facts: &'a SharedBorrowEscapeFacts,
     ) -> Self {
-        let operations: Vec<&'a Operation> = function.operations().collect();
+        let operations: Vec<&'a Operation> = ops.iter().collect();
         let mut slot_by_id: DenseIdMap<PlaceId, u32> = DenseIdMap::new();
         let mut last_touched_op: Vec<u32> = Vec::new();
         let mut touch_pairs: Vec<(u32, u32)> = Vec::new();

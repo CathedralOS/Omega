@@ -1,12 +1,12 @@
 // Checks whether a boundary call is an exact claim-completion-only handoff that transfers linear entry claims directly to boundary receipts without scalar arguments or results.
 
 use crate::target_lowering::dense_id_map::DenseIdMap;
-use abstract_operations::{AbstractFunction, CompletionClaimSource};
+use abstract_operations::CompletionClaimSource;
 use semantic_vocabulary::{PlaceId, ValueId};
 use target_operations::TargetStructuralParameter;
 
 pub(super) fn claim_completion_only_boundary_is_exact(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
     scalar_arguments: &[ValueId],
     structural_arguments: &[terminal_psi::StructuralArgument],
@@ -27,7 +27,7 @@ pub(super) fn claim_completion_only_boundary_is_exact(
         })
         || completion_receipts.is_empty()
         // Require strictly sorted, duplicate-free claim sources and receipts so
-        // the 1:1 matching against `function.entry_claims` below is unambiguous.
+        // the 1:1 matching against `function.entry_claim_declarations` below is unambiguous.
         || completion_claim_sources
             .windows(2)
             .any(|pair| pair[0] >= pair[1])
@@ -84,10 +84,10 @@ pub(super) fn claim_completion_only_boundary_is_exact(
         }
     }
 
-    if completion_claim_sources.len() != function.entry_claims.len()
+    if completion_claim_sources.len() != function.entry_claim_declarations.len()
         || !completion_claim_sources
             .iter()
-            .zip(&function.entry_claims)
+            .zip(&function.entry_claim_declarations)
             .all(|(source, entry)| {
                 source.claim == entry.claim
                     && source.content.is_none()

@@ -6,7 +6,7 @@
 use super::*;
 
 fn formation_indices(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     source: &StructuralArgument,
@@ -505,7 +505,7 @@ pub(crate) fn establish_access(
 }
 
 pub(crate) fn retain_access_result(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &mut LiveDefinitions,
     result: &StructuralOperationResult,

@@ -192,6 +192,12 @@ pub(crate) fn admit_abstract_body(
     let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
     plan.proved_value_ranges
         .set_sealed_index_orders(index_orders);
+    let needs_plan_blocks = retain_original
+        || selections.contains(optimization_core::Optimization::SelectedAcyclicCallInlining)
+        || selections.contains(optimization_core::Optimization::SelectedPackedVectorPromotion);
+    if needs_plan_blocks {
+        optimization_unit::restore_plan_blocks(&mut plan, &unit);
+    }
     if retain_original {
         retain_obligation_origins(
             &mut plan.proved_value_ranges,

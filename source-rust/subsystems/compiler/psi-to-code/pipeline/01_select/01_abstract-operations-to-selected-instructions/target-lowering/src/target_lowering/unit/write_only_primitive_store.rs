@@ -5,7 +5,7 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::runtime_indices;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use semantic_vocabulary::IeeeFloatValue;
 use semantic_vocabulary::{OperationId, PlaceId, ScalarType, ValueId};
 use target_operations::TargetStructuralArgumentSource;
@@ -18,7 +18,7 @@ use terminal_psi::StructuralAccess;
 
 pub(crate) fn lower_write_only_primitive_store(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     structural_homes: &DenseIdMap<
@@ -75,7 +75,7 @@ pub(crate) fn lower_write_only_primitive_store(
             };
             if let Some(entry) = block_entry {
                 target_operations::TargetStructuralArgumentSource::BlockParameter {
-                    block: entry.block,
+                    block: entry.id,
                     place: parameter.place,
                 }
             } else {

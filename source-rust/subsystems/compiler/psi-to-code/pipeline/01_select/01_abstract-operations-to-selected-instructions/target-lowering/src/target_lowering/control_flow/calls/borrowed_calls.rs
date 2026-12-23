@@ -6,7 +6,7 @@ use crate::target_lowering::function_signature::PreparedFunctionSignature;
 use crate::target_lowering::scalar::element_views::is_element_view_parameter;
 use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use calling_conventions::ValueShape;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralParameter,
@@ -45,7 +45,7 @@ pub(crate) fn argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -227,7 +227,7 @@ pub(crate) fn storage_argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -320,7 +320,7 @@ pub(crate) fn address_join_window_argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
@@ -350,7 +350,7 @@ fn stored_descriptor_argument(
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
     root: &crate::target_lowering::unit::argument_roots::StructuralArgumentRoot,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
@@ -430,7 +430,7 @@ fn stored_descriptor_argument(
 
 pub(crate) fn established_view_source(
     argument: &terminal_psi::StructuralArgument,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -514,7 +514,7 @@ pub(crate) fn byte_argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -622,7 +622,7 @@ pub(crate) fn byte_argument(
         (
             parameter.structural_type,
             target_operations::TargetStructuralArgumentSource::BlockParameter {
-                block: entry.block,
+                block: entry.id,
                 place: parameter.place,
             },
         )

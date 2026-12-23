@@ -101,7 +101,7 @@ pub(crate) use stored_calls::{commit as commit_stored_effects, stage as stage_st
 pub(crate) use verified_optimization_input::reference_slots::StoredEffectCatalog;
 
 pub(crate) fn access_formals(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>, LoweringError> {
     let catalog = types.catalog();

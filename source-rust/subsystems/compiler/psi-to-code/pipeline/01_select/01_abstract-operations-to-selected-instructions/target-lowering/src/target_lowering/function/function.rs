@@ -39,7 +39,7 @@ pub(super) fn lower_function(
     allow_scalar_cleanup: bool,
 ) -> Result<TargetFunction, LoweringError> {
     if let Some((operation, boundary)) =
-        native_boundaries::unsupported_scalar_call(function, settlements, selected_calls)
+        native_boundaries::unsupported_scalar_call(optimized, settlements, selected_calls)
     {
         return Err(
             LoweringError::ScalarBoundaryArgumentsRequireNativeRealization {

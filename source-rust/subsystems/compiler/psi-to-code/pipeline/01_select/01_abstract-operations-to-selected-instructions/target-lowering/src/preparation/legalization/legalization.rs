@@ -453,7 +453,7 @@ pub fn verify_target_operation_plan_with_closed_module(
         target,
         helpers,
         installed_interrupts,
-        abstract_plan,
+        unit,
     )?;
     validate_boundary_origins(target, origins)?;
     audit_target_operation_plan_with_module(
@@ -485,11 +485,15 @@ fn audit_target_operation_plan_with_module(
     closed_types: &crate::preparation::native_geometry::ModuleTypes,
     module: Option<&terminal_psi::TerminalModule>,
 ) -> Result<(), LegalizationError> {
-    crate::preparation::publication::verify_source_publication(abstract_plan, &target.publication)
-        .map_err(|reason| LegalizationError::PublishedPlanMismatch {
-            machine: None,
-            part: reason,
-        })?;
+    crate::preparation::publication::verify_source_publication_from_unit(
+        abstract_plan,
+        unit,
+        &target.publication,
+    )
+    .map_err(|reason| LegalizationError::PublishedPlanMismatch {
+        machine: None,
+        part: reason,
+    })?;
     verify_target_source_correspondence(target, abstract_plan, unit, module)?;
     let _ = source::derive_target_function_rosters(
         target,
@@ -577,8 +581,12 @@ pub fn verify_execution_plan(
             "prepared callable invocation facts differ from their source",
         ));
     }
-    crate::preparation::publication::verify_source_publication(abstract_plan, &plan.publication)
-        .map_err(|part| mismatch(None, part))?;
+    crate::preparation::publication::verify_source_publication_from_unit(
+        abstract_plan,
+        unit,
+        &plan.publication,
+    )
+    .map_err(|part| mismatch(None, part))?;
     if plan.publication != target.publication {
         return Err(mismatch(None, "publication facts differ from the target's"));
     }
@@ -629,7 +637,7 @@ pub fn verify_execution_plan(
         target,
         helpers,
         installed_interrupts,
-        abstract_plan,
+        unit,
     )?;
     validate_boundary_origins(target, origins)?;
     verify_target_source_correspondence(target, abstract_plan, unit, Some(origins.module))?;
@@ -704,7 +712,6 @@ fn verify_target_source_correspondence(
             || machine != unit_fn.machine
             || target_fn.graph.entry != abstract_fn.entry
             || target_fn.graph.entry != unit_fn.entry
-            || target_fn.graph.blocks.len() != abstract_fn.blocks.len()
             || target_fn.graph.blocks.len() != unit_fn.blocks.len()
         {
             return Err(LegalizationError::custody().attributed(machine, None));
@@ -729,14 +736,8 @@ fn verify_target_source_correspondence(
             }
             None => {}
         }
-        for ((target_block, abstract_block), unit_block) in target_fn
-            .graph
-            .blocks
-            .iter()
-            .zip(&abstract_fn.blocks)
-            .zip(&unit_fn.blocks)
-        {
-            if target_block.block != abstract_block.block || target_block.block != unit_block.id {
+        for (target_block, unit_block) in target_fn.graph.blocks.iter().zip(&unit_fn.blocks) {
+            if target_block.block != unit_block.id {
                 return Err(LegalizationError::custody().attributed(machine, None));
             }
             let Some((source_terminal, body)) = unit_block.nodes.split_last() else {

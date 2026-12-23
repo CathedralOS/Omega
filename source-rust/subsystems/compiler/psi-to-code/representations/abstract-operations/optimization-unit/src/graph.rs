@@ -191,12 +191,24 @@ impl PsiOptimizationFunction {
         self.blocks.iter().flat_map(|block| &block.parameters)
     }
 
+    pub fn operations(&self) -> impl Iterator<Item = &AbstractOperation> + '_ {
+        self.block_nodes().map(|node| &node.operation)
+    }
+
     pub fn block_structural_parameters(
         &self,
     ) -> impl Iterator<Item = &StructuralParameterDeclaration> + '_ {
         self.blocks
             .iter()
             .flat_map(|block| &block.structural_parameters)
+    }
+
+    pub fn block_structural_parameter(
+        &self,
+        place: PlaceId,
+    ) -> Option<&StructuralParameterDeclaration> {
+        self.block_structural_parameters()
+            .find(|parameter| parameter.place == place)
     }
 
     // Returns the unique function or non-entry block structural parameter

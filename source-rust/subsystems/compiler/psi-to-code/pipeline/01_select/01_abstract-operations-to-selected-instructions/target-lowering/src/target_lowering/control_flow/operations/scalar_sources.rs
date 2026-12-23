@@ -5,7 +5,6 @@ use super::LiveDefinitions;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::KnownUnitInteger;
-use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{OperationId, ValueId};
 use target_operations::{
     TargetStructuralRuntimeIndex, TargetUnitScalarArgumentSource, TargetUnitScalarHomeRequirement,
@@ -35,7 +34,7 @@ impl<'a> From<&'a LiveDefinitions> for ScalarSources<'a> {
 
 pub(crate) fn source(
     value: ValueId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
 ) -> Result<TargetUnitScalarArgumentSource, LoweringError> {
     resolved_source(value, function, &ScalarSources::from(live))
@@ -43,7 +42,7 @@ pub(crate) fn source(
 
 pub(crate) fn resolved_source(
     value: ValueId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     sources: &ScalarSources<'_>,
 ) -> Result<TargetUnitScalarArgumentSource, LoweringError> {
     if let Some(known) = sources.integers.get(&value) {
@@ -85,7 +84,7 @@ pub(crate) fn resolved_source(
 
 pub(crate) fn runtime_indices(
     runs: Vec<crate::target_lowering::structural_layout::RuntimeIndex>,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     sources: &ScalarSources<'_>,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
 ) -> Result<Vec<TargetStructuralRuntimeIndex>, LoweringError> {
@@ -114,7 +113,7 @@ pub(crate) fn runtime_indices(
 
 /// Retain selector geometry while the producer still owns the storage types.
 pub(crate) fn projection_indices(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     argument: &terminal_psi::StructuralArgument,
@@ -167,7 +166,7 @@ pub(crate) fn projection_indices(
 }
 
 pub(crate) fn argument_indices<const COUNT: usize>(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     arguments: [&terminal_psi::StructuralArgument; COUNT],

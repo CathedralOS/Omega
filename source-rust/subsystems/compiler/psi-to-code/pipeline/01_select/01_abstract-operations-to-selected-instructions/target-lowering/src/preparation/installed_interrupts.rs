@@ -9,9 +9,9 @@ pub(crate) struct PreparedInstallationSources<'a> {
     operations: Rows<&'a abstract_operations::AbstractOperation>,
 }
 impl<'a> PreparedInstallationSources<'a> {
-    fn new(source: &'a abstract_operations::AbstractOperationPlan) -> Self {
+    fn new(unit: &'a optimization_unit::PsiOptimizationUnit) -> Self {
         Self {
-            operations: Rows::new(source.functions.iter().flat_map(|function| {
+            operations: Rows::new(unit.functions.iter().flat_map(|function| {
                 function.operations().filter_map(move |row| {
                     if let abstract_operations::AbstractOperation::BoundaryCall {
                         psi_operation,
@@ -131,7 +131,7 @@ pub(crate) fn validate_target(
     target: &target_operations::TargetOperationPlan,
     helpers: &PreparedInstalledInterruptHelpers,
     cohort: &AdmittedInstalledInterruptCohort,
-    abstract_plan: &abstract_operations::AbstractOperationPlan,
+    unit: &optimization_unit::PsiOptimizationUnit,
 ) -> Result<(), crate::preparation::LegalizationError> {
     authorize_target(target, helpers, cohort)?;
     let has_interrupt_ops = target.functions.iter().any(|function| {
@@ -149,7 +149,7 @@ pub(crate) fn validate_target(
     let fail = |operation, reason| {
         crate::preparation::LegalizationError::InstalledInterruptAssociation { operation, reason }
     };
-    let sources = PreparedInstallationSources::new(abstract_plan);
+    let sources = PreparedInstallationSources::new(unit);
     for (machine, row) in target.functions.iter().flat_map(|function| {
         function
             .graph

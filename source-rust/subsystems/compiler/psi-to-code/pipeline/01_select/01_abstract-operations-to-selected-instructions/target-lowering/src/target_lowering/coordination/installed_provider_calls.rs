@@ -49,13 +49,13 @@ pub(crate) fn index_installed_provider_calls(
 }
 
 pub(crate) fn scan_fma_and_boundary_calls(
-    plan: &AbstractOperationPlan,
+    unit: &optimization_unit::PsiOptimizationUnit,
 ) -> (
     Option<semantic_vocabulary::OperationId>,
     BoundaryCallsByKey<'_>,
 ) {
     fn scan_function(
-        function: &abstract_operations::AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
     ) -> (
         Option<semantic_vocabulary::OperationId>,
         Vec<(BoundaryCallKey, &AbstractOperation)>,
@@ -98,9 +98,9 @@ pub(crate) fn scan_fma_and_boundary_calls(
         (earliest_fma, local_calls)
     }
     let (earliest_fma, entries) =
-        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+        if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
             use worker_budget::prelude::*;
-            let results = plan
+            let results = unit
                 .functions
                 .par_iter()
                 .map(scan_function)
@@ -118,7 +118,7 @@ pub(crate) fn scan_fma_and_boundary_calls(
         } else {
             let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
             let mut entries = Vec::new();
-            for function in &plan.functions {
+            for function in &unit.functions {
                 let (function_fma, local_calls) = scan_function(function);
                 earliest_fma = match (earliest_fma, function_fma) {
                     (Some(left), Some(right)) => Some(left.min(right)),

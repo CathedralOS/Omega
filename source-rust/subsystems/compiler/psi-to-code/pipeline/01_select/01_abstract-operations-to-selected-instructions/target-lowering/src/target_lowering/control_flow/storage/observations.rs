@@ -12,8 +12,7 @@ use crate::target_lowering::scalar::{
 };
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{
-    AbstractFunction, AbstractOperation, AbstractParameter, IntegerArithmeticOperator,
-    IntegerOverflowPolicy,
+    AbstractOperation, AbstractParameter, IntegerArithmeticOperator, IntegerOverflowPolicy,
 };
 use calling_conventions::ValueShape;
 use semantic_vocabulary::{IntegerSign, PlaceId, ScalarType, ValueId};
@@ -715,7 +714,7 @@ pub(crate) fn scalar_values<'a>(
 }
 
 pub(crate) fn bounded_owner_storage(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     source: PlaceId,
@@ -735,7 +734,7 @@ pub(crate) fn bounded_owner_storage(
 }
 
 fn byte_sequence_operand_gate(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,

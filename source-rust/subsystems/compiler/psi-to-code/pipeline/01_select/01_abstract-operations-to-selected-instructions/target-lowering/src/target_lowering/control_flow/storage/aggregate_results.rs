@@ -12,7 +12,7 @@ use target_operations::{TargetStructuralHomeLayout, TargetStructuralHomeRequirem
 use terminal_semantics::canonical_static_projection;
 
 pub(crate) fn value_input(
-    function: &abstract_operations::AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &super::LiveDefinitions,
     argument: &terminal_psi::StructuralArgument,

@@ -27,7 +27,9 @@ pub use callable_bindings::NativeCallableBindings;
 mod callable_invocations;
 pub use callable_invocations::PreparedCallableInvocations;
 mod publication;
+#[cfg(any(test, feature = "test-support"))]
 pub use publication::capture_source_publication;
+pub use publication::capture_source_publication_from_unit;
 
 pub use crate::target_replay::BoundaryOriginFacts;
 

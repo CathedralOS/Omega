@@ -5,7 +5,7 @@ use super::*;
 use legalized_operations::structural_inputs::structural_reference_input::projected_collection;
 
 pub(crate) fn source(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: ElementViewBackings<'_>,

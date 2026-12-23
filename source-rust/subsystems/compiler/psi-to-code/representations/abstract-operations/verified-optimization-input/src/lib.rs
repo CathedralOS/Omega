@@ -332,6 +332,36 @@ impl VerifiedPsiOptimizationInput {
         })
     }
 
+    pub fn reconstruct_unit_with_context_taking(
+        &mut self,
+        work_schedule: semantic_vocabulary::WorkScheduleIdentity,
+    ) -> Result<optimization_unit::PsiOptimizationUnit, &'static str> {
+        let scalar_values = self
+            .scalar_applications
+            .as_ref()
+            .map(AdmittedScalarApplications::native_value_identity_bytes);
+        let target = self
+            .target_context
+            .as_ref()
+            .map(TerminalTargetContext::target);
+        let closure = self
+            .native_execution_scope
+            .as_deref()
+            .map(NativeExecutionScope::selected_provider_closure);
+        optimization_unit::reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
+            &mut self.plan,
+            work_schedule,
+            target,
+            scalar_values.as_deref(),
+            closure,
+            self.context.module(),
+        )
+        .map_err(|error| match error {
+            Ok(_) => "cannot construct admitted abstract unit",
+            Err(_) => "missing structural catalog machine",
+        })
+    }
+
     pub fn reconstruct_unit(
         &self,
         work_schedule: semantic_vocabulary::WorkScheduleIdentity,

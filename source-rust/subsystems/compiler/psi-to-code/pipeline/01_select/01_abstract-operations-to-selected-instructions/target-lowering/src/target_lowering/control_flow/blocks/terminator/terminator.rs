@@ -21,9 +21,7 @@ use super::structural_case;
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{
-    AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractParameter,
-};
+use abstract_operations::{AbstractFunctionResult, AbstractOperation, AbstractParameter};
 use calling_conventions::{CallingPolicy, evaluate_call_plan};
 use semantic_vocabulary::BoundaryMachineId;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
@@ -35,7 +33,7 @@ use terminal_psi::{StructuralAccess, StructuralMultiplicity, TerminalAffineClean
 
 fn disposable_view_carrier(
     live: &LiveDefinitions,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
 ) -> Option<StructuralMultiplicity> {
@@ -78,7 +76,7 @@ fn disposable_view_carrier(
 
 fn retirable_reference_arrival(
     live: &LiveDefinitions,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
 ) -> bool {
@@ -90,7 +88,7 @@ fn retirable_reference_arrival(
         || !parameter.qualifications.is_empty()
         || !parameter.projected_qualifications.is_empty()
         || function
-            .entry_claims
+            .entry_claim_declarations
             .iter()
             .any(|claim| claim.input == place)
     {
@@ -110,7 +108,7 @@ fn retirable_reference_arrival(
 
 fn owned_root_type(
     live: &LiveDefinitions,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
 ) -> Option<StructuralTypeId> {
     if let Some((_, structural_type)) = live.trivial_affine_locals.get(&place) {
@@ -130,14 +128,14 @@ fn owned_root_type(
 
 fn live_home_or_arrival(
     live: &LiveDefinitions,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
 ) -> bool {
     owned_root_type(live, function, place).is_some()
 }
 
 fn residual_cleanup(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
     discard: &terminal_psi::StructuralAffineDiscard,
@@ -148,7 +146,7 @@ fn residual_cleanup(
 }
 
 pub(crate) fn plain_home_cleanup(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &mut LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
     actions: &[TerminalAffineCleanupAction],
@@ -307,7 +305,7 @@ pub(crate) fn validate_external_completion_result(
 
 pub(crate) fn lower_terminator(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &mut LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,

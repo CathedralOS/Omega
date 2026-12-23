@@ -2,12 +2,12 @@
 // lacks an installed provider, normalized foreign call, or supported builtin
 // realization.
 
-use super::{AbstractFunction, BoundaryMachineId, BoundarySettlementBinding, OperationId};
+use super::{BoundaryMachineId, BoundarySettlementBinding, OperationId};
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::AbstractOperation;
 use target_operations::BoundaryRealization;
 pub(super) fn unsupported_scalar_call(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
 ) -> Option<(OperationId, BoundaryMachineId)> {

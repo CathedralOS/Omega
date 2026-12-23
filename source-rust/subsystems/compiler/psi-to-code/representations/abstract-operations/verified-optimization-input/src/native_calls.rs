@@ -135,8 +135,9 @@ impl VerifiedPsiOptimizationInput {
         calls.bodies.sort_unstable();
         calls.bodies.dedup();
         let seed = self
-            .reconstruct_unit_with_context(terminal_work::WorkSchedule::CURRENT.identity())
+            .reconstruct_unit_with_context_taking(terminal_work::WorkSchedule::CURRENT.identity())
             .map_err(str::to_owned)?;
+        let plan = &self.plan;
         let compute_views = || -> Result<Vec<(usize, Vec<DescriptorCallOrigin>)>, String> {
             if pending.is_empty() {
                 return Ok(Vec::new());

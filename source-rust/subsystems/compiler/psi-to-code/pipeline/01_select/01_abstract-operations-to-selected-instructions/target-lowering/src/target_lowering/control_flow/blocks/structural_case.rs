@@ -8,7 +8,7 @@ use crate::target_lowering::structural_layout::{
     RuntimeIndex, parameter_storage_shape, structural_shape,
 };
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use legalized_operations::structural_inputs::structural_reference_input::descriptor_source_geometry_at;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
 use target_operations::{
@@ -90,7 +90,7 @@ pub(crate) fn parameter_root(
 }
 
 fn case_source(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
@@ -184,7 +184,7 @@ struct CaseProjection {
 // Membership tests and dispatch must cross the same descriptors and consume
 // the same index operands before reading the discriminant.
 fn case_projection(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     source: PlaceId,
     identity: StructuralTypeId,
     path: &[StructuralPathSegment],
@@ -224,7 +224,7 @@ fn case_projection(
 
 pub(crate) fn lower(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &mut LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
@@ -398,7 +398,7 @@ pub(crate) fn lower(
                         .checked_add(field_layout.byte_offset)
                         .ok_or(LoweringError::unsupported_control_flow(function.machine))?,
                     parameter: TargetScalarBlockValue {
-                        block: target.block,
+                        block: target.id,
                         value: parameter.value,
                         scalar_type: parameter.scalar_type,
                     },
