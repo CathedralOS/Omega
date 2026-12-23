@@ -22,9 +22,10 @@ machine contains(
 }
 
 data Definition [copy] {
-    instruction: u32;
-    previous: u32;
-    register: u32;
+    left: u16;
+    right: u16;
+    previous: u16;
+    register: u16;
 }
 
 // Recycled across functions. The queued registers and definition rows name
@@ -32,10 +33,10 @@ data Definition [copy] {
 public data Uses {
     used: [bool8; REGISTERS];
     // One-based links. A new definition only links to an earlier row.
-    head: [u32; REGISTERS];
+    head: [u16; REGISTERS];
     definitions: [Definition; INSTRUCTIONS];
     count: u64;
-    pending: [u64; REGISTERS];
+    pending: [u16; REGISTERS];
     end: u64;
     invalid: bool8;
 }
@@ -91,7 +92,7 @@ machine reset_used(
     transition remaining > 0 {
         false -> {},
         true -> {
-            let reg: u64 = trace.pending[remaining - 1];
+            let reg: u64 = trace.pending[remaining - 1] as u64;
             match reg < REGISTERS {
                 true -> {
                     trace.used[reg] = false;
@@ -115,7 +116,7 @@ machine reset_heads(
             let reg: u64 = trace.definitions[remaining - 1].register as u64;
             match reg < REGISTERS {
                 true -> {
-                    trace.head[reg] = 0;
+                    trace.head[reg] = 0u16;
                 },
                 false -> {}
             };
@@ -138,7 +139,7 @@ machine mark(
                 trace.used[reg] -> {},
                 end < REGISTERS -> {
                     trace.used[reg] = true;
-                    trace.pending[end] = reg;
+                    trace.pending[end] = reg as u16;
                     trace.end = end + 1;
                 },
                 _ -> {
@@ -210,13 +211,27 @@ machine index_instructions(
                     }
                 },
                 dst < REGISTERS && row < INSTRUCTIONS -> {
-                    let previous: u32 = trace.head[dst];
-                    trace.definitions[row] = Definition {
-                        instruction: cursor as u32,
-                        previous: previous,
-                        register: dst as u32
+                    let previous: u16 = trace.head[dst];
+                    let op: u8 = inst.opcode;
+                    let reads_l: bool8 = opcode_reads_left_operand(op);
+                    let reads_r: bool8 = opcode_reads_right_operand(op);
+                    let left_op: u16 = match {
+                        !reads_l -> REGISTERS as u16,
+                        inst.source_left_vreg < REGISTERS -> inst.source_left_vreg as u16,
+                        _ -> (REGISTERS + 1) as u16
                     };
-                    trace.head[dst] = (row + 1) as u32;
+                    let right_op: u16 = match {
+                        !reads_r -> REGISTERS as u16,
+                        inst.source_right_vreg < REGISTERS -> inst.source_right_vreg as u16,
+                        _ -> (REGISTERS + 1) as u16
+                    };
+                    trace.definitions[row] = Definition {
+                        left: left_op,
+                        right: right_op,
+                        previous: previous,
+                        register: dst as u16
+                    };
+                    trace.head[dst] = (row + 1) as u16;
                     trace.count = row + 1;
                 },
                 _ -> {
@@ -271,7 +286,6 @@ machine index_blocks(
 }
 
 machine follow_definitions(
-    program: @|selected_ir|::SelectedInstructionProgram,
     trace: @mutable Uses,
     link: u64
 )
@@ -280,15 +294,23 @@ machine follow_definitions(
         link == 0 -> {},
         link <= INSTRUCTIONS -> {
             let row: Definition = trace.definitions[link - 1];
-            let slot: u64 = row.instruction as u64;
+            let left_op: u64 = row.left as u64;
+            let right_op: u64 = row.right as u64;
             let previous: u64 = row.previous as u64;
-            transition slot < INSTRUCTIONS && previous < link {
+            transition previous < link {
                 false -> {
                     trace.invalid = true;
                 },
                 true -> {
-                    mark_inputs(trace, @program.instructions[slot]);
-                    follow_definitions(program, trace, previous)
+                    match left_op != REGISTERS {
+                        true -> mark(trace, left_op),
+                        false -> {}
+                    };
+                    match right_op != REGISTERS {
+                        true -> mark(trace, right_op),
+                        false -> {}
+                    };
+                    follow_definitions(trace, previous)
                 }
             }
         },
@@ -301,7 +323,6 @@ machine follow_definitions(
 // Each register is queued at most once, including when several users
 // share a producer or a block feeds an earlier block.
 machine visit(
-    program: @|selected_ir|::SelectedInstructionProgram,
     trace: @mutable Uses,
     i: u64
 )
@@ -310,15 +331,15 @@ machine visit(
     transition i < REGISTERS && i < trace.end && !trace.invalid {
         false -> {},
         true -> {
-            let reg: u64 = trace.pending[i];
+            let reg: u64 = trace.pending[i] as u64;
             transition reg < REGISTERS {
                 false -> {
                     trace.invalid = true;
                 },
                 true -> {
                     let link: u64 = trace.head[reg] as u64;
-                    follow_definitions(program, trace, link);
-                    visit(program, trace, i + 1)
+                    follow_definitions(trace, link);
+                    visit(trace, i + 1)
                 }
             }
         }
@@ -343,7 +364,7 @@ public machine trace_uses(
             trace.end = 0;
             trace.invalid = false;
             index_blocks(program, first, limit, trace);
-            visit(program, trace, 0);
+            visit(trace, 0);
             !trace.invalid
         }
     }

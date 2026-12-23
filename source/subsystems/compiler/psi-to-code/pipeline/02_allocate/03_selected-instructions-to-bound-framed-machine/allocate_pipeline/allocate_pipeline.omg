@@ -2020,9 +2020,10 @@ public machine allocate_with_state(
             transition ioffset < ilen {
                 true -> {
                     let islot: u64 = istart + ioffset;
-                    let dst_v: u64 = src_prog.instructions[islot].destination_vreg;
-                    let high_v: u64 = src_prog.instructions[islot].high_result_vreg;
-                    let op: u8 = src_prog.instructions[islot].opcode;
+                    let inst: @|selected_ir|::SelectedInstructionEntry = @src_prog.instructions[islot];
+                    let dst_v: u64 = inst.destination_vreg;
+                    let high_v: u64 = inst.high_result_vreg;
+                    let op: u8 = inst.opcode;
                     record_definition(vstate, dst_v, false);
                     match high_v != 0 {
                         true -> record_definition(vstate, high_v, false),
@@ -2031,14 +2032,14 @@ public machine allocate_with_state(
                     match op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
-                            let res_bytes: u16 = src_prog.instructions[islot].result_storage_bytes;
+                            let res_bytes: u16 = inst.result_storage_bytes;
                             match res_bytes > vstate.result_storage_bytes {
                                 true -> {
                                     vstate.result_storage_bytes = res_bytes;
                                 },
                                 false -> {}
                             };
-                            let args: |selected_ir|::CallArgumentSpan = src_prog.instructions[islot].arguments;
+                            let args: |selected_ir|::CallArgumentSpan = inst.arguments;
                             match args.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, args) {
                                 true -> {
                                     vstate.problem.domain_count = MAX_TRACKED_VREGS;

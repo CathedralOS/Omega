@@ -173,18 +173,23 @@ public machine integer_registers(
     trap: |arithmetic|::TrappingForm,
     sat: |arithmetic|::SaturatingForm
 ) -> IntegerRegisters {
-    let fixed: bool8 = match {
-        word_division(opcode) -> true,
-        opcode == OP_SATURATING_INTEGER ->
-            sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY
-                && sat.carrier == |arithmetic|::SAT_U64),
-        _ ->
-            trap.operation == |arithmetic|::TRAP_OP_DIVIDE || trap.operation == |arithmetic|::TRAP_OP_REMAINDER || (trap.operation == |arithmetic|::TRAP_OP_MULTIPLY
-                && trap.carrier == |arithmetic|::SAT_U64)
-    };
-    match {
-        arch == ARCH_AARCH64 -> IntegerRegisters { left: 14, right: 15, scratch: 16, fixed_pair: false },
-        fixed -> IntegerRegisters { left: 0, right: 11, scratch: 2, fixed_pair: true },
-        _ -> IntegerRegisters { left: 10, right: 1, scratch: 11, fixed_pair: false }
+    match arch == ARCH_AARCH64 {
+        true -> IntegerRegisters { left: 14, right: 15, scratch: 16, fixed_pair: false },
+        false -> {
+            let fixed: bool8 = match {
+                word_division(opcode) -> true,
+                opcode == OP_SATURATING_INTEGER ->
+                    sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY
+                        && sat.carrier == |arithmetic|::SAT_U64),
+                opcode == OP_TRAPPING_INTEGER ->
+                    trap.operation == |arithmetic|::TRAP_OP_DIVIDE || trap.operation == |arithmetic|::TRAP_OP_REMAINDER || (trap.operation == |arithmetic|::TRAP_OP_MULTIPLY
+                        && trap.carrier == |arithmetic|::SAT_U64),
+                _ -> false
+            };
+            match fixed {
+                true -> IntegerRegisters { left: 0, right: 11, scratch: 2, fixed_pair: true },
+                false -> IntegerRegisters { left: 10, right: 1, scratch: 11, fixed_pair: false }
+            }
+        }
     }
 }

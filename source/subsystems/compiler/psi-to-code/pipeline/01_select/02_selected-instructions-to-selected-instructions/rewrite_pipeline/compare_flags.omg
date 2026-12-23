@@ -248,7 +248,7 @@ machine sweep(
             let live_before: bool8 = row_reads(inst) || (live && !inst.writes_flags);
             match !live && row_is_scalar_compare(inst) {
                 true -> {
-                    rows[end - 1] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
+                    rows[end - 1].opcode = |ir|::SEL_OP_NOP;
                 },
                 false -> {}
             };
