@@ -205,7 +205,6 @@
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/wide_integer_storage_and_abi/wide_integer_lowering.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/wide_integer_storage_and_abi/wide_integer_storage_and_abi.omg
-240 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/interrupt_installation_guards/interrupt_installation_guards_lowering.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/local_vector_and_fragment_compatibility.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/place_aliasing.omg
 104 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/place_aliasing/place_aliasing_analysis.omg
