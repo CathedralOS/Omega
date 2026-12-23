@@ -91,7 +91,7 @@ fn main() -> ExitCode {
         | command @ Invocation::Package { .. }
         | command @ Invocation::AuditPackages(_)
         | command @ Invocation::PackageGraph(_) => {
-            return run_on_execution_budget(command, output);
+            run_on_execution_budget(command, output);
         }
     }
     ExitCode::SUCCESS
@@ -100,12 +100,12 @@ fn main() -> ExitCode {
 fn run_on_execution_budget(
     invocation: Invocation,
     output: diagnostic_output::DiagnosticOutput,
-) -> ExitCode {
+) -> ! {
     let budget = match worker_budget::ExecutionBudget::for_host() {
         Ok(budget) => budget,
         Err(error) => {
             eprintln!("failed to start compiler workers: {error}");
-            return ExitCode::FAILURE;
+            std::process::exit(1);
         }
     };
     if let Invocation::Run(request) = invocation {
@@ -142,6 +142,14 @@ fn run_on_execution_budget(
                 unreachable!("handled before worker startup")
             }
         }
+        use std::io::Write as _;
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // Every command releases its temporary directories, output leases, and
+        // flushed outputs before returning here. Exit directly so the OS
+        // reclaims compiler arenas and worker-pool memory without recursive
+        // Drop cascades.
+        std::process::exit(0);
     });
-    ExitCode::SUCCESS
+    unreachable!("command execution exits directly after flushing outputs")
 }
