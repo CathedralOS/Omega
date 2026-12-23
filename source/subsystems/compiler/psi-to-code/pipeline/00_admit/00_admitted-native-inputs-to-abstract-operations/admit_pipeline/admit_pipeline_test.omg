@@ -939,6 +939,11 @@ public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signe
     bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
 
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_COUNT_ONES;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES);
+
     // Negative twins: signed carrier, secondary operand, immediate, or bool carrier must refuse.
     bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);

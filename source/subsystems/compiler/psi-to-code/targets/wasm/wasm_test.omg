@@ -1109,51 +1109,19 @@ public machine test_wasm_binary_section_and_stack_validator(
 
     // Code (10) before Type (1) -> VALIDATE_ERR_SECTION_ORDER.
     let bad_order: [u8; 12] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        10u8,
-        0u8,
-        1u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 10u8, 0u8, 1u8, 0u8
     ];
     require_ok(|vb|::scan_wasm_sections(@bad_order[..], 12u64).status == |vb|::VALIDATE_ERR_SECTION_ORDER);
 
     // Duplicate Type (1) section -> VALIDATE_ERR_DUPLICATE_SECTION.
     let dup_sec: [u8; 12] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        1u8,
-        0u8,
-        1u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 1u8, 0u8, 1u8, 0u8
     ];
     require_ok(|vb|::scan_wasm_sections(@dup_sec[..], 12u64).status == |vb|::VALIDATE_ERR_DUPLICATE_SECTION);
 
     // Truncated section length (claims 5 bytes, only 1 available) -> VALIDATE_ERR_SECTION_TRUNCATED.
     let trunc_sec: [u8; 11] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        1u8,
-        5u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 1u8, 5u8, 0u8
     ];
     require_ok(|vb|::scan_wasm_sections(@trunc_sec[..], 11u64).status == |vb|::VALIDATE_ERR_SECTION_TRUNCATED);
 
@@ -1314,32 +1282,12 @@ public machine test_wasm_component_binary_validator(
     require_ok(|cv|::validate_component_binary_structure(@bad_hdr[..], 8u64).status == |cv|::COMP_VAL_ERR_BAD_HEADER);
 
     let bad_sec: [u8; 10] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x0Du8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        12u8,
-        0u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 12u8, 0u8
     ];
     require_ok(|cv|::validate_component_binary_structure(@bad_sec[..], 10u64).status == |cv|::COMP_VAL_ERR_BAD_SECTION_ID);
 
     let bad_core_mod: [u8; 12] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x0Du8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        1u8,
-        2u8,
-        0xFFu8,
-        0xFFu8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8, 1u8, 2u8, 0xFFu8, 0xFFu8
     ];
     require_ok(|cv|::validate_component_binary_structure(@bad_core_mod[..], 12u64).status == |cv|::COMP_VAL_ERR_INVALID_CORE_MODULE);
 
@@ -1388,40 +1336,10 @@ public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
     // 1. Kebab-case normalization: camelCase humps, separators + trailing dashes, leading digit, empty fallback.
     let fallback_item: [u8; 4] = [0x69u8, 0x74u8, 0x65u8, 0x6Du8]; // "item"
     let camel_in: [u8; 15] = [
-        0x70u8,
-        0x61u8,
-        0x72u8,
-        0x73u8,
-        0x65u8,
-        0x48u8,
-        0x74u8,
-        0x74u8,
-        0x70u8,
-        0x48u8,
-        0x65u8,
-        0x61u8,
-        0x64u8,
-        0x65u8,
-        0x72u8
+        0x70u8, 0x61u8, 0x72u8, 0x73u8, 0x65u8, 0x48u8, 0x74u8, 0x74u8, 0x70u8, 0x48u8, 0x65u8, 0x61u8, 0x64u8, 0x65u8, 0x72u8
     ]; // "parseHttpHeader"
     let camel_exp: [u8; 17] = [
-        0x70u8,
-        0x61u8,
-        0x72u8,
-        0x73u8,
-        0x65u8,
-        0x2Du8,
-        0x68u8,
-        0x74u8,
-        0x74u8,
-        0x70u8,
-        0x2Du8,
-        0x68u8,
-        0x65u8,
-        0x61u8,
-        0x64u8,
-        0x65u8,
-        0x72u8
+        0x70u8, 0x61u8, 0x72u8, 0x73u8, 0x65u8, 0x2Du8, 0x68u8, 0x74u8, 0x74u8, 0x70u8, 0x2Du8, 0x68u8, 0x65u8, 0x61u8, 0x64u8, 0x65u8, 0x72u8
     ]; // "parse-http-header"
     let camel_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@camel_in[..], @fallback_item[..], @mutable bufs.bytes_buf[..], 0u64);
     require_ok(camel_res.status == |leb|::CODEC_OK && camel_res.next_cursor == 17u64);
@@ -1429,19 +1347,7 @@ public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
 
     let digit_in: [u8; 7] = [0x32u8, 0x64u8, 0x50u8, 0x6Fu8, 0x69u8, 0x6Eu8, 0x74u8]; // "2dPoint"
     let digit_exp: [u8; 13] = [
-        0x69u8,
-        0x74u8,
-        0x65u8,
-        0x6Du8,
-        0x2Du8,
-        0x32u8,
-        0x64u8,
-        0x2Du8,
-        0x70u8,
-        0x6Fu8,
-        0x69u8,
-        0x6Eu8,
-        0x74u8
+        0x69u8, 0x74u8, 0x65u8, 0x6Du8, 0x2Du8, 0x32u8, 0x64u8, 0x2Du8, 0x70u8, 0x6Fu8, 0x69u8, 0x6Eu8, 0x74u8
     ]; // "item-2d-point"
     let digit_res: |leb|::EncodeResult = |wkr|::to_kebab_ident(@digit_in[..], @fallback_item[..], @mutable bufs.bytes_buf[..], 0u64);
     require_ok(digit_res.status == |leb|::CODEC_OK && digit_res.next_cursor == 13u64);
@@ -1504,22 +1410,7 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
     crashes? Trap {
     // 1. v128.const: 0xFD, 0x0C, 16 immediate bytes -> 18 bytes total.
     let const_payload: [u8; 16] = [
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8
+        0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
     ];
     let c_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::v128_const(const_payload));
     require_ok(c_res.status == |leb|::CODEC_OK && c_res.next_cursor == 18u64);
@@ -1528,22 +1419,7 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
 
     // 2. i8x16.shuffle: 0xFD, 0x0D, 16 lane indices -> 18 bytes total.
     let lanes: [u8; 16] = [
-        16u8,
-        17u8,
-        18u8,
-        19u8,
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        20u8,
-        21u8,
-        22u8,
-        23u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8
+        16u8, 17u8, 18u8, 19u8, 0u8, 1u8, 2u8, 3u8, 20u8, 21u8, 22u8, 23u8, 4u8, 5u8, 6u8, 7u8
     ];
     let sh_res: |leb|::EncodeResult = |simd|::encode_prefixed_op(@mutable bufs.bytes_buf[..], 0u64, |simd|::i8x16_shuffle(lanes));
     require_ok(sh_res.status == |leb|::CODEC_OK && sh_res.next_cursor == 18u64);
@@ -1872,36 +1748,14 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
 
     // 3. Validator rejects custom section with invalid UTF-8 name and refuses reading LEB128 past byte_length.
     let bad_custom: [u8; 13] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x03u8,
-        0x02u8,
-        0xFFu8,
-        0xFEu8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x03u8, 0x02u8, 0xFFu8, 0xFEu8
     ];
     let bad_custom_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@bad_custom[..], 13u64);
     require_ok(bad_custom_scan.status == |vb|::VALIDATE_ERR_BAD_CUSTOM_NAME);
 
     // Truncated LEB128 at byte_length=10 must NOT read continuation byte at index 10.
     let trunc_leb: [u8; 11] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6Du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x01u8,
-        0x80u8,
-        0x00u8
+        0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x80u8, 0x00u8
     ];
     let trunc_scan: |vb|::SectionScanResult = |vb|::scan_wasm_sections(@trunc_leb[..], 10u64);
     require_ok(trunc_scan.status == |vb|::VALIDATE_ERR_BAD_LEB128);
@@ -2202,6 +2056,8 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     require_ok(r_i32_clz.status == |leb|::CODEC_OK && r_i32_clz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x67u8);
     let r_i32_ctz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_CTZ));
     require_ok(r_i32_ctz.status == |leb|::CODEC_OK && r_i32_ctz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x68u8);
+    let r_i32_popcnt: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_POPCNT));
+    require_ok(r_i32_popcnt.status == |leb|::CODEC_OK && r_i32_popcnt.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x69u8);
     let r_i32_rotl: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_ROTL));
     require_ok(r_i32_rotl.status == |leb|::CODEC_OK && r_i32_rotl.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x77u8);
     let r_i32_rotr: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_ROTR));
@@ -2210,19 +2066,21 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     require_ok(r_i64_clz.status == |leb|::CODEC_OK && r_i64_clz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x79u8);
     let r_i64_ctz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_CTZ));
     require_ok(r_i64_ctz.status == |leb|::CODEC_OK && r_i64_ctz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x7Au8);
+    let r_i64_popcnt: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_POPCNT));
+    require_ok(r_i64_popcnt.status == |leb|::CODEC_OK && r_i64_popcnt.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x7Bu8);
     let r_i64_rotl: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_ROTL));
     require_ok(r_i64_rotl.status == |leb|::CODEC_OK && r_i64_rotl.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x89u8);
     let r_i64_rotr: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I64_ROTR));
     require_ok(r_i64_rotr.status == |leb|::CODEC_OK && r_i64_rotr.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x8Au8);
 
-    // Positive end-to-end lowering: u32 and u64 clz + ctz + swap_bytes.
+    // Positive end-to-end lowering: u32 and u64 clz + ctz + popcnt + swap_bytes.
     mutable program: |ir|::AbstractOperationProgram;
     program.admitted = true;
     program.target_arch = |ir|::TARGET_ARCH_WASM;
     program.entry_machine_id = 1u64;
     program.function_count = 2u64;
     program.block_count = 2u64;
-    program.operation_count = 6u64;
+    program.operation_count = 8u64;
 
     program.functions[0].row.machine_id = 1u64;
     program.functions[0].row.entry_block_id = 1u64;
@@ -2232,7 +2090,7 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.functions[0].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U32;
     program.functions[0].signature.result_scalar_type = |ir|::SCALAR_TYPE_U32;
     program.blocks[0].operations_start = 0u64;
-    program.blocks[0].operations_len = 3u64;
+    program.blocks[0].operations_len = 4u64;
     program.operations[0] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
@@ -2254,9 +2112,16 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
         result_scalar_type: |ir|::SCALAR_TYPE_U32,
         ..
     };
+    program.operations[3] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_COUNT_ONES,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U32,
+        ..
+    };
     program.terminators[0] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 4u64,
+        value_id: 5u64,
         ..
     };
 
@@ -2267,32 +2132,39 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     program.functions[1].signature.scalar_params_len = 1u64;
     program.functions[1].signature.scalar_params[0] = |ir|::SCALAR_TYPE_U64;
     program.functions[1].signature.result_scalar_type = |ir|::SCALAR_TYPE_U64;
-    program.blocks[1].operations_start = 3u64;
-    program.blocks[1].operations_len = 3u64;
-    program.operations[3] = |ir|::AbstractOperationEntry {
+    program.blocks[1].operations_start = 4u64;
+    program.blocks[1].operations_len = 4u64;
+    program.operations[4] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_LEADING_ZEROS,
         result_value_id: 2u64,
         left_value_id: 1u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.operations[4] = |ir|::AbstractOperationEntry {
+    program.operations[5] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_TRAILING_ZEROS,
         result_value_id: 3u64,
         left_value_id: 2u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
-    program.operations[5] = |ir|::AbstractOperationEntry {
+    program.operations[6] = |ir|::AbstractOperationEntry {
         operation_kind: |ir|::ADMIT_OP_SWAP_BYTES,
         result_value_id: 4u64,
         left_value_id: 3u64,
         result_scalar_type: |ir|::SCALAR_TYPE_U64,
         ..
     };
+    program.operations[7] = |ir|::AbstractOperationEntry {
+        operation_kind: |ir|::ADMIT_OP_COUNT_ONES,
+        result_value_id: 5u64,
+        left_value_id: 4u64,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        ..
+    };
     program.terminators[1] = |ir|::AbstractTerminatorEntry {
         terminator_kind: |ir|::ADMIT_TERM_RETURN_VALUE,
-        value_id: 4u64,
+        value_id: 5u64,
         ..
     };
 
@@ -2308,10 +2180,12 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
     require_ok(compiled.lowered_op_count <= workspace.ops_pool.length);
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CLZ));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_CTZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_POPCNT));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTL));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I32_ROTR));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CLZ));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_CTZ));
+    require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_POPCNT));
     require_ok(has_op_kind(@workspace.ops_pool[..], 0u64, compiled.lowered_op_count, |am|::OP_I64_ROTR));
 
     // Negative twin 1: signed i32 leading_zeros must fail closed.

@@ -161,38 +161,8 @@ data OpCursorResult [copy] {
 machine zero_fingerprint(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
@@ -1082,12 +1052,14 @@ machine lower_scalar_operation_to_wasm(
         let bit_width: u64 = |ir|::integer_bits(destination.scalar) as u64;
         transition {
             |ir|::signed_integer(destination.scalar) || source.scalar != destination.scalar || (bit_width != 32u64 && bit_width != 64u64) -> MAX_OPS_POOL + 3u64,
-            bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS || bit_op_kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> {
+            bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS || bit_op_kind == |ir|::ADMIT_OP_TRAILING_ZEROS || bit_op_kind == |ir|::ADMIT_OP_COUNT_ONES -> {
                 let unary_kind: u8 = match {
                     bit_width == 32u64 && bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS -> |atomics|::OP_I32_CLZ,
-                    bit_width == 32u64 -> |atomics|::OP_I32_CTZ,
+                    bit_width == 32u64 && bit_op_kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> |atomics|::OP_I32_CTZ,
+                    bit_width == 32u64 -> |atomics|::OP_I32_POPCNT,
                     bit_op_kind == |ir|::ADMIT_OP_LEADING_ZEROS -> |atomics|::OP_I64_CLZ,
-                    _ -> |atomics|::OP_I64_CTZ
+                    bit_op_kind == |ir|::ADMIT_OP_TRAILING_ZEROS -> |atomics|::OP_I64_CTZ,
+                    _ -> |atomics|::OP_I64_POPCNT
                 };
                 let loaded: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
                 let computed: u64 = push_wasm_op(ops, loaded, |atomics|::wasm_op_simple(unary_kind));
@@ -1679,11 +1651,13 @@ public machine validate_function_wasm_ops(
                     |atomics|::OP_I32_EQZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_CLZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_CTZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_POPCNT -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_EXTEND8_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_EXTEND16_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_WRAP_I64 -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I64_CLZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_CTZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I64_POPCNT -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_EXTEND_I32_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I64_EXTEND_I32_U -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I32_NE -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),

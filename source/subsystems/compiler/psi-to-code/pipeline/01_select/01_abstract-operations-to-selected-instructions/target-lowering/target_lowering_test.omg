@@ -585,16 +585,17 @@ public machine test_scalar_bit_operations(
     require_ok(!|so|::int_type_is_computational(|so|::int_type(|so|::SIGN_UNSIGNED, 0u16)));
     require_ok(!|so|::int_type_is_computational(|so|::int_type(|so|::SIGN_UNSIGNED, 4097u16)));
 
-    check(word, 0u64, 32u64, 32u64, 0u64);
-    check(double_word, 0u64, 64u64, 64u64, 0u64);
-    check(word, 0x8000_0000u64, 31u64, 0u64, 0x80u64);
-    check(double_word, 0x8000_0000_0000_0000u64, 63u64, 0u64, 0x80u64);
-    check(word, 0x1234_5678u64, 3u64, 3u64, 0x7856_3412u64);
-    check(double_word, 0x0123_4567_89ab_cdefu64, 0u64, 7u64, 0xefcd_ab89_6745_2301u64);
+    check(word, 0u64, 32u64, 32u64, 0u64, 0u64);
+    check(double_word, 0u64, 64u64, 64u64, 0u64, 0u64);
+    check(word, 0x8000_0000u64, 31u64, 0u64, 0x80u64, 1u64);
+    check(double_word, 0x8000_0000_0000_0000u64, 63u64, 0u64, 0x80u64, 1u64);
+    check(word, 0x1234_5678u64, 3u64, 3u64, 0x7856_3412u64, 13u64);
+    check(double_word, 0x0123_4567_89ab_cdefu64, 0u64, 7u64, 0xefcd_ab89_6745_2301u64, 32u64);
 
     require_ok(!|so|::fold_bit_op(|so|::BIT_OP_LEADING_ZEROS, narrow, |so|::int_val_u(1u64)).some);
     require_ok(!|so|::fold_bit_op(|so|::BIT_OP_LEADING_ZEROS, signed_word, |so|::int_val_s(1i64)).some);
     require_ok(!|so|::fold_bit_op(|so|::BIT_OP_SWAP_BYTES, word, |so|::int_val_u(0x1_0000_0000u64)).some);
+    require_ok(!|so|::fold_bit_op(|so|::BIT_OP_COUNT_ONES, word, |so|::int_val_u(0x1_0000_0000u64)).some);
     require_ok(!|so|::fold_bit_op(255u8, word, |so|::int_val_u(1u64)).some);
 
     machine check(
@@ -602,16 +603,19 @@ public machine test_scalar_bit_operations(
         bits: u64,
         trailing: u64,
         leading: u64,
-        swapped: u64
+        swapped: u64,
+        ones: u64
     )
         crashes? Trap {
         let value: |so|::IntVal = |so|::int_val_u(bits);
         let low: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_TRAILING_ZEROS, scalar_type, value);
         let high: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_LEADING_ZEROS, scalar_type, value);
         let reversed: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_SWAP_BYTES, scalar_type, value);
+        let popcnt: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_COUNT_ONES, scalar_type, value);
         require_ok(low.some && !low.val.is_signed && low.val.unsigned_val == trailing);
         require_ok(high.some && !high.val.is_signed && high.val.unsigned_val == leading);
         require_ok(reversed.some && !reversed.val.is_signed && reversed.val.unsigned_val == swapped);
+        require_ok(popcnt.some && !popcnt.val.is_signed && popcnt.val.unsigned_val == ones);
     }
 }
 

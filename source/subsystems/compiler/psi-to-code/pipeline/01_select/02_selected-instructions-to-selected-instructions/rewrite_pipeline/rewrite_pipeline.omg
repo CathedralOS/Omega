@@ -1305,6 +1305,7 @@ machine eval_scalar_bit_op(
                 true -> width as u64,
                 false -> count_ctz(val, width as u64, 0u64)
             },
+        |selected_ir|::SEL_BIT_OP_COUNT_ONES -> count_popcnt(val, width as u64, 0u64),
         _ ->
             match width {
                 8u8 -> val,
@@ -1313,6 +1314,18 @@ machine eval_scalar_bit_op(
                 _ ->
                     ((val & 255u64) <<% 56u64) | (((val >> 8u64) & 255u64) <<% 48u64) | (((val >> 16u64) & 255u64) <<% 40u64) | (((val >> 24u64) & 255u64) <<% 32u64) | (((val >> 32u64) & 255u64) <<% 24u64) | (((val >> 40u64) & 255u64) <<% 16u64) | (((val >> 48u64) & 255u64) <<% 8u64) | ((val >> 56u64) & 255u64)
             }
+    }
+
+    machine count_popcnt(
+        word: u64,
+        remaining: u64,
+        acc: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0u64 || word == 0u64 {
+            true -> acc,
+            false -> count_popcnt(word >> 1u64, remaining - 1u64, acc +% (word & 1u64))
+        }
     }
 
     machine count_clz(
@@ -1561,7 +1574,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
             ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
         lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
-        lhs_known && op == |selected_ir|::SEL_OP_BIT_OP && (inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES) && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8) ->
+        lhs_known && op == |selected_ir|::SEL_OP_BIT_OP && (inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_COUNT_ONES) && (inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8) ->
             ConstantFoldOutcome {
                 kind: 1u8,
                 value: eval_scalar_bit_op(inst.auxiliary_kind, inst.shift_amount, lhs_val),
@@ -1695,7 +1708,8 @@ machine compute_result_clean_bits(
                 false -> 64u8
             },
         |selected_ir|::SEL_OP_BIT_OP ->
-            match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS {
+            match inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS
+                    || inst.auxiliary_kind == |selected_ir|::SEL_BIT_OP_COUNT_ONES {
                 true ->
                     match inst.shift_amount {
                         8u8 -> 4u8,

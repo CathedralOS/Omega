@@ -1365,6 +1365,7 @@ machine select_single_operation(
                                                                             |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
                                                                         op_kind == |abstract_ir|::ADMIT_OP_TRAILING_ZEROS ->
                                                                             |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+                                                                        op_kind == |abstract_ir|::ADMIT_OP_COUNT_ONES -> |selected_ir|::SEL_BIT_OP_COUNT_ONES,
                                                                         _ -> |selected_ir|::SEL_BIT_OP_SWAP_BYTES
                                                                     };
                                                                     let emitted: bool8 = |word|::append(

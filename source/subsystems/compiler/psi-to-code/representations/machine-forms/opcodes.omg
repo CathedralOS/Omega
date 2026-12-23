@@ -80,6 +80,7 @@ public const OP_ALPHA_MIN_MAX: u8 = 52u8;
 public const BIT_OP_LEADING_ZEROS: u8 = 1u8;
 public const BIT_OP_TRAILING_ZEROS: u8 = 2u8;
 public const BIT_OP_SWAP_BYTES: u8 = 3u8;
+public const BIT_OP_COUNT_ONES: u8 = 4u8;
 
 // Auxiliary tags on ordinary arithmetic and division.
 public const ARITH_WRAPPING: u8 = 0u8;

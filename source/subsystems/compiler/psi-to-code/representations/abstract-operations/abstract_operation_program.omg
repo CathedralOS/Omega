@@ -123,11 +123,12 @@ public const ADMIT_OP_SWAP_BYTES: u8 = 31;
 // Allocation binds its address after the call and spill areas are known.
 public const ADMIT_OP_FRAME_ADDRESS: u8 = 32;
 public const ADMIT_OP_LITERAL_ADDRESS: u8 = 33;
+public const ADMIT_OP_COUNT_ONES: u8 = 34;
 
 public machine is_scalar_bit_op(
     kind: u8
 ) -> bool8 {
-    kind == ADMIT_OP_LEADING_ZEROS || kind == ADMIT_OP_TRAILING_ZEROS || kind == ADMIT_OP_SWAP_BYTES
+    kind == ADMIT_OP_LEADING_ZEROS || kind == ADMIT_OP_TRAILING_ZEROS || kind == ADMIT_OP_SWAP_BYTES || kind == ADMIT_OP_COUNT_ONES
 }
 
 public machine valid_scalar_bit_op(
