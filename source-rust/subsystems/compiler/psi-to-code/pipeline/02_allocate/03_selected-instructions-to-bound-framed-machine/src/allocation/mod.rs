@@ -149,15 +149,12 @@ pub use preservation::{
 
 pub use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 
-/// Run `work` while another worker frees tables nothing reads any more. A
-/// single worker frees them first, so its peak memory does not grow.
-pub(crate) fn while_releasing<Output: Send>(
-    release: impl FnOnce() + Send,
-    work: impl FnOnce() -> Output + Send,
+/// Free tables nothing reads any more before running `work`, so single-core
+/// peak memory stays bounded.
+pub(crate) fn while_releasing<Output>(
+    release: impl FnOnce(),
+    work: impl FnOnce() -> Output,
 ) -> Output {
-    if worker_budget::current_workers() <= 1 {
-        release();
-        return work();
-    }
-    worker_budget::join(work, release).0
+    release();
+    work()
 }

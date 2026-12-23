@@ -1,5 +1,5 @@
 // Program-level driver for allocation-legality computation: verifies root
-// identities and dispatches per-function legality across the worker pool.
+// identities and computes per-function legality sequentially.
 
 mod early_clobbers;
 mod evex;
@@ -65,26 +65,13 @@ pub(crate) fn compute_terminal_allocation_legality(
         )
         .map(std::sync::Arc::new)
     };
-    // Only fan out across workers when there are at least two functions to
-    // amortize parallel scheduling overhead.
-    let functions = if worker_budget::current_workers() > 1 && ranges.plan().functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        ranges
-            .plan()
-            .functions
-            .par_iter()
-            .enumerate()
-            .map(compute_one)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        ranges
-            .plan()
-            .functions
-            .iter()
-            .enumerate()
-            .map(compute_one)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let functions = ranges
+        .plan()
+        .functions
+        .iter()
+        .enumerate()
+        .map(compute_one)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(AllocationLegalityPlan {
         selected: ranges.plan().selected.clone(),
         register_environment,
@@ -185,20 +172,11 @@ pub(crate) fn compute_terminal_allocation_legality_partial(
         slice_length *= 2;
         let slice = &live_ranges[slice_start..slice_end];
         let compute_at = |(offset, live_ranges)| compute_one((slice_start + offset, live_ranges));
-        let computed = if worker_budget::current_workers() > 1 && slice.len() >= 2 {
-            use worker_budget::prelude::*;
-            slice
-                .par_iter()
-                .enumerate()
-                .map(compute_at)
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            slice
-                .iter()
-                .enumerate()
-                .map(compute_at)
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let computed = slice
+            .iter()
+            .enumerate()
+            .map(compute_at)
+            .collect::<Result<Vec<_>, _>>()?;
         let recovers = computed.iter().any(Option::is_none)
             || slice_start == 0
                 && slice_end < live_ranges.len()

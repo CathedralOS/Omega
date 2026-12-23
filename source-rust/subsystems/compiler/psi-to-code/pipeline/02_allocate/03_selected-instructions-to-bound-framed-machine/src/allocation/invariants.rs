@@ -232,26 +232,11 @@ pub fn verify_post_allocation_invariants(
             assigned,
         )
     };
-    let indices = 0..selected.functions.len();
-    if indices.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        // Check every function with private scratch and report the first
-        // violation in declaration order, independent of worker scheduling.
-        indices
-            .into_par_iter()
-            .map_init(
-                || (SelectedInvariantScratch::new(), StampMap::new()),
-                verify,
-            )
-            .collect::<Result<Vec<_>, _>>()
-            .map(|_| ())
-    } else {
-        let mut scratch = (SelectedInvariantScratch::new(), StampMap::new());
-        for index in indices {
-            verify(&mut scratch, index)?;
-        }
-        Ok(())
+    let mut scratch = (SelectedInvariantScratch::new(), StampMap::new());
+    for index in 0..selected.functions.len() {
+        verify(&mut scratch, index)?;
     }
+    Ok(())
 }
 
 /// Verifies physical register home completeness and non-overlap for one function

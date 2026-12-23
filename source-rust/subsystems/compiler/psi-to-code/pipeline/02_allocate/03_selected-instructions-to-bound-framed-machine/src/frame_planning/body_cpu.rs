@@ -556,33 +556,14 @@ fn collect(
             (callees, result)
         };
 
-    // Single parallel pass: measure per-function footprints AND collect direct/callable
-    // call edges together instead of sequentially scanning every reachable instruction
-    // in a separate Phase 1 DFS pass. Errors are only observed when a function is reached
-    // during Phase 3's deterministic DFS merge below.
+    // Single sequential pass: measure per-function footprints AND collect direct/callable
+    // call edges together instead of scanning every reachable instruction twice.
+    // Errors are only observed when a function is reached during Phase 3's deterministic DFS merge.
     let function_count = source.functions.len();
-    let mut measured: Vec<Option<(Vec<MachineId>, Result<FunctionCpuSummary, Error>)>> =
-        if function_count >= 2 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let mut order: Vec<usize> = (0..function_count).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_blocks = source.functions[left].blocks.len();
-                let right_blocks = source.functions[right].blocks.len();
-                (right_blocks, left).cmp(&(left_blocks, right))
-            });
-            let mut indexed: Vec<(usize, (Vec<MachineId>, Result<FunctionCpuSummary, Error>))> =
-                order
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(|idx| (idx, measure_function(idx)))
-                    .collect();
-            indexed.sort_unstable_by_key(|(idx, _)| *idx);
-            indexed.into_iter().map(|(_, entry)| Some(entry)).collect()
-        } else {
-            (0..function_count)
-                .map(|idx| Some(measure_function(idx)))
-                .collect()
-        };
+    let mut measured: Vec<Option<(Vec<MachineId>, Result<FunctionCpuSummary, Error>)>> = (0
+        ..function_count)
+        .map(|idx| Some(measure_function(idx)))
+        .collect();
 
     // Merge per-function summaries in exact deterministic DFS order.
     let mut visited = arena::IdSet::<MachineId>::default();

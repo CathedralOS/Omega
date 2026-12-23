@@ -52,51 +52,18 @@ impl CurrentAllocation {
             history,
             publication,
         } = self;
-        if worker_budget::current_workers() <= 1 {
-            drop(program);
-            drop(selected);
-            drop(effects);
-            drop(homes);
-            drop(legality);
-            drop(ranges);
-            drop(liveness);
-            drop(manifest);
-            drop(environment);
-            drop(evidence);
-
-            drop(history);
-            drop(publication);
-            return;
-        }
         drop(program);
         drop(selected);
-        worker_budget::join(
-            || {
-                worker_budget::join(
-                    || {
-                        drop(effects);
-                    },
-                    || {
-                        worker_budget::join(|| homes.parallel_drop(), || legality.parallel_drop());
-                    },
-                );
-            },
-            || {
-                worker_budget::join(
-                    || {
-                        worker_budget::join(|| ranges.parallel_drop(), || liveness.parallel_drop());
-                    },
-                    || {
-                        drop(manifest);
-                        drop(environment);
-                        drop(evidence);
-
-                        drop(history);
-                        drop(publication);
-                    },
-                );
-            },
-        );
+        drop(effects);
+        drop(homes);
+        drop(legality);
+        drop(ranges);
+        drop(liveness);
+        drop(manifest);
+        drop(environment);
+        drop(evidence);
+        drop(history);
+        drop(publication);
     }
 
     // Freeze the borrowed `AllocationOutput` into owned state and admit the

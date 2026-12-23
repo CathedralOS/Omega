@@ -108,12 +108,7 @@ impl ValidatedLiveRanges {
     }
 
     pub fn parallel_drop(self) {
-        if worker_budget::current_workers() > 1
-            && let Some(functions) = self.into_drop_functions()
-        {
-            use worker_budget::prelude::*;
-            functions.into_par_iter().for_each(drop);
-        }
+        drop(self);
     }
     pub fn shared_plan(&self) -> std::sync::Arc<LiveRangePlan> {
         std::sync::Arc::clone(&self.plan)

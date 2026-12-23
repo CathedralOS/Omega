@@ -388,41 +388,7 @@ fn lower_functions(
             .map_err(OptimizedPostAllocationMachinePipelineError::Optimization)?;
         Ok((function, run))
     };
-    if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<usize> = (0..selected.functions.len()).collect();
-        order.sort_unstable_by(|&left, &right| {
-            let left_function = &selected.functions[left];
-            let right_function = &selected.functions[right];
-            let left_work = (left_function.blocks.len() as u64)
-                .saturating_mul(left_function.virtual_registers.len().max(1) as u64);
-            let right_work = (right_function.blocks.len() as u64)
-                .saturating_mul(right_function.virtual_registers.len().max(1) as u64);
-            (
-                right_work,
-                right_function.blocks.len(),
-                right_function.virtual_registers.len(),
-                left,
-            )
-                .cmp(&(
-                    left_work,
-                    left_function.blocks.len(),
-                    left_function.virtual_registers.len(),
-                    right,
-                ))
-        });
-        let mut indexed: Vec<_> = order
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|function_index| {
-                lower_one(function_index).map(|lowered| (function_index, lowered))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
-        Ok(indexed.into_iter().map(|(_, lowered)| lowered).collect())
-    } else {
-        (0..selected.functions.len()).map(lower_one).collect()
-    }
+    (0..selected.functions.len()).map(lower_one).collect()
 }
 
 fn build_block(

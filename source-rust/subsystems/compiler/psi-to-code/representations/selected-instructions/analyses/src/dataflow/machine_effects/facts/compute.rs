@@ -123,40 +123,9 @@ impl<'a> MachineEffectDerivation<'a> {
 
     fn all_functions(&self) -> Result<Vec<FunctionMachineEffects>, MachineEffectError> {
         let source = self.source;
-        // Only fan out across workers when there are at least two functions to
-        // split; single-function plans stay inline without rayon dispatch overhead.
-        if worker_budget::current_workers() > 1 && source.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            let mut order: Vec<usize> = (0..source.functions.len()).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_function = &source.functions[left];
-                let right_function = &source.functions[right];
-                (
-                    right_function.blocks.len(),
-                    right_function.virtual_registers.len(),
-                    left,
-                )
-                    .cmp(&(
-                        left_function.blocks.len(),
-                        left_function.virtual_registers.len(),
-                        right,
-                    ))
-            });
-            let mut indexed: Vec<_> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|function_index| {
-                    self.function(function_index)
-                        .map(|effects| (function_index, effects))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            indexed.sort_unstable_by_key(|(function_index, _)| *function_index);
-            Ok(indexed.into_iter().map(|(_, effects)| effects).collect())
-        } else {
-            (0..source.functions.len())
-                .map(|function_index| self.function(function_index))
-                .collect()
-        }
+        (0..source.functions.len())
+            .map(|function_index| self.function(function_index))
+            .collect()
     }
 
     pub(super) fn into_plan(self) -> Result<PreAllocationMachineEffectPlan, MachineEffectError> {

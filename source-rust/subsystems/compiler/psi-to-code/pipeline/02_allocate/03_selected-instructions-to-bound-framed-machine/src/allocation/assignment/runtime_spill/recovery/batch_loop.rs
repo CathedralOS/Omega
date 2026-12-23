@@ -167,17 +167,7 @@ fn recover_from_partial_legality(
             budget,
         )
     };
-    let recovered_sites: Vec<_> = if worker_budget::current_workers() > 1 && sites.len() >= 2 {
-        use worker_budget::prelude::*;
-        sites
-            .par_iter()
-            .with_max_len(1)
-            .copied()
-            .map(recover_site)
-            .collect()
-    } else {
-        sites.iter().copied().map(recover_site).collect()
-    };
+    let recovered_sites: Vec<_> = sites.iter().copied().map(recover_site).collect();
     let mut merged_plan = base_plan.clone();
     let mut recorded = recorded;
     let mut fact_updates = Vec::with_capacity(recovered_sites.len());
@@ -319,10 +309,6 @@ fn recover_over_unsealed(
             })
             .flatten();
         let env_id = environment.identity();
-        // Only interprocedural allocation reads previously placed callees.
-        // Otherwise queue the misses after checking both kinds of reuse.
-        let parallel = ipra_ctx.is_none() && worker_budget::current_workers() > 1;
-        let mut pending = Vec::new();
         let mut failing = Vec::new();
         let mut probe_function = |index: usize,
                                   ipra_eligible: bool,
@@ -384,10 +370,6 @@ fn recover_over_unsealed(
                 failing.push((index, remapped_err, local_pressure));
                 return Ok(());
             }
-            if parallel {
-                pending.push(index);
-                return Ok(());
-            }
             let placement = probe_placement(
                 home_reuse.scratch_mut(),
                 PlacementInputs {
@@ -430,61 +412,7 @@ fn recover_over_unsealed(
                 probe_function(entry.index, entry.ipra_eligible, entry.preserve_arg_regs)?;
             }
         } else {
-            let checked = (0..count).try_for_each(|index| probe_function(index, false, false));
-            if !pending.is_empty() {
-                use worker_budget::prelude::*;
-                let coalesce = home_reuse.scratch_mut().post_coloring_coalescing;
-                pending.sort_unstable_by(|&left, &right| {
-                    let left_regs = range_functions[left].virtual_registers.len();
-                    let right_regs = range_functions[right].virtual_registers.len();
-                    let left_work = (left_regs as u64)
-                        .saturating_mul(range_functions[left].block_domains.len().max(1) as u64);
-                    let right_work = (right_regs as u64)
-                        .saturating_mul(range_functions[right].block_domains.len().max(1) as u64);
-                    (right_work, right_regs, left).cmp(&(left_work, left_regs, right))
-                });
-                let placements: Vec<_> = pending
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map_init(
-                        || {
-                            let mut scratch = PlacementScratch::default();
-                            scratch.post_coloring_coalescing = coalesce;
-                            scratch
-                        },
-                        |scratch, index| {
-                            let placement = probe_placement(
-                                scratch,
-                                PlacementInputs {
-                                    function: 0,
-                                    legality: &legality_functions[index],
-                                    ranges: &range_functions[index],
-                                    selected: selected_plan.functions.get(index),
-                                    physical,
-                                    avoid_mask: RegisterMask::EMPTY,
-                                    avoid_views: &[],
-                                },
-                            );
-                            (index, placement)
-                        },
-                    )
-                    .collect();
-                // Publish in roster order, including errors before a later
-                // machine mismatch that stopped the scan above.
-                for (index, placement) in placements {
-                    if let Some(homes) = collect_placement(index, placement, &mut failing)? {
-                        home_reuse.insert_cached(
-                            env_id,
-                            index,
-                            std::sync::Arc::clone(&legality_functions[index]),
-                            None,
-                            std::sync::Arc::clone(&range_functions[index]),
-                            homes,
-                        );
-                    }
-                }
-            }
-            checked?;
+            (0..count).try_for_each(|index| probe_function(index, false, false))?;
         }
         if failing.is_empty() {
             return publish_recovery(
@@ -516,72 +444,33 @@ fn recover_over_unsealed(
         #[cfg(feature = "allocation-research")]
         let callees =
             callees.filter(|_| std::env::var_os("OMEGA_RESEARCH_ISOLATED_RECOVERY").is_none());
+        failing.sort_unstable_by_key(|(idx, _, _)| *idx);
         let mut recovered: Vec<(
             usize,
             Result<SingleFunctionRecovered, RuntimeSpillAllocationError>,
-        )> = if worker_budget::current_workers() > 1 && failing.len() >= 2 {
-            use worker_budget::prelude::*;
-            // Schedule largest virtual-register counts first (LPT) so heavy functions
-            // start immediately and do not form a long tail on the worker pool.
-            failing.sort_unstable_by(|a, b| {
-                let a_len = range_functions[a.0].virtual_registers.len();
-                let b_len = range_functions[b.0].virtual_registers.len();
-                let a_work = (a_len as u64)
-                    .saturating_mul(range_functions[a.0].block_domains.len().max(1) as u64);
-                let b_work = (b_len as u64)
-                    .saturating_mul(range_functions[b.0].block_domains.len().max(1) as u64);
-                (b_work, b_len, a.0).cmp(&(a_work, a_len, b.0))
-            });
-            failing
-                .into_par_iter()
-                .with_max_len(1)
-                .map(build_job)
-                .map(|(func_idx, prog, facts, err, pending)| {
-                    (
-                        func_idx,
-                        single_function::recover_with_callees(
-                            single_function::SingleFunctionRecoveryInput {
-                                function_index: func_idx,
-                                initial_program: prog,
-                                initial_facts: facts,
-                                initial_failure: err,
-                                pending_pressure: pending,
-                                environment,
-                                availability,
-                                budget,
-                            },
-                            callees,
-                            search,
-                        ),
-                    )
-                })
-                .collect()
-        } else {
-            failing.sort_unstable_by_key(|(idx, _, _)| *idx);
-            failing
-                .into_iter()
-                .map(build_job)
-                .map(|(func_idx, prog, facts, err, pending)| {
-                    (
-                        func_idx,
-                        single_function::recover_with_callees(
-                            single_function::SingleFunctionRecoveryInput {
-                                function_index: func_idx,
-                                initial_program: prog,
-                                initial_facts: facts,
-                                initial_failure: err,
-                                pending_pressure: pending,
-                                environment,
-                                availability,
-                                budget,
-                            },
-                            callees,
-                            search,
-                        ),
-                    )
-                })
-                .collect()
-        };
+        )> = failing
+            .into_iter()
+            .map(build_job)
+            .map(|(func_idx, prog, facts, err, pending)| {
+                (
+                    func_idx,
+                    single_function::recover_with_callees(
+                        single_function::SingleFunctionRecoveryInput {
+                            function_index: func_idx,
+                            initial_program: prog,
+                            initial_facts: facts,
+                            initial_failure: err,
+                            pending_pressure: pending,
+                            environment,
+                            availability,
+                            budget,
+                        },
+                        callees,
+                        search,
+                    ),
+                )
+            })
+            .collect();
         recovered.sort_unstable_by_key(|(func_idx, _)| *func_idx);
         let mut merged_plan = base_plan.clone();
         let mut fact_updates = Vec::with_capacity(recovered.len());
@@ -645,23 +534,15 @@ fn recover_over_unsealed(
             work_schedule: work_sched,
         };
         // The replaced bodies and tables are dead from here on.
-        return crate::allocation::while_releasing(
-            || {
-                worker_budget::join(
-                    || rewrite.parallel_drop(),
-                    || replaced_facts.parallel_drop(),
-                );
-            },
-            || {
-                publish_recovery(
-                    source,
-                    RuntimeSpillStepRewrite::Merged(merged_program),
-                    merged_facts,
-                    &mut home_reuse,
-                    &recorded,
-                    retain_liveness,
-                )
-            },
+        rewrite.parallel_drop();
+        replaced_facts.parallel_drop();
+        return publish_recovery(
+            source,
+            RuntimeSpillStepRewrite::Merged(merged_program),
+            merged_facts,
+            &mut home_reuse,
+            &recorded,
+            retain_liveness,
         );
     }
     let initial_failure = match home_reuse.probe_all(
