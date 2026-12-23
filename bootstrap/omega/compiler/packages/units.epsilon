@@ -1,3 +1,10 @@
+// Store the head of a domain carrier before switching syntax pages.
+// Knowing the owner does not make a predicate or a policy a marker.
+data OmegaDomainCarrier {
+    case Absent;
+    case Named(name: OmegaRelativeSpan, marker: i32);
+}
+
 // Ordinary declarations keep their position in the whole program. Each
 // file's first row is also the end of the preceding file's range.
 data OmegaConstructionUnit {
@@ -113,7 +120,7 @@ data OmegaConstructionDirectory {
     domains: [OmegaConstructionDeclaration; 4096];
     no_nul_domains: [i32; 4096];
     carrier_families: [i32; 4096];
-    marker_carriers: [OmegaRelativeSpan; 4096];
+    domain_carriers: [OmegaDomainCarrier; 4096];
     // One satisfaction at a time. The requirement and its implementation
     // may use different files and therefore different type reference rows.
     required_carriers: [i32; 16384];
@@ -419,7 +426,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.domains[slot].is_public = row.is_public;
         self.construction.no_nul_domains[slot] = self.no_nul_domain(source, index);
         self.construction.carrier_families[slot] = self.carrier_family(source, index);
-        self.construction.marker_carriers[slot] = self.marker_carrier(row);
+        self.construction.domain_carriers[slot] = self.domain_carrier(row);
         transition (self.construction.no_nul_domains[slot] == 1) || (self.construction.carrier_families[slot] == 1) ||
             (self.record_domain_candidate(row) == 1) ||
             (self.core_policy_domain(source, index) == 1) || (self.is_subject_unit(unit) == 0) {

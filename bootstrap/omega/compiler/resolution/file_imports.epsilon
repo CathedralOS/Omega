@@ -333,7 +333,26 @@ machine OmegaScalarCompiler::matching_in_file(
         transition kind {
             OmegaDeclarationKind::Const -> owner(index, selected, self.const_owner(index))
             OmegaDeclarationKind::Machine -> machine_scope(index, selected)
+            OmegaDeclarationKind::Domain -> domain_scope(index, selected)
             _ -> found(index, selected)
+        }
+    }
+    machine domain_scope(index: i32, selected: i32) {
+        transition carrier >= 0 {
+            true -> attached(index, selected, self.declared_domain_carrier(index))
+            _ -> found(index, selected)
+        }
+    }
+    machine attached(index: i32, selected: i32, domain: OmegaDomainCarrier) {
+        transition domain {
+            OmegaDomainCarrier::Named{name, plain} -> declared(index, selected, name)
+            _ -> advance(index, selected)
+        }
+    }
+    machine declared(index: i32, selected: i32, name: OmegaRelativeSpan) {
+        transition self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Data) == carrier {
+            true -> found(index, selected)
+            _ -> advance(index, selected)
         }
     }
     machine machine_scope(index: i32, selected: i32) {

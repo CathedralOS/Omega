@@ -737,30 +737,39 @@ machine OmegaScalarCompiler::share_record_layout(@mutable self, slot: i32, owner
 // Type qualifiers and entry membership share the lookup for an attachment
 // in the carrier file. The caller must still validate its declared carrier.
 machine OmegaScalarCompiler::attached_domain(@mutable self, source: @[u8], owner: i32, start: i32, end: i32) -> i32 {
-    return self.unit_declaration(source, self.parser.sources.unit_at(start),
-        self.declaration_unit(OmegaDeclarationKind::Data, owner), start, end, OmegaDeclarationKind::Domain);
+    return self.matching_declaration(source, self.parser.sources.unit_at(start),
+        self.declaration_unit(OmegaDeclarationKind::Data, owner), start, end, OmegaDeclarationKind::Domain, -1, owner);
 }
 
-// A dependency can attach an unindexed marker to one record. Save its
-// spelling while this file is loaded. Resolve it in the declaring file
-// once the directory is complete, including forward declarations.
-machine OmegaScalarCompiler::marker_carrier(@mutable self, row: OmegaDomainSyntax) -> OmegaRelativeSpan {
-    transition (row.access_policy < 0) && (row.requirement_count == 0) && (row.static_parameter_count == 0) &&
-        (row.application < 0) && (row.carrier >= 0) {
-        true -> carrier(self.parser.type_references[row.carrier])
-        _ -> span(0, 0)
+// A file may declare the same member on several carriers. Resolve the
+// declaration's head on its own page, including a generic application.
+machine OmegaScalarCompiler::domain_carrier(@mutable self, row: OmegaDomainSyntax) -> OmegaDomainCarrier {
+    transition row.carrier >= 0 {
+        true -> head(self.parser.type_references[row.carrier], (row.access_policy < 0) &&
+            (row.requirement_count == 0) && (row.static_parameter_count == 0) && (row.application < 0))
+        _ -> OmegaDomainCarrier::Absent
     }
-    machine carrier(ref: OmegaTypeReferenceSyntax) {
+    machine head(ref: OmegaTypeReferenceSyntax, marker: i32) {
         transition ref.kind {
-            OmegaTypeReferenceKind::Named -> span(ref.payload0, ref.payload1)
-            _ -> span(0, 0)
+            OmegaTypeReferenceKind::Applied -> head(self.parser.type_references[ref.payload0], 0)
+            OmegaTypeReferenceKind::AppliedValue -> head(self.parser.type_references[ref.payload0], 0)
+            OmegaTypeReferenceKind::Named -> span(ref, marker)
+            OmegaTypeReferenceKind::NamedWithLifetimes -> span(ref, 0)
+            _ -> OmegaDomainCarrier::Absent
         }
     }
-    machine span(start: i32, end: i32) {
-        let result: OmegaRelativeSpan = row.name;
-        result.start = start;
-        result.end = end;
-        return result;
+    machine span(ref: OmegaTypeReferenceSyntax, marker: i32) {
+        let name: OmegaRelativeSpan = row.name;
+        name.start = ref.payload0;
+        name.end = ref.payload1;
+        return OmegaDomainCarrier::Named(name, marker);
+    }
+}
+
+machine OmegaScalarCompiler::declared_domain_carrier(@mutable self, index: i32) -> OmegaDomainCarrier {
+    transition self.construction.active {
+        1 -> self.construction.domain_carriers[index]
+        _ -> self.domain_carrier(self.parser.domains[index])
     }
 }
 
@@ -810,10 +819,13 @@ machine OmegaScalarCompiler::closed_record_argument(@mutable self, source: @[u8]
     // Only use a marker to distinguish static arguments. It establishes
     // no membership on a value and supplies no access to storage.
     machine marker(ref: OmegaTypeReferenceSyntax, selected: i32) {
-        transition self.construction.active {
-            1 -> carrier(ref, selected, self.construction.marker_carriers[selected])
-            _ -> carrier(ref, selected, self.marker_carrier(self.parser.domains[selected]))
+        transition self.declared_domain_carrier(selected) {
+            OmegaDomainCarrier::Named{name, plain} -> policy_free(ref, selected, name, plain)
+            _ -> 0
         }
+    }
+    machine policy_free(ref: OmegaTypeReferenceSyntax, selected: i32, name: OmegaRelativeSpan, plain: i32) {
+        transition plain { 1 -> carrier(ref, selected, name) _ -> 0 }
     }
     machine carrier(ref: OmegaTypeReferenceSyntax, selected: i32, span: OmegaRelativeSpan) {
         transition (span.end > span.start) && (self.parser.sources.identifier(source, span) == 1) &&

@@ -1,0 +1,4 @@
+[
+  {"name": "app", "uses": ["lib"], "files": ["main.omg"]},
+  {"name": "lib", "files": ["limits.omg", "grant.omg"]}
+]

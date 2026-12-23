@@ -9847,8 +9847,47 @@ machine OmegaScalarCompiler::check_qualified_linear_req_expr(
             (row.machine_argument_count == 0) && (row.argument_count > 0) &&
             (self.span_equals(source, row.target.start, row.target.end, "embed") == 1) {
             true -> call_arg(row.first_argument, row.first_argument + row.argument_count)
+            _ -> supplier(row, self.parser.data_items[owner])
+        }
+    }
+    machine supplier(row: OmegaCallExpressionSyntax, record: OmegaDataSyntax) {
+        transition (self.is_generic_template_row(record) == 1) && (row.has_receiver == 0) && (row.acknowledgements == 0) {
+            true -> query(row, record)
             _ -> 0
         }
+    }
+    machine query(row: OmegaCallExpressionSyntax, record: OmegaDataSyntax) {
+        transition (row.name_member_count == 1) && (row.machine_argument_count == 1) && (row.argument_count == 0) &&
+            ((self.span_equals(source, row.target.start, row.target.end, "size_of") == 1) ||
+             (self.span_equals(source, row.target.start, row.target.end, "align_of") == 1)) {
+            true -> operand(self.parser.static_machine_arguments[row.first_machine_argument], record)
+            _ -> extent(row)
+        }
+    }
+    machine extent(row: OmegaCallExpressionSyntax) {
+        transition self.extent_call(source, -1, row) {
+            1 -> call_arg(row.first_argument, row.first_argument + row.argument_count)
+            _ -> 0
+        }
+    }
+    machine operand(arg: OmegaStaticMachineArgumentSyntax, record: OmegaDataSyntax) {
+        transition arg.kind {
+            OmegaStaticMachineArgumentKind::Path{first, count} -> path(first, count, record)
+            _ -> 0
+        }
+    }
+    machine path(first: i32, count: i32, record: OmegaDataSyntax) {
+        transition count == 1 {
+            true -> binder(record, self.parser.members[first])
+            _ -> 0
+        }
+    }
+    machine binder(record: OmegaDataSyntax, name: OmegaRelativeSpan) {
+        let slot: i32 = self.find_static_binder(source, record.first_static_parameter, record.static_parameter_count, name.start, name.end);
+        transition slot >= 0 { true -> type_operand(self.parser.static_parameters[slot]) _ -> 0 }
+    }
+    machine type_operand(param: OmegaStaticParameterSyntax) {
+        transition param.kind { OmegaStaticParameterKind::Type -> 1 _ -> 0 }
     }
     machine call_arg(slot: i32, limit: i32) {
         transition slot < limit {
@@ -10788,17 +10827,25 @@ machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> 
     }
 }
 
-// Measure a supplier's closed linear payload without giving the application
+// Measure a supplier's closed linear field or payload without giving it
 // an owned kind or overwriting its template's field offsets. The application
 // and declaration have independent syntax pages. Only a type parameter
 // stored at runtime needs its argument's loan extent.
 machine OmegaScalarCompiler::applied_payload_extent(
     @mutable self, source: @[u8], owner: i32, application: i32
 ) -> i32 {
-    transition (self.parser.data_items[owner].case_count > 0) &&
-        (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
-        true -> visible()
+    transition self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) {
+        0 -> container(self.parser.data_items[owner])
         _ -> 0
+    }
+    machine container(row: OmegaDataSyntax) {
+        transition row.multiplicity {
+            OmegaDataMultiplicity::Linear -> visible()
+            _ -> payload(row)
+        }
+    }
+    machine payload(row: OmegaDataSyntax) {
+        transition row.case_count > 0 { true -> visible() _ -> 0 }
     }
     machine visible() {
         transition self.template_type(source, owner, -1, application, 0) {
@@ -10823,7 +10870,7 @@ machine OmegaScalarCompiler::applied_payload_extent(
     }
     machine record(index: i32, count: i32, row: OmegaDataSyntax) {
         transition (row.static_parameter_count == count) && (row.lifetime_count == 0) &&
-            (row.is_opaque == 0) && (row.is_erased == 0) && (row.case_count == 0) && (row.requirement_count == 0) {
+            (row.is_opaque == 0) && (row.is_erased == 0) && (row.case_count == 0) {
             true -> restore(self.linear_payload_fields(source, owner, application, index, row))
             _ -> 0
         }
@@ -10840,8 +10887,22 @@ machine OmegaScalarCompiler::linear_payload_fields(
     @mutable self, source: @[u8], owner: i32, application: i32, index: i32, row: OmegaDataSyntax
 ) -> i32 {
     transition row.multiplicity {
-        OmegaDataMultiplicity::Linear -> field(0, 0)
+        OmegaDataMultiplicity::Linear -> declaration()
         _ -> 0
+    }
+    // Check supplier predicates against the declaration's fields and binders.
+    // A measured loan does not establish any of these predicates at the use.
+    machine declaration() {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> requirements()
+            _ -> 0
+        }
+    }
+    machine requirements() {
+        transition self.check_qualified_linear_requirements(source, index) {
+            1 -> field(0, 0)
+            _ -> 0
+        }
     }
     machine field(offset: i32, size: i32) {
         transition offset < row.field_count {

@@ -1806,6 +1806,15 @@ or the sum can be nested in another loan, while its active payload
 remains owned by the original lender. Moving the payload out, creating
 the sum by value, explicitly linear sums, protected fields and
 by-value arrays of linear records remain incomplete.
+A closed generic linear record can supply the span of a field or a case
+payload in a supplier loan. Its stored fields contribute their checked
+extents. Erased witnesses still require visible, well-formed types. For an
+attached domain such as `EachAt::Custody`, only declarations on the named
+carrier participate in lookup. An ambiguous member on that carrier fails.
+The checker validates references in the supplier's predicates, including
+layout queries on type parameters. Measuring storage proves no predicate
+and permits neither construction nor access to the protected field.
+
 The [payload loan controls](../../../tests/fixtures/bootstrap/compiler_cases/linear_payload_loans/cases.tsv)
 include both case orders, aliases, shared and exclusive forwarding,
 recursive cases and overlapping arguments.

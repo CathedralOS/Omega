@@ -1,0 +1,12 @@
+public data Witness<T> [linear, erased] {}
+public data Other<T> [linear, erased] {}
+public domain<T> Other<T>::Held access Issuer;
+public domain<T> Witness<T>::Held access Issuer;
+
+public data Grant<T> [linear]
+    requires embed(self.stride) == embed(size_of::<T>()), embed(self.base) % embed(align_of::<T>()) == 0 {
+    base: address;
+    count: u64;
+    stride: u64;
+    marker [erased]: Witness<T> in Witness::Held;
+}
