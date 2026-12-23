@@ -1442,11 +1442,12 @@ impl<'a> Storage<'a> {
         // Selecting a sum case makes its structural payload fields active on
         // that edge, so their standing data-type and declared domain clauses
         // hold of the storage reached at the dispatch.
-        if let Terminator::StructuralCase {
-            source,
-            path,
-            cases,
-        } = &block.terminator
+        if self.plan.has_type_clauses_or_domains
+            && let Terminator::StructuralCase {
+                source,
+                path,
+                cases,
+            } = &block.terminator
         {
             let block_concerns = Construct::Block(block.id);
             let subject = self.stored_at(*source, path, block_concerns)?;
@@ -1456,12 +1457,51 @@ impl<'a> Storage<'a> {
                     .shape
                     .sum_cases()
             {
+                let sum_clauses = self.clauses_of(sum_type, block_concerns)?;
+                let (_, has_projected_quals) =
+                    self.root_qualifications_presence(subject.root, block_concerns)?;
+                let mut clause_free_types = InlineBitset::new();
+                let mut active_types: Vec<StructuralTypeId> = Vec::new();
                 for edge in cases {
                     let Some(case_decl) = decl_cases.iter().find(|decl| decl.id == edge.case)
                     else {
                         continue;
                     };
                     let edge_concerns = Construct::Edge(edge.edge);
+                    let mut payload_may_have_clauses =
+                        has_projected_quals || !sum_clauses.is_empty();
+                    if !payload_may_have_clauses {
+                        for field in &case_decl.fields {
+                            if field.relevance.is_erased() {
+                                continue;
+                            }
+                            let has_field_clauses = match field.field_type {
+                                StructuralFieldType::Structural(field_ty) => self
+                                    .direct_fields_may_have_clauses(
+                                        field_ty,
+                                        edge_concerns,
+                                        &mut active_types,
+                                        &mut clause_free_types,
+                                    )?,
+                                StructuralFieldType::Scalar(_)
+                                | StructuralFieldType::Atomic(_)
+                                | StructuralFieldType::AtomicBoundedInteger(_)
+                                | StructuralFieldType::BoundedInteger(_)
+                                | StructuralFieldType::RefinedScalar(_)
+                                | StructuralFieldType::IeeeFloat(_)
+                                | StructuralFieldType::ByteSequence(_)
+                                | StructuralFieldType::PredicateByteSequence { .. }
+                                | StructuralFieldType::Erased { .. } => false,
+                            };
+                            if has_field_clauses {
+                                payload_may_have_clauses = true;
+                                break;
+                            }
+                        }
+                    }
+                    if !payload_may_have_clauses {
+                        continue;
+                    }
                     // These clauses hold of the payload only when the subject
                     // arrived established from another machine. A value this
                     // machine built proved them where it was built, and the
@@ -1486,7 +1526,7 @@ impl<'a> Storage<'a> {
                         edge,
                         parameters: &self.block(edge.target)?.parameters,
                     };
-                    for clause in self.clauses_of(sum_type, edge_concerns)? {
+                    for clause in sum_clauses {
                         match crate::substitute_observed_premise(clause, &mut bindings) {
                             Ok(Proposition::Truth | Proposition::Falsehood) => {}
                             Ok(premise) => premises.push((edge.edge, subject.clone(), premise)),
@@ -1494,100 +1534,222 @@ impl<'a> Storage<'a> {
                             Err(crate::Unbound::Refused(refused)) => return Err(refused),
                         }
                     }
-                    let mut stack = Vec::new();
+                    let mut field_place = subject.clone();
+                    field_place.segments.push(Segment::Case(edge.case));
                     for field in &case_decl.fields {
                         if field.relevance.is_erased() {
                             continue;
                         }
                         if let StructuralFieldType::Structural(field_ty) = field.field_type {
-                            let mut field_place = subject.clone();
-                            field_place.segments.push(Segment::Case(edge.case));
                             field_place.segments.push(Segment::Field(field.id));
-                            stack.push((field_place, field_ty, Vec::<StructuralTypeId>::new()));
-                        }
-                    }
-                    while let Some((owner, data, mut seen)) = stack.pop() {
-                        if seen.contains(&data) {
-                            continue;
-                        }
-                        seen.push(data);
-                        for clause in self.clauses_of(data, edge_concerns)? {
-                            let mut held = Held {
-                                point: None,
-                                storage: self,
+                            self.collect_payload_field_premises(
                                 references,
                                 tables,
-                                place: &owner,
-                                block: block.id,
-                                up_to: usize::MAX,
-                                concerns: edge_concerns,
-                                recast_bounds: None,
-                            };
-                            match crate::substitute(clause, &mut held) {
-                                Ok(Proposition::Truth | Proposition::Falsehood) => {}
-                                Ok(premise) => premises.push((edge.edge, owner.clone(), premise)),
-                                Err(
-                                    crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_),
-                                ) => {}
-                                Err(crate::Unbound::Refused(refused)) => return Err(refused),
-                            }
-                        }
-                        for predicate in
-                            self.declared_domain_predicates(&owner, data, edge_concerns)?
-                        {
-                            let mut held = Held {
-                                point: None,
-                                storage: self,
-                                references,
-                                tables,
-                                place: &owner,
-                                block: block.id,
-                                up_to: usize::MAX,
-                                concerns: edge_concerns,
-                                recast_bounds: None,
-                            };
-                            let mut adapted = super::super::establishment::SubjectBindings {
-                                subject: predicate.subject,
-                                inner: &mut held,
-                            };
-                            match crate::substitute(&predicate.proposition, &mut adapted) {
-                                Ok(Proposition::Truth | Proposition::Falsehood) => {}
-                                Ok(premise) => premises.push((edge.edge, owner.clone(), premise)),
-                                Err(
-                                    crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_),
-                                ) => {}
-                                Err(crate::Unbound::Refused(refused)) => return Err(refused),
-                            }
-                        }
-                        if let Some(fields) =
-                            self.declaration(data, edge_concerns)?.shape.direct_fields()
-                        {
-                            for field in fields {
-                                if field.relevance.is_erased() {
-                                    continue;
-                                }
-                                if let StructuralFieldType::Structural(nested) = field.field_type {
-                                    let mut child = owner.clone();
-                                    child.segments.push(Segment::Field(field.id));
-                                    stack.push((child, nested, seen.clone()));
-                                }
-                            }
+                                block.id,
+                                edge.edge,
+                                edge_concerns,
+                                &mut field_place,
+                                field_ty,
+                                has_projected_quals,
+                                &mut active_types,
+                                &mut clause_free_types,
+                                &mut premises,
+                            )?;
+                            field_place.segments.pop();
                         }
                     }
                 }
             }
         }
         // A one-field clause of the sum reaches the payload both ways.
-        let mut unique: Vec<(EdgeId, Lineage, Proposition)> = Vec::with_capacity(premises.len());
-        for row in premises {
-            if !unique
-                .iter()
-                .any(|(edge, _, premise)| *edge == row.0 && *premise == row.2)
-            {
-                unique.push(row);
+        if premises.len() <= 8 {
+            let mut unique: Vec<(EdgeId, Lineage, Proposition)> =
+                Vec::with_capacity(premises.len());
+            for row in premises {
+                if !unique
+                    .iter()
+                    .any(|(edge, _, premise)| *edge == row.0 && *premise == row.2)
+                {
+                    unique.push(row);
+                }
+            }
+            Ok(unique)
+        } else {
+            let mut order: Vec<usize> = (0..premises.len()).collect();
+            order.sort_by(|&left, &right| {
+                (premises[left].0, &premises[left].2)
+                    .cmp(&(premises[right].0, &premises[right].2))
+                    .then_with(|| left.cmp(&right))
+            });
+            let mut keep = vec![true; premises.len()];
+            for pair in order.windows(2) {
+                let first = pair[0];
+                let second = pair[1];
+                if premises[first].0 == premises[second].0
+                    && premises[first].2 == premises[second].2
+                {
+                    keep[second] = false;
+                }
+            }
+            let mut unique = Vec::with_capacity(premises.len());
+            for (row_index, row) in premises.into_iter().enumerate() {
+                if keep[row_index] {
+                    unique.push(row);
+                }
+            }
+            Ok(unique)
+        }
+    }
+
+    fn direct_fields_may_have_clauses(
+        &self,
+        structural_type: StructuralTypeId,
+        concerns: Construct,
+        active_types: &mut Vec<StructuralTypeId>,
+        clause_free_types: &mut InlineBitset,
+    ) -> Checked<bool> {
+        let type_slot = usize::try_from(structural_type.get() - 1).unwrap_or(usize::MAX);
+        if clause_free_types.contains(type_slot) || active_types.contains(&structural_type) {
+            return Ok(false);
+        }
+        if !self.clauses_of(structural_type, concerns)?.is_empty() {
+            return Ok(true);
+        }
+        active_types.push(structural_type);
+        let mut found = false;
+        let mut hit_cycle = false;
+        if let Some(fields) = self
+            .declaration(structural_type, concerns)?
+            .shape
+            .direct_fields()
+        {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                if let StructuralFieldType::Structural(nested) = field.field_type {
+                    if active_types.contains(&nested) {
+                        hit_cycle = true;
+                        continue;
+                    }
+                    if self.direct_fields_may_have_clauses(
+                        nested,
+                        concerns,
+                        active_types,
+                        clause_free_types,
+                    )? {
+                        found = true;
+                        break;
+                    }
+                }
             }
         }
-        Ok(unique)
+        active_types.pop();
+        if !found && !hit_cycle && type_slot != usize::MAX {
+            clause_free_types.insert(type_slot);
+        }
+        Ok(found)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_payload_field_premises(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        block_id: BlockId,
+        edge_id: EdgeId,
+        edge_concerns: Construct,
+        owner: &mut Lineage,
+        data: StructuralTypeId,
+        has_projected_quals: bool,
+        active_types: &mut Vec<StructuralTypeId>,
+        clause_free_types: &mut InlineBitset,
+        premises: &mut Vec<(EdgeId, Lineage, Proposition)>,
+    ) -> Checked<()> {
+        let type_slot = usize::try_from(data.get() - 1).unwrap_or(usize::MAX);
+        if active_types.contains(&data)
+            || (!has_projected_quals && clause_free_types.contains(type_slot))
+        {
+            return Ok(());
+        }
+        active_types.push(data);
+        for clause in self.clauses_of(data, edge_concerns)? {
+            let mut held = Held {
+                point: None,
+                storage: self,
+                references,
+                tables,
+                place: owner,
+                block: block_id,
+                up_to: usize::MAX,
+                concerns: edge_concerns,
+                recast_bounds: None,
+            };
+            match crate::substitute(clause, &mut held) {
+                Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
+                Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                Err(crate::Unbound::Refused(refused)) => {
+                    active_types.pop();
+                    return Err(refused);
+                }
+            }
+        }
+        if has_projected_quals {
+            for predicate in self.declared_domain_predicates(owner, data, edge_concerns)? {
+                let mut held = Held {
+                    point: None,
+                    storage: self,
+                    references,
+                    tables,
+                    place: owner,
+                    block: block_id,
+                    up_to: usize::MAX,
+                    concerns: edge_concerns,
+                    recast_bounds: None,
+                };
+                let mut adapted = super::super::establishment::SubjectBindings {
+                    subject: predicate.subject,
+                    inner: &mut held,
+                };
+                match crate::substitute(&predicate.proposition, &mut adapted) {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                    Ok(premise) => premises.push((edge_id, owner.clone(), premise)),
+                    Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                    Err(crate::Unbound::Refused(refused)) => {
+                        active_types.pop();
+                        return Err(refused);
+                    }
+                }
+            }
+        }
+        if let Some(fields) = self.declaration(data, edge_concerns)?.shape.direct_fields() {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                if let StructuralFieldType::Structural(nested) = field.field_type {
+                    owner.segments.push(Segment::Field(field.id));
+                    let result = self.collect_payload_field_premises(
+                        references,
+                        tables,
+                        block_id,
+                        edge_id,
+                        edge_concerns,
+                        owner,
+                        nested,
+                        has_projected_quals,
+                        active_types,
+                        clause_free_types,
+                        premises,
+                    );
+                    owner.segments.pop();
+                    result?;
+                }
+            }
+        }
+        active_types.pop();
+        Ok(())
     }
 
     fn scalar_representation_view_read_equation(
