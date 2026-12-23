@@ -3611,7 +3611,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         &mut ok_fn,
         8,
         &mut cfg,
-        &mut None,
+        &mut super::CleanupIndexPool::default(),
         &[]
     ));
     assert_eq!(ok_fn.blocks[0].instructions.len(), 3);
@@ -3631,7 +3631,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         &mut trap_fn,
         8,
         &mut cfg,
-        &mut None,
+        &mut super::CleanupIndexPool::default(),
         &[]
     ));
     assert_eq!(trap_fn.blocks[0].instructions.len(), 4);
@@ -3646,7 +3646,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         &mut settled_fn,
         8,
         &mut cfg,
-        &mut None,
+        &mut super::CleanupIndexPool::default(),
         &[]
     ));
     assert_eq!(settled_fn.blocks[0].instructions.len(), 4);
@@ -3665,7 +3665,7 @@ fn reuse_pure_expressions_and_dead_cleanup_guard_inlined_obligations_barriers_an
         &mut unclaimed_fn,
         8,
         &mut cfg,
-        &mut None,
+        &mut super::CleanupIndexPool::default(),
         &[]
     ));
     assert_eq!(unclaimed_fn.blocks[0].instructions.len(), 4);

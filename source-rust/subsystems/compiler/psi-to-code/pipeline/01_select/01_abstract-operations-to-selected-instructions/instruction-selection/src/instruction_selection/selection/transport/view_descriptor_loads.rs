@@ -105,7 +105,7 @@ fn callee_saved_fp_registers(target: target::NativeTarget) -> usize {
 
 #[cfg(test)]
 pub(crate) fn cleanup(function: &mut SelectedFunction) {
-    cleanup_inner(function, 0, false, None);
+    cleanup_inner(function, 0, false, None, None);
 }
 
 fn effective_callee_saved_fp_registers(
@@ -127,16 +127,37 @@ fn effective_callee_saved_fp_registers(
 #[cfg(test)]
 pub(crate) fn cleanup_for_target(function: &mut SelectedFunction, target: target::NativeTarget) {
     let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
-    cleanup_inner(function, callee_saved_fp, true, None);
+    cleanup_inner(function, callee_saved_fp, true, None, None);
 }
 
-pub(crate) fn cleanup_for_target_with_register_flags(
+/// Worker-local reusable backing allocations for `cleanup_for_target_with_scratch`
+/// so multi-thousand-function builds avoid reallocating index vectors per function.
+#[derive(Default)]
+pub(crate) struct CleanupScratch {
+    shared_indexes: Option<SharedCleanupIndexes>,
+}
+
+impl CleanupScratch {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
+
+pub(crate) fn cleanup_for_target_with_scratch(
     function: &mut SelectedFunction,
     target: target::NativeTarget,
     register_flags: &mut Vec<bool>,
+    scratch: &mut CleanupScratch,
 ) {
-    let callee_saved_fp = effective_callee_saved_fp_registers(function, target);
-    cleanup_inner(function, callee_saved_fp, true, Some(register_flags));
+    let callee_saved_fp_regs = effective_callee_saved_fp_registers(function, target);
+    let enable_loop_float_hoist = target.architecture == target::Architecture::X86_64;
+    cleanup_inner(
+        function,
+        callee_saved_fp_regs,
+        enable_loop_float_hoist,
+        Some(register_flags),
+        Some(scratch),
+    );
 }
 
 // Runs the six-stage cleanup pipeline right after `tail_call::promote`:
@@ -147,38 +168,119 @@ pub(crate) fn cleanup_for_target_with_register_flags(
 //    store elimination, 5) call-free pure SSA CSE (plus bounded cross-call FP
 //    constant reuse where the ABI has callee-saved FP regs), and 6) loop float
 //    constant hoisting.
-struct SharedCleanupIndexes {
-    inst_accesses: InstructionAccessIndex,
-    usage: RegisterUsage,
-    edge_transported: Option<Vec<bool>>,
-    exact_arithmetic_operands: Option<Vec<bool>>,
+#[derive(Default)]
+pub(super) struct CleanupIndexPool {
+    valid: Option<SharedCleanupIndexes>,
+    reusable: Option<SharedCleanupIndexes>,
+}
+
+impl CleanupIndexPool {
+    pub(super) fn from_reusable(reusable: Option<SharedCleanupIndexes>) -> Self {
+        Self {
+            valid: None,
+            reusable,
+        }
+    }
+
+    pub(super) fn take_or_rebuild(&mut self, function: &SelectedFunction) -> SharedCleanupIndexes {
+        if let Some(valid) = self.valid.take() {
+            return valid;
+        }
+        if let Some(mut reused) = self.reusable.take() {
+            reused.rebuild(function);
+            return reused;
+        }
+        SharedCleanupIndexes::new(function)
+    }
+
+    pub(super) fn store_valid(&mut self, indexes: SharedCleanupIndexes) {
+        self.valid = Some(indexes);
+    }
+
+    pub(super) fn store_reusable(&mut self, indexes: SharedCleanupIndexes) {
+        self.reusable = Some(indexes);
+    }
+
+    pub(super) fn into_reusable(self) -> Option<SharedCleanupIndexes> {
+        self.valid.or(self.reusable)
+    }
+}
+
+pub(super) struct SharedCleanupIndexes {
+    pub(super) inst_accesses: InstructionAccessIndex,
+    pub(super) usage: RegisterUsage,
+    edge_transported_buf: Vec<bool>,
+    edge_transported_ready: bool,
+    exact_arithmetic_buf: Vec<bool>,
+    exact_arithmetic_ready: bool,
     origin_index: Option<selected_instructions::compaction::OriginInstructionIndex>,
 }
 
 impl SharedCleanupIndexes {
-    fn new(function: &SelectedFunction) -> Self {
+    pub(super) fn new(function: &SelectedFunction) -> Self {
         Self {
             inst_accesses: InstructionAccessIndex::new(function),
             usage: RegisterUsage::new(function),
-            edge_transported: None,
-            exact_arithmetic_operands: None,
+            edge_transported_buf: Vec::new(),
+            edge_transported_ready: false,
+            exact_arithmetic_buf: Vec::new(),
+            exact_arithmetic_ready: false,
             origin_index: None,
         }
     }
 
-    fn edge_transported(&mut self, function: &SelectedFunction) -> &[bool] {
-        self.edge_transported
-            .get_or_insert_with(|| collect_edge_transported_registers(function))
-            .as_slice()
+    fn rebuild(&mut self, function: &SelectedFunction) {
+        self.inst_accesses.rebuild(function);
+        self.usage.rebuild(function);
+        self.edge_transported_ready = false;
+        self.exact_arithmetic_ready = false;
+        self.origin_index = None;
     }
 
-    fn exact_arithmetic_operands(&mut self, function: &SelectedFunction) -> &[bool] {
-        self.exact_arithmetic_operands
-            .get_or_insert_with(|| collect_exact_arithmetic_operand_registers(function))
-            .as_slice()
+    pub(super) fn edge_transported(&mut self, function: &SelectedFunction) -> &[bool] {
+        if !self.edge_transported_ready {
+            fill_edge_transported_registers(function, &mut self.edge_transported_buf);
+            self.edge_transported_ready = true;
+        }
+        self.edge_transported_buf.as_slice()
     }
 
-    fn origin_index(
+    pub(super) fn edge_transported_slice(&self) -> &[bool] {
+        if self.edge_transported_ready {
+            self.edge_transported_buf.as_slice()
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn split_usage_and_context(
+        &mut self,
+    ) -> (&mut RegisterUsage, &InstructionAccessIndex, &[bool]) {
+        let edge = if self.edge_transported_ready {
+            self.edge_transported_buf.as_slice()
+        } else {
+            &[]
+        };
+        (&mut self.usage, &self.inst_accesses, edge)
+    }
+
+    pub(super) fn exact_arithmetic_operands(&mut self, function: &SelectedFunction) -> &[bool] {
+        if !self.exact_arithmetic_ready {
+            fill_exact_arithmetic_operand_registers(function, &mut self.exact_arithmetic_buf);
+            self.exact_arithmetic_ready = true;
+        }
+        self.exact_arithmetic_buf.as_slice()
+    }
+
+    pub(super) fn exact_arithmetic_operands_slice(&self) -> &[bool] {
+        if self.exact_arithmetic_ready {
+            self.exact_arithmetic_buf.as_slice()
+        } else {
+            &[]
+        }
+    }
+
+    pub(super) fn origin_index(
         &mut self,
         function: &SelectedFunction,
     ) -> &selected_instructions::compaction::OriginInstructionIndex {
@@ -193,8 +295,11 @@ fn cleanup_inner(
     callee_saved_fp_regs: usize,
     enable_loop_float_hoist: bool,
     register_flags: Option<&mut Vec<bool>>,
+    mut scratch: Option<&mut CleanupScratch>,
 ) {
-    if function.blocks.is_empty() {
+    if function.blocks.is_empty()
+        || (function.blocks.len() == 1 && function.blocks[0].instructions.len() < 2)
+    {
         return;
     }
     let view_places = collect_borrowed_view_places(function);
@@ -210,11 +315,15 @@ fn cleanup_inner(
         });
     let foreign_call_ops = collect_sorted_foreign_call_operations(function);
     let mut shared_cfg: Option<CfgDominators> = None;
-    let mut shared_indexes: Option<SharedCleanupIndexes> = None;
+    let mut index_pool = CleanupIndexPool::from_reusable(
+        scratch
+            .as_deref_mut()
+            .and_then(|entry| entry.shared_indexes.take()),
+    );
     let mut any_changed = false;
 
     if has_descriptor_load_or_copy {
-        let mut indexes = SharedCleanupIndexes::new(function);
+        let mut indexes = index_pool.take_or_rebuild(function);
         let mut base_view = compute_base_views(
             function,
             &indexes.inst_accesses,
@@ -239,7 +348,7 @@ fn cleanup_inner(
         let any_hoisted = !hoisted_vregs.is_empty();
         if any_hoisted {
             any_changed = true;
-            indexes = SharedCleanupIndexes::new(function);
+            indexes.rebuild(function);
             base_view = compute_base_views(
                 function,
                 &indexes.inst_accesses,
@@ -264,7 +373,7 @@ fn cleanup_inner(
         };
 
         let _ = indexes.exact_arithmetic_operands(function);
-        let exact_arithmetic_operands = indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]);
+        let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
         let mut substitutions: Vec<Option<VirtualRegisterId>> = Vec::new();
         let mut any_substituted = false;
         let mut visited = vec![false; function.blocks.len()];
@@ -312,9 +421,9 @@ fn cleanup_inner(
 
         if any_substituted {
             apply_substitutions(function, &substitutions);
-            indexes.usage = RegisterUsage::new(function);
-            indexes.edge_transported = None;
-            indexes.exact_arithmetic_operands = None;
+            indexes.usage.rebuild(function);
+            indexes.edge_transported_ready = false;
+            indexes.exact_arithmetic_ready = false;
         }
 
         // 3. Delete dead pure view-descriptor `Load64`s (offset 0 or 8) and any
@@ -437,36 +546,35 @@ fn cleanup_inner(
         if any_deleted {
             flush_merged_terminator_provenance(function, merged_term_prov);
             remove_deleted_instructions(function, &deleted);
+            index_pool.store_reusable(indexes);
             any_changed = true;
         } else {
-            shared_indexes = Some(indexes);
+            index_pool.store_valid(indexes);
         }
     }
 
     if forward_local_slot_loads_with_indexes(
         function,
         &mut shared_cfg,
-        &mut shared_indexes,
+        &mut index_pool,
         &foreign_call_ops,
     ) {
         any_changed = true;
-        shared_indexes = None;
     }
     if eliminate_dead_local_slot_stores_with_indexes(
         function,
         shared_cfg.as_ref(),
-        &mut shared_indexes,
+        &mut index_pool,
         &foreign_call_ops,
     ) {
         any_changed = true;
-        shared_indexes = None;
     }
 
     if reuse_pure_expressions(
         function,
         callee_saved_fp_regs,
         &mut shared_cfg,
-        &mut shared_indexes,
+        &mut index_pool,
         &foreign_call_ops,
     ) {
         any_changed = true;
@@ -483,6 +591,9 @@ fn cleanup_inner(
         any_changed = true;
     }
 
+    if let Some(scratch) = scratch {
+        scratch.shared_indexes = index_pool.into_reusable();
+    }
     if !any_changed {
         return;
     }
@@ -1900,18 +2011,26 @@ fn collect_borrowed_view_places(function: &SelectedFunction) -> Vec<PlaceId> {
     places
 }
 
-struct InstructionAccessIndex {
+pub(super) struct InstructionAccessIndex {
     offsets: Vec<u32>,
     access_indices: Vec<u32>,
 }
 
 impl InstructionAccessIndex {
     fn new(function: &SelectedFunction) -> Self {
+        let mut index = Self {
+            offsets: Vec::new(),
+            access_indices: Vec::new(),
+        };
+        index.rebuild(function);
+        index
+    }
+
+    fn rebuild(&mut self, function: &SelectedFunction) {
         if function.memory_accesses.is_empty() {
-            return Self {
-                offsets: Vec::new(),
-                access_indices: Vec::new(),
-            };
+            self.offsets.clear();
+            self.access_indices.clear();
+            return;
         }
         assert!(
             function.memory_accesses.len() <= u32::MAX as usize,
@@ -1923,28 +2042,27 @@ impl InstructionAccessIndex {
             .map(|a| a.instruction.0 as usize + 1)
             .max()
             .unwrap_or(0);
-        let mut counts = vec![0u32; max_id];
+        // Count into offsets[1..=max_id], prefix-sum in place, scatter with
+        // offsets[0..max_id] as write cursors, then shift right by one.
+        self.offsets.clear();
+        self.offsets.resize(max_id + 1, 0);
         for access in &function.memory_accesses {
-            counts[access.instruction.0 as usize] += 1;
+            self.offsets[access.instruction.0 as usize + 1] += 1;
         }
-        let mut offsets = vec![0u32; max_id + 1];
         for i in 0..max_id {
-            offsets[i + 1] = offsets[i] + counts[i];
+            self.offsets[i + 1] += self.offsets[i];
         }
-        // Reuse `counts` as write cursors to avoid an extra `max_id + 1` Vec clone.
-        counts.copy_from_slice(&offsets[..max_id]);
-        let total = offsets[max_id] as usize;
-        let mut access_indices = vec![0u32; total];
+        let total = self.offsets[max_id] as usize;
+        self.access_indices.clear();
+        self.access_indices.resize(total, 0);
         for (access_idx, access) in function.memory_accesses.iter().enumerate() {
             let idx = access.instruction.0 as usize;
-            let pos = counts[idx] as usize;
-            access_indices[pos] = access_idx as u32;
-            counts[idx] += 1;
+            let pos = self.offsets[idx] as usize;
+            self.access_indices[pos] = access_idx as u32;
+            self.offsets[idx] = (pos + 1) as u32;
         }
-        Self {
-            offsets,
-            access_indices,
-        }
+        self.offsets.copy_within(0..max_id, 1);
+        self.offsets[0] = 0;
     }
 
     fn of(&self, id: SelectedInstructionId) -> &[u32] {
@@ -2218,7 +2336,7 @@ const REG_USAGE_USE_DEF: u8 = 1 << 0;
 const REG_USAGE_TIED_USE: u8 = 1 << 1;
 const REG_USAGE_FIXED_OPERAND: u8 = 1 << 2;
 
-struct RegisterUsage {
+pub(super) struct RegisterUsage {
     defs: Vec<u32>,
     inst_defs: Vec<u32>,
     edge_defs: Vec<u32>,
@@ -2270,34 +2388,49 @@ impl RegisterUsage {
     }
 
     fn new(function: &SelectedFunction) -> Self {
-        let n = function.virtual_registers.len();
         let mut usage = Self {
-            defs: vec![0u32; n],
-            inst_defs: vec![0u32; n],
-            edge_defs: vec![0u32; n],
-            uses: vec![0u32; n],
-            flags: vec![0u8; n],
+            defs: Vec::new(),
+            inst_defs: Vec::new(),
+            edge_defs: Vec::new(),
+            uses: Vec::new(),
+            flags: Vec::new(),
         };
+        usage.rebuild(function);
+        usage
+    }
+
+    fn rebuild(&mut self, function: &SelectedFunction) {
+        let n = function.virtual_registers.len();
+        self.defs.clear();
+        self.defs.resize(n, 0);
+        self.inst_defs.clear();
+        self.inst_defs.resize(n, 0);
+        self.edge_defs.clear();
+        self.edge_defs.resize(n, 0);
+        self.uses.clear();
+        self.uses.resize(n, 0);
+        self.flags.clear();
+        self.flags.resize(n, 0);
         for vreg in &function.virtual_registers {
             let idx = vreg.id.0 as usize;
             if idx < n && (vreg.origin.is_entry_defined() || vreg.entry_fixed_view.is_some()) {
-                usage.defs[idx] = usage.defs[idx].saturating_add(1);
+                self.defs[idx] = self.defs[idx].saturating_add(1);
             }
             if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
                 if (register.0 as usize) < n {
-                    usage.uses[register.0 as usize] =
-                        usage.uses[register.0 as usize].saturating_add(1);
+                    self.uses[register.0 as usize] =
+                        self.uses[register.0 as usize].saturating_add(1);
                 }
                 if idx < n {
-                    usage.uses[idx] = usage.uses[idx].saturating_add(1);
+                    self.uses[idx] = self.uses[idx].saturating_add(1);
                 }
             }
         }
         for block in &function.blocks {
             for inst in &block.instructions {
-                usage.record_inst(&inst.operands);
+                self.record_inst(&inst.operands);
             }
-            usage.record_inst(&terminator_instruction(&block.terminator).operands);
+            self.record_inst(&terminator_instruction(&block.terminator).operands);
             for succ in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
                 for binding in &succ.bindings {
                     if let SelectedValueTransport::Registers {
@@ -2306,14 +2439,14 @@ impl RegisterUsage {
                     } = binding.transport
                     {
                         if (argument.0 as usize) < n {
-                            usage.uses[argument.0 as usize] =
-                                usage.uses[argument.0 as usize].saturating_add(1);
+                            self.uses[argument.0 as usize] =
+                                self.uses[argument.0 as usize].saturating_add(1);
                         }
                         if (parameter.0 as usize) < n {
-                            usage.defs[parameter.0 as usize] =
-                                usage.defs[parameter.0 as usize].saturating_add(1);
-                            usage.edge_defs[parameter.0 as usize] =
-                                usage.edge_defs[parameter.0 as usize].saturating_add(1);
+                            self.defs[parameter.0 as usize] =
+                                self.defs[parameter.0 as usize].saturating_add(1);
+                            self.edge_defs[parameter.0 as usize] =
+                                self.edge_defs[parameter.0 as usize].saturating_add(1);
                         }
                     }
                 }
@@ -2322,8 +2455,8 @@ impl RegisterUsage {
                         SelectedStructuralTransport::WholeValue { argument, .. }
                             if (argument.0 as usize) < n =>
                         {
-                            usage.uses[argument.0 as usize] =
-                                usage.uses[argument.0 as usize].saturating_add(1);
+                            self.uses[argument.0 as usize] =
+                                self.uses[argument.0 as usize].saturating_add(1);
                         }
                         SelectedStructuralTransport::Address {
                             base: SelectedAddressBase::Register(reg),
@@ -2333,8 +2466,8 @@ impl RegisterUsage {
                             base: SelectedAddressBase::Register(reg),
                             ..
                         } if (reg.0 as usize) < n => {
-                            usage.uses[reg.0 as usize] =
-                                usage.uses[reg.0 as usize].saturating_add(1);
+                            self.uses[reg.0 as usize] =
+                                self.uses[reg.0 as usize].saturating_add(1);
                         }
                         SelectedStructuralTransport::Unused
                         | SelectedStructuralTransport::ScalarReference { .. }
@@ -2346,8 +2479,8 @@ impl RegisterUsage {
                     if let SelectedCaseDispatchSource::Borrowed { pointer, .. } = case.source
                         && (pointer.0 as usize) < n
                     {
-                        usage.uses[pointer.0 as usize] =
-                            usage.uses[pointer.0 as usize].saturating_add(1);
+                        self.uses[pointer.0 as usize] =
+                            self.uses[pointer.0 as usize].saturating_add(1);
                     }
                     for payload in &case.payloads {
                         match payload.transport {
@@ -2356,23 +2489,23 @@ impl RegisterUsage {
                                 parameter,
                             } => {
                                 if (argument.0 as usize) < n {
-                                    usage.uses[argument.0 as usize] =
-                                        usage.uses[argument.0 as usize].saturating_add(1);
+                                    self.uses[argument.0 as usize] =
+                                        self.uses[argument.0 as usize].saturating_add(1);
                                 }
                                 if (parameter.0 as usize) < n {
-                                    usage.defs[parameter.0 as usize] =
-                                        usage.defs[parameter.0 as usize].saturating_add(1);
-                                    usage.edge_defs[parameter.0 as usize] =
-                                        usage.edge_defs[parameter.0 as usize].saturating_add(1);
+                                    self.defs[parameter.0 as usize] =
+                                        self.defs[parameter.0 as usize].saturating_add(1);
+                                    self.edge_defs[parameter.0 as usize] =
+                                        self.edge_defs[parameter.0 as usize].saturating_add(1);
                                 }
                             }
                             SelectedCasePayloadTransport::Unmaterialized { parameter }
                                 if (parameter.0 as usize) < n =>
                             {
-                                usage.defs[parameter.0 as usize] =
-                                    usage.defs[parameter.0 as usize].saturating_add(1);
-                                usage.edge_defs[parameter.0 as usize] =
-                                    usage.edge_defs[parameter.0 as usize].saturating_add(1);
+                                self.defs[parameter.0 as usize] =
+                                    self.defs[parameter.0 as usize].saturating_add(1);
+                                self.edge_defs[parameter.0 as usize] =
+                                    self.edge_defs[parameter.0 as usize].saturating_add(1);
                             }
                             SelectedCasePayloadTransport::Unmaterialized { .. }
                             | SelectedCasePayloadTransport::Unused => {}
@@ -2381,7 +2514,6 @@ impl RegisterUsage {
                 }
             }
         }
-        usage
     }
 
     fn is_ssa_value(&self, reg: VirtualRegisterId) -> bool {
@@ -3556,7 +3688,7 @@ fn reuse_pure_expressions(
     function: &mut SelectedFunction,
     callee_saved_fp_regs: usize,
     shared_cfg: &mut Option<CfgDominators>,
-    shared_indexes: &mut Option<SharedCleanupIndexes>,
+    index_pool: &mut CleanupIndexPool,
     foreign_call_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
@@ -3579,9 +3711,7 @@ fn reuse_pure_expressions(
         return false;
     }
 
-    let mut indexes = shared_indexes
-        .take()
-        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let mut indexes = index_pool.take_or_rebuild(function);
     let _ = indexes.edge_transported(function);
     let _ = indexes.exact_arithmetic_operands(function);
     let _ = indexes.origin_index(function);
@@ -3914,8 +4044,8 @@ fn reuse_pure_expressions(
         foreign_call_ops,
         inst_accesses: &indexes.inst_accesses,
         usage: &indexes.usage,
-        edge_transported: indexes.edge_transported.as_deref().unwrap_or(&[]),
-        exact_arithmetic_operands: indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]),
+        edge_transported: indexes.edge_transported_slice(),
+        exact_arithmetic_operands: indexes.exact_arithmetic_operands_slice(),
         origin_index: indexes
             .origin_index
             .as_ref()
@@ -3951,6 +4081,7 @@ fn reuse_pure_expressions(
     }
 
     if !any_reused {
+        index_pool.store_valid(indexes);
         return false;
     }
 
@@ -3966,6 +4097,7 @@ fn reuse_pure_expressions(
     // Clean up any pure `MaterializeI64` instructions that became dead after
     // reusing downstream `BitsToFloat32`/`BitsToFloat64` constants.
     delete_dead_pure_materializations(function, foreign_call_ops);
+    index_pool.store_reusable(indexes);
     true
 }
 
@@ -4003,8 +4135,9 @@ fn is_exact_arithmetic_instruction(kind: &SelectedInstructionKind) -> bool {
     )
 }
 
-fn collect_exact_arithmetic_operand_registers(function: &SelectedFunction) -> Vec<bool> {
-    let mut used = vec![false; function.virtual_registers.len()];
+fn fill_exact_arithmetic_operand_registers(function: &SelectedFunction, used: &mut Vec<bool>) {
+    used.clear();
+    used.resize(function.virtual_registers.len(), false);
     for block in &function.blocks {
         for inst in &block.instructions {
             if !is_exact_arithmetic_instruction(&inst.kind) {
@@ -4019,7 +4152,6 @@ fn collect_exact_arithmetic_operand_registers(function: &SelectedFunction) -> Ve
             }
         }
     }
-    used
 }
 
 fn virtual_register_source_value(
@@ -4074,8 +4206,15 @@ fn same_register_class_and_type(
 }
 
 fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> {
+    let mut transported = Vec::new();
+    fill_edge_transported_registers(function, &mut transported);
+    transported
+}
+
+fn fill_edge_transported_registers(function: &SelectedFunction, transported: &mut Vec<bool>) {
     let n = function.virtual_registers.len();
-    let mut transported = vec![false; n];
+    transported.clear();
+    transported.resize(n, false);
     let mut mark = |reg: VirtualRegisterId| {
         if let Some(slot) = transported.get_mut(reg.0 as usize) {
             *slot = true;
@@ -4124,7 +4263,6 @@ fn collect_edge_transported_registers(function: &SelectedFunction) -> Vec<bool> 
             }
         }
     }
-    transported
 }
 
 #[cfg(test)]

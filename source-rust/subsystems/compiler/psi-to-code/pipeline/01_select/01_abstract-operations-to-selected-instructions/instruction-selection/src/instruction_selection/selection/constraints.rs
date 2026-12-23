@@ -88,12 +88,25 @@ pub(crate) fn row(
         .ok_or(SelectedInstructionError::MissingConstraint(key))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct InlineStoreOperands {
+    items: [VirtualRegisterId; 2],
+    len: u8,
+}
+
+impl InlineStoreOperands {
+    #[inline]
+    pub(crate) fn as_slice(&self) -> &[VirtualRegisterId] {
+        &self.items[..self.len as usize]
+    }
+}
+
 pub(crate) fn store_registers(
     instruction: SelectedInstructionId,
     inputs: &[VirtualRegisterId],
     row: &RegisterInstructionConstraint,
     registers: &mut Vec<selected_instructions::VirtualRegister>,
-) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
+) -> Result<InlineStoreOperands, SelectedInstructionError> {
     use register_model::RegisterOperandAccess;
     let reject = || SelectedInstructionError::MissingConstraint(row.key);
     let [value] = inputs else {
@@ -105,8 +118,8 @@ pub(crate) fn store_registers(
     {
         return Err(reject());
     }
-    let mut operands = Vec::with_capacity(row.operands.len());
-    operands.push(*value);
+    let mut items = [*value, *value];
+    let mut len = 1u8;
     // Some targets require an unpinned early-clobber scratch register on
     // stack-frame stores (for example, to materialize a large displacement).
     if let Some(scratch) = row.operands.get(1) {
@@ -126,7 +139,8 @@ pub(crate) fn store_registers(
             scratch.operand,
         )
         .ok_or_else(reject)?;
-        operands.push(id);
+        items[1] = id;
+        len = 2;
     }
-    Ok(operands)
+    Ok(InlineStoreOperands { items, len })
 }

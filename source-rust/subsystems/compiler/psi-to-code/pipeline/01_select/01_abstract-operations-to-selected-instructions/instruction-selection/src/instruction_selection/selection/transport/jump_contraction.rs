@@ -272,7 +272,7 @@ fn contract_inner(
         &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
     >,
 ) -> Result<(), SelectedInstructionError> {
-    if function.blocks.is_empty() {
+    if function.blocks.len() <= 1 {
         return Ok(());
     }
     let (pruned_unreachable, mut id_to_pos) = prune_unreachable_blocks(

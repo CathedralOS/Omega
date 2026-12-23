@@ -184,13 +184,16 @@ pub(super) fn build_plan(
             .with_max_len(1)
             .map_init(
                 || {
-                    crate::instruction_selection::native_geometry::NativeGeometries::new(
-                        unique_catalogs.iter().map(|&(_, entry)| entry),
-                        target.target,
+                    (
+                        crate::instruction_selection::native_geometry::NativeGeometries::new(
+                            unique_catalogs.iter().map(|&(_, entry)| entry),
+                            target.target,
+                        )
+                        .expect("native geometries already validated"),
+                        super::view_descriptor_loads::CleanupScratch::new(),
                     )
-                    .expect("native geometries already validated")
                 },
-                |geometries, batch| {
+                |(geometries, cleanup_scratch), batch| {
                     let backings =
                         super::foreign_scalar_backings::ForeignScalarBackings::with_index(
                             std::sync::Arc::clone(&backings_index),
@@ -215,6 +218,7 @@ pub(super) fn build_plan(
                             &selection,
                             None,
                             normalize_entry_integers,
+                            cleanup_scratch,
                         )?);
                     }
                     Ok::<_, SelectedInstructionError>(out)
@@ -231,6 +235,7 @@ pub(super) fn build_plan(
             std::sync::Arc::clone(&backings_index),
             &native_geometry,
         );
+        let mut cleanup_scratch = super::view_descriptor_loads::CleanupScratch::new();
         target
             .scalar_functions
             .iter()
@@ -252,12 +257,14 @@ pub(super) fn build_plan(
                     &selection,
                     None,
                     normalize_entry_integers,
+                    &mut cleanup_scratch,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?
     };
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
     let mut entries = Vec::new();
+    let mut reselect_scratch = super::view_descriptor_loads::CleanupScratch::new();
     if dispatch {
         use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
         use target::X86TargetFeature::{Avx, Avx2, Avx512Vnni, Avx512bw, Avx512f};
@@ -320,6 +327,7 @@ pub(super) fn build_plan(
                 &selection,
                 Some(proof),
                 base_contracts.requires_entry_integer_normalization(source.machine),
+                &mut reselect_scratch,
             )?;
         }
     }
