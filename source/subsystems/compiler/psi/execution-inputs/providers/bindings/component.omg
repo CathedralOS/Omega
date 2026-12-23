@@ -1,13 +1,8 @@
-// Match a checked receiving boundary to a selected provider in a separately
-// published artifact, retaining artifact-local membership mappings and progress scope.
-// Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/component/component.rs` 1:1.
-
-use bindings/provider_model.omg as prov;
-
-public const MAX_MEMBERSHIPS: u64 = 64u64;
-
-public const SCOPE_EXECUTABLE: u8 = 0u8;
-public const SCOPE_OPEN_INTERFACE: u8 = 1u8;
+// A component binds one receiving boundary to one admitted installation.
+// Membership maps and region arguments live in caller-owned storage.
+use providers.omg as prov;
+use {psi_semantics_sync_linear}/linear.omg;
+use {sync_model}/token_wait.omg as token;
 
 public const COMP_OK: u8 = 0u8;
 public const COMP_ERR_NO_RECEIVING_BOUNDARY: u8 = 1u8;
@@ -33,24 +28,10 @@ public data OptDomainId [copy] {
 public data AdmittedComponentProvider [copy] {
     receiver: |prov|::TerminalExecutionIdentity;
     receiving_boundary: u32;
-    provider: |prov|::TerminalExecutionIdentity;
+    installation: |prov|::AdmittedProviderSelections;
     provider_boundary: u32;
     candidate: u32;
-    selection: |prov|::AdmittedProviderSelections;
-    progress_is_open_interface: bool8;
-    input_memberships: [MembershipMapEntry; 64];
-    input_membership_count: u64;
-    result_memberships: [MembershipMapEntry; 64];
-    result_membership_count: u64;
-}
-
-public machine component_invocation_scope(
-    comp: @AdmittedComponentProvider
-) -> u8 {
-    match comp.progress_is_open_interface {
-        true -> SCOPE_OPEN_INTERFACE,
-        false -> SCOPE_EXECUTABLE
-    }
+    invocation_scope: u8;
 }
 
 public machine component_input_membership_slice(
@@ -84,17 +65,6 @@ public machine component_input_membership_slice(
     }
 }
 
-public machine component_input_membership(
-    comp: @AdmittedComponentProvider,
-    input_index: u32,
-    domain: u32
-) -> OptDomainId {
-    match comp.input_membership_count <= MAX_MEMBERSHIPS {
-        true -> component_input_membership_slice(@comp.input_memberships[..], comp.input_membership_count, input_index, domain),
-        _ -> OptDomainId { found: false, domain: 0u32 }
-    }
-}
-
 public machine component_result_membership_slice(
     memberships: @[MembershipMapEntry],
     count: u64,
@@ -124,17 +94,12 @@ public machine component_result_membership_slice(
     }
 }
 
-public machine component_result_membership(
-    comp: @AdmittedComponentProvider,
-    domain: u32
-) -> OptDomainId {
-    match comp.result_membership_count <= MAX_MEMBERSHIPS {
-        true -> component_result_membership_slice(@comp.result_memberships[..], comp.result_membership_count, domain),
-        _ -> OptDomainId { found: false, domain: 0u32 }
-    }
-}
-
-public machine admit_component_provider_slice(
+public machine admit_component_provider(
+    receiver_id: |prov|::TerminalExecutionIdentity,
+    provider_id: |prov|::TerminalExecutionIdentity,
+    tokens: @[|token|::LiveToken],
+    sites: @[|linear|::TokenSiteMeta],
+    out: @mutable AdmittedComponentProvider,
     receiver_ident_bytes: @[u8],
     receiver_ident_spans: @[|prov|::TextSpan],
     receiver_ident_count: u64,
@@ -154,152 +119,88 @@ public machine admit_component_provider_slice(
     provider_region_arg_count: u64,
     selected: |prov|::ProviderInstallationSelection,
     out_providers: @mutable [|prov|::AdmittedProviderSelection],
-    out_provider_count: @mutable u64,
-    out_region_args: @mutable [u32],
-    out_region_arg_count: @mutable u64
+    out_region_args: @mutable [u32]
 ) -> u8 {
-    match receiver_ident_count <= receiver_ident_spans.length && receiver_boundary_count <= receiver_boundaries.length && provider_ident_count <= provider_ident_spans.length
-            && provider_boundary_count <= provider_boundaries.length && provider_machine_count <= provider_machines.length && provider_candidate_count <= provider_candidates.length
-            && provider_region_arg_count <= provider_region_args.length {
-        false -> COMP_ERR_PROVIDER_ADMISSION,
+    $out = zero_value::<AdmittedComponentProvider>();
+    transition {
+        receiver_ident_count > receiver_ident_spans.length || receiver_boundary_count > receiver_boundaries.length || provider_ident_count > provider_ident_spans.length || provider_boundary_count > provider_boundaries.length || provider_machine_count > provider_machines.length || provider_candidate_count > provider_candidates.length || provider_region_arg_count > provider_region_args.length || tokens.length != sites.length ->
+            COMP_ERR_PROVIDER_ADMISSION,
         _ -> {
             let r_idx: u64 = |prov|::find_boundary_in_slice(receiver_boundaries, receiver_boundary_count, receiving_boundary);
-            match r_idx < receiver_boundary_count {
-                false -> COMP_ERR_NO_RECEIVING_BOUNDARY,
+            let s_idx: u64 = |prov|::find_boundary_in_slice(provider_boundaries, provider_boundary_count, selected.boundary);
+            match {
+                r_idx >= receiver_boundary_count -> COMP_ERR_NO_RECEIVING_BOUNDARY,
+                s_idx >= provider_boundary_count -> COMP_ERR_NO_PRODUCING_BOUNDARY,
                 _ -> {
-                    let s_idx: u64 = |prov|::find_boundary_in_slice(provider_boundaries, provider_boundary_count, selected.boundary);
-                    match s_idx < provider_boundary_count {
-                        false -> COMP_ERR_NO_PRODUCING_BOUNDARY,
+                    let receiving: |prov|::BoundaryMachineDecl = receiver_boundaries[r_idx];
+                    let supplying: |prov|::BoundaryMachineDecl = provider_boundaries[s_idx];
+                    let same_req: bool8 = |prov|::identity_tables_same_nonempty_slice(
+                        receiver_ident_bytes,
+                        receiver_ident_spans,
+                        receiver_ident_count,
+                        receiving.identity,
+                        provider_ident_bytes,
+                        provider_ident_spans,
+                        provider_ident_count,
+                        supplying.identity
+                    );
+                    let same_owner: bool8 = |prov|::identity_tables_same_nonempty_slice(
+                        receiver_ident_bytes,
+                        receiver_ident_spans,
+                        receiver_ident_count,
+                        receiving.owner,
+                        provider_ident_bytes,
+                        provider_ident_spans,
+                        provider_ident_count,
+                        supplying.owner
+                    );
+                    match {
+                        !same_req || !same_owner -> COMP_ERR_IDENTITY_MISMATCH,
+                        !receiving.has_declaration || !supplying.has_declaration -> COMP_ERR_MISSING_CONTRACT,
+                        receiving.completion != supplying.completion || receiving.unconditional_termination != supplying.unconditional_termination || receiving.contract_hash != supplying.contract_hash ->
+                            COMP_ERR_CONTRACT_MISMATCH,
+                        !receiving.memberships_ok || !supplying.memberships_ok -> COMP_ERR_MEMBERSHIPS_MISMATCH,
+                        !receiving.lifetimes_ok || !supplying.lifetimes_ok -> COMP_ERR_LIFETIMES_MISMATCH,
                         _ -> {
-                            let receiving: |prov|::BoundaryMachineDecl = receiver_boundaries[r_idx];
-                            let supplying: |prov|::BoundaryMachineDecl = provider_boundaries[s_idx];
-                            let same_req: bool8 = |prov|::identity_tables_same_nonempty_slice(
-                                receiver_ident_bytes,
-                                receiver_ident_spans,
-                                receiver_ident_count,
-                                receiving.identity,
+                            let one: [|prov|::ProviderInstallationSelection; 1] = [selected];
+                            mutable installation: |prov|::AdmittedProviderSelections;
+                            let admitted: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(
+                                provider_id,
                                 provider_ident_bytes,
                                 provider_ident_spans,
                                 provider_ident_count,
-                                supplying.identity
+                                provider_boundaries,
+                                provider_boundary_count,
+                                provider_machines,
+                                provider_machine_count,
+                                provider_candidates,
+                                provider_candidate_count,
+                                provider_region_args,
+                                provider_region_arg_count,
+                                @one[..],
+                                1u64,
+                                out_providers,
+                                out_region_args,
+                                @mutable installation
                             );
-                            let same_owner: bool8 = |prov|::identity_tables_same_nonempty_slice(
-                                receiver_ident_bytes,
-                                receiver_ident_spans,
-                                receiver_ident_count,
-                                receiving.owner,
-                                provider_ident_bytes,
-                                provider_ident_spans,
-                                provider_ident_count,
-                                supplying.owner
-                            );
-                            match same_req && same_owner {
-                                false -> COMP_ERR_IDENTITY_MISMATCH,
-                                _ ->
-                                    match receiving.has_declaration && supplying.has_declaration {
-                                        false -> COMP_ERR_MISSING_CONTRACT,
-                                        _ -> {
-                                            let contract_same: bool8 = receiving.completion == supplying.completion && receiving.unconditional_termination == supplying.unconditional_termination
-                                                && receiving.contract_hash == supplying.contract_hash;
-                                            match contract_same {
-                                                false -> COMP_ERR_CONTRACT_MISMATCH,
-                                                _ ->
-                                                    match receiving.memberships_ok && supplying.memberships_ok {
-                                                        false -> COMP_ERR_MEMBERSHIPS_MISMATCH,
-                                                        _ ->
-                                                            match receiving.lifetimes_ok && supplying.lifetimes_ok {
-                                                                false -> COMP_ERR_LIFETIMES_MISMATCH,
-                                                                _ -> {
-                                                                    mutable one: [|prov|::ProviderInstallationSelection; 1];
-                                                                    one[0u64] = selected;
-                                                                    let adm: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections_slice(
-                                                                        provider_ident_bytes,
-                                                                        provider_ident_spans,
-                                                                        provider_ident_count,
-                                                                        provider_boundaries,
-                                                                        provider_boundary_count,
-                                                                        provider_machines,
-                                                                        provider_machine_count,
-                                                                        provider_candidates,
-                                                                        provider_candidate_count,
-                                                                        provider_region_args,
-                                                                        provider_region_arg_count,
-                                                                        @one[..],
-                                                                        1u64,
-                                                                        out_providers,
-                                                                        out_provider_count,
-                                                                        out_region_args,
-                                                                        out_region_arg_count
-                                                                    );
-                                                                    match adm.error == |prov|::PROV_OK {
-                                                                        false -> COMP_ERR_PROVIDER_ADMISSION,
-                                                                        _ -> COMP_OK
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
+                            match admitted.error == |prov|::PROV_OK {
+                                false -> COMP_ERR_PROVIDER_ADMISSION,
+                                true -> {
+                                    $out = AdmittedComponentProvider {
+                                        receiver: receiver_id,
+                                        receiving_boundary: receiving_boundary,
+                                        installation: installation,
+                                        provider_boundary: selected.boundary,
+                                        candidate: selected.candidate,
+                                        invocation_scope: |linear|::invocation_scope(tokens, sites)
+                                    };
+                                    COMP_OK
+                                }
                             }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-public machine admit_component_provider(
-    receiver_mod: @|prov|::ProviderModule,
-    receiver_id: |prov|::TerminalExecutionIdentity,
-    receiving_boundary: u32,
-    provider_mod: @|prov|::ProviderModule,
-    provider_id: |prov|::TerminalExecutionIdentity,
-    selected: |prov|::ProviderInstallationSelection,
-    out: @mutable AdmittedComponentProvider
-) -> u8 {
-    out.selection.code_identity = provider_id;
-    out.selection.provider_count = 0u64;
-    out.selection.region_arg_count = 0u64;
-    out.selection.has_folded_constant_target = false;
-    out.selection.folded_constant_target_len = 0u64;
-    let status: u8 = admit_component_provider_slice(
-        @receiver_mod.identities.bytes[..],
-        @receiver_mod.identities.spans[..],
-        receiver_mod.identities.count,
-        @receiver_mod.boundaries[..],
-        receiver_mod.boundary_count,
-        receiving_boundary,
-        @provider_mod.identities.bytes[..],
-        @provider_mod.identities.spans[..],
-        provider_mod.identities.count,
-        @provider_mod.boundaries[..],
-        provider_mod.boundary_count,
-        @provider_mod.machines[..],
-        provider_mod.machine_count,
-        @provider_mod.candidates[..],
-        provider_mod.candidate_count,
-        @provider_mod.region_args[..],
-        provider_mod.region_arg_count,
-        selected,
-        @mutable out.selection.providers[..],
-        @mutable out.selection.provider_count,
-        @mutable out.selection.region_args[..],
-        @mutable out.selection.region_arg_count
-    );
-    match status == COMP_OK {
-        true -> {
-            out.receiver = receiver_id;
-            out.receiving_boundary = receiving_boundary;
-            out.provider = provider_id;
-            out.provider_boundary = selected.boundary;
-            out.candidate = selected.candidate;
-            out.progress_is_open_interface = false;
-            out.input_membership_count = 0u64;
-            out.result_membership_count = 0u64;
-            COMP_OK
-        },
-        _ -> status
     }
 }

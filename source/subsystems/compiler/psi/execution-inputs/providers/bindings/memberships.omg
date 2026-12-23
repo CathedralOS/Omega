@@ -1,7 +1,7 @@
 // Component structural membership admission across separately published modules.
 // Mirrors `source-rust/subsystems/compiler/psi/execution-inputs/providers/component/memberships.rs` 1:1.
 
-use bindings/provider_model.omg as prov;
+use providers.omg as prov;
 use bindings/component.omg as comp;
 
 public const MAX_DOMAINS: u64 = 16u64;
