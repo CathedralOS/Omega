@@ -1988,7 +1988,277 @@ machine expand_step(
     }
 }
 
+const INLINE_LEAF_NONE: u8 = 0u8;
+const INLINE_LEAF_CONST: u8 = 1u8;
+const INLINE_LEAF_VAR: u8 = 2u8;
+
+data InlineLeafTerm [copy] {
+    kind: u8;
+    const_val: i64;
+    carrier_id: u32;
+    value_id: u32;
+}
+
+machine try_classify_inline_leaf(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    empty_active: @[bool8],
+    term_index: u32
+) -> InlineLeafTerm
+    requires premises.length <= MAX_PREMISES && empty_active.length == MAX_PREMISES {
+    let slot: u64 = term_index as u64;
+    match slot >= math_terms.length {
+        true -> InlineLeafTerm {
+                kind: INLINE_LEAF_NONE,
+                const_val: 0i64,
+                carrier_id: 0u32,
+                value_id: 0u32
+            },
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            match node.kind {
+                MathTermKind::IntegerLiteral -> InlineLeafTerm {
+                        kind: INLINE_LEAF_CONST,
+                        const_val: node.literal_value,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::MathValue -> {
+                    let hit: PremiseVarMatch = find_matching_premise(math_terms, scalar_terms, premises, empty_active, node.carrier_id, node.value_id, 0u64);
+                    match hit.found {
+                        true -> InlineLeafTerm {
+                                kind: INLINE_LEAF_NONE,
+                                const_val: 0i64,
+                                carrier_id: 0u32,
+                                value_id: 0u32
+                            },
+                        false -> InlineLeafTerm {
+                                kind: INLINE_LEAF_VAR,
+                                const_val: 0i64,
+                                carrier_id: node.carrier_id,
+                                value_id: node.value_id
+                            }
+                    }
+                },
+                MathTermKind::Embed -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::Add -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::Subtract -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::Multiply -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::ShiftLeft -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::Quotient -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    },
+                MathTermKind::Remainder -> InlineLeafTerm {
+                        kind: INLINE_LEAF_NONE,
+                        const_val: 0i64,
+                        carrier_id: 0u32,
+                        value_id: 0u32
+                    }
+            }
+        }
+    }
+}
+
+machine eval_inline_leaf_poly(
+    leaf: InlineLeafTerm
+) -> MathPolynomial {
+    match leaf.kind == INLINE_LEAF_CONST {
+        true -> constant_polynomial(leaf.const_val),
+        false -> variable_polynomial(leaf.carrier_id, leaf.value_id)
+    }
+}
+
+machine try_check_shallow_remainder(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    dividend_index: u32,
+    divisor_value: i64
+) -> u8
+    requires premises.length <= MAX_PREMISES {
+    // Returns 0 = fallback to full expander, 1 = Valid, 2 = DivisibilityMismatch, 3 = PolynomialMismatch
+    let slot: u64 = dividend_index as u64;
+    match slot >= math_terms.length {
+        true -> 0u8,
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            match node.kind {
+                MathTermKind::IntegerLiteral ->
+                    match int64_divisible_by(node.literal_value, divisor_value) {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                MathTermKind::Add -> check_const_bin(math_terms, scalar_terms, premises, node.left_index, node.right_index, BIN_OP_ADD, divisor_value),
+                MathTermKind::Subtract -> check_const_bin(math_terms, scalar_terms, premises, node.left_index, node.right_index, BIN_OP_SUB, divisor_value),
+                MathTermKind::Multiply -> check_const_bin(math_terms, scalar_terms, premises, node.left_index, node.right_index, BIN_OP_MUL, divisor_value),
+                MathTermKind::MathValue -> 0u8,
+                MathTermKind::Embed -> 0u8,
+                MathTermKind::ShiftLeft -> 0u8,
+                MathTermKind::Quotient -> 0u8,
+                MathTermKind::Remainder -> 0u8
+            }
+        }
+    }
+
+    machine check_const_bin(
+        math_terms: @[MathTermNode],
+        scalar_terms: @[ScalarTermNode],
+        premises: @[MathProp],
+        left_idx: u32,
+        right_idx: u32,
+        bin_op: u8,
+        divisor_value: i64
+    ) -> u8
+        requires premises.length <= MAX_PREMISES {
+        let lslot: u64 = left_idx as u64;
+        let rslot: u64 = right_idx as u64;
+        match lslot < math_terms.length && rslot < math_terms.length {
+            false -> 0u8,
+            true -> {
+                let ln: MathTermNode = math_terms[lslot];
+                let rn: MathTermNode = math_terms[rslot];
+                match ln.kind {
+                    MathTermKind::IntegerLiteral ->
+                        match rn.kind {
+                            MathTermKind::IntegerLiteral -> {
+                                let wide: i128 = match bin_op == BIN_OP_ADD {
+                                    true -> (ln.literal_value as i128) + (rn.literal_value as i128),
+                                    false ->
+                                        match bin_op == BIN_OP_SUB {
+                                            true -> (ln.literal_value as i128) - (rn.literal_value as i128),
+                                            false -> (ln.literal_value as i128) * (rn.literal_value as i128)
+                                        }
+                                };
+                                let checked: CheckedInt64 = checked_from_i128(wide);
+                                match checked.ok {
+                                    false -> 3u8,
+                                    true ->
+                                        match int64_divisible_by(checked.value, divisor_value) {
+                                            true -> 1u8,
+                                            false -> 2u8
+                                        }
+                                }
+                            },
+                            MathTermKind::MathValue -> 0u8,
+                            MathTermKind::Embed -> 0u8,
+                            MathTermKind::Add -> 0u8,
+                            MathTermKind::Subtract -> 0u8,
+                            MathTermKind::Multiply -> 0u8,
+                            MathTermKind::ShiftLeft -> 0u8,
+                            MathTermKind::Quotient -> 0u8,
+                            MathTermKind::Remainder -> 0u8
+                        },
+                    MathTermKind::MathValue -> 0u8,
+                    MathTermKind::Embed -> 0u8,
+                    MathTermKind::Add -> 0u8,
+                    MathTermKind::Subtract -> 0u8,
+                    MathTermKind::Multiply -> 0u8,
+                    MathTermKind::ShiftLeft -> 0u8,
+                    MathTermKind::Quotient -> 0u8,
+                    MathTermKind::Remainder -> 0u8
+                }
+            }
+        }
+    }
+}
+
 machine expand_dividend_polynomial(
+    math_terms: @[MathTermNode],
+    scalar_terms: @[ScalarTermNode],
+    premises: @[MathProp],
+    dividend_index: u32
+) -> MathPolynomial
+    requires premises.length <= MAX_PREMISES {
+    let slot: u64 = dividend_index as u64;
+    match slot >= math_terms.length {
+        true -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index),
+        false -> {
+            let node: MathTermNode = math_terms[slot];
+            mutable empty_active: [bool8; 32];
+            match node.kind {
+                MathTermKind::IntegerLiteral -> constant_polynomial(node.literal_value),
+                MathTermKind::MathValue -> {
+                    let leaf: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], dividend_index);
+                    match leaf.kind == INLINE_LEAF_NONE {
+                        true -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index),
+                        false -> eval_inline_leaf_poly(leaf)
+                    }
+                },
+                MathTermKind::Add -> {
+                    let left: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.left_index);
+                    let right: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.right_index);
+                    match left.kind != INLINE_LEAF_NONE && right.kind != INLINE_LEAF_NONE {
+                        true -> {
+                            let lp: MathPolynomial = eval_inline_leaf_poly(left);
+                            let rp: MathPolynomial = eval_inline_leaf_poly(right);
+                            apply_binary_op(@lp, @rp, BIN_OP_ADD)
+                        },
+                        false -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index)
+                    }
+                },
+                MathTermKind::Subtract -> {
+                    let left: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.left_index);
+                    let right: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.right_index);
+                    match left.kind != INLINE_LEAF_NONE && right.kind != INLINE_LEAF_NONE {
+                        true -> {
+                            let lp: MathPolynomial = eval_inline_leaf_poly(left);
+                            let rp: MathPolynomial = eval_inline_leaf_poly(right);
+                            apply_binary_op(@lp, @rp, BIN_OP_SUB)
+                        },
+                        false -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index)
+                    }
+                },
+                MathTermKind::Multiply -> {
+                    let left: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.left_index);
+                    let right: InlineLeafTerm = try_classify_inline_leaf(math_terms, scalar_terms, premises, @empty_active[..], node.right_index);
+                    match left.kind != INLINE_LEAF_NONE && right.kind != INLINE_LEAF_NONE {
+                        true -> {
+                            let lp: MathPolynomial = eval_inline_leaf_poly(left);
+                            let rp: MathPolynomial = eval_inline_leaf_poly(right);
+                            apply_binary_op(@lp, @rp, BIN_OP_MUL)
+                        },
+                        false -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index)
+                    }
+                },
+                MathTermKind::Embed -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index),
+                MathTermKind::ShiftLeft -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index),
+                MathTermKind::Quotient -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index),
+                MathTermKind::Remainder -> expand_dividend_polynomial_wide(math_terms, scalar_terms, premises, dividend_index)
+            }
+        }
+    }
+}
+
+machine expand_dividend_polynomial_wide(
     math_terms: @[MathTermNode],
     scalar_terms: @[ScalarTermNode],
     premises: @[MathProp],
@@ -2158,32 +2428,57 @@ public machine check_math_remainder_zero(
                     match premises.length > MAX_PREMISES {
                         true -> MathRemainderVerdict::PolynomialMismatch,
                         false -> {
-                            mutable divisible: DivisibleTable = zero_value::<DivisibleTable>();
-                            let divisible_len: u64 = collect_divisible_variables(
+                            let shallow: u8 = try_check_shallow_remainder(
                                 math_terms,
                                 scalar_terms,
                                 premises,
-                                resolved_divisor.divisor_value,
-                                @mutable divisible,
-                                0u64,
-                                0u64
+                                goal.dividend_index,
+                                resolved_divisor.divisor_value
                             );
-                            divisible.len = divisible_len;
-                            let expanded: MathPolynomial = expand_dividend_polynomial(math_terms, scalar_terms, premises, goal.dividend_index);
-                            let expanded_len: u64 = expanded.len;
-                            transition !expanded.ok || expanded_len > MAX_POLY_MONOMIALS || divisible_len > MAX_PREMISES {
-                                true -> MathRemainderVerdict::PolynomialMismatch,
+                            match shallow == 1u8 {
+                                true -> MathRemainderVerdict::Valid,
                                 false ->
-                                    match check_polynomial_divisibility(
-                                            @expanded,
-                                            expanded_len,
-                                            resolved_divisor.divisor_value,
-                                            @divisible,
-                                            divisible_len,
-                                            0u64
-                                        ) {
-                                        true -> MathRemainderVerdict::Valid,
-                                        false -> MathRemainderVerdict::DivisibilityMismatch
+                                    match shallow == 2u8 {
+                                        true -> MathRemainderVerdict::DivisibilityMismatch,
+                                        false ->
+                                            match shallow == 3u8 {
+                                                true -> MathRemainderVerdict::PolynomialMismatch,
+                                                false -> {
+                                                    mutable divisible: DivisibleTable = zero_value::<DivisibleTable>();
+                                                    let divisible_len: u64 = collect_divisible_variables(
+                                                        math_terms,
+                                                        scalar_terms,
+                                                        premises,
+                                                        resolved_divisor.divisor_value,
+                                                        @mutable divisible,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    divisible.len = divisible_len;
+                                                    let expanded: MathPolynomial = expand_dividend_polynomial(
+                                                        math_terms,
+                                                        scalar_terms,
+                                                        premises,
+                                                        goal.dividend_index
+                                                    );
+                                                    let expanded_len: u64 = expanded.len;
+                                                    transition !expanded.ok || expanded_len > MAX_POLY_MONOMIALS || divisible_len > MAX_PREMISES {
+                                                        true -> MathRemainderVerdict::PolynomialMismatch,
+                                                        false ->
+                                                            match check_polynomial_divisibility(
+                                                                    @expanded,
+                                                                    expanded_len,
+                                                                    resolved_divisor.divisor_value,
+                                                                    @divisible,
+                                                                    divisible_len,
+                                                                    0u64
+                                                                ) {
+                                                                true -> MathRemainderVerdict::Valid,
+                                                                false -> MathRemainderVerdict::DivisibilityMismatch
+                                                            }
+                                                    }
+                                                }
+                                            }
                                     }
                             }
                         }
