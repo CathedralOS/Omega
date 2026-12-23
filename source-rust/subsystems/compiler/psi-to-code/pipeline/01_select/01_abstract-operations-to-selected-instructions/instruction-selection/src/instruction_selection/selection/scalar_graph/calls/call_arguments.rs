@@ -178,6 +178,16 @@ pub(crate) fn marshal(
 ) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
     call.validate_source(operation.invocation_ownership())
         .map_err(|_| invalid())?;
+    marshal_validated(source, operation, call, builder, invalid)
+}
+
+pub(crate) fn marshal_validated(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    operation: &impl InvocationArgumentSource,
+    call: &LegalizedScalarCall,
+    builder: &mut Builder<'_>,
+    invalid: impl Fn() -> SelectedInstructionError,
+) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
     if call.arguments.is_empty() {
         return Ok(Vec::new());
     }
@@ -864,9 +874,13 @@ pub(crate) fn validated_call_key(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     invalid: impl Fn() -> SelectedInstructionError,
 ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
-    let key = crate::instruction_selection::selection::scalar_call_abi::unit_key(call, environment)
-        .ok_or_else(invalid)?;
-    crate::instruction_selection::selection::scalar_call_abi::validate(
+    let key = crate::instruction_selection::selection::scalar_call_abi::unit_key_indexed(
+        call,
+        environment,
+        builder.call_key_index,
+    )
+    .ok_or_else(invalid)?;
+    crate::instruction_selection::selection::scalar_call_abi::validate_with_resolved_key(
         function,
         source,
         call,
@@ -874,6 +888,8 @@ pub(crate) fn validated_call_key(
         key,
         row(builder.catalog, key)?,
         environment,
+        builder.call_key_index,
+        true,
     )?;
     Ok(key)
 }

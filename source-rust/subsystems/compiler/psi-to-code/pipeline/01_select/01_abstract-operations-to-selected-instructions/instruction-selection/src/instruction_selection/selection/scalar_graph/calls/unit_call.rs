@@ -53,7 +53,7 @@ pub(crate) fn emit(
         environment,
         SelectedInstructionError::custody,
     )?;
-    let mut operands = super::super::call_arguments::marshal(
+    let mut operands = super::super::call_arguments::marshal_validated(
         source,
         operation,
         call,

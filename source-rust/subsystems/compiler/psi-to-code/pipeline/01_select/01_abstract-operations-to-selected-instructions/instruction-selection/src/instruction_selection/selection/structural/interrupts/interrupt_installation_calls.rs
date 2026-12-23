@@ -58,12 +58,17 @@ pub(crate) fn emit(
     let environment = builder.environment;
     let key = match role {
         InstallationCallRole::Validate => {
-            crate::instruction_selection::selection::scalar_call_abi::unit_key(call, environment)
-        }
-        InstallationCallRole::Work => {
-            crate::instruction_selection::selection::scalar_call_abi::work_no_normal_key(
+            crate::instruction_selection::selection::scalar_call_abi::unit_key_indexed(
                 call,
                 environment,
+                builder.call_key_index,
+            )
+        }
+        InstallationCallRole::Work => {
+            crate::instruction_selection::selection::scalar_call_abi::work_no_normal_key_indexed(
+                call,
+                environment,
+                builder.call_key_index,
             )
         }
     }
@@ -72,7 +77,7 @@ pub(crate) fn emit(
         builder.catalog,
         key,
     )?;
-    crate::instruction_selection::selection::scalar_call_abi::validate(
+    crate::instruction_selection::selection::scalar_call_abi::validate_with_resolved_key(
         function,
         source,
         call,
@@ -80,6 +85,8 @@ pub(crate) fn emit(
         key,
         constraint,
         environment,
+        builder.call_key_index,
+        true,
     )?;
     let invocation = Invocation { row, call };
     let mut operands = crate::instruction_selection::selection::construction::scalar_graph::call_arguments::marshal(

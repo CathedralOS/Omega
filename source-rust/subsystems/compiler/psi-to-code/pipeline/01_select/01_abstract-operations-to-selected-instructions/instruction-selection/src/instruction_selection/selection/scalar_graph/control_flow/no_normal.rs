@@ -5,7 +5,9 @@ use super::super::{
     VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use crate::instruction_selection::SelectedInstructionError;
-use crate::instruction_selection::selection::scalar_call_abi::{no_normal_key, validate};
+use crate::instruction_selection::selection::scalar_call_abi::{
+    no_normal_key_indexed, validate_with_resolved_key,
+};
 use legalized_operations::{LegalizedScalarBlock, LegalizedScalarTerminator};
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId, SelectedTerminator};
 
@@ -57,20 +59,31 @@ pub(crate) fn build(
         .map_err(|_| SelectedInstructionError::custody())?;
     call.validate_source(ownership)
         .map_err(|_| SelectedInstructionError::custody())?;
-    let key = no_normal_key(call, declared_result, environment).ok_or_else(|| {
-        SelectedInstructionError::custody_because(
-            "no-normal declared ABI has no unique canonical constraint in its result family",
-        )
-    })?;
+    let key = no_normal_key_indexed(call, declared_result, environment, builder.call_key_index)
+        .ok_or_else(|| {
+            SelectedInstructionError::custody_because(
+                "no-normal declared ABI has no unique canonical constraint in its result family",
+            )
+        })?;
     let row = super::super::row(builder.catalog, key)?;
-    validate(function, source, call, owner, key, row, environment)?;
+    validate_with_resolved_key(
+        function,
+        source,
+        call,
+        owner,
+        key,
+        row,
+        environment,
+        builder.call_key_index,
+        true,
+    )?;
     let site = super::super::call_arguments::TerminalInvocation {
         site: semantic_vocabulary::InvocationSite::InvokeNoNormal(*psi_edge),
         call,
         ownership,
         work,
     };
-    let mut operands = super::super::call_arguments::marshal(
+    let mut operands = super::super::call_arguments::marshal_validated(
         source,
         &site,
         call,
