@@ -142,13 +142,20 @@ pub(crate) fn install(
         let candidates = walks
             .reference_end_candidates_for(only_machines.as_deref())
             .map_err(|error| candidates_refusal(error, sources_ref))?;
+        let allowed_set: Option<arena::IdSet<MachineId>> = only_machines.as_ref().map(|machines| {
+            let mut set = arena::IdSet::new();
+            for &machine in machines {
+                set.insert(machine);
+            }
+            set
+        });
         let mut active: Vec<usize> = module
             .machines
             .iter()
             .enumerate()
             .filter_map(|(index, machine)| {
-                if let Some(ref allowed) = only_machines
-                    && !allowed.contains(&machine.id)
+                if let Some(ref allowed) = allowed_set
+                    && !allowed.contains(machine.id)
                 {
                     return None;
                 }

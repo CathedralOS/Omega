@@ -1743,13 +1743,24 @@ impl<'m> ModuleAnalyses<'m> {
 
     fn dynamic_slots(&self) -> &[usize] {
         self.dynamic_slots.get_or_init(|| {
-            self.module
-                .machines
-                .iter()
-                .enumerate()
-                .filter(|(_, body)| body_calls_dynamically(body))
-                .map(|(slot, _)| slot)
-                .collect()
+            if worker_budget::current_workers() > 1 && self.module.machines.len() >= 256 {
+                use worker_budget::prelude::*;
+                self.module
+                    .machines
+                    .par_iter()
+                    .enumerate()
+                    .filter_map(|(slot, body)| body_calls_dynamically(body).then_some(slot))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            } else {
+                self.module
+                    .machines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, body)| body_calls_dynamically(body))
+                    .map(|(slot, _)| slot)
+                    .collect()
+            }
         })
     }
 
@@ -1852,6 +1863,15 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
             if to_adapt.len() >= 2 {
+                if to_adapt.len() >= 16 {
+                    to_adapt.sort_unstable_by(|&left, &right| {
+                        self.module.machines[right]
+                            .blocks
+                            .len()
+                            .cmp(&self.module.machines[left].blocks.len())
+                            .then_with(|| left.cmp(&right))
+                    });
+                }
                 to_adapt.par_iter().with_max_len(1).for_each(|&slot| {
                     let _ = self.shared_row(kind, family, slot);
                 });
@@ -1861,7 +1881,11 @@ impl<'m> ModuleAnalyses<'m> {
                 }
             }
             for &slot in &batch_slots {
-                if let Ok(row) = self.shared_row(kind, family, slot) {
+                let row = match family.by_slot[slot].get() {
+                    Some(existing) => existing,
+                    None => self.shared_row(kind, family, slot),
+                };
+                if let Ok(row) = row {
                     frontier.extend_from_slice(row.callees.as_slice());
                 }
             }

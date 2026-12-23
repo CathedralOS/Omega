@@ -1235,9 +1235,8 @@ pub(super) fn bind_definition_constants(
         };
         let name = parameter.name.as_str(context.syntax);
         // Keep shadowed constants available when evaluating caller arguments.
-        callee
-            .const_bindings
-            .insert(0, (name.to_owned(), term, scalar));
+        callee.const_bindings.push((name.to_owned(), term, scalar));
+        callee.const_bindings.rotate_right(1);
     }
     Ok(())
 }
@@ -1305,7 +1304,8 @@ pub(super) fn bind_definition_type_params(
             None
         };
         if let Some(ty) = resolved_ty {
-            callee.type_param_bindings.insert(0, (param_symbol, ty));
+            callee.type_param_bindings.push((param_symbol, ty));
+            callee.type_param_bindings.rotate_right(1);
         }
     }
 }

@@ -1730,20 +1730,65 @@ fn attach_prepared_providers_with_tail(
                 .collect()
         })
         .collect();
-    let boundary_identity_strings: Vec<(semantic_vocabulary::BoundaryMachineId, String)> =
-        elaboration
-            .module
-            .interfaces
-            .boundary_machines
-            .iter()
-            .filter_map(|row| {
-                elaboration
-                    .module
-                    .identities
-                    .text(row.identity)
-                    .map(|text| (row.id, text.to_owned()))
-            })
-            .collect();
+    let max_boundary_id = elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .map(|row| row.id.get() as usize)
+        .max()
+        .unwrap_or(0);
+    let mut boundary_identity_by_id: Vec<Option<String>> = vec![None; max_boundary_id + 1];
+    for row in &elaboration.module.interfaces.boundary_machines {
+        if let Some(text) = elaboration.module.identities.text(row.identity) {
+            boundary_identity_by_id[row.id.get() as usize] = Some(text.to_owned());
+        }
+    }
+    let mut sorted_members: Vec<&SideTableLoweredConformanceMember> =
+        conformance_members.iter().collect();
+    sorted_members.sort_unstable_by_key(|member| member.conformance_symbol_id);
+    let mut member_spans: arena::FlatFnvMap<u32, (usize, usize)> = arena::FlatFnvMap::new();
+    {
+        let mut cursor = 0usize;
+        while cursor < sorted_members.len() {
+            let sym = sorted_members[cursor].conformance_symbol_id;
+            let mut end = cursor + 1;
+            while end < sorted_members.len() && sorted_members[end].conformance_symbol_id == sym {
+                end += 1;
+            }
+            member_spans.insert(sym, (cursor, end));
+            cursor = end;
+        }
+    }
+    let mut req_spans: arena::FlatFnvMap<(u32, u32), (usize, usize)> = arena::FlatFnvMap::new();
+    let mut sorted_reqs: Vec<&LoweredRequirement> = lowered_requirements.iter().collect();
+    sorted_reqs.sort_unstable_by_key(|row| {
+        (
+            row.requirement.owner.raw(),
+            row.requirement.signature.arena_index(),
+            row.requirement.signature.generation(),
+        )
+    });
+    {
+        let mut cursor = 0usize;
+        while cursor < sorted_reqs.len() {
+            let key = (
+                sorted_reqs[cursor].requirement.owner.raw(),
+                sorted_reqs[cursor].requirement.signature.arena_index(),
+            );
+            let mut end = cursor + 1;
+            while end < sorted_reqs.len()
+                && (
+                    sorted_reqs[end].requirement.owner.raw(),
+                    sorted_reqs[end].requirement.signature.arena_index(),
+                ) == key
+            {
+                end += 1;
+            }
+            req_spans.insert(key, (cursor, end));
+            cursor = end;
+        }
+    }
     let method_inputs: Vec<Vec<SideTableProviderMethodInput<'_>>> = prepared_provider_selections
         .iter()
         .zip(param_slices.iter())
@@ -1780,31 +1825,38 @@ fn attach_prepared_providers_with_tail(
                     let boundary = if !sel.subject_type_args.is_empty() {
                         applied_boundaries.first().copied()
                     } else {
-                        lowered_requirements
-                            .iter()
-                            .find(|row| row.requirement == method.requirement)
-                            .map(|row| row.boundary)
+                        req_spans
+                            .get((
+                                method.requirement.owner.raw(),
+                                method.requirement.signature.arena_index(),
+                            ))
+                            .and_then(|&(start, end)| {
+                                sorted_reqs[start..end]
+                                    .iter()
+                                    .find(|row| row.requirement == method.requirement)
+                                    .map(|row| row.boundary)
+                            })
                     };
+                    let conf_members_slice: &[&SideTableLoweredConformanceMember] = member_spans
+                        .get(sel.conformance_symbol_id)
+                        .map_or(&[], |&(start, end)| &sorted_members[start..end]);
                     let has_specialized_boundary_members =
-                        conformance_members.iter().any(|member| {
-                            member.conformance_symbol_id == sel.conformance_symbol_id
-                                && member.requirement.is_some_and(|req| {
-                                    req == method.requirement
-                                        || req.signature == method.requirement.signature
-                                })
-                                && member.boundary_id.is_some()
+                        conf_members_slice.iter().any(|member| {
+                            member.requirement.is_some_and(|req| {
+                                req == method.requirement
+                                    || req.signature == method.requirement.signature
+                            }) && member.boundary_id.is_some()
                         });
-                    let boundary_identity_strings = &boundary_identity_strings;
-                    conformance_members
+                    let boundary_identity_by_id = &boundary_identity_by_id;
+                    conf_members_slice
                         .iter()
+                        .copied()
                         .filter(move |member| {
-                            member.conformance_symbol_id == sel.conformance_symbol_id
-                                && member.requirement.is_some_and(|req| {
-                                    req == method.requirement
-                                        || req.signature == method.requirement.signature
-                                })
-                                && (!has_specialized_boundary_members
-                                    || member.boundary_id.is_some())
+                            member.requirement.is_some_and(|req| {
+                                req == method.requirement
+                                    || req.signature == method.requirement.signature
+                            }) && (!has_specialized_boundary_members
+                                || member.boundary_id.is_some())
                                 && (sel.subject_type_args.is_empty()
                                     || member
                                         .boundary_id
@@ -1815,9 +1867,8 @@ fn attach_prepared_providers_with_tail(
                             let requirement_name = if (!sel.subject_type_args.is_empty()
                                 || member.boundary_id.is_some())
                                 && let Some(bid) = resolved_boundary
-                                && let Some((_, id_text)) = boundary_identity_strings
-                                    .iter()
-                                    .find(|(candidate, _)| *candidate == bid)
+                                && let Some(Some(id_text)) =
+                                    boundary_identity_by_id.get(bid.get() as usize)
                             {
                                 id_text.as_str()
                             } else {
@@ -5617,6 +5668,12 @@ fn lower_from_side_tables_internal(
     // verifies every lowered machine's operational contract.
     // Derive termination for private machines whose CFG is acyclic and whose
     // direct callees all terminate (least fixed point, matching legacy `envelopes.rs`).
+    let mut planned_conformance_items: arena::FlatFnvMap<(u32, u32), ()> = arena::FlatFnvMap::new();
+    for candidate in &context.machine_plans {
+        if let Some(conf_item) = candidate.source.conformance() {
+            planned_conformance_items.insert((conf_item.arena_index(), conf_item.generation()), ());
+        }
+    }
     let mut derived_terminates = arena::IdSet::new();
     for machine in &elaboration.module.machines {
         if machine.contract.termination == semantic_vocabulary::Termination::Terminates {
@@ -5771,10 +5828,8 @@ fn lower_from_side_tables_internal(
                             .resolved
                             .item_symbol(context.dense_index, item)
                             .map(symbol_resolved_trees::side_table::SymbolId::raw);
-                        let has_planned_member = context
-                            .machine_plans
-                            .iter()
-                            .any(|candidate| candidate.source.conformance() == Some(item))
+                        let has_planned_member = planned_conformance_items
+                            .contains_key((item.arena_index(), item.generation()))
                             || conf_symbol.is_some_and(|conf_sym| {
                                 context
                                     .syntax
@@ -6944,9 +6999,8 @@ fn lower_from_side_tables_internal(
         .filter_map(|symbol_id| {
             let source = context.machine_source_for_symbol(symbol_id)?;
             context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.source == source && plan.state_index == 0)
+                .plans_for_source(source)
+                .find(|plan| plan.state_index == 0)
                 .map(|plan| (symbol_id, plan.machine_id))
         })
         .collect();
@@ -6972,9 +7026,8 @@ fn lower_from_side_tables_internal(
             });
             let matched = specialized.or_else(|| {
                 context
-                    .machine_plans
-                    .iter()
-                    .find(|plan| plan.source == source && plan.state_index == 0)
+                    .plans_for_source(source)
+                    .find(|plan| plan.state_index == 0)
             })?;
             Some((
                 spec.owner_trait_symbol,
@@ -7080,9 +7133,8 @@ fn lower_from_side_tables_internal(
 
     for method in &context.selected_provider_methods {
         let mut added_specialized = false;
-        for plan in &context.machine_plans {
+        for plan in context.plans_for_source(context::MachineSource::Item(method.implementation)) {
             if plan.state_index == 0
-                && plan.source == context::MachineSource::Item(method.implementation)
                 && let Some(idx) = plan.synthetic_spec
                 && let Some(spec) = context.synthetic_conformance_specs.get(idx)
                 && spec.symbolic_const_params.is_empty()
@@ -7265,9 +7317,8 @@ fn lower_from_side_tables_internal(
                 binder_name,
             );
             let body_span = context
-                .machine_plans
-                .iter()
-                .find(|plan| plan.machine_id == body_machine && plan.state_index == 0)
+                .machine_plan(body_machine)
+                .filter(|plan| plan.state_index == 0)
                 .and_then(|plan| context.machine_decl(plan.source))
                 .map(|decl| decl.name.source_span());
             native_callbacks.push(context::LoweredNativeCallback {

@@ -257,40 +257,42 @@ fn publish_retained_call_loans(
     // Reuse the bundle's already-built `StructuralTypeIndex` instead of
     // calling `callee_may_store_references`, which rebuilds a fresh type index
     // per machine.
-    let may_store_table: Vec<bool> = module
-        .machines
-        .iter()
-        .map(|body| {
-            !body.blocks.is_empty()
-                && body.structural_parameters.iter().any(|parameter| {
-                    let mutable_root = matches!(
-                        parameter.access,
-                        terminal_psi::exclusive_borrow_pair_pattern!()
-                    );
-                    let Some(decl) = types.find(parameter.structural_type) else {
-                        return false;
-                    };
-                    match decl.shape {
-                        terminal_psi::StructuralTypeShape::ByteSequence(_) => false,
-                        terminal_psi::StructuralTypeShape::ElementView {
-                            element,
-                            access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
-                        } => types.has_borrowed_storage(element),
-                        terminal_psi::StructuralTypeShape::ElementView {
-                            element,
-                            access: None,
-                        } => mutable_root && types.has_borrowed_storage(element),
-                        terminal_psi::StructuralTypeShape::ElementView { .. } => false,
-                        terminal_psi::StructuralTypeShape::Reference {
-                            referent,
-                            access: terminal_psi::exclusive_borrow_pair_pattern!(),
-                        } => types.has_borrowed_storage(referent),
-                        terminal_psi::StructuralTypeShape::Reference { .. } => false,
-                        _ => mutable_root && types.has_borrowed_storage(parameter.structural_type),
-                    }
-                })
-        })
-        .collect();
+    let compute_may_store = |body: &terminal_psi::TerminalMachine| {
+        !body.blocks.is_empty()
+            && body.structural_parameters.iter().any(|parameter| {
+                let mutable_root = matches!(
+                    parameter.access,
+                    terminal_psi::exclusive_borrow_pair_pattern!()
+                );
+                let Some(decl) = types.find(parameter.structural_type) else {
+                    return false;
+                };
+                match decl.shape {
+                    terminal_psi::StructuralTypeShape::ByteSequence(_) => false,
+                    terminal_psi::StructuralTypeShape::ElementView {
+                        element,
+                        access: Some(terminal_psi::exclusive_borrow_pair_pattern!()),
+                    } => types.has_borrowed_storage(element),
+                    terminal_psi::StructuralTypeShape::ElementView {
+                        element,
+                        access: None,
+                    } => mutable_root && types.has_borrowed_storage(element),
+                    terminal_psi::StructuralTypeShape::ElementView { .. } => false,
+                    terminal_psi::StructuralTypeShape::Reference {
+                        referent,
+                        access: terminal_psi::exclusive_borrow_pair_pattern!(),
+                    } => types.has_borrowed_storage(referent),
+                    terminal_psi::StructuralTypeShape::Reference { .. } => false,
+                    _ => mutable_root && types.has_borrowed_storage(parameter.structural_type),
+                }
+            })
+    };
+    let may_store_table: Vec<bool> = if parallel && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        module.machines.par_iter().map(compute_may_store).collect()
+    } else {
+        module.machines.iter().map(compute_may_store).collect()
+    };
     let may_store = |slot: usize| may_store_table[slot];
     let retains_borrowed = |operation: &terminal_psi::Operation| {
         let is_call = operation.declared_invocation().is_some()
@@ -320,17 +322,33 @@ fn publish_retained_call_loans(
             )
         })
     };
-    let mut callers = arena::IdSet::<MachineId>::default();
-    for (slot, machine) in module.machines.iter().enumerate() {
-        if finished_slots.get(slot).copied().unwrap_or(false) {
-            continue;
-        }
-        if machine
-            .blocks
+    let scan_caller = |(slot, machine): (usize, &terminal_psi::TerminalMachine)| {
+        !finished_slots.get(slot).copied().unwrap_or(false)
+            && machine
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .any(retains_borrowed)
+    };
+    let caller_flags: Vec<bool> = if parallel && module.machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        module
+            .machines
+            .par_iter()
+            .enumerate()
+            .map(scan_caller)
+            .collect()
+    } else {
+        module
+            .machines
             .iter()
-            .flat_map(|block| &block.operations)
-            .any(retains_borrowed)
-        {
+            .enumerate()
+            .map(scan_caller)
+            .collect()
+    };
+    let mut callers = arena::IdSet::<MachineId>::default();
+    for (machine, is_caller) in module.machines.iter().zip(caller_flags) {
+        if is_caller {
             callers.insert(machine.id);
         }
     }
@@ -519,13 +537,20 @@ fn publish_retained_call_loans(
         }
         Ok((machine.id, inserts))
     };
-    let caller_machines: Vec<_> = module
+    let mut caller_machines: Vec<_> = module
         .machines
         .iter()
         .filter(|machine| callers.contains(machine.id))
         .collect();
     let per_caller: Vec<Checked<(MachineId, Vec<RetainedLoanInsert>)>> =
         if parallel && caller_machines.len() >= 2 {
+            caller_machines.sort_unstable_by(|left, right| {
+                right
+                    .blocks
+                    .len()
+                    .cmp(&left.blocks.len())
+                    .then_with(|| left.id.cmp(&right.id))
+            });
             use worker_budget::prelude::*;
             caller_machines
                 .into_par_iter()
@@ -1792,6 +1817,15 @@ fn publish_parents(
             .collect()
     } else {
         use worker_budget::prelude::*;
+        let mut queries = queries;
+        queries.sort_unstable_by(|left, right| {
+            right
+                .0
+                .blocks
+                .len()
+                .cmp(&left.0.blocks.len())
+                .then_with(|| left.0.id.cmp(&right.0.id))
+        });
         queries
             .into_par_iter()
             .with_max_len(1)
