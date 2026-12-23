@@ -177,15 +177,50 @@ machine find_view_by_id(
     view_id: u32
 ) -> ViewLookup
     requires idx <= views.length
-    ensures !result.found || result.index < views.length
-    terminates by views.length - idx {
-    match idx < views.length {
-        false -> ViewLookup { found: false, index: 0u64 },
-        true ->
-            match views[idx].view_id == view_id {
-                true -> ViewLookup { found: true, index: idx },
-                false -> find_view_by_id(views, idx + 1u64, view_id)
+    ensures !result.found || result.index < views.length {
+    match idx == 0u64 && views.length > 0u64 {
+        true -> {
+            let v64: u64 = view_id as u64;
+            match v64 < views.length && views[v64].view_id == view_id {
+                true -> ViewLookup { found: true, index: v64 },
+                false ->
+                    match v64 > 0u64 && v64 - 1u64 < views.length && views[v64 - 1u64].view_id == view_id {
+                        true -> ViewLookup { found: true, index: v64 - 1u64 },
+                        false -> {
+                            let first_id: u64 = views[0u64].view_id as u64;
+                            match v64 >= first_id {
+                                true -> {
+                                    let delta: u64 = v64 - first_id;
+                                    match delta < views.length && views[delta].view_id == view_id {
+                                        true -> ViewLookup { found: true, index: delta },
+                                        false -> scan(views, 0u64, view_id)
+                                    }
+                                },
+                                false -> scan(views, 0u64, view_id)
+                            }
+                        }
+                    }
             }
+        },
+        false -> scan(views, idx, view_id)
+    }
+
+    machine scan(
+        rows: @[RegisterViewRow],
+        pos: u64,
+        wanted: u32
+    ) -> ViewLookup
+        requires pos <= rows.length
+        ensures !result.found || result.index < rows.length
+        terminates by rows.length - pos {
+        match pos < rows.length {
+            false -> ViewLookup { found: false, index: 0u64 },
+            true ->
+                match rows[pos].view_id == wanted {
+                    true -> ViewLookup { found: true, index: pos },
+                    false -> scan(rows, pos + 1u64, wanted)
+                }
+        }
     }
 }
 
