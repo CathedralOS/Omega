@@ -41,6 +41,28 @@ public data WaylandScale [copy] {
     applied: u32;
 }
 
+public data Cursor [copy] {
+    case Default;
+    case Text;
+    case Pointer;
+    case Grab;
+    case Grabbing;
+    case Move;
+    case NoDrop;
+    case ResizeHorizontal;
+    case ResizeVertical;
+}
+
+// Set the client cursor while handling pointer input. A host may
+// approximate a shape using its closest built-in system cursor.
+public boundary trait PointerCursor {
+    machine set(
+        window: @mutable Window,
+        cursor: Cursor
+    ) -> bool8
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+}
+
 public data Window {
     selection: WaylandSelection;
     scale: WaylandScale;
