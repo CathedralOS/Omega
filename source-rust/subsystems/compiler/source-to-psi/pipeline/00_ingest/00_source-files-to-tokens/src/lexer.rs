@@ -95,7 +95,7 @@ pub(crate) fn token_capacity(source_bytes: usize) -> usize {
 }
 
 #[inline(always)]
-fn classify_number_compact(source: &str, bytes: &[u8], start: usize, end: usize) -> u8 {
+pub(crate) fn classify_number_compact(source: &str, bytes: &[u8], start: usize, end: usize) -> u8 {
     let first = bytes[start];
     if first != b'.' && !(first == b'0' && matches!(bytes[start + 1] | 0x20, b'b' | b'o' | b'x')) {
         let mut cursor = start + 1;
@@ -119,7 +119,7 @@ fn classify_number_compact(source: &str, bytes: &[u8], start: usize, end: usize)
 }
 
 #[inline(always)]
-fn classify_multi_punct_or_comment_compact(
+pub(crate) fn classify_multi_punct_or_comment_compact(
     source: &str,
     bytes: &[u8],
     start: usize,
@@ -230,73 +230,94 @@ pub fn lex_unit_reusing<'source>(
         let mut starts_masks = cell.borrow_mut();
         let token_count = bitmask_index::scan_unit_bitmask_into(source, &mut starts_masks)?;
         let mut tokens = TokenStream::with_scratch(source, token_count, scratch);
-        let bytes = source.as_bytes();
         tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
-            let fast_count = simd::compact_and_fill_kinds(
-                bytes,
+            populate_stream_from_bitmask(
+                source,
                 &starts_masks,
                 token_count,
-                starts,
                 kinds,
-                &FAST_TOKEN_KIND_WITH_SPECIAL,
-                &FAST_TOKEN_KIND_128,
-                &WIDE_FAST_KIND_128,
-                &FIRST_PREFIX_MASK_128,
-                &SECOND_PREFIX_MASK_128,
-                simd::FastSimdKinds {
-                    identifier: CompactTokenKind::IDENTIFIER,
-                    dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
-                    arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
-                    dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
-                    less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
-                    comment_line: CompactTokenKind::COMMENT_LINE,
-                },
-                |word, start, width, base| {
-                    resolve_fast_kind_from_word(bytes, start, word, width, base)
-                },
-                |token_index, start, end, first| {
-                    classify_special_wide_token(
-                        source,
-                        bytes,
-                        token_index,
-                        start,
-                        end,
-                        first,
-                        decoded_entries,
-                        decoded_bytes,
-                    )
-                },
+                starts,
+                decoded_entries,
+                decoded_bytes,
             );
-            for token_index in fast_count..token_count {
-                let start = starts[token_index] as usize;
-                let end = starts[token_index + 1] as usize;
-                let width = end - start;
-                let first = bytes[start];
-                let code = if width == 1 {
-                    FAST_TOKEN_KIND_U8[first as usize]
-                } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
-                    classify_special_wide_token(
-                        source,
-                        bytes,
-                        token_index,
-                        start,
-                        end,
-                        first,
-                        decoded_entries,
-                        decoded_bytes,
-                    )
-                } else if first <= b' ' {
-                    CompactTokenKind::WHITESPACE
-                } else if first >= b'A' && first != b'|' {
-                    classify_ident_or_keyword_compact(bytes, start, width)
-                } else {
-                    classify_multi_punct_or_comment_compact(source, bytes, start, end, width)
-                };
-                kinds.push(code);
-            }
         });
         Ok(tokens)
     })
+}
+
+/// Populates `starts`, `kinds`, and decoded quoted-literal columns for `source` from its
+/// Stage 1 bitmask using the SIMD Pass 2a compaction and Pass 2b kind-classification pipeline.
+#[inline]
+pub(crate) fn populate_stream_from_bitmask(
+    source: &str,
+    starts_masks: &[u64],
+    token_count: usize,
+    kinds: &mut Vec<u8>,
+    starts: &mut Vec<u32>,
+    decoded_entries: &mut Vec<DecodedLiteralEntry>,
+    decoded_bytes: &mut Option<Arc<Vec<u8>>>,
+) {
+    let bytes = source.as_bytes();
+    let fast_count = simd::compact_and_fill_kinds(
+        bytes,
+        starts_masks,
+        token_count,
+        starts,
+        kinds,
+        &FAST_TOKEN_KIND_WITH_SPECIAL,
+        &FAST_TOKEN_KIND_128,
+        &WIDE_FAST_KIND_128,
+        &FIRST_PREFIX_MASK_128,
+        &SECOND_PREFIX_MASK_128,
+        simd::FastSimdKinds {
+            identifier: CompactTokenKind::IDENTIFIER,
+            dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
+            arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
+            dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+            less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
+            comment_line: CompactTokenKind::COMMENT_LINE,
+        },
+        |word, start, width, base| resolve_fast_kind_from_word(bytes, start, word, width, base),
+        |token_index, start, end, first| {
+            classify_special_wide_token(
+                source,
+                bytes,
+                token_index,
+                start,
+                end,
+                first,
+                decoded_entries,
+                decoded_bytes,
+            )
+        },
+    );
+    for token_index in fast_count..token_count {
+        let start = starts[token_index] as usize;
+        let end = starts[token_index + 1] as usize;
+        let width = end - start;
+        let first = bytes[start];
+        let code = if width == 1 {
+            FAST_TOKEN_KIND_U8[first as usize]
+        } else if SPECIAL_WIDE_FIRST[first as usize] != 0 {
+            classify_special_wide_token(
+                source,
+                bytes,
+                token_index,
+                start,
+                end,
+                first,
+                decoded_entries,
+                decoded_bytes,
+            )
+        } else if first <= b' ' {
+            CompactTokenKind::WHITESPACE
+        } else if first >= b'A' && first != b'|' {
+            classify_ident_or_keyword_compact(bytes, start, width)
+        } else {
+            classify_multi_punct_or_comment_compact(source, bytes, start, end, width)
+        };
+        kinds.push(code);
+    }
 }
 
 /// Scalar reference lexer kept for differential equivalence testing.
@@ -646,82 +667,6 @@ impl<'source> ByteScanner<'source> {
             end += 1;
         }
         (self.bytes().get(end) == Some(&b'"')).then_some(end + 1)
-    }
-}
-
-#[inline(always)]
-pub(crate) fn all_ascii_digits(bytes: &[u8]) -> bool {
-    bytes.iter().all(|b| b.is_ascii_digit())
-}
-
-#[inline(always)]
-pub(crate) fn scan_multi_punct(first: u8, slice: &[u8]) -> (PunctuationKind, usize) {
-    let next = slice.get(1).copied();
-    match first {
-        b':' => match next {
-            Some(b':') => (PunctuationKind::ColonColon, 2),
-            _ => (PunctuationKind::Colon, 1),
-        },
-        b'=' => match next {
-            Some(b'=') => (PunctuationKind::EqualEqual, 2),
-            _ => (PunctuationKind::Equal, 1),
-        },
-        b'!' => match next {
-            Some(b'=') => (PunctuationKind::ExclamationEqual, 2),
-            _ => (PunctuationKind::Exclamation, 1),
-        },
-        b'>' => match next {
-            Some(b'=') => (PunctuationKind::GreaterEqual, 2),
-            _ => (PunctuationKind::Greater, 1),
-        },
-        b'&' => match next {
-            Some(b'&') => (PunctuationKind::AndAnd, 2),
-            _ => (PunctuationKind::Ampersand, 1),
-        },
-        b'|' => match next {
-            Some(b'|') => (PunctuationKind::PipePipe, 2),
-            _ => (PunctuationKind::Pipe, 1),
-        },
-        b'+' => match next {
-            Some(b'%') => (PunctuationKind::PlusWrapping, 2),
-            Some(b'|') => (PunctuationKind::PlusSaturating, 2),
-            Some(b'!') => (PunctuationKind::PlusTrapping, 2),
-            Some(b'=') => (PunctuationKind::PlusEqual, 2),
-            _ => (PunctuationKind::Plus, 1),
-        },
-        b'-' => match next {
-            Some(b'>') => (PunctuationKind::Arrow, 2),
-            Some(b'%') => (PunctuationKind::MinusWrapping, 2),
-            Some(b'|') => (PunctuationKind::MinusSaturating, 2),
-            Some(b'!') => (PunctuationKind::MinusTrapping, 2),
-            Some(b'=') => (PunctuationKind::MinusEqual, 2),
-            _ => (PunctuationKind::Minus, 1),
-        },
-        b'*' => match next {
-            Some(b'%') => (PunctuationKind::AsteriskWrapping, 2),
-            Some(b'|') => (PunctuationKind::AsteriskSaturating, 2),
-            Some(b'!') => (PunctuationKind::AsteriskTrapping, 2),
-            Some(b'=') => (PunctuationKind::AsteriskEqual, 2),
-            _ => (PunctuationKind::Asterisk, 1),
-        },
-        b'%' => match next {
-            Some(b'%') => (PunctuationKind::PercentWrapping, 2),
-            Some(b'|') => (PunctuationKind::PercentSaturating, 2),
-            Some(b'!') => (PunctuationKind::PercentTrapping, 2),
-            Some(b'=') => (PunctuationKind::PercentEqual, 2),
-            _ => (PunctuationKind::Percent, 1),
-        },
-        b'<' => match next {
-            Some(b'=') => (PunctuationKind::LessEqual, 2),
-            Some(b'<') => match slice.get(2).copied() {
-                Some(b'%') => (PunctuationKind::LessLessWrapping, 3),
-                Some(b'|') => (PunctuationKind::LessLessSaturating, 3),
-                Some(b'!') => (PunctuationKind::LessLessTrapping, 3),
-                _ => (PunctuationKind::LessLess, 2),
-            },
-            _ => (PunctuationKind::Less, 1),
-        },
-        _ => unreachable!(),
     }
 }
 
