@@ -1657,3 +1657,763 @@ public machine test_forwarding_index_heapsorts_80()
     let dup_rejected: |cb|::OptU64 = |fi|::lookup_unique_constant(@carriers[..], 80u64, 110u32);
     require_true(!dup_rejected.some);
 }
+
+public machine test_inlined_callee_isolation_and_clone_inheritance()
+    satisfies LoadForwardingTests::run
+    crashes? Trap {
+    // 1. `collect_inlined_call_operations` inherits specialized clone's original machine records,
+    //    sorts, deduplicates, and fails closed on unsorted `is_inlined_origin`.
+    let callees: [|fi|::InlinedCalleeRow; 4] = [
+        |fi|::InlinedCalleeRow { caller: 10u64, call_operation: 70u64 },
+        |fi|::InlinedCalleeRow { caller: 99u64, call_operation: 12u64 },
+        |fi|::InlinedCalleeRow { caller: 20u64, call_operation: 30u64 },
+        |fi|::InlinedCalleeRow { caller: 10u64, call_operation: 30u64 }
+    ];
+    let clones: [|fi|::SpecializedCloneRow; 1] = [|fi|::SpecializedCloneRow { clone: 20u64, original: 10u64 }];
+    mutable collected_ops: [u64; 8];
+    let res: |cb|::OptU64 = |fi|::collect_inlined_call_operations(20u64, @callees[..], @clones[..], @mutable collected_ops[..]);
+    require_true(res.some && res.value == 2u64);
+    require_true(collected_ops[0u64] == 30u64 && collected_ops[1u64] == 70u64);
+    require_true(|fi|::is_inlined_origin(@collected_ops[..], 2u64, 30u64));
+    require_true(|fi|::is_inlined_origin(@collected_ops[..], 2u64, 70u64));
+    require_true(!|fi|::is_inlined_origin(@collected_ops[..], 2u64, 12u64));
+    // Unsorted inlined_ops fails closed (returns true).
+    let unsorted_ops: [u64; 2] = [70u64, 30u64];
+    require_true(|fi|::is_inlined_origin(@unsorted_ops[..], 2u64, 12u64));
+
+    // 2. `interferes_with_inlined`: inlined writes fail closed even on disjoint places/offsets,
+    //    while reads and private `SLOT_INLINED` local accesses do not interfere.
+    let fwd_t: |lfa|::ForwardedTarget = |lfa|::ForwardedTarget {
+        place: 1u64,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        has_sequence_index: false,
+        sequence_index: 0u32
+    };
+    let no_sp: [|lfa|::StructuralPlaceDecl; 0] = [];
+    let no_rows: [|fi|::InstAccessEntry; 0] = [];
+    let no_acc: [|lfa|::LfMemoryAccess; 0] = [];
+    let no_cc: [|fi|::ConstantCarrier; 0] = [];
+    let empty_span: |fi|::RowSpan = |fi|::RowSpan { start: 0u64, len: 0u64 };
+
+    let inlined_write_other_offset: |lfa|::LfMemoryAccess = |lfa|::LfMemoryAccess {
+        origin: 30u64,
+        place: 1u64,
+        role: |lfa|::ROLE_WRITE_PLACE,
+        byte_offset: 64u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_NONE,
+        slot_place: 0u64,
+        slot_op: 0u64
+    };
+    require_true(|lfa|::interferes_with_inlined(
+        fwd_t,
+        inlined_write_other_offset,
+        @no_sp[..],
+        @no_rows[..],
+        empty_span,
+        @no_acc[..],
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64
+    ));
+    // Same access when NOT from an inlined origin does not interfere at disjoint offset 64.
+    require_true(!|lfa|::interferes_with_inlined(
+        fwd_t,
+        inlined_write_other_offset,
+        @no_sp[..],
+        @no_rows[..],
+        empty_span,
+        @no_acc[..],
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        0u64
+    ));
+
+    let inlined_private_slot_write: |lfa|::LfMemoryAccess = |lfa|::LfMemoryAccess {
+        origin: 30u64,
+        place: 1u64,
+        role: |lfa|::ROLE_WRITE_LOCAL,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_INLINED,
+        slot_place: 1u64,
+        slot_op: 0u64
+    };
+    require_true(!|lfa|::interferes_with_inlined(
+        fwd_t,
+        inlined_private_slot_write,
+        @no_sp[..],
+        @no_rows[..],
+        empty_span,
+        @no_acc[..],
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64
+    ));
+
+    let inlined_non_private_local_write: |lfa|::LfMemoryAccess = |lfa|::LfMemoryAccess {
+        origin: 30u64,
+        place: 99u64,
+        role: |lfa|::ROLE_WRITE_LOCAL,
+        byte_offset: 8u32,
+        byte_count: 8u32,
+        index_value_id: 0u32,
+        stride: 0u32,
+        slot_kind: |lfa|::SLOT_STRUCTURAL_LOCAL,
+        slot_place: 99u64,
+        slot_op: 0u64
+    };
+    require_true(|lfa|::interferes_with_inlined(
+        fwd_t,
+        inlined_non_private_local_write,
+        @no_sp[..],
+        @no_rows[..],
+        empty_span,
+        @no_acc[..],
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64
+    ));
+
+    // 3. End-to-end `admit_load_forwarding_with_inlined`:
+    //    Block has: inst 0 = Load64(origin=30, place=1+8) -> v2,
+    //               inst 1 = WriteLocal(origin=30, SLOT_INLINED),
+    //               inst 2 = Load64(origin=2, place=1+8) -> v3,
+    //               inst 3 = terminator.
+    //    Without inlined_ops, inst 2 reuses inst 0's v2.
+    //    With inlined_ops=[30], inst 0 has an inlined origin so load reuse MUST be refused!
+    let cops: [|lfa|::LfConstraintOp; 4] = [
+        // key 1 (load64): op0 USE gpr, op1 DEF gpr
+        |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 1u16 },
+        // key 2 (copy): op0 USE gpr, op1 DEF gpr
+        |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 1u16 }
+    ];
+    let crows: [|lfa|::LfConstraintRow; 2] = [
+        |lfa|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 },
+        |lfa|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 2u32 }
+    ];
+    let vregs: [|lfa|::LfVreg; 4] = [
+        |lfa|::LfVreg {
+            id: 0u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_OTHER,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 1u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_OTHER,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 2u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_INST_RESULT,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 3u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_INST_RESULT,
+            origin_id: 2u32
+        }
+    ];
+    let ops: [|lfa|::LfOperand; 4] = [
+        // inst 0 (Load64): base v0, def v2
+        |lfa|::LfOperand {
+            operand: 0u16,
+            vreg: 0u32,
+            access: |lfa|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 1u16,
+            vreg: 2u32,
+            access: |lfa|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        // inst 2 (Load64): base v1, def v3
+        |lfa|::LfOperand {
+            operand: 0u16,
+            vreg: 1u32,
+            access: |lfa|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 1u16,
+            vreg: 3u32,
+            access: |lfa|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    ];
+    let insts: [|lfa|::LfInstruction; 4] = [
+        |lfa|::LfInstruction {
+            id: 0u32,
+            kind: |lfa|::IK_LOAD64,
+            byte_offset: 8u32,
+            byte_size: 8u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 1u32,
+            ops_start: 0u32,
+            ops_len: 2u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        },
+        |lfa|::LfInstruction {
+            id: 1u32,
+            kind: |lfa|::IK_OTHER,
+            byte_offset: 0u32,
+            byte_size: 8u8,
+            slot_kind: |lfa|::SLOT_INLINED,
+            slot_place: 1u64,
+            slot_op: 0u64,
+            constraint_key: 2u32,
+            ops_start: 0u32,
+            ops_len: 0u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        },
+        |lfa|::LfInstruction {
+            id: 2u32,
+            kind: |lfa|::IK_LOAD64,
+            byte_offset: 8u32,
+            byte_size: 8u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 1u32,
+            ops_start: 2u32,
+            ops_len: 2u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        },
+        |lfa|::LfInstruction {
+            id: 3u32,
+            kind: |lfa|::IK_CONTROL_FLOW_TERM,
+            byte_offset: 0u32,
+            byte_size: 0u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 2u32,
+            ops_start: 0u32,
+            ops_len: 0u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        }
+    ];
+    let accesses: [|lfa|::LfMemoryAccess; 3] = [
+        |lfa|::LfMemoryAccess {
+            origin: 30u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_PLACE,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            index_value_id: 0u32,
+            stride: 0u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        },
+        inlined_private_slot_write,
+        |lfa|::LfMemoryAccess {
+            origin: 2u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_PLACE,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            index_value_id: 0u32,
+            stride: 0u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        }
+    ];
+    let srows: [|fi|::InstAccessEntry; 3] = [
+        |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 },
+        |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 },
+        |fi|::InstAccessEntry { instruction_id: 2u32, row_position: 2u64 }
+    ];
+    let blocks: [|lfa|::LfBlock; 1] = [|lfa|::LfBlock { id: 10u32, insts_start: 0u32, insts_len: 3u32, terminator_inst_idx: 3u32, edges_start: 0u32, edges_len: 0u32 }];
+    let no_edges: [|lfa|::LfSuccessorEdge; 0] = [];
+    let no_eb: [|lfa|::LfEdgeBinding; 0] = [];
+    let no_pp: [u32; 0] = [];
+    let po: [u64; 2] = [0u64, 0u64];
+    let cp: [u64; 0] = [];
+    mutable facts: [|lfa|::BlockFacts; 2];
+    mutable walked: [u64; 2];
+    mutable deferred: [u64; 2];
+    mutable between: [|lfa|::BetweenRange; 2];
+    mutable crossed: [u64; 2];
+    mutable pending: [|lfa|::PendingBlock; 2];
+    mutable def_po: [u64; 3];
+    mutable def_pb: [u64; 2];
+    mutable def_idx: [u64; 2];
+    mutable seen: [bool8; 2];
+    mutable stack: [u64; 2];
+
+    // Baseline twin (no inlined ops): inst 2 reuses inst 0 across the non-interfering local write.
+    let ok_twin: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @blocks[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        2u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        0u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(ok_twin.status == |lfa|::LF_OK && ok_twin.value_vreg == 2u32);
+
+    // Negative twin (with inlined_ops=[30, 70]): inst 0 belongs to an inlined callee, so reuse MUST fail!
+    let rejected_reuse: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @blocks[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        2u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(rejected_reuse.status == |lfa|::LF_ERR_UNSUPPORTED_PAIR);
+
+    // Target load itself having an inlined origin (inst 0) is rejected directly.
+    let rejected_inlined_load: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @blocks[..],
+        10u32,
+        0u64,
+        0u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        2u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(rejected_inlined_load.status == |lfa|::LF_ERR_UNSUPPORTED_PAIR);
+
+    // Caller load-to-load reuse STILL succeeds across an intervening inlined private SLOT_INLINED write!
+    let accesses_caller_loads: [|lfa|::LfMemoryAccess; 3] = [
+        |lfa|::LfMemoryAccess {
+            origin: 1u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_PLACE,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            index_value_id: 0u32,
+            stride: 0u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        },
+        inlined_private_slot_write,
+        |lfa|::LfMemoryAccess {
+            origin: 2u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_PLACE,
+            byte_offset: 8u32,
+            byte_count: 8u32,
+            index_value_id: 0u32,
+            stride: 0u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        }
+    ];
+    let ok_across_inlined_slot: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @blocks[..],
+        10u32,
+        0u64,
+        2u64,
+        @insts[..],
+        @ops[..],
+        @vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @accesses_caller_loads[..],
+        @no_sp[..],
+        @crows[..],
+        @cops[..],
+        2u32,
+        false,
+        0u32,
+        @srows[..],
+        3u64,
+        @no_cc[..],
+        0u64,
+        @collected_ops[..],
+        2u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(ok_across_inlined_slot.status == |lfa|::LF_OK && ok_across_inlined_slot.value_vreg == 2u32);
+
+    // Constant-subscript folding disables when inlined_count > 0:
+    // inst 0 = Load8 (origin=1, place=1, offset=11) -> v2,
+    // inst 1 = Load8Indexed (origin=2, place=1, base_offset=8, index_value_id=55, carrier 55 -> 3) -> v3.
+    let idx_cops: [|lfa|::LfConstraintOp; 7] = [
+        // key 1 (load8): op0 USE gpr, op1 DEF gpr
+        |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 1u16 },
+        // key 2 (load8_indexed): op0 USE gpr, op1 USE gpr, op2 DEF gpr
+        |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 2u16, access: |lfa|::ACCESS_DEF, reg_class: 1u16 },
+        // key 3 (copy): op0 USE gpr, op1 DEF gpr
+        |lfa|::LfConstraintOp { operand: 0u16, access: |lfa|::ACCESS_USE, reg_class: 1u16 },
+        |lfa|::LfConstraintOp { operand: 1u16, access: |lfa|::ACCESS_DEF, reg_class: 1u16 }
+    ];
+    let idx_crows: [|lfa|::LfConstraintRow; 3] = [
+        |lfa|::LfConstraintRow { key: 1u32, ops_start: 0u32, ops_len: 2u32 },
+        |lfa|::LfConstraintRow { key: 2u32, ops_start: 2u32, ops_len: 3u32 },
+        |lfa|::LfConstraintRow { key: 3u32, ops_start: 5u32, ops_len: 2u32 }
+    ];
+    let idx_vregs: [|lfa|::LfVreg; 4] = [
+        |lfa|::LfVreg {
+            id: 0u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_OTHER,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 1u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_OTHER,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 2u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_INST_RESULT,
+            origin_id: 0u32
+        },
+        |lfa|::LfVreg {
+            id: 3u32,
+            reg_class: 1u16,
+            origin_kind: |lfa|::ORIGIN_INST_RESULT,
+            origin_id: 1u32
+        }
+    ];
+    let idx_ops: [|lfa|::LfOperand; 5] = [
+        |lfa|::LfOperand {
+            operand: 0u16,
+            vreg: 0u32,
+            access: |lfa|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 1u16,
+            vreg: 2u32,
+            access: |lfa|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 0u16,
+            vreg: 0u32,
+            access: |lfa|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 1u16,
+            vreg: 1u32,
+            access: |lfa|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        },
+        |lfa|::LfOperand {
+            operand: 2u16,
+            vreg: 3u32,
+            access: |lfa|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false
+        }
+    ];
+    let idx_insts: [|lfa|::LfInstruction; 3] = [
+        |lfa|::LfInstruction {
+            id: 0u32,
+            kind: |lfa|::IK_LOAD8,
+            byte_offset: 11u32,
+            byte_size: 1u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 1u32,
+            ops_start: 0u32,
+            ops_len: 2u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        },
+        |lfa|::LfInstruction {
+            id: 1u32,
+            kind: |lfa|::IK_LOAD8_INDEXED,
+            byte_offset: 0u32,
+            byte_size: 1u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 2u32,
+            ops_start: 2u32,
+            ops_len: 3u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        },
+        |lfa|::LfInstruction {
+            id: 2u32,
+            kind: |lfa|::IK_CONTROL_FLOW_TERM,
+            byte_offset: 0u32,
+            byte_size: 0u8,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64,
+            constraint_key: 3u32,
+            ops_start: 0u32,
+            ops_len: 0u32,
+            unrostered_reach: |lfa|::REACH_PRIVATE,
+            in_normalized_foreign_call: false
+        }
+    ];
+    let idx_accesses: [|lfa|::LfMemoryAccess; 2] = [
+        |lfa|::LfMemoryAccess {
+            origin: 1u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_PLACE,
+            byte_offset: 11u32,
+            byte_count: 1u32,
+            index_value_id: 0u32,
+            stride: 0u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        },
+        |lfa|::LfMemoryAccess {
+            origin: 2u64,
+            place: 1u64,
+            role: |lfa|::ROLE_READ_BYTE_SEQUENCE,
+            byte_offset: 8u32,
+            byte_count: 1u32,
+            index_value_id: 55u32,
+            stride: 1u32,
+            slot_kind: |lfa|::SLOT_NONE,
+            slot_place: 0u64,
+            slot_op: 0u64
+        }
+    ];
+    let idx_srows: [|fi|::InstAccessEntry; 2] = [
+        |fi|::InstAccessEntry { instruction_id: 0u32, row_position: 0u64 },
+        |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 1u64 }
+    ];
+    let idx_blocks: [|lfa|::LfBlock; 1] = [|lfa|::LfBlock { id: 10u32, insts_start: 0u32, insts_len: 2u32, terminator_inst_idx: 2u32, edges_start: 0u32, edges_len: 0u32 }];
+    let carriers: [|fi|::ConstantCarrier; 1] = [|fi|::ConstantCarrier { value_id: 55u32, has_literal: true, literal: 3u64 }];
+
+    // Without inlined callees: constant subscript 8 + 3 == 11 folds and reuses inst 0's Load8!
+    let idx_ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @idx_blocks[..],
+        10u32,
+        0u64,
+        1u64,
+        @idx_insts[..],
+        @idx_ops[..],
+        @idx_vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @idx_accesses[..],
+        @no_sp[..],
+        @idx_crows[..],
+        @idx_cops[..],
+        3u32,
+        false,
+        0u32,
+        @idx_srows[..],
+        2u64,
+        @carriers[..],
+        1u64,
+        @collected_ops[..],
+        0u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(idx_ok.status == |lfa|::LF_OK && idx_ok.value_vreg == 2u32);
+
+    // With inlined callees present: constant subscript folding is disabled, so inst 1 cannot fold to offset 11.
+    let idx_blocked: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+        @idx_blocks[..],
+        10u32,
+        0u64,
+        1u64,
+        @idx_insts[..],
+        @idx_ops[..],
+        @idx_vregs[..],
+        @no_edges[..],
+        @no_eb[..],
+        @no_pp[..],
+        @idx_accesses[..],
+        @no_sp[..],
+        @idx_crows[..],
+        @idx_cops[..],
+        3u32,
+        false,
+        0u32,
+        @idx_srows[..],
+        2u64,
+        @carriers[..],
+        1u64,
+        @collected_ops[..],
+        2u64,
+        @po[..],
+        @cp[..],
+        @mutable facts[..],
+        @mutable walked[..],
+        @mutable deferred[..],
+        @mutable between[..],
+        @mutable crossed[..],
+        @mutable pending[..],
+        @mutable def_po[..],
+        @mutable def_pb[..],
+        @mutable def_idx[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        32u64
+    );
+    require_true(idx_blocked.status == |lfa|::LF_ERR_UNSUPPORTED_PAIR);
+}

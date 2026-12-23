@@ -928,3 +928,302 @@ public machine is_head_block_in_deferred_cycle(
         }
     }
 }
+
+public data InlinedCalleeRow [copy] {
+    caller: u64;
+    call_operation: u64;
+}
+
+public data SpecializedCloneRow [copy] {
+    clone: u64;
+    original: u64;
+}
+
+// Returns true iff `inlined_ops[0..count]` is sorted in non-decreasing order.
+public machine is_inlined_ops_sorted(
+    inlined_ops: @[u64],
+    count: u64
+) -> bool8
+    requires count <= inlined_ops.length {
+    match count <= 1u64 {
+        true -> true,
+        false -> check_sorted(inlined_ops, count, 1u64)
+    }
+
+    machine check_sorted(
+        ops: @[u64],
+        limit: u64,
+        idx: u64
+    ) -> bool8
+        requires limit <= ops.length && idx >= 1u64 && idx <= limit
+        terminates by limit - idx {
+        transition idx < limit {
+            false -> true,
+            true ->
+                match ops[idx - 1u64] <= ops[idx] {
+                    false -> false,
+                    true -> check_sorted(ops, limit, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Binary-searches a pre-validated sorted `inlined_ops[0..count]` for `origin`.
+// Returns false in O(1) when `count == 0` and fails closed (true) if `count > inlined_ops.length`.
+public machine is_inlined_origin_sorted(
+    inlined_ops: @[u64],
+    count: u64,
+    origin: u64
+) -> bool8 {
+    match count == 0u64 {
+        true -> false,
+        false ->
+            match count > inlined_ops.length {
+                true -> true,
+                false -> bsearch(inlined_ops, count, 0u64, count, origin)
+            }
+    }
+
+    machine bsearch(
+        ops: @[u64],
+        limit: u64,
+        lo: u64,
+        span: u64,
+        target: u64
+    ) -> bool8
+        requires limit <= ops.length && lo <= limit && span <= limit - lo
+        terminates by span {
+        transition span == 0u64 {
+            true -> false,
+            false -> {
+                let last: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= last && half < limit - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let v: u64 = ops[mid];
+                        match v == target {
+                            true -> true,
+                            false ->
+                                match v < target {
+                                    true -> bsearch(ops, limit, mid + 1u64, last - half, target),
+                                    false -> bsearch(ops, limit, lo, half, target)
+                                }
+                        }
+                    },
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// Checks whether `origin` is an inlined callee call-site operation in `inlined_ops[0..count]`.
+// Mirrors `ForwardingIndex::is_inlined_origin`; fails closed (true) on out-of-range or unsorted input.
+public machine is_inlined_origin(
+    inlined_ops: @[u64],
+    count: u64,
+    origin: u64
+) -> bool8 {
+    match count == 0u64 {
+        true -> false,
+        false ->
+            match count > inlined_ops.length {
+                true -> true,
+                false ->
+                    match is_inlined_ops_sorted(inlined_ops, count) {
+                        false -> true,
+                        true -> is_inlined_origin_sorted(inlined_ops, count, origin)
+                    }
+            }
+    }
+}
+
+// Collects, sorts, and deduplicates the call-site operations inlined into `function_machine`
+// (inheriting `origin_machine` records for specialized clones). Mirrors `ForwardingIndex::build`.
+// Returns `some: false` if `out` cannot hold all matching entries before deduplication.
+public machine collect_inlined_call_operations(
+    function_machine: u64,
+    inlined_callees: @[InlinedCalleeRow],
+    specialized_clones: @[SpecializedCloneRow],
+    out: @mutable [u64]
+) -> |cb|::OptU64 {
+    match inlined_callees.length == 0u64 {
+        true -> |cb|::OptU64 { some: true, value: 0u64 },
+        false -> {
+            let origin_machine: u64 = find_origin_machine(specialized_clones, function_machine, 0u64);
+            let collected: |cb|::OptU64 = gather_ops(inlined_callees, function_machine, origin_machine, 0u64, out, 0u64);
+            match !collected.some || collected.value > out.length {
+                true -> |cb|::OptU64 { some: false, value: 0u64 },
+                false -> {
+                    let count: u64 = collected.value;
+                    match count <= 1u64 {
+                        true -> |cb|::OptU64 { some: true, value: count },
+                        false -> {
+                            sort_u64(out, count);
+                            let unique_count: u64 = dedup_sorted(out, count, 1u64, 1u64);
+                            |cb|::OptU64 { some: true, value: unique_count }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_origin_machine(
+        clones: @[SpecializedCloneRow],
+        machine_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= clones.length
+        terminates by clones.length - idx {
+        transition idx >= clones.length {
+            true -> machine_id,
+            false ->
+                match clones[idx].clone == machine_id {
+                    true -> clones[idx].original,
+                    false -> find_origin_machine(clones, machine_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine gather_ops(
+        callees: @[InlinedCalleeRow],
+        machine_id: u64,
+        origin_machine: u64,
+        idx: u64,
+        dst: @mutable [u64],
+        written: u64
+    ) -> |cb|::OptU64
+        requires idx <= callees.length && written <= dst.length
+        ensures !result.some || result.value <= dst.length
+        terminates by callees.length - idx {
+        transition idx >= callees.length {
+            true -> |cb|::OptU64 { some: true, value: written },
+            false -> {
+                let row: InlinedCalleeRow = callees[idx];
+                match row.caller == machine_id || row.caller == origin_machine {
+                    false -> gather_ops(callees, machine_id, origin_machine, idx + 1u64, dst, written),
+                    true ->
+                        match written >= dst.length {
+                            true -> |cb|::OptU64 { some: false, value: 0u64 },
+                            false -> {
+                                dst[written] = row.call_operation;
+                                gather_ops(callees, machine_id, origin_machine, idx + 1u64, dst, written + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_u64(
+        values: @mutable [u64],
+        count: u64
+    )
+        requires count <= values.length {
+        transition count <= 1u64 {
+            true -> {},
+            false -> {
+                build_max_heap(values, count, count / 2u64);
+                extract_max_heap(values, count);
+            }
+        }
+
+        machine sift_down(
+            heap: @mutable [u64],
+            heap_size: u64,
+            root_index: u64
+        )
+            requires heap_size <= heap.length && root_index < heap_size
+            terminates by heap_size - root_index {
+            let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
+            transition root_index < remaining_after_root {
+                false -> {},
+                true -> {
+                    let tail_count: u64 = remaining_after_root - root_index;
+                    let left_child: u64 = heap_size - tail_count;
+                    let largest_child: u64 = match tail_count > 1u64 {
+                        true -> {
+                            let right_child: u64 = heap_size - (tail_count - 1u64);
+                            match heap[left_child] < heap[right_child] {
+                                true -> right_child,
+                                false -> left_child
+                            }
+                        },
+                        false -> left_child
+                    };
+                    transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                        true -> {
+                            let saved: u64 = heap[root_index];
+                            heap[root_index] = heap[largest_child];
+                            heap[largest_child] = saved;
+                            sift_down(heap, heap_size, largest_child)
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+
+        machine build_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64,
+            remaining: u64
+        )
+            requires heap_size <= heap.length && remaining <= heap_size
+            terminates by remaining {
+            transition remaining == 0u64 {
+                true -> {},
+                false -> {
+                    let start_index: u64 = remaining - 1u64;
+                    sift_down(heap, heap_size, start_index);
+                    build_max_heap(heap, heap_size, start_index)
+                }
+            }
+        }
+
+        machine extract_max_heap(
+            heap: @mutable [u64],
+            heap_size: u64
+        )
+            requires heap_size <= heap.length
+            terminates by heap_size {
+            transition heap_size <= 1u64 {
+                true -> {},
+                false -> {
+                    let last_index: u64 = heap_size - 1u64;
+                    let saved: u64 = heap[0u64];
+                    heap[0u64] = heap[last_index];
+                    heap[last_index] = saved;
+                    sift_down(heap, last_index, 0u64);
+                    extract_max_heap(heap, last_index)
+                }
+            }
+        }
+    }
+
+    machine dedup_sorted(
+        values: @mutable [u64],
+        count: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires count <= values.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+        ensures result <= count
+        terminates by count - read_idx {
+        transition read_idx >= count {
+            true -> write_idx,
+            false -> {
+                let candidate: u64 = values[read_idx];
+                match candidate == values[write_idx - 1u64] {
+                    true -> dedup_sorted(values, count, read_idx + 1u64, write_idx),
+                    false -> {
+                        values[write_idx] = candidate;
+                        dedup_sorted(values, count, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
