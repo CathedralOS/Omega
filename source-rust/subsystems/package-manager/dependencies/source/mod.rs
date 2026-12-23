@@ -110,7 +110,7 @@ impl PackageSourceMaterialization {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum PackageSourceNavigation {
     Root,
     Member(SourceRelativePath),

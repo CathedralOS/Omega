@@ -170,24 +170,25 @@ impl SourceHost<'_, '_> {
         }
     }
 
-    /// Pre-execute independent local-path Product dependency Builds in parallel
-    /// waves before `join_sources` settles the dependency graph in deterministic
-    /// walk order. Each wave captures local directories in parallel, assembles
-    /// syntax sequentially into `self.preparation` with a fresh unshared
-    /// frontend pool so `SourceId` assignment stays deterministic, and runs
-    /// resolution, checking, and Build interpretation across worker threads.
-    /// Any Build needing live host services, a successor entry, non-empty
-    /// backing, or returning an error is discarded and re-run live in order.
+    /// Pre-execute independent local-path and bundled Product dependency Builds
+    /// in parallel before `join_sources` settles the dependency graph in
+    /// deterministic walk order. Worker threads perform filesystem capture,
+    /// canonicalization, sponsored staging directory creation, warm bundled-store
+    /// loading, Build compilation, and Build interpretation concurrently while
+    /// preserving isolated catalogues for bundled packages. Any Build needing
+    /// live host services, a successor entry, non-empty backing, or returning an
+    /// error is discarded and re-run live in order.
     pub(super) fn pre_execute_local_dependency_builds(
         &mut self,
         root: &AcquiredBuildSource,
         declaration: &crate::resolution::source::DeclaredBuildSource,
         returned: &project_build::build_execution::ReturnedBuild,
     ) {
+        use crate::resolution::graph::PackageRootSourceRequest;
         use crate::resolution::graph::reconcile::PackageSourceClosureLimits;
         use crate::resolution::source::{DeclaredBuildSource, external_local_dependency_root};
         use build_consent::source_acquisition::{
-            ExternalLocalLineage, ExternalSourceContext, LocalSourceLimits, SourceLineage,
+            ExternalSourceContext, LocalSourceLimits, SourceLineage,
         };
         use package_compilation::build_declarations::{
             BuildDependencySource, BuildRequest, DependencyPurpose,
@@ -199,90 +200,263 @@ impl SourceHost<'_, '_> {
             return;
         }
         let max_packages = PackageSourceClosureLimits::default().max_packages;
-        let mut seen_roots = SeenPathSet::default();
-        let record_seen = |source: &AcquiredBuildSource, seen: &mut SeenPathSet| {
-            if let SourceLineage::ExternalLocal(lineage) = source.lineage() {
-                seen.insert(lineage.canonical_absolute_path().to_path_buf());
+        let mut seen_canonical = SeenPathSet::default();
+        let mut seen_lexical = SeenPathSet::default();
+        let mut seen_bundled: Vec<String> = Vec::new();
+        let record_seen = |source: &AcquiredBuildSource,
+                           canonical: &mut SeenPathSet,
+                           lexical: &mut SeenPathSet,
+                           bundled: &mut Vec<String>| {
+            match source.lineage() {
+                SourceLineage::ExternalLocal(lineage) => {
+                    let path = lineage.canonical_absolute_path().to_path_buf();
+                    lexical.insert(normalize_lexical_path(&path));
+                    canonical.insert(path);
+                }
+                SourceLineage::Bundled { .. } => {
+                    if let PackageRootSourceRequest::Bundled { name } = source.root_request()
+                        && !bundled.iter().any(|existing| existing == name.as_str())
+                    {
+                        bundled.push(name.as_str().to_owned());
+                    }
+                }
+                SourceLineage::GitHub(_)
+                | SourceLineage::GitLab(_)
+                | SourceLineage::Git(_)
+                | SourceLineage::Workspace(_) => {}
             }
         };
-        record_seen(root, &mut seen_roots);
+        record_seen(
+            root,
+            &mut seen_canonical,
+            &mut seen_lexical,
+            &mut seen_bundled,
+        );
         for active in &self.active {
-            record_seen(active, &mut seen_roots);
+            record_seen(
+                active,
+                &mut seen_canonical,
+                &mut seen_lexical,
+                &mut seen_bundled,
+            );
         }
         for settled in &self.settled {
-            record_seen(&settled.source, &mut seen_roots);
+            record_seen(
+                &settled.source,
+                &mut seen_canonical,
+                &mut seen_lexical,
+                &mut seen_bundled,
+            );
         }
         for (source, _) in &self.observed {
-            record_seen(source, &mut seen_roots);
+            record_seen(
+                source,
+                &mut seen_canonical,
+                &mut seen_lexical,
+                &mut seen_bundled,
+            );
         }
         for (source, stage) in &self.pre_executed {
             if stage.is_some() {
-                record_seen(source, &mut seen_roots);
+                record_seen(
+                    source,
+                    &mut seen_canonical,
+                    &mut seen_lexical,
+                    &mut seen_bundled,
+                );
             }
         }
 
-        let enqueue_requests =
-            |requester: &AcquiredBuildSource,
-             declared: &DeclaredBuildSource,
-             ret: &project_build::build_execution::ReturnedBuild,
-             seen: &mut SeenPathSet,
-             out: &mut Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>| {
-                let SourceLineage::ExternalLocal(lineage) = requester.lineage() else {
-                    return;
+        enum PreExecuteTarget {
+            LocalPath {
+                root_path: PathBuf,
+                source_context: ExternalSourceContext,
+                limits: LocalSourceLimits,
+                reservation: crate::review::build_session::ReservedBuildOccurrence,
+            },
+            Bundled {
+                child: AcquiredBuildSource,
+                store_key: Option<[u8; 32]>,
+                reservation: crate::review::build_session::ReservedBuildOccurrence,
+            },
+        }
+
+        let enqueue_requests = |host: &mut Self,
+                                requester: &AcquiredBuildSource,
+                                declared: &DeclaredBuildSource,
+                                ret: &project_build::build_execution::ReturnedBuild,
+                                lexical_seen: &mut SeenPathSet,
+                                bundled_seen: &mut Vec<String>,
+                                out: &mut Vec<PreExecuteTarget>|
+         -> bool {
+            let mut next_ordinal = [0usize; 2];
+            for request in ret.source_requests() {
+                let BuildRequest::Dependency {
+                    purpose, source, ..
+                } = request
+                else {
+                    continue;
                 };
-                let mut next_ordinal = [0usize; 2];
-                for request in ret.source_requests() {
-                    let BuildRequest::Dependency {
-                        purpose, source, ..
-                    } = request
-                    else {
-                        continue;
-                    };
-                    let ordinal = &mut next_ordinal[usize::from(purpose.canonical_tag())];
-                    let request_ordinal = *ordinal;
-                    *ordinal += 1;
-                    if seen.len() >= max_packages {
-                        break;
-                    }
-                    if *purpose != DependencyPurpose::Product {
-                        continue;
-                    }
-                    let BuildDependencySource::Path(location) = source else {
-                        continue;
-                    };
-                    // Skip only the specific dependency registration that carries
-                    // a non-empty backing (such as a frozen successor library or
-                    // delegated resources); sibling local-path Product requests
-                    // remain eligible for parallel pre-execution.
-                    if declared.has_non_empty_backing(*purpose, request_ordinal) {
-                        continue;
-                    }
-                    let Ok(candidate_root) =
-                        external_local_dependency_root(lineage.canonical_absolute_path(), location)
-                    else {
-                        continue;
-                    };
-                    let Ok(canonical_lineage) = ExternalLocalLineage::canonicalize(
-                        &candidate_root,
-                        lineage.source_context().clone(),
-                    ) else {
-                        continue;
-                    };
-                    let canonical_path = canonical_lineage.canonical_absolute_path().to_path_buf();
-                    if !seen.insert(canonical_path) {
-                        continue;
-                    }
-                    out.push((
-                        candidate_root,
-                        lineage.source_context().clone(),
-                        requester.limits(),
-                    ));
+                let ordinal = &mut next_ordinal[usize::from(purpose.canonical_tag())];
+                let request_ordinal = *ordinal;
+                *ordinal += 1;
+                if lexical_seen.len() + bundled_seen.len() >= max_packages {
+                    break;
                 }
-            };
+                if *purpose != DependencyPurpose::Product {
+                    continue;
+                }
+                // Skip only the specific dependency registration that carries
+                // a non-empty backing (such as a frozen successor library or
+                // delegated resources); sibling Product requests remain eligible.
+                if declared.has_non_empty_backing(*purpose, request_ordinal) {
+                    continue;
+                }
+                match source {
+                    BuildDependencySource::Path(location) => match requester.lineage() {
+                        SourceLineage::ExternalLocal(lineage) => {
+                            let Ok(candidate_root) = external_local_dependency_root(
+                                lineage.canonical_absolute_path(),
+                                location,
+                            ) else {
+                                continue;
+                            };
+                            let lexical_path = normalize_lexical_path(&candidate_root);
+                            if !lexical_seen.insert(lexical_path) {
+                                continue;
+                            }
+                            let Ok(reservation) = host.session.reserve_build_occurrence() else {
+                                return false;
+                            };
+                            out.push(PreExecuteTarget::LocalPath {
+                                root_path: candidate_root,
+                                source_context: lineage.source_context().clone(),
+                                limits: requester.limits(),
+                                reservation,
+                            });
+                        }
+                        SourceLineage::Bundled { library, directory } => {
+                            let Ok(child) = host.acquisitions.acquire_bundled_relative(
+                                library,
+                                directory,
+                                location,
+                                requester.limits(),
+                            ) else {
+                                continue;
+                            };
+                            let PackageRootSourceRequest::Bundled { name } = child.root_request()
+                            else {
+                                continue;
+                            };
+                            if bundled_seen
+                                .iter()
+                                .any(|existing| existing == name.as_str())
+                            {
+                                continue;
+                            }
+                            bundled_seen.push(name.as_str().to_owned());
+                            let empty_backing = Default::default();
+                            let store_key = if super::bundled_store::is_eligible_bundled_child(
+                                &child,
+                                &empty_backing,
+                            ) {
+                                let Ok((toolchain_identity, toolchain_root)) =
+                                    host.toolchain_identity()
+                                else {
+                                    continue;
+                                };
+                                super::bundled_store::compute_bundled_store_key(
+                                    &child,
+                                    DependencyPurpose::Product,
+                                    host.profile,
+                                    host.profile,
+                                    &host.target_profiles,
+                                    host.staged,
+                                    &toolchain_identity,
+                                    &toolchain_root,
+                                    &empty_backing,
+                                )
+                            } else {
+                                None
+                            };
+                            let Ok(reservation) = host.session.reserve_build_occurrence() else {
+                                return false;
+                            };
+                            out.push(PreExecuteTarget::Bundled {
+                                child,
+                                store_key,
+                                reservation,
+                            });
+                        }
+                        SourceLineage::GitHub(_)
+                        | SourceLineage::GitLab(_)
+                        | SourceLineage::Git(_)
+                        | SourceLineage::Workspace(_) => {}
+                    },
+                    BuildDependencySource::Bundled(name) => {
+                        if bundled_seen
+                            .iter()
+                            .any(|existing| existing == name.as_str())
+                        {
+                            continue;
+                        }
+                        let Ok(child) = host
+                            .acquisitions
+                            .acquire_bundled_package(name.as_str(), requester.limits())
+                        else {
+                            continue;
+                        };
+                        bundled_seen.push(name.as_str().to_owned());
+                        let empty_backing = Default::default();
+                        let store_key = if super::bundled_store::is_eligible_bundled_child(
+                            &child,
+                            &empty_backing,
+                        ) {
+                            let Ok((toolchain_identity, toolchain_root)) =
+                                host.toolchain_identity()
+                            else {
+                                continue;
+                            };
+                            super::bundled_store::compute_bundled_store_key(
+                                &child,
+                                DependencyPurpose::Product,
+                                host.profile,
+                                host.profile,
+                                &host.target_profiles,
+                                host.staged,
+                                &toolchain_identity,
+                                &toolchain_root,
+                                &empty_backing,
+                            )
+                        } else {
+                            None
+                        };
+                        let Ok(reservation) = host.session.reserve_build_occurrence() else {
+                            return false;
+                        };
+                        out.push(PreExecuteTarget::Bundled {
+                            child,
+                            store_key,
+                            reservation,
+                        });
+                    }
+                    BuildDependencySource::Git { .. } => {}
+                }
+            }
+            true
+        };
 
         let mut wave = Vec::new();
-        enqueue_requests(root, declaration, returned, &mut seen_roots, &mut wave);
-        if wave.is_empty() {
+        if !enqueue_requests(
+            self,
+            root,
+            declaration,
+            returned,
+            &mut seen_lexical,
+            &mut seen_bundled,
+            &mut wave,
+        ) || wave.is_empty()
+        {
             return;
         }
 
@@ -294,14 +468,13 @@ impl SourceHost<'_, '_> {
 
         let assemble_captured = |host: &mut Self,
                                  child: AcquiredBuildSource,
+                                 mut execution: package_compilation::BuildExecutionInputs,
+                                 isolated_bundled: bool,
                                  assembled_jobs: &mut Vec<(
             AcquiredBuildSource,
             project_build::AssembledPlanningStage,
         )>|
          -> bool {
-            let Ok(mut execution) = host.session.source_build_inputs(profile, None, true) else {
-                return false;
-            };
             match diagnostic_sink {
                 super::DiagnosticSinkGrant::Default => {}
                 super::DiagnosticSinkGrant::Bounded(limit) => {
@@ -348,7 +521,11 @@ impl SourceHost<'_, '_> {
             }
             let entry = child.entry_path();
             let source = child.source_capture();
-            let mut preparation = host.preparation.clone();
+            let mut preparation = if isolated_bundled {
+                project_build::SourcePreparation::default()
+            } else {
+                host.preparation.clone()
+            };
             preparation.frontends = Default::default();
             let Ok(assembled) = project_build::assemble_in_project(
                 PlanningRequest {
@@ -370,18 +547,68 @@ impl SourceHost<'_, '_> {
             true
         };
 
+        enum PreparedTarget {
+            Ready {
+                child: AcquiredBuildSource,
+                execution: package_compilation::BuildExecutionInputs,
+                isolated_bundled: bool,
+            },
+            SessionFailed,
+            Skipped,
+        }
+
         let read_scope = build_consent::source_acquisition::capture::reads::current_scope();
-        let capture_in_worker = |root_path: PathBuf,
-                                 limits: LocalSourceLimits,
-                                 source_context: ExternalSourceContext,
-                                 scope: Option<
+        let prepare_in_worker = move |target: PreExecuteTarget,
+                                      scope: Option<
             build_consent::source_acquisition::capture::reads::SourceReadScope,
-        >| {
-            let run =
-                || AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok();
-            match scope {
-                Some(scope) => scope.enter(run),
-                None => run(),
+        >|
+              -> PreparedTarget {
+            match target {
+                PreExecuteTarget::LocalPath {
+                    root_path,
+                    source_context,
+                    limits,
+                    reservation,
+                } => {
+                    let run = || {
+                        AcquiredBuildSource::capture_local(&root_path, limits, source_context).ok()
+                    };
+                    let Some(child) = (match scope {
+                        Some(scope) => scope.enter(run),
+                        None => run(),
+                    }) else {
+                        return PreparedTarget::Skipped;
+                    };
+                    match reservation.materialize_source_build_inputs(profile, None, true) {
+                        Ok(execution) => PreparedTarget::Ready {
+                            child,
+                            execution,
+                            isolated_bundled: false,
+                        },
+                        Err(_) => PreparedTarget::SessionFailed,
+                    }
+                }
+                PreExecuteTarget::Bundled {
+                    child,
+                    store_key,
+                    reservation,
+                } => {
+                    if let Some(key) = store_key
+                        && super::bundled_store::load_record(key, child.source_capture().tree())
+                            .is_some()
+                    {
+                        // Verified entry is now retained in memory for `restore_bundled_into_host`.
+                        return PreparedTarget::Skipped;
+                    }
+                    match reservation.materialize_source_build_inputs(profile, None, true) {
+                        Ok(execution) => PreparedTarget::Ready {
+                            child,
+                            execution,
+                            isolated_bundled: true,
+                        },
+                        Err(_) => PreparedTarget::SessionFailed,
+                    }
+                }
             }
         };
 
@@ -410,12 +637,13 @@ impl SourceHost<'_, '_> {
             Some((child, declared, stage))
         };
 
-        if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 4 {
+        if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 2 {
             // Continuous event-driven pipeline: overlap filesystem capture,
-            // sequential source-ID assembly, Build execution, and transitive
-            // child discovery across all dependency depths without wave barriers.
+            // staging directory creation, warm bundled-store loading, Build
+            // assembly, Build execution, and transitive child discovery across
+            // all dependency depths without wave barriers.
             enum WorkEvent {
-                Captured(Option<AcquiredBuildSource>),
+                Prepared(PreparedTarget),
                 Finished(
                     Option<(
                         AcquiredBuildSource,
@@ -431,40 +659,62 @@ impl SourceHost<'_, '_> {
             let mut session_ok = true;
             let mut assembled_slot = Vec::with_capacity(1);
 
-            let spawn_captures =
-                |batch: Vec<(PathBuf, ExternalSourceContext, LocalSourceLimits)>,
-                 in_flight: &mut usize| {
-                    for (root_path, source_context, limits) in batch {
-                        *in_flight += 1;
-                        let sender = event_sender.clone();
-                        let worker_scope = read_scope.clone();
-                        worker_budget::spawn(move || {
-                            let child =
-                                capture_in_worker(root_path, limits, source_context, worker_scope);
-                            let _ = sender.send(WorkEvent::Captured(child));
-                        });
-                    }
-                };
+            let spawn_targets = |batch: Vec<PreExecuteTarget>, in_flight: &mut usize| {
+                for target in batch {
+                    *in_flight += 1;
+                    let sender = event_sender.clone();
+                    let worker_scope = read_scope.clone();
+                    worker_budget::spawn(move || {
+                        let prepared = prepare_in_worker(target, worker_scope);
+                        let _ = sender.send(WorkEvent::Prepared(prepared));
+                    });
+                }
+            };
 
-            spawn_captures(std::mem::take(&mut wave), &mut in_flight_captures);
+            spawn_targets(std::mem::take(&mut wave), &mut in_flight_captures);
 
             while in_flight_captures > 0 || in_flight_runs > 0 {
                 let Ok(event) = event_receiver.recv() else {
                     break;
                 };
                 match event {
-                    WorkEvent::Captured(child) => {
+                    WorkEvent::Prepared(prepared) => {
                         in_flight_captures -= 1;
-                        if session_ok && let Some(child) = child {
-                            assembled_slot.clear();
-                            if !assemble_captured(self, child, &mut assembled_slot) {
+                        if !session_ok {
+                            continue;
+                        }
+                        match prepared {
+                            PreparedTarget::SessionFailed => {
                                 session_ok = false;
-                            } else if let Some(job) = assembled_slot.pop() {
-                                in_flight_runs += 1;
-                                let sender = event_sender.clone();
-                                worker_budget::spawn(move || {
-                                    let _ = sender.send(WorkEvent::Finished(run_job(job)));
-                                });
+                            }
+                            PreparedTarget::Skipped => {}
+                            PreparedTarget::Ready {
+                                child,
+                                execution,
+                                isolated_bundled,
+                            } => {
+                                if let SourceLineage::ExternalLocal(lineage) = child.lineage()
+                                    && !seen_canonical
+                                        .insert(lineage.canonical_absolute_path().to_path_buf())
+                                {
+                                    continue;
+                                }
+                                assembled_slot.clear();
+                                if !assemble_captured(
+                                    self,
+                                    child,
+                                    execution,
+                                    isolated_bundled,
+                                    &mut assembled_slot,
+                                ) {
+                                    session_ok = false;
+                                } else if let Some(job) = assembled_slot.pop() {
+                                    in_flight_runs += 1;
+                                    let sender = event_sender.clone();
+                                    worker_budget::spawn(move || {
+                                        let _ = sender.send(WorkEvent::Finished(run_job(job)));
+                                    });
+                                }
                             }
                         }
                     }
@@ -480,15 +730,20 @@ impl SourceHost<'_, '_> {
                             }
                             if session_ok {
                                 let mut newly_discovered = Vec::new();
-                                enqueue_requests(
+                                if enqueue_requests(
+                                    self,
                                     &child,
                                     &declared,
                                     stage.returned(),
-                                    &mut seen_roots,
+                                    &mut seen_lexical,
+                                    &mut seen_bundled,
                                     &mut newly_discovered,
-                                );
-                                if !newly_discovered.is_empty() {
-                                    spawn_captures(newly_discovered, &mut in_flight_captures);
+                                ) {
+                                    if !newly_discovered.is_empty() {
+                                        spawn_targets(newly_discovered, &mut in_flight_captures);
+                                    }
+                                } else {
+                                    session_ok = false;
                                 }
                             }
                             let executed = ExecutedBuild {
@@ -520,11 +775,32 @@ impl SourceHost<'_, '_> {
         while !wave.is_empty() {
             let results: Vec<_> = if wave.len() == 1 {
                 let mut assembled_jobs = Vec::with_capacity(1);
-                let (root_path, source_context, limits) = wave.pop().expect("wave has one entry");
-                if let Some(child) =
-                    capture_in_worker(root_path, limits, source_context, read_scope.clone())
+                let target = wave.pop().expect("wave has one entry");
+                if let PreparedTarget::Ready {
+                    child,
+                    execution,
+                    isolated_bundled,
+                } = prepare_in_worker(target, read_scope.clone())
                 {
-                    let _ = assemble_captured(self, child, &mut assembled_jobs);
+                    let duplicate_local = match child.lineage() {
+                        SourceLineage::ExternalLocal(lineage) => {
+                            !seen_canonical.insert(lineage.canonical_absolute_path().to_path_buf())
+                        }
+                        SourceLineage::Bundled { .. }
+                        | SourceLineage::GitHub(_)
+                        | SourceLineage::GitLab(_)
+                        | SourceLineage::Git(_)
+                        | SourceLineage::Workspace(_) => false,
+                    };
+                    if !duplicate_local {
+                        let _ = assemble_captured(
+                            self,
+                            child,
+                            execution,
+                            isolated_bundled,
+                            &mut assembled_jobs,
+                        );
+                    }
                 }
                 if assembled_jobs.is_empty() {
                     break;
@@ -533,16 +809,36 @@ impl SourceHost<'_, '_> {
                 vec![run_job(job)]
             } else {
                 let mut assembled_jobs = Vec::with_capacity(wave.len());
-                let captured: Vec<Option<AcquiredBuildSource>> = std::mem::take(&mut wave)
+                let prepared_batch: Vec<PreparedTarget> = std::mem::take(&mut wave)
                     .into_par_iter()
                     .with_max_len(1)
-                    .map(|(root_path, source_context, limits)| {
-                        capture_in_worker(root_path, limits, source_context, read_scope.clone())
-                    })
+                    .map(|target| prepare_in_worker(target, read_scope.clone()))
                     .collect();
-                for child in captured.into_iter().flatten() {
-                    if !assemble_captured(self, child, &mut assembled_jobs) {
-                        break;
+                for prepared in prepared_batch {
+                    match prepared {
+                        PreparedTarget::SessionFailed => break,
+                        PreparedTarget::Skipped => {}
+                        PreparedTarget::Ready {
+                            child,
+                            execution,
+                            isolated_bundled,
+                        } => {
+                            if let SourceLineage::ExternalLocal(lineage) = child.lineage()
+                                && !seen_canonical
+                                    .insert(lineage.canonical_absolute_path().to_path_buf())
+                            {
+                                continue;
+                            }
+                            if !assemble_captured(
+                                self,
+                                child,
+                                execution,
+                                isolated_bundled,
+                                &mut assembled_jobs,
+                            ) {
+                                break;
+                            }
+                        }
                     }
                 }
                 if assembled_jobs.is_empty() {
@@ -570,13 +866,18 @@ impl SourceHost<'_, '_> {
                 {
                     continue;
                 }
-                enqueue_requests(
+                if !enqueue_requests(
+                    self,
                     &child,
                     &declared,
                     stage.returned(),
-                    &mut seen_roots,
+                    &mut seen_lexical,
+                    &mut seen_bundled,
                     &mut next_wave,
-                );
+                ) {
+                    next_wave.clear();
+                    break;
+                }
                 let executed = ExecutedBuild {
                     receiving: child.clone(),
                     stage,
@@ -659,6 +960,37 @@ impl package_compilation::build_execution::RestrictedBuildGrants for StagedGrant
             | RestrictedBuildOperation::UnscopedFilesystemExecution => false,
         })
     }
+}
+
+fn normalize_lexical_path(path: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+
+    let mut normalized = PathBuf::with_capacity(path.as_os_str().len());
+    let mut normal_depth = 0usize;
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                normalized.push(prefix.as_os_str());
+            }
+            Component::RootDir => {
+                normalized.push(component.as_os_str());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if normal_depth > 0 {
+                    normalized.pop();
+                    normal_depth -= 1;
+                } else {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            Component::Normal(segment) => {
+                normalized.push(segment);
+                normal_depth += 1;
+            }
+        }
+    }
+    normalized
 }
 
 const SEEN_PATH_INLINE_LIMIT: usize = 16;
@@ -754,8 +1086,20 @@ impl SeenPathSet {
 
 #[cfg(test)]
 mod seen_path_set_tests {
-    use super::SeenPathSet;
-    use std::path::PathBuf;
+    use super::{SeenPathSet, normalize_lexical_path};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn normalize_lexical_path_collapses_relative_segments_cleanly() {
+        assert_eq!(
+            normalize_lexical_path(Path::new("/workspace/source/app/../foundation/./arena")),
+            PathBuf::from("/workspace/source/foundation/arena")
+        );
+        assert_eq!(
+            normalize_lexical_path(Path::new("/workspace/source/a/b/../../c")),
+            PathBuf::from("/workspace/source/c")
+        );
+    }
 
     #[test]
     fn seen_path_set_deduplicates_inline_and_across_rehash() {

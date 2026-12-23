@@ -6,6 +6,7 @@ use super::{
 use crate::resolution::graph::PackageRootSourceRequest;
 use build_consent::source_acquisition::bundled_store::PrivateArtifactStoreRoot;
 use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use build_consent::source_acquisition::local::resolution_observations::CapturedLocalSource;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::bundled_record::{
@@ -18,7 +19,7 @@ use project_build::build_evaluation_result::bundled_record::{
     read_evaluated_build, write_evaluated_build,
 };
 use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWriter};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -248,7 +249,76 @@ fn retained_records() -> &'static Mutex<RetainedEntries<Arc<BundledStoreRecord>>
 
 /// Release process-local retained bundled Build/Product records once project
 /// opening has completed so their memory is reclaimed before Stage 06 checking.
+struct PendingStoreWrites {
+    in_flight: Mutex<usize>,
+    drained: Condvar,
+}
+
+impl PendingStoreWrites {
+    fn new() -> Self {
+        Self {
+            in_flight: Mutex::new(0),
+            drained: Condvar::new(),
+        }
+    }
+
+    fn begin(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard += 1;
+    }
+
+    fn finish(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = guard.saturating_sub(1);
+        if *guard == 0 {
+            self.drained.notify_all();
+        }
+    }
+
+    fn flush(&self) {
+        let mut guard = self
+            .in_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *guard > 0 {
+            guard = self
+                .drained
+                .wait(guard)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+}
+
+static PENDING_STORE_WRITES: OnceLock<PendingStoreWrites> = OnceLock::new();
+
+fn pending_store_writes() -> &'static PendingStoreWrites {
+    PENDING_STORE_WRITES.get_or_init(PendingStoreWrites::new)
+}
+
+struct PendingStoreWriteGuard;
+
+impl Drop for PendingStoreWriteGuard {
+    fn drop(&mut self) {
+        pending_store_writes().finish();
+    }
+}
+
+/// Wait for every asynchronous `bundled-build-store/v1` persistence task to finish
+/// writing its verified entry before callers inspect disk state or drop memory tables.
+pub(super) fn flush_pending_store_writes() {
+    if let Some(pending) = PENDING_STORE_WRITES.get() {
+        pending.flush();
+    }
+}
+
 pub fn clear_in_process_bundled_records() {
+    flush_pending_store_writes();
     if let Some(table) = RETAINED_BUNDLED_RECORDS.get()
         && let Ok(mut guard) = table.lock()
     {
@@ -765,19 +835,31 @@ pub(super) fn load_record(
     Some(decoded)
 }
 
-pub(super) fn store_record(
-    key: [u8; 32],
-    record: Arc<BundledStoreRecord>,
-    tree: &CapturedSourceTree,
-) {
-    retain_in_memory(key, Arc::clone(&record));
-    if let Ok(bytes) = encode_verified_entry(key, &record, tree)
+fn persist_record_to_disk(key: [u8; 32], record: &BundledStoreRecord, tree: &CapturedSourceTree) {
+    if let Ok(bytes) = encode_verified_entry(key, record, tree)
         && bytes.len() <= MAXIMUM_ENTRY_BYTES
         && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
     {
         let mut name_buffer = [0u8; 68];
         let entry_name = entry_file_name(&key, &mut name_buffer);
         let _ = root.write_verified_entry(entry_name, &bytes);
+    }
+}
+
+pub(super) fn store_record(
+    key: [u8; 32],
+    record: Arc<BundledStoreRecord>,
+    capture: CapturedLocalSource,
+) {
+    retain_in_memory(key, Arc::clone(&record));
+    if worker_budget::on_budget_worker() && worker_budget::current_workers() > 1 {
+        pending_store_writes().begin();
+        worker_budget::spawn(move || {
+            let _guard = PendingStoreWriteGuard;
+            persist_record_to_disk(key, &record, capture.tree());
+        });
+    } else {
+        persist_record_to_disk(key, &record, capture.tree());
     }
 }
 
@@ -886,6 +968,25 @@ mod bundled_child_stack_tests {
         assert_eq!(outer[1].store_key[0], 2);
         assert_eq!(outer[2].store_key[0], 3);
         assert!(!stack.has_active_frame());
+    }
+
+    #[test]
+    fn pending_store_writes_barrier_waits_for_background_writers() {
+        let tracker = PendingStoreWrites::new();
+        let completed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                tracker.begin();
+                let completed_flag = std::sync::Arc::clone(&completed);
+                let tracker_ref = &tracker;
+                scope.spawn(move || {
+                    completed_flag.fetch_add(1, std::sync::atomic::Ordering::Release);
+                    tracker_ref.finish();
+                });
+            }
+            tracker.flush();
+        });
+        assert_eq!(completed.load(std::sync::atomic::Ordering::Acquire), 4);
     }
 }
 

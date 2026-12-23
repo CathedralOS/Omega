@@ -232,7 +232,7 @@ fn materialize_bundled_live_build(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
-        settled_by_source: Vec::new(),
+        settled_by_source: Default::default(),
         settled_by_identity: Vec::new(),
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
@@ -312,7 +312,7 @@ pub fn resolve_build_sources(
         pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
-        settled_by_source: Vec::new(),
+        settled_by_source: Default::default(),
         settled_by_identity: Vec::new(),
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
@@ -372,6 +372,7 @@ pub fn resolve_build_sources(
         build: std::sync::Mutex::new(root),
         bundled_context: None,
     });
+    bundled_store::flush_pending_store_writes();
     Ok(ResolvedPackageProject {
         sources: project.sources,
         builds: PackageReviewBuilds(builds),
@@ -512,7 +513,7 @@ struct SourceHost<'session, 'policy> {
     pre_executed: Vec<(AcquiredBuildSource, Option<ExecutedBuild>)>, // Speculatively pre-executed local-path Product dependency Builds, sorted by `cmp_source`.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
-    settled_by_source: Vec<usize>, // Indices into `settled`, sorted by `AcquiredBuildSource::cmp_source` for O(log N) reuse lookup.
+    settled_by_source: dependency_executions::SettledSourceIndex, // O(1) open-addressed index into `settled` keyed by source lineage + navigation.
     settled_by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>, // Sorted by identity for O(log N) requester lookup.
     project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
@@ -1218,7 +1219,7 @@ fn open_products_with_scoped(
             pre_executed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
-            settled_by_source: Vec::new(),
+            settled_by_source: Default::default(),
             settled_by_identity: Vec::new(),
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,
@@ -1302,6 +1303,7 @@ fn open_products_with_scoped(
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
         host.preparation.frontends.clear();
         let mut settled = host.settled;
+        let settled_by_identity = host.settled_by_identity;
         let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
             preparation.complete_source_resolution(resolved.sources)
         })?;
@@ -1370,6 +1372,7 @@ fn open_products_with_scoped(
                         let sources = services::HandoffSources {
                             profile,
                             settled: &settled,
+                            settled_by_identity: &settled_by_identity,
                             accepted,
                             timings,
                         };
@@ -1465,6 +1468,7 @@ fn open_products_with_scoped(
             name,
         ))
     })();
+    bundled_store::flush_pending_store_writes();
     let (dispose_us, result) = if timings {
         let dispose_start = std::time::Instant::now();
         let disposed = session.dispose(result);
