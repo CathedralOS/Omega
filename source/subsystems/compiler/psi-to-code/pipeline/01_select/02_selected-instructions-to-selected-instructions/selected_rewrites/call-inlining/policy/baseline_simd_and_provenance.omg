@@ -361,7 +361,13 @@ public machine lookup_machine_function_in_slice(
 ) -> u64
     requires entry_count <= entries.length
     ensures result <= entry_count {
-    let first_index: u64 = machine_partition_point_loop(entries, entry_count, 0u64, entry_count, target_machine_id);
+    let first_index: u64 = match {
+        target_machine_id > 0u64 && target_machine_id <= entry_count && entries[target_machine_id - 1u64].machine_id == target_machine_id && (target_machine_id == 1u64 || entries[target_machine_id - 2u64].machine_id < target_machine_id) ->
+            target_machine_id - 1u64,
+        target_machine_id < entry_count && entries[target_machine_id].machine_id == target_machine_id && (target_machine_id == 0u64 || entries[target_machine_id - 1u64].machine_id < target_machine_id) ->
+            target_machine_id,
+        _ -> machine_partition_point_loop(entries, entry_count, 0u64, entry_count, target_machine_id)
+    };
     match first_index < entry_count && entries[first_index].machine_id == target_machine_id {
         true ->
             match entries[first_index].function_index < entry_count {
