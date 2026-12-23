@@ -405,16 +405,16 @@ public machine retain_snapshot<'stage, 'library>(
     bytes: @[u8],
     entries: @[|member|::Entry],
     inventory: @[|member|::Entry],
+    extras: @ExtraMembers,
     workspace: @mutable Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
-    let extras: ExtraMembers = ExtraMembers { .. };
     transition {
         !(origin in Origin::Bound) || (has_packages(origin) && !|packages|::readable(@workspace.packages)) -> |batch|::BatchResult::InvalidSource,
         _ -> {
-            transition seed(source, parsed, logical_path, origin, @extras, workspace) {
+            transition seed(source, parsed, logical_path, origin, extras, workspace) {
                 Seed::Invalid -> |batch|::BatchResult::InvalidSource,
                 Seed::Capacity -> |batch|::BatchResult::PageCapacity,
                 Seed::Ready { private_count } -> {
