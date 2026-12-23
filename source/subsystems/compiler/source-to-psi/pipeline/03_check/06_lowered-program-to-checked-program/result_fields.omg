@@ -260,7 +260,7 @@ public machine embedded_argument(
     }
 }
 
-machine parameter_argument(
+public machine parameter_argument(
     program: @|ir|::LoweredProgram,
     row: |ir|::LoweredMachine,
     call: |ir|::LoweredInst,
@@ -526,6 +526,11 @@ machine reaching_write(
             let source: u64 = inst.arg_b as u64;
             transition {
                 inst.op == |ir|::OP_LOAD_LOCAL -> reaching_write(program, start, cursor - 1, local, record_type, goal),
+                // Only a direct write to a different field of this very
+                // record preserves the selected projection. Do not skip
+                // indirect writes, borrows, calls or whole-record stores.
+                inst.op == |ir|::OP_FIELD_WRITE && inst.imm_u64 != (goal.position as u64) && load(program, start, cursor - 1, inst.arg_a) == local ->
+                    reaching_write(program, start, cursor - 1, local, record_type, goal),
                 inst.op == |ir|::OP_FIELD_WRITE && inst.imm_u64 == (goal.position as u64) -> {
                     let receiver: u32 = load(program, start, cursor - 1, inst.arg_a);
                     transition inst.arg_a > 0 && receiver != 0 && matches_goal_value(program, start, cursor - 1, inst.arg_b, goal) {
@@ -540,6 +545,8 @@ machine reaching_write(
                     transition {
                         value.type_id != record_type -> false,
                         value.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, source - 1, value, goal),
+                        value.op == |ir|::OP_LOAD_LOCAL && value.arg_a == goal.parameter && goal.source_has_field && goal.position == goal.source_position ->
+                            true,
                         value.op == |ir|::OP_LOAD_LOCAL && value.arg_a != 0 -> reaching_write(program, start, source - 1, value.arg_a, record_type, goal),
                         _ -> false
                     }
