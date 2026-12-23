@@ -19,7 +19,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 machine encode_aarch64_instruction(
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,
@@ -1304,7 +1304,7 @@ machine emit_external_call(
     slot_calls: @mutable [|thk|::SlotCallSite],
     imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     offset: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {

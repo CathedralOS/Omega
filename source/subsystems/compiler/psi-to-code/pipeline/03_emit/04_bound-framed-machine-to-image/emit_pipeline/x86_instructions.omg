@@ -57,7 +57,7 @@ machine encode_x86_64_instruction(
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool8,
-    inst: |bound_ir|::BoundInstructionEntry,
+    inst: @|bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch,

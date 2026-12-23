@@ -45,7 +45,7 @@ public machine resolve(
         transition slot < routes.length {
             false -> {},
             true -> {
-                let block: |selected_ir|::SelectedBlockEntry = blocks[slot];
+                let block: @|selected_ir|::SelectedBlockEntry = @blocks[slot];
                 let state: Visit = match block.block_id != entry && block.instructions_len == 0 && terms[slot].terminator_kind == |selected_ir|::SEL_TERM_JUMP {
                     true -> Visit::Fresh,
                     false -> Visit::Done

@@ -118,7 +118,7 @@ public machine for_function(
         transition cursor < limit {
             false -> acc,
             true -> {
-                let blk: |selected_ir|::SelectedBlockEntry = prog.blocks[cursor];
+                let blk: @|selected_ir|::SelectedBlockEntry = @prog.blocks[cursor];
                 let term: @|selected_ir|::SelectedTerminatorEntry = @prog.terminators[cursor];
                 let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
                 let istart: u64 = blk.instructions_start;

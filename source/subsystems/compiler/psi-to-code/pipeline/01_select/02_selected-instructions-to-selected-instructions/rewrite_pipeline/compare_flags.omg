@@ -1,11 +1,15 @@
 // Selected instructions publish a single condition-code unit. A flag read
 // before the first writer makes that unit live on entry. Only blocks with
 // no writer can carry another block's demand back to their predecessors.
+use instruction_uses.omg as operands;
 use {native_selected_instructions}/selected_instruction_program.omg as ir;
 use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
 const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
 const EDGES: u64 = 2 * BLOCKS;
+const FLAG_READERS: u64 = (1u64 << (|ir|::SEL_OP_MAT_BOOL as u64)) | (1u64 << (|ir|::SEL_OP_CSEL as u64));
+const SCALAR_COMPARES: u64 = (1u64 << (|ir|::SEL_OP_CMP_RR as u64)) | (1u64 << (|ir|::SEL_OP_CMP_RI as u64)) | (1u64 << (|ir|::SEL_OP_CMP_ZERO as u64));
+const FLAG_CLOBBERS: u64 = SCALAR_COMPARES | (1u64 << (|ir|::SEL_OP_TEST_RR as u64)) | (1u64 << (|ir|::SEL_OP_TEST_RI as u64)) | (1u64 << (|ir|::SEL_OP_CALL_DIRECT as u64)) | (1u64 << (|ir|::SEL_OP_CALL_EXTERNAL as u64));
 
 data Block [copy] {
     first_predecessor: u64;
@@ -26,7 +30,13 @@ public data Flow {
 public machine reads(
     inst: |ir|::SelectedInstructionEntry
 ) -> bool8 {
-    inst.reads_flags || inst.opcode == |ir|::SEL_OP_MAT_BOOL || inst.opcode == |ir|::SEL_OP_CSEL
+    row_reads(@inst)
+}
+
+machine row_reads(
+    inst: @|ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.reads_flags || |operands|::contains (FLAG_READERS, inst.opcode)
 }
 
 // A call destroys the condition-code unit even when its implicit
@@ -34,18 +44,27 @@ public machine reads(
 public machine
     clobbers(inst: |ir|::SelectedInstructionEntry)
     -> bool8 {
-    let op: u8 = inst.opcode;
-    inst.writes_flags || op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO || op == |ir|::SEL_OP_TEST_RR || op == |ir|::SEL_OP_TEST_RI
-        || op == |ir|::SEL_OP_CALL_DIRECT || op == |ir|::SEL_OP_CALL_EXTERNAL
+    row_clobbers(@inst)
+}
+
+machine row_clobbers(
+    inst: @|ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.writes_flags || |operands|::contains (FLAG_CLOBBERS, inst.opcode)
 }
 
 public machine scalar_compare(
     inst: |ir|::SelectedInstructionEntry
 ) -> bool8 {
-    let op: u8 = inst.opcode;
-    (op == |ir|::SEL_OP_CMP_RR || op == |ir|::SEL_OP_CMP_RI || op == |ir|::SEL_OP_CMP_ZERO) && inst.writes_flags && !reads(inst) && inst.destination_vreg == 0
-        && inst.high_result_vreg == 0 && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0
-        && inst.local_storage_bytes == 0 && inst.trapping.psi_operation == 0
+    row_is_scalar_compare(@inst)
+}
+
+machine row_is_scalar_compare(
+    inst: @|ir|::SelectedInstructionEntry
+) -> bool8 {
+    |operands|::contains (SCALAR_COMPARES, inst.opcode) && inst.writes_flags && !row_reads(inst) && inst.destination_vreg == 0 && inst.high_result_vreg == 0
+        && inst.memory_width_bytes == 0 && inst.call_target_id == 0 && inst.arguments.count == 0 && inst.result_storage_bytes == 0 && inst.local_storage_bytes == 0
+        && inst.trapping.psi_operation == 0
 }
 
 data Input [copy] {
@@ -62,7 +81,7 @@ machine first_effect(
     terminates by rows.length - i {
     transition {
         i == rows.length -> Input::Forwarded,
-        reads(rows[i]) -> Input::Read,
+        row_reads(@rows[i]) -> Input::Read,
         rows[i].writes_flags -> Input::Defined,
         _ -> first_effect(rows, i + 1)
     }
@@ -96,7 +115,7 @@ machine seed(
     transition local < count && local < BLOCKS && start + local < BLOCKS {
         false -> true,
         true -> {
-            let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+            let block: @|ir|::SelectedBlockEntry = @program.blocks[start + local];
             let first: u64 = block.instructions_start;
             let len: u64 = block.instructions_len;
             transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
@@ -225,14 +244,15 @@ machine sweep(
     transition end > 0 {
         false -> {},
         true -> {
-            let inst: |ir|::SelectedInstructionEntry = rows[end - 1];
-            match !live && scalar_compare(inst) {
+            let inst: @|ir|::SelectedInstructionEntry = @rows[end - 1];
+            let live_before: bool8 = row_reads(inst) || (live && !inst.writes_flags);
+            match !live && row_is_scalar_compare(inst) {
                 true -> {
                     rows[end - 1] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
                 },
                 false -> {}
             };
-            sweep(rows, end - 1, reads(inst) || (live && !inst.writes_flags))
+            sweep(rows, end - 1, live_before)
         }
     }
 }
@@ -251,7 +271,7 @@ machine sweep_blocks(
     transition i < blocks.length && start + i < BLOCKS {
         false -> true,
         true -> {
-            let block: |ir|::SelectedBlockEntry = program.blocks[start + i];
+            let block: @|ir|::SelectedBlockEntry = @program.blocks[start + i];
             let first: u64 = block.instructions_start;
             let len: u64 = block.instructions_len;
             transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {

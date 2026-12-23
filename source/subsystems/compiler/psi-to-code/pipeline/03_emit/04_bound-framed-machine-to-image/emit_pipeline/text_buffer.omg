@@ -1,4 +1,5 @@
 use emit_pipeline.omg as pipeline;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 // A rel32 can reach every byte of a span this long. The actual
 // allocation is supplied by the caller. Reserve a distinct failure offset.
@@ -38,10 +39,34 @@ machine append_text_slice(
     )
         requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
         terminates by limit - offset {
+        transition {
+            limit - offset >= 8u64 && dst_end - dst_pos >= 8u64 -> {
+                |byte_obs|::store_u64_le(to, dst_pos, |byte_obs|::load_u64_le(from, offset));
+                copy_loop(from, offset + 8u64, limit, dst_pos + 8u64, dst_end, to)
+            },
+            limit - offset >= 4u64 && dst_end - dst_pos >= 4u64 -> {
+                |byte_obs|::store_u32_le(to, dst_pos, |byte_obs|::load_u32_le(from, offset));
+                copy_loop(from, offset + 4u64, limit, dst_pos + 4u64, dst_end, to)
+            },
+            _ -> copy_tail(from, offset, limit, dst_pos, dst_end, to)
+        }
+    }
+
+    // Copies the last few bytes, fewer than one word.
+    machine copy_tail(
+        from: @[u8],
+        offset: u64,
+        limit: u64,
+        dst_pos: u64,
+        dst_end: u64,
+        to: @mutable [u8]
+    )
+        requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
+        terminates by limit - offset {
         transition offset < limit && dst_pos < dst_end {
             true -> {
                 to[dst_pos] = from[offset];
-                copy_loop(from, offset + 1u64, limit, dst_pos + 1u64, dst_end, to)
+                copy_tail(from, offset + 1u64, limit, dst_pos + 1u64, dst_end, to)
             },
             false -> {}
         }
@@ -57,10 +82,7 @@ machine append_u32_le_text(
     transition cap < 4u64 || text_len > cap - 4u64 {
         true -> INVALID_OFFSET,
         false -> {
-            dst[text_len] = (word & 255u32) as u8;
-            dst[text_len + 1u64] = ((word >> 8u32) & 255u32) as u8;
-            dst[text_len + 2u64] = ((word >> 16u32) & 255u32) as u8;
-            dst[text_len + 3u64] = ((word >> 24u32) & 255u32) as u8;
+            |byte_obs|::store_u32_le(dst, text_len, word);
             text_len + 4u64
         }
     }

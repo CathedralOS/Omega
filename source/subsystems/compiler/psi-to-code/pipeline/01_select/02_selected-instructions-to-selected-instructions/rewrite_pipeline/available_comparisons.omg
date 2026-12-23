@@ -8,6 +8,7 @@ use {selected_analyses_dataflow}/dataflow/reachability.omg;
 
 const BLOCKS: u64 = |ir|::MAX_SELECTED_BLOCKS;
 const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
+const LISTED: u64 = 16;
 
 // The constant folder needs one actual writer. Compare removal can
 // instead use any path proving the same comparison.
@@ -54,6 +55,10 @@ public data Analysis {
     input: [Condition; BLOCKS];
     queue: [u32; 2 * BLOCKS];
     tail: u64;
+    // Positions of the function's plain comparisons. The count keeps rising
+    // past the table, which means the query has to be solved.
+    compare_count: u64;
+    compares: [u64; LISTED];
 }
 
 // Entry registers and the absent-register sentinel cannot have a unique
@@ -65,9 +70,10 @@ machine defined_before(
     reg <= state.parameters || (reg < REGISTERS && state.definitions[reg].epoch == state.epoch)
 }
 
-machine index_definitions(
+machine index_rows(
     state: @mutable Analysis,
     rows: @[|ir|::SelectedInstructionEntry],
+    first: u64,
     i: u64
 )
     requires i <= rows.length
@@ -78,24 +84,37 @@ machine index_definitions(
             let inst: @|ir|::SelectedInstructionEntry = @rows[i];
             let dst: u64 = inst.destination_vreg;
             let upper: u64 = inst.high_result_vreg;
+            match is_plain_compare(inst) {
+                true -> {
+                    let listed: u64 = state.compare_count;
+                    match listed < LISTED {
+                        true -> {
+                            state.compares[listed] = first +| i;
+                        },
+                        false -> {}
+                    };
+                    state.compare_count = listed +| 1;
+                },
+                false -> {}
+            };
             match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
                 true -> {
                     let single: bool8 = !defined_before(state, dst) && inst.opcode == |ir|::SEL_OP_MOV_IMM64;
-                    state.definitions[dst] = Definition {
-                        epoch: state.epoch,
-                        literal: single,
-                        bits: inst.immediate_value
-                    };
+                    state.definitions[dst].epoch = state.epoch;
+                    state.definitions[dst].literal = single;
+                    state.definitions[dst].bits = inst.immediate_value;
                 },
                 false -> {}
             };
             match upper > 0 && upper < REGISTERS {
                 true -> {
-                    state.definitions[upper] = Definition { epoch: state.epoch, .. };
+                    state.definitions[upper].epoch = state.epoch;
+                    state.definitions[upper].literal = false;
+                    state.definitions[upper].bits = 0;
                 },
                 false -> {}
             };
-            index_definitions(state, rows, i + 1)
+            index_rows(state, rows, first, i + 1)
         }
     }
 }
@@ -112,7 +131,7 @@ machine operand(
 
 machine comparison(
     state: @Analysis,
-    inst: |ir|::SelectedInstructionEntry,
+    inst: @|ir|::SelectedInstructionEntry,
     block: u64,
     position: u64
 ) -> Condition {
@@ -131,9 +150,110 @@ machine comparison(
     }
 }
 
+machine is_plain_compare(
+    inst: @|ir|::SelectedInstructionEntry
+) -> bool8 {
+    inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0 && |flags|::row_is_scalar_compare(inst)
+}
+
+// Following flags through the blocks pays only when some comparison can answer
+// the query. Reaching keeps comparisons of two literals. The other queries
+// remove a comparison that an earlier, separate one already proved: a lone
+// comparison is first reached without its own flags, so it always stays.
+machine can_answer(
+    state: @Analysis,
+    rows: @[|ir|::SelectedInstructionEntry]
+) -> bool8 {
+    let count: u64 = state.compare_count;
+    transition {
+        count > LISTED -> true,
+        state.query in Query::Reaching -> any_constant(state, rows, count, 0),
+        _ -> any_pair(state, rows, count, 0)
+    }
+
+    machine any_constant(
+        state: @Analysis,
+        rows: @[|ir|::SelectedInstructionEntry],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= LISTED
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true -> {
+                let position: u64 = state.compares[index];
+                transition position < rows.length {
+                    false -> true,
+                    true -> {
+                        let fact: Condition = comparison(state, @rows[position], 0, 0);
+                        transition fact.left.literal && fact.right.literal {
+                            true -> true,
+                            false -> any_constant(state, rows, count, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine any_pair(
+        state: @Analysis,
+        rows: @[|ir|::SelectedInstructionEntry],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= LISTED
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true -> {
+                let position: u64 = state.compares[index];
+                transition position < rows.length {
+                    false -> true,
+                    true -> {
+                        let fact: Condition = comparison(state, @rows[position], 0, 0);
+                        transition matches_earlier(state, rows, @fact, index, 0) {
+                            true -> true,
+                            false -> any_pair(state, rows, count, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine matches_earlier(
+        state: @Analysis,
+        rows: @[|ir|::SelectedInstructionEntry],
+        fact: @Condition,
+        limit: u64,
+        index: u64
+    ) -> bool8
+        requires index <= limit && limit <= LISTED
+        terminates by limit - index {
+        transition index < limit {
+            false -> false,
+            true -> {
+                let position: u64 = state.compares[index];
+                transition position < rows.length {
+                    false -> true,
+                    true -> {
+                        let earlier: Condition = comparison(state, @rows[position], 0, 0);
+                        transition agree(fact, @earlier, state.query) {
+                            true -> true,
+                            false -> matches_earlier(state, rows, fact, limit, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine agree(
-    a: Condition,
-    b: Condition,
+    a: @Condition,
+    b: @Condition,
     query: Query
 ) -> bool8 {
     match {
@@ -146,65 +266,76 @@ machine agree(
 }
 
 machine depends_on(
-    facts: Condition,
+    facts: @Condition,
     reg: u64
 ) -> bool8 {
     (!facts.left.literal && facts.left.value == reg) || (!facts.right.literal && facts.right.value == reg)
 }
 
+// Carries the comparison in `facts` across one block. Rows that neither
+// compare nor end a known comparison leave it untouched.
 machine transfer(
     state: @Analysis,
     rows: @mutable [|ir|::SelectedInstructionEntry],
     i: u64,
     block: u64,
-    incoming: Condition,
+    facts: @mutable Condition,
     publish: bool8
-) -> Condition
+)
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
-        false -> incoming,
+        false -> {},
         true -> {
-            let inst: |ir|::SelectedInstructionEntry = rows[i];
-            let op: u8 = inst.opcode;
-            let next: Condition = match {
-                |flags|::scalar_compare(inst) && inst.auxiliary_kind == |ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0 -> {
+            let inst: @|ir|::SelectedInstructionEntry = @rows[i];
+            match is_plain_compare(inst) {
+                true -> {
                     let candidate: Condition = comparison(state, inst, block, i);
-                    match publish && agree(incoming, candidate, state.query) {
+                    match publish && agree(facts, @candidate, state.query) {
                         true -> {
                             rows[i] = |ir|::SelectedInstructionEntry { opcode: |ir|::SEL_OP_NOP, .. };
                         },
                         false -> {}
                     };
-                    candidate
+                    $facts = candidate;
                 },
-                |flags|::clobbers(inst) -> Condition { .. },
-                |uses|::writes_destination(op) && depends_on(incoming, inst.destination_vreg) -> Condition { .. },
-                inst.high_result_vreg != 0 && depends_on(incoming, inst.high_result_vreg) -> Condition { .. },
-                _ -> incoming
+                false -> {
+                    facts.known = facts.known && !ends_comparison(facts, inst);
+                }
             };
-            transfer(state, rows, i + 1, block, next, publish)
+            transfer(state, rows, i + 1, block, facts, publish)
         }
     }
+}
+
+machine ends_comparison(
+    facts: @Condition,
+    inst: @|ir|::SelectedInstructionEntry
+) -> bool8 {
+    |flags|::row_clobbers(inst) || (|uses|::writes_destination(inst.opcode) && depends_on(facts, inst.destination_vreg)) || (inst.high_result_vreg != 0
+        && depends_on(facts, inst.high_result_vreg))
 }
 
 machine offer(
     state: @mutable Analysis,
     target: u64,
     count: u64,
-    facts: Condition
+    facts: @Condition
 ) -> bool8 {
     let tail: u64 = state.tail;
     transition {
         target >= count || target >= BLOCKS -> false,
-        state.reached[target] && (!state.input[target].known || agree(state.input[target], facts, state.query)) -> true,
+        state.reached[target] && (!state.input[target].known || agree(@state.input[target], facts, state.query)) -> true,
         tail >= 2 * BLOCKS -> false,
         _ -> {
-            state.input[target] = match
-            state.reached[target] {
-                true -> Condition { .. }, false -> facts
-            }
-            ;
+            match state.reached[target] {
+                true -> {
+                    state.input[target].known = false;
+                },
+                false -> {
+                    state.input[target] = $facts;
+                }
+            };
             state.reached[target] = true;
             state.queue[tail] = target as u32;
             state.tail = tail + 1;
@@ -231,7 +362,7 @@ machine solve(
             transition {
                 local >= spans.length || local >= BLOCKS || start + local >= BLOCKS -> false,
                 _ -> {
-                    let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+                    let block: @|ir|::SelectedBlockEntry = @program.blocks[start + local];
                     let first: u64 = block.instructions_start;
                     let len: u64 = block.instructions_len;
                     let slot: u64 = spans[local].successor_start as u64;
@@ -240,10 +371,11 @@ machine solve(
                         first > |ir|::MAX_SELECTED_INSTRUCTIONS || len > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
-                            let output: Condition = transfer(state, @mutable program.instructions[first..first + len], 0, local, state.input[local], false);
+                            mutable output: Condition = state.input[local];
+                            transfer(state, @mutable program.instructions[first..first + len], 0, local, @mutable output, false);
                             transition {
-                                arms >= 1 && slot < targets.length && !offer(state, targets[slot] as u64, spans.length, output) -> false,
-                                arms == 2 && slot + 1 < targets.length && !offer(state, targets[slot + 1] as u64, spans.length, output) -> false,
+                                arms >= 1 && slot < targets.length && !offer(state, targets[slot] as u64, spans.length, @output) -> false,
+                                arms == 2 && slot + 1 < targets.length && !offer(state, targets[slot + 1] as u64, spans.length, @output) -> false,
                                 _ -> solve(program, start, spans, targets, state, head + 1)
                             }
                         }
@@ -269,7 +401,7 @@ machine visit_blocks(
         local >= BLOCKS || start + local >= BLOCKS -> false,
         publish && !state.reached[local] -> visit_blocks(program, start, count, state, local + 1, publish),
         _ -> {
-            let block: |ir|::SelectedBlockEntry = program.blocks[start + local];
+            let block: @|ir|::SelectedBlockEntry = @program.blocks[start + local];
             let first: u64 = block.instructions_start;
             let len: u64 = block.instructions_len;
             transition {
@@ -279,13 +411,11 @@ machine visit_blocks(
                         false -> {
                             state.reached[local] = false;
                             state.input[local] = Condition { .. };
-                            match !(state.query in Query::Redundant) {
-                                true -> index_definitions(state, @program.instructions[first..first + len], 0),
-                                false -> {}
-                            };
+                            index_rows(state, @program.instructions[first..first + len], first, 0);
                         },
                         true -> {
-                            _ = transfer(state, @mutable program.instructions[first..first + len], 0, local, state.input[local], true);
+                            mutable facts: Condition = state.input[local];
+                            transfer(state, @mutable program.instructions[first..first + len], 0, local, @mutable facts, true);
                         }
                     };
                     visit_blocks(program, start, count, state, local + 1, publish)
@@ -305,7 +435,7 @@ machine save_incoming(
     transition i < incoming.length {
         false -> true,
         true -> {
-            let fact: Condition = state.input[i];
+            let fact: @Condition = @state.input[i];
             incoming[i] = match
             state.reached[i] && fact.known && fact.left.literal && fact.right.literal {
                 true -> ConstantFlags { known: true, left: fact.left.value, right: fact.right.value }, false -> ConstantFlags { .. }
@@ -343,12 +473,16 @@ public machine analyze(
     state.query = query;
     state.tail = 0;
     state.parameters = parameters;
+    state.compare_count = 0;
     let epoch: u64 = state.epoch;
     transition {
         epoch == 18446744073709551615u64 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
         !begin(program, start, spans.length, state, epoch) -> false,
-        !offer(state, entry, spans.length, Condition { .. }) -> false,
+        !can_answer(state, @program.instructions[..]) ->
+            // No block has been reached yet, so every incoming fact is unknown.
+            !(query in Query::Reaching) || (incoming.length <= BLOCKS && save_incoming(state, incoming, 0)),
+        !offer(state, entry, spans.length, @Condition { .. }) -> false,
         !solve(program, start, spans, targets, state, 0) -> false,
         (query in Query::Reaching) && incoming.length <= BLOCKS -> save_incoming(state, incoming, 0),
         _ -> visit_blocks(program, start, spans.length, state, 0, true)

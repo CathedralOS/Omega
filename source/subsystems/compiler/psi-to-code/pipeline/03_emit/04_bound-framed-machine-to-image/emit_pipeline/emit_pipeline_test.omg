@@ -351,21 +351,21 @@ public machine test_arm64_external_calls(
         call_arg_count: 3,
         ..
     };
-    let count: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
+    let count: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state);
     require_ok(count == 20 && read_le_u32_test(@bytes[..], 0) == 0xD2800808u32 && read_le_u32_test(@bytes[..], 16) == 0xD4000001u32);
     require_ok(state.slot_call_count == 0);
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..19], @call, 0, state) == |text|::INVALID_OFFSET);
     call.call_arg_count = 7;
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state) == |text|::INVALID_OFFSET);
     bufs.bound.external_imports.entries[0].is_process_exit = true;
     bufs.bound.external_imports.entries[0].param_count = 1;
     bufs.bound.external_imports.has_process_exit = true;
     call.call_arg_count = 1;
-    let exit: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
+    let exit: u64 = |arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state);
     require_ok(exit == 16 && read_le_u32_test(@bytes[..], 0) == 0x2A0003E0u32 && read_le_u32_test(@bytes[..], 4) == 0xD2800BC8u32);
     require_ok(read_le_u32_test(@bytes[..], 8) == 0xD4000001u32 && read_le_u32_test(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
-    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@mutable bufs.workspace.slot_calls[..0], @bufs.bound.external_imports, @mutable bytes[..], @call, 0, state) == |text|::INVALID_OFFSET);
     mutable site: [u8; 12] = |thk|::arm64_slot_call();
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |thk|::THUNK_OK);
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |thk|::THUNK_OK);

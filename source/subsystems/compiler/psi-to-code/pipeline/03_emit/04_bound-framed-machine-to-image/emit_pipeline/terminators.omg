@@ -120,7 +120,7 @@ machine encode_terminator(
     emitted_block_count: u64,
     has_next_block: bool8,
     next_block_id: u64,
-    term: |bound_ir|::BoundTerminatorEntry,
+    term: @|bound_ir|::BoundTerminatorEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
@@ -739,17 +739,7 @@ machine encode_terminator(
                                         true -> {
                                             // mov edi, eax (89 c7); mov eax, 231 (b8 e7 00 00 00); syscall (0f 05); ud2 (0f 0b)
                                             let seq: [u8; 11] = [
-                                                137u8,
-                                                199u8,
-                                                184u8,
-                                                231u8,
-                                                0u8,
-                                                0u8,
-                                                0u8,
-                                                15u8,
-                                                5u8,
-                                                15u8,
-                                                11u8
+                                                137u8, 199u8, 184u8, 231u8, 0u8, 0u8, 0u8, 15u8, 5u8, 15u8, 11u8
                                             ];
                                             |text|::append_text_slice(@seq[..], 11u64, after_epi, text_store)
                                         },
