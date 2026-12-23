@@ -771,7 +771,6 @@ fn select(name: &str, plan: &AbstractOperationPlan, target: TargetOperationPlan)
         &target,
         &unit,
         BoundaryOriginFacts {
-            program_entry: None,
             installation: None,
             target_context: None,
             module: &module,

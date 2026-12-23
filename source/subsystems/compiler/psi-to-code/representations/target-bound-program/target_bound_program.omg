@@ -1,7 +1,7 @@
 // Canonical entry point and facade for `target_bound_program`.
 //
 // Directory map:
-// - `entry/`: `entry_call`, `entry_settlement`, `execution_preparation`
+// - `entry/`: `entry_settlement`, `execution_preparation`
 // - `reach_and_bindings/`: `bound_reach`, `builtins`, `provider_bindings`,
 //   `scalar_demand`
 // - Sub-packages: `execution-reach/` (`native_execution_reach`),
@@ -12,10 +12,8 @@ use {native_execution_reach}/reach.omg as er;
 use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
 use {target_bound_proposal}/native_proposal.omg as prop;
 use {target_bound_proposal}/proposal.omg as prop_entry;
-use entry/entry_call.omg as ec;
 use entry/entry_settlement.omg as es;
 use entry/execution_preparation.omg as ep;
-use reach_and_bindings/bound_reach.omg as br;
 use reach_and_bindings/builtins.omg as blt;
 use reach_and_bindings/provider_bindings.omg as pb;
 use reach_and_bindings/scalar_demand.omg as sd;
@@ -62,21 +60,11 @@ public machine tbp_validate_comparison_scope(
     |prop_entry|::prop_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
 
-public machine tbp_empty_scope_source(
-) -> |br|::NativeScopeSource {
-    |br|::empty_scope_source()
-}
-
 public machine tbp_builtin_belongs_to(
     builtin: |blt|::SelectedCompilerBuiltin,
     selection_digest: u64
 ) -> bool8 {
     |blt|::builtin_belongs_to(builtin, selection_digest)
-}
-
-public machine tbp_empty_selected_entry_call(
-) -> |ec|::SelectedProgramEntryCall {
-    |ec|::empty_selected_entry_call()
 }
 
 public machine tbp_validate_semantic_source_pairing(

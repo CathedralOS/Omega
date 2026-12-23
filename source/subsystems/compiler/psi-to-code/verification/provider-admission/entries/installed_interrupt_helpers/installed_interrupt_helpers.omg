@@ -10,7 +10,6 @@ public const MAX_OPS: u64 = 16;
 public const MAX_REGS: u64 = 8;
 public const MAX_CALLBACKS: u64 = 8;
 public const MAX_HELPERS: u64 = 8;
-public const MAX_CALLS: u64 = 8;
 
 public const OP_OTHER: u64 = 0;
 public const OP_BOUNDARY_CALL: u64 = 1;
@@ -110,12 +109,6 @@ public data ProgramProviderContext [copy] {
 public data BoundaryCallPair [copy] {
     boundary_id: u64;
     machine_id: u64;
-}
-
-public data SyncCallGraphResult [copy] {
-    status: u64;
-    call_count: u64;
-    calls: [BoundaryCallPair; 8];
 }
 
 machine validate_ops_loop(
@@ -534,206 +527,11 @@ public machine require_program_provider_context(
     }
 }
 
-machine contains_u64(
-    values: @[u64],
-    value_count: u64,
-    target: u64,
-    value_index: u64
-) -> bool8
-    requires value_count <= values.length && value_index <= value_count
-    terminates by value_count - value_index {
-    transition value_index < value_count {
-        true ->
-            match values[value_index] == target {
-                true -> true,
-                _ -> contains_u64(values, value_count, target, value_index + 1)
-            },
-        _ -> false
-    }
-}
-
-machine check_members_and_filter_loop(
-    installed: @[BoundaryCallPair],
-    installed_count: u64,
-    has_target_members: u64,
-    target_machines: @[u64],
-    target_machine_count: u64,
-    has_bridge: u64,
-    bridge_boundary: u64,
-    call_index: u64,
-    out_calls: @mutable [BoundaryCallPair],
-    out_count: u64
-) -> u64
-    requires installed_count <= installed.length
-        && installed_count <= out_calls.length
-        && installed_count <= MAX_CALLS
-        && target_machine_count <= target_machines.length
-        && call_index <= installed_count
-        && out_count <= call_index
-    ensures result <= MAX_CALLS + 1
-    terminates by installed_count - call_index {
-    transition call_index < installed_count {
-        true -> {
-            let pair: BoundaryCallPair = installed[call_index];
-            match has_target_members == 1 && !contains_u64(target_machines, target_machine_count, pair.machine_id, 0) {
-                true -> MAX_CALLS + 1,
-                _ ->
-                    match has_bridge == 1 && pair.boundary_id == bridge_boundary {
-                        true ->
-                            check_members_and_filter_loop(
-                                installed,
-                                installed_count,
-                                has_target_members,
-                                target_machines,
-                                target_machine_count,
-                                has_bridge,
-                                bridge_boundary,
-                                call_index + 1,
-                                out_calls,
-                                out_count
-                            ),
-                        _ -> {
-                            out_calls[out_count] = pair;
-                            check_members_and_filter_loop(
-                                installed,
-                                installed_count,
-                                has_target_members,
-                                target_machines,
-                                target_machine_count,
-                                has_bridge,
-                                bridge_boundary,
-                                call_index + 1,
-                                out_calls,
-                                out_count + 1
-                            )
-                        }
-                    }
-            }
-        },
-        _ -> out_count
-    }
-}
-
-public machine build_synchronous_provider_calls(
-    artifact_psi: u64,
-    profile: u64,
-    has_target_members: u64,
-    target_members_psi: u64,
-    target_members_profile: u64,
-    target_machines: @[u64],
-    target_machine_count: u64,
-    has_installation: u64,
-    installation_psi: u64,
-    installed: @[BoundaryCallPair],
-    installed_count: u64,
-    has_bridge: u64,
-    bridge: BoundaryCallPair
-) -> SyncCallGraphResult {
-    mutable graph: SyncCallGraphResult;
-    match has_target_members > 1 || has_installation > 1 || has_bridge > 1 {
-        true -> {
-            graph.status = ERR_GRAPH_INVALID_INPUT;
-            graph
-        },
-        _ ->
-            match target_machine_count > MAX_CALLS || target_machine_count > target_machines.length || installed_count > MAX_CALLS || installed_count > installed.length {
-                true -> {
-                    graph.status = ERR_GRAPH_CAPACITY;
-                    graph
-                },
-                _ ->
-                    match has_target_members == 1 && (target_members_psi != artifact_psi || target_members_profile != profile) {
-                        true -> {
-                            graph.status = ERR_GRAPH_TARGET_MISMATCH;
-                            graph
-                        },
-                        _ ->
-                            match has_installation == 1 && installation_psi != artifact_psi {
-                                true -> {
-                                    graph.status = ERR_GRAPH_INSTALL_MISMATCH;
-                                    graph
-                                },
-                                _ -> {
-                                    let active_installed_count: u64 = match has_installation == 1 {
-                                        true -> installed_count,
-                                        _ -> 0
-                                    };
-                                    match active_installed_count == 0 {
-                                        true -> {
-                                            match has_bridge == 1 {
-                                                true -> {
-                                                    graph.calls[0] = bridge;
-                                                    graph.call_count = 1;
-                                                },
-                                                _ -> {}
-                                            };
-                                            graph.status = IIH_OK;
-                                            graph
-                                        },
-                                        _ -> {
-                                            let kept_count: u64 = check_members_and_filter_loop(
-                                                installed,
-                                                active_installed_count,
-                                                has_target_members,
-                                                target_machines,
-                                                target_machine_count,
-                                                has_bridge,
-                                                bridge.boundary_id,
-                                                0,
-                                                @mutable graph.calls[..],
-                                                0
-                                            );
-                                            match kept_count > MAX_CALLS {
-                                                true -> {
-                                                    graph.status = ERR_GRAPH_TARGET_MEMBER_ABSENT;
-                                                    graph
-                                                },
-                                                _ ->
-                                                    match has_bridge == 1 {
-                                                        true ->
-                                                            match kept_count < MAX_CALLS {
-                                                                true -> {
-                                                                    graph.calls[kept_count] = bridge;
-                                                                    graph.call_count = kept_count + 1;
-                                                                    graph.status = IIH_OK;
-                                                                    graph
-                                                                },
-                                                                _ -> {
-                                                                    graph.status = ERR_GRAPH_CAPACITY;
-                                                                    graph
-                                                                }
-                                                            },
-                                                        _ -> {
-                                                            graph.call_count = kept_count;
-                                                            graph.status = IIH_OK;
-                                                            graph
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-            }
-    }
-}
-
-// =========================================================================
-// Unbounded O(n log n) heapsort + O(log n) binary-search APIs
-// (lifts MAX_OPS=16, MAX_REGS=8, MAX_CALLBACKS=8, MAX_HELPERS=8, MAX_CALLS=8).
-// =========================================================================
-
 public data UnboundedPreparedHelpersResult [copy] {
     status: u64;
     psi: u64;
     cohort_psi: u64;
     answer_count: u64;
-}
-
-public data UnboundedSyncCallGraphResult [copy] {
-    status: u64;
-    call_count: u64;
 }
 
 machine init_index_sequence(
@@ -1811,150 +1609,47 @@ machine sorted_u64_contains(
     found_index < value_count && values[found_index] == target
 }
 
-machine filter_installed_calls_unbounded(
-    installed: @[BoundaryCallPair],
-    has_target_members: u64,
-    sorted_targets: @[u64],
-    target_count: u64,
-    has_bridge: u64,
-    bridge_boundary: u64,
-    call_index: u64,
-    out_calls: @mutable [BoundaryCallPair],
-    out_count: u64
-) -> UnboundedSyncCallGraphResult
-    requires target_count <= sorted_targets.length && call_index <= installed.length && out_count <= out_calls.length
-    ensures result.call_count <= out_calls.length
-    terminates by installed.length - call_index {
-    transition call_index < installed.length {
-        true -> {
-            let pair: BoundaryCallPair = installed[call_index];
-            match has_target_members == 1u64 && !sorted_u64_contains(sorted_targets, target_count, pair.machine_id) {
-                true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_TARGET_MEMBER_ABSENT, call_count: 0u64 },
-                false ->
-                    match has_bridge == 1u64 && pair.boundary_id == bridge_boundary {
-                        true ->
-                            filter_installed_calls_unbounded(
-                                installed,
-                                has_target_members,
-                                sorted_targets,
-                                target_count,
-                                has_bridge,
-                                bridge_boundary,
-                                call_index + 1u64,
-                                out_calls,
-                                out_count
-                            ),
-                        false ->
-                            match out_count < out_calls.length {
-                                false -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_CAPACITY, call_count: 0u64 },
-                                true -> {
-                                    out_calls[out_count] = pair;
-                                    filter_installed_calls_unbounded(
-                                        installed,
-                                        has_target_members,
-                                        sorted_targets,
-                                        target_count,
-                                        has_bridge,
-                                        bridge_boundary,
-                                        call_index + 1u64,
-                                        out_calls,
-                                        out_count + 1u64
-                                    )
-                                }
-                            }
-                    }
-            }
-        },
-        false -> UnboundedSyncCallGraphResult { status: IIH_OK, call_count: out_count }
-    }
-}
-
-public machine build_synchronous_provider_calls_unbounded(
+// Admission publishes one row per boundary in ascending order. Verify those
+// rows in place so a second call array cannot replace or shadow any callee.
+public machine validate_synchronous_provider_calls(
     artifact_psi: u64,
     profile: u64,
-    has_target_members: u64,
+    has_target_members: bool8,
     target_members_psi: u64,
     target_members_profile: u64,
     target_machines: @[u64],
-    has_installation: u64,
     installation_psi: u64,
     installed: @[BoundaryCallPair],
-    has_bridge: u64,
-    bridge: BoundaryCallPair,
-    sorted_target_scratch: @mutable [u64],
-    out_calls: @mutable [BoundaryCallPair]
-) -> UnboundedSyncCallGraphResult {
-    match has_target_members > 1u64 || has_installation > 1u64 || has_bridge > 1u64 {
-        true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_INVALID_INPUT, call_count: 0u64 },
-        false ->
-            match has_target_members == 1u64 && sorted_target_scratch.length < target_machines.length {
-                true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_CAPACITY, call_count: 0u64 },
-                false ->
-                    match has_target_members == 1u64 && (target_members_psi != artifact_psi || target_members_profile != profile) {
-                        true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_TARGET_MISMATCH, call_count: 0u64 },
-                        false ->
-                            match has_installation == 1u64 && installation_psi != artifact_psi {
-                                true -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_INSTALL_MISMATCH, call_count: 0u64 },
-                                false ->
-                                    match has_installation == 0u64 || installed.length == 0u64 {
-                                        true ->
-                                            match has_bridge == 1u64 {
-                                                true ->
-                                                    match out_calls.length >= 1u64 {
-                                                        true -> {
-                                                            out_calls[0u64] = bridge;
-                                                            UnboundedSyncCallGraphResult { status: IIH_OK, call_count: 1u64 }
-                                                        },
-                                                        false -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_CAPACITY, call_count: 0u64 }
-                                                    },
-                                                false -> UnboundedSyncCallGraphResult { status: IIH_OK, call_count: 0u64 }
-                                            },
-                                        false -> {
-                                            let target_count: u64 = match has_target_members == 1u64 {
-                                                true -> {
-                                                    let machine_count: u64 = target_machines.length;
-                                                    copy_u64_slice(target_machines, sorted_target_scratch, machine_count, 0u64);
-                                                    match machine_count > 1u64 && !u64_slice_is_sorted(@sorted_target_scratch[..], machine_count, 0u64) {
-                                                        true -> {
-                                                            build_u64_heap(sorted_target_scratch, machine_count / 2u64, machine_count);
-                                                            drain_u64_heap(sorted_target_scratch, machine_count);
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    machine_count
-                                                },
-                                                false -> 0u64
-                                            };
-                                            let filtered: UnboundedSyncCallGraphResult = filter_installed_calls_unbounded(
-                                                installed,
-                                                has_target_members,
-                                                @sorted_target_scratch[..],
-                                                target_count,
-                                                has_bridge,
-                                                bridge.boundary_id,
-                                                0u64,
-                                                out_calls,
-                                                0u64
-                                            );
-                                            match filtered.status != IIH_OK {
-                                                true -> filtered,
-                                                false ->
-                                                    match has_bridge == 1u64 {
-                                                        true ->
-                                                            match filtered.call_count < out_calls.length {
-                                                                true -> {
-                                                                    out_calls[filtered.call_count] = bridge;
-                                                                    UnboundedSyncCallGraphResult { status: IIH_OK, call_count: filtered.call_count + 1u64 }
-                                                                },
-                                                                false -> UnboundedSyncCallGraphResult { status: ERR_GRAPH_CAPACITY, call_count: 0u64 }
-                                                            },
-                                                        false -> filtered
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            }
+    sorted_target_scratch: @mutable [u64]
+) -> u64 {
+    let n: u64 = target_machines.length;
+    transition {
+        has_target_members && (target_members_psi != artifact_psi || target_members_profile != profile) -> ERR_GRAPH_TARGET_MISMATCH,
+        installation_psi != artifact_psi -> ERR_GRAPH_INSTALL_MISMATCH,
+        !has_target_members || installed.length == 0 || u64_slice_is_sorted(target_machines, n, 0) ->
+            validate(installed, target_machines, has_target_members, 0),
+        n > sorted_target_scratch.length -> ERR_GRAPH_CAPACITY,
+        _ -> {
+            copy_u64_slice(target_machines, sorted_target_scratch, n, 0);
+            build_u64_heap(sorted_target_scratch, n / 2, n);
+            drain_u64_heap(sorted_target_scratch, n);
+            validate(installed, @sorted_target_scratch[..n], true, 0)
+        }
+    }
+
+    machine validate(
+        calls: @[BoundaryCallPair],
+        targets: @[u64],
+        check_members: bool8,
+        i: u64
+    ) -> u64
+        requires i <= calls.length
+        terminates by calls.length - i {
+        transition {
+            i == calls.length -> IIH_OK,
+            i > 0 && calls[i - 1].boundary_id >= calls[i].boundary_id -> ERR_GRAPH_INVALID_INPUT,
+            check_members && !sorted_u64_contains(targets, targets.length, calls[i].machine_id) -> ERR_GRAPH_TARGET_MEMBER_ABSENT,
+            _ -> validate(calls, targets, check_members, i + 1)
+        }
     }
 }

@@ -486,7 +486,7 @@
 2 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/arguments.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/fixups.rs
 6 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/foreign_plans.rs
-7 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal.rs
+5 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal.rs
 10 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/internal_plans.rs
 5 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/calls/origins.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/machine-code/src/encoding/branch_encoding.rs
@@ -643,7 +643,7 @@
 4 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/facts/execution_facts.rs
 2 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/facts/provenance.rs
 10 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/foreign_calls.rs
-5 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/operation_records.rs
+3 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/operation_records.rs
 12 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/scalar_operands.rs
 1 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/storage.rs
 25 source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/operations/values.rs

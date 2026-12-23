@@ -1080,11 +1080,6 @@ mod incoming_calls {
     ) -> bool {
         match origin {
             target_operations::NativeCallOrigin::Authored => false,
-            target_operations::NativeCallOrigin::ProgramEntry {
-                boundary: actual,
-                entry,
-                ..
-            } => *actual == boundary && *entry == callee,
             target_operations::NativeCallOrigin::InstalledProvider {
                 boundary: actual,
                 provider,

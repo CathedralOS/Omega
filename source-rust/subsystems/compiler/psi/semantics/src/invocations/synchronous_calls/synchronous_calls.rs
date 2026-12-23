@@ -68,7 +68,6 @@ pub struct SynchronousCallClosure<'module> {
 pub struct SynchronousCallGraph<'module> {
     module: &'module TerminalModule,
     machine_slots: Cow<'module, MachineSlots>, // Dense ID-to-index lookup; borrowed when constructed via `shared`.
-    entry_bridge: Option<(BoundaryMachineId, MachineId)>, // Optional single boundary-to-entry override checked before `boundary_calls`.
     boundary_calls: Vec<(BoundaryMachineId, MachineId)>, // Sorted by `BoundaryMachineId`, strictly unique keys.
     callable_values: CallableValueSource<'module>, // Lazily built/bound callable-value table; invalidated by `with_boundary_calls`.
 }
@@ -127,15 +126,11 @@ impl<'module> SynchronousCallGraph<'module> {
         module.machines.get(self.machine_slots.slot(identity)?)
     }
 
-    pub fn new(
-        module: &'module TerminalModule,
-        entry_bridge: Option<(BoundaryMachineId, MachineId)>,
-    ) -> Result<Self, String> {
+    pub fn new(module: &'module TerminalModule) -> Result<Self, String> {
         let machine_slots = MachineSlots::new(module).map_err(repeated_machine)?;
         Ok(Self {
             module,
             machine_slots: Cow::Owned(machine_slots),
-            entry_bridge,
             boundary_calls: Vec::new(),
             callable_values: CallableValueSource::Built(OnceLock::new()),
         })
@@ -147,7 +142,6 @@ impl<'module> SynchronousCallGraph<'module> {
         Self {
             module: analyses.module(),
             machine_slots: Cow::Borrowed(analyses.machine_slots()),
-            entry_bridge: None,
             boundary_calls: Vec::new(),
             callable_values: CallableValueSource::Shared {
                 analyses,
@@ -191,9 +185,6 @@ impl<'module> SynchronousCallGraph<'module> {
         if let Some(worker) = crate::calls::owned_activation::step_worker(self.module, declaration)?
         {
             return Ok(Some(worker));
-        }
-        if let Some((_, entry)) = self.entry_bridge.filter(|(head, _)| *head == boundary) {
-            return Ok(Some(entry));
         }
         let callee = self
             .boundary_calls
@@ -433,7 +424,7 @@ mod tests {
     #[test]
     fn closure_refuses_absent_machines_boundaries_and_selected_bodies() {
         let module = TerminalModule::declarations();
-        let graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let graph = SynchronousCallGraph::new(&module).unwrap();
         let empty = graph.from_callables([]).unwrap();
         assert!(empty.machines.is_empty());
         assert!(empty.boundaries.is_empty());

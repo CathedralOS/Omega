@@ -360,7 +360,7 @@ mod tests {
         ];
         module.machines.push(machine);
 
-        let graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let graph = SynchronousCallGraph::new(&module).unwrap();
         let reach = graph
             .service_reach_from(MachineId::new(1).unwrap(), &[])
             .unwrap();
@@ -392,7 +392,7 @@ mod tests {
         ];
         module.machines.push(machine);
 
-        let graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let graph = SynchronousCallGraph::new(&module).unwrap();
         let error = graph
             .service_reach_from(MachineId::new(1).unwrap(), &[])
             .unwrap_err();
@@ -445,7 +445,7 @@ mod tests {
         ];
         module.machines = vec![root, provider_one, provider_two];
 
-        let graph = SynchronousCallGraph::new(&module, None)
+        let graph = SynchronousCallGraph::new(&module)
             .unwrap()
             .with_boundary_calls([
                 (first, MachineId::new(2).unwrap()),
@@ -519,7 +519,7 @@ mod tests {
 
         // Omitting the transitive grandparent exceeds the ceiling.
         let missing_grandparent = build_module(vec![parent, child]);
-        let graph = SynchronousCallGraph::new(&missing_grandparent, None)
+        let graph = SynchronousCallGraph::new(&missing_grandparent)
             .unwrap()
             .with_boundary_calls([(boundary, provider.id)])
             .unwrap();
@@ -531,7 +531,7 @@ mod tests {
 
         // Non-canonical (unsorted) ceiling is rejected even when containing all services.
         let unsorted_ceiling = build_module(vec![child, grandparent, parent]);
-        let graph = SynchronousCallGraph::new(&unsorted_ceiling, None)
+        let graph = SynchronousCallGraph::new(&unsorted_ceiling)
             .unwrap()
             .with_boundary_calls([(boundary, provider.id)])
             .unwrap();
@@ -540,7 +540,7 @@ mod tests {
 
         // Canonical ceiling containing child + parent + grandparent succeeds.
         let valid = build_module(vec![grandparent, parent, child]);
-        let graph = SynchronousCallGraph::new(&valid, None)
+        let graph = SynchronousCallGraph::new(&valid)
             .unwrap()
             .with_boundary_calls([(boundary, provider.id)])
             .unwrap();

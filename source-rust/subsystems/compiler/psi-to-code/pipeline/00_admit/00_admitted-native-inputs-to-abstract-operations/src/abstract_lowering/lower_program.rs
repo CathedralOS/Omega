@@ -76,7 +76,7 @@ use selected_input::{
     ArtifactLoweringError, NativeExecutionSelection, TerminalAccessViewEstablishment,
 };
 use target_bound_program::entry_settlement::{
-    NativeProgramEntrySettlement, SelectedProgramEntryCall, ValidatedNativeProgramEntrySettlement,
+    NativeProgramEntrySettlement, ValidatedNativeProgramEntrySettlement,
     validate_native_program_entry_settlement,
 };
 use target_bound_program::{BoundNativeCallable, NativeExecutionScope, SelectedProviderAdapter};

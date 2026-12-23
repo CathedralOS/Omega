@@ -115,7 +115,6 @@ impl TargetOperationsForReplay {
 /// Exact boundary sources used to verify one target execution plan.
 #[derive(Debug, Clone, Copy)]
 pub struct BoundaryOriginFacts<'a> {
-    pub program_entry: Option<target_operations::ProgramEntryOrigin>,
     pub installation: Option<&'a AdmittedProviderInstallation>,
     pub target_context: Option<&'a psi_target_layouts::TerminalTargetContext>,
     pub module: &'a terminal_psi::TerminalModule,
@@ -127,13 +126,6 @@ impl<'a> BoundaryOriginFacts<'a> {
         installation: Option<&'a AdmittedProviderInstallation>,
     ) -> Self {
         Self {
-            program_entry: input.program_entry().map(|call| {
-                target_operations::ProgramEntryOrigin {
-                    boundary: call.boundary(),
-                    entry: call.entry(),
-                    source_signature: call.source_signature(),
-                }
-            }),
             installation,
             target_context: input.target_context(),
             module: input.module(),

@@ -200,7 +200,7 @@ pub use admission::{
     AdmittedNativeCallableAuthority, AdmittedNativeProviders, ProviderExecutionEvidence,
     admit_native_providers, admit_native_providers_with_analyses, realization_error,
 };
-pub use admission_source::{AdmissionSource, AdmittedProgramEntryCall, ComponentCallFacts};
+pub use admission_source::{AdmissionSource, ComponentCallFacts};
 pub use callback_entries::project_native_callback_arguments;
 pub use compiler_builtins::{
     AdmittedTerminalIntrinsics, CompilerIntrinsicPlanProvenance, SettledCompilerBuiltin,

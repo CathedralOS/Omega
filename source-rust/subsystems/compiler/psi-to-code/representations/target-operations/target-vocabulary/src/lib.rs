@@ -59,9 +59,7 @@ pub use operation_records::{
     TargetStructuralRuntimeIndex, atomic_storage_integer_type, atomic_storage_integer_type_closed,
 };
 pub use operations::descriptor_input::DescriptorInputGuard;
-pub use provenance::{
-    CallSiteOwner, InstallationCallRole, ProgramEntryOrigin, TerminalPsiProvenance,
-};
+pub use provenance::{CallSiteOwner, InstallationCallRole, TerminalPsiProvenance};
 pub use storage::{
     ScalarParameterLocation, TargetStructuralHomeLayout, TargetStructuralHomeOrigin,
     TargetStructuralHomeRequirement, TargetUnitScalarHomeRequirement,

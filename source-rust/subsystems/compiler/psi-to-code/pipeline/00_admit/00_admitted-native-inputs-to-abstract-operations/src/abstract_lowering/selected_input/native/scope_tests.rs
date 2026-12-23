@@ -170,7 +170,6 @@ fn prepare_at(
             providers: &[],
             plans: &build_providers::selections::SelectedProviderPlanFacts::default(),
             callbacks: &[],
-            entry_call: None,
         },
     )
 }
@@ -239,7 +238,6 @@ fn unit_identity_binds_admitted_values_and_target_even_when_the_body_is_identica
                 providers: &[],
                 plans: &plans,
                 callbacks: &[],
-                entry_call: None,
             },
         )
         .unwrap();

@@ -51,9 +51,6 @@ pub fn derive_native_scope(
         entry: binding.entry(),
         extra_roots: binding.extra_roots(),
         cohort_exits: &binding.selected_exit_boundaries(),
-        entry_call: binding
-            .entry_call()
-            .map(|call| (call.boundary(), call.entry())),
         adapters: binding.local_adapters(),
         callbacks: binding.callbacks(),
     })
@@ -87,7 +84,6 @@ struct ScopeInputs<'a> {
     entry: MachineId,
     extra_roots: &'a [MachineId],
     cohort_exits: &'a [BoundaryMachineId],
-    entry_call: Option<(BoundaryMachineId, MachineId)>,
     adapters: &'a [SelectedProviderAdapter],
     callbacks: &'a [provider_correspondence::callbacks::TerminalCallbackOccurrenceProposal],
 }
@@ -169,7 +165,6 @@ impl TargetReach {
             entry,
             extra_roots,
             cohort_exits,
-            entry_call,
             adapters: selected,
             callbacks,
         } = input;
@@ -276,13 +271,7 @@ impl TargetReach {
         pending.push((entry, false));
         pending.extend(extra_roots.iter().map(|&id| (id, false)));
         for &boundary in cohort_exits {
-            index.retain_boundary(
-                module,
-                entry_call,
-                &function_positions,
-                boundary,
-                &mut pending,
-            )?;
+            index.retain_boundary(module, &function_positions, boundary, &mut pending)?;
         }
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
@@ -452,7 +441,6 @@ impl TargetReach {
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,
-                                entry_call,
                                 &function_positions,
                                 *boundary,
                                 &mut pending,
@@ -591,13 +579,7 @@ impl TargetReach {
                     pending.push((invocation.callee, invocation.required_contract.is_none()));
                 }
                 if let Terminator::ExternalCompletion { boundary, .. } = block.terminator {
-                    index.retain_boundary(
-                        module,
-                        entry_call,
-                        &function_positions,
-                        boundary,
-                        &mut pending,
-                    )?;
+                    index.retain_boundary(module, &function_positions, boundary, &mut pending)?;
                 }
             }
         }
@@ -648,7 +630,6 @@ impl ScopeBoundaryIndex<'_> {
     fn retain_boundary(
         &mut self,
         module: &TerminalModule,
-        entry_call: Option<(BoundaryMachineId, MachineId)>,
         function_positions: &[(MachineId, usize)],
         boundary: BoundaryMachineId,
         pending: &mut Vec<(MachineId, bool)>,
@@ -668,10 +649,6 @@ impl ScopeBoundaryIndex<'_> {
             // and its callees in the image for a later step by this owner.
             pending.push((worker.shape().selected.entry_machine, false));
             self.prepared_workers.push(worker);
-            return Ok(());
-        }
-        if let Some(entry) = entry_call.filter(|(required, _)| *required == boundary) {
-            pending.push((entry.1, false));
             return Ok(());
         }
         if self.selected_by_req.is_empty() || self.candidates_by_boundary.is_empty() {

@@ -15,7 +15,6 @@ pub struct AdmissionSource<'a> {
     pub plan: &'a AbstractOperationPlan, // Lowered abstract operation plan whose `psi` matches `closed_module`.
     pub closed_module: &'a terminal_codec::ClosedTerminalModule,
     pub target_context: Option<&'a TerminalTargetContext>,
-    pub program_entry: Option<AdmittedProgramEntryCall>,
     pub private_entry_ram: &'a [psi_entry_memory::CheckedPrivateEntryRamRecipe],
 }
 
@@ -34,10 +33,6 @@ impl<'a> AdmissionSource<'a> {
 
     pub const fn target_context(&self) -> Option<&'a TerminalTargetContext> {
         self.target_context
-    }
-
-    pub const fn selected_program_entry_call(&self) -> Option<&AdmittedProgramEntryCall> {
-        self.program_entry.as_ref()
     }
 
     pub const fn private_entry_ram(&self) -> &'a [psi_entry_memory::CheckedPrivateEntryRamRecipe] {
@@ -91,27 +86,6 @@ impl ReachedOperations<'_> {
             reached.dedup();
         }
         reached
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AdmittedProgramEntryCall {
-    pub boundary: BoundaryMachineId,
-    pub entry: MachineId,
-    pub provider_plan: ProviderPlanDigest,
-}
-
-impl AdmittedProgramEntryCall {
-    pub const fn boundary(&self) -> BoundaryMachineId {
-        self.boundary
-    }
-
-    pub const fn entry(&self) -> MachineId {
-        self.entry
-    }
-
-    pub const fn provider_plan(&self) -> ProviderPlanDigest {
-        self.provider_plan
     }
 }
 

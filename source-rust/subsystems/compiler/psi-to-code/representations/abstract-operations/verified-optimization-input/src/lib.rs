@@ -35,9 +35,7 @@ mod inline_views;
 mod native_calls;
 pub mod reference_slots;
 pub mod stack_abi;
-pub use target_bound_program::{
-    NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
-};
+pub use target_bound_program::{NativeExecutionScope, ScopedProviderSelection};
 
 /// The selections used to construct the plan. They enter together so later
 /// provider admission cannot relabel the scalar values or reach used to lower it.
@@ -45,7 +43,6 @@ pub struct NativeLoweringSelection {
     pub target: TerminalTargetContext,
     pub x86_features: target::X86FeatureSet,
     pub scalar_applications: Option<AdmittedScalarApplications>,
-    pub entry_call: Option<SelectedProgramEntryCall>,
     pub scope: Option<std::sync::Arc<NativeExecutionScope>>,
     pub provider_closure: [u8; 32],
 }
@@ -61,7 +58,6 @@ pub struct VerifiedPsiOptimizationInput {
     native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>, // When present, bounds the exact machine reach and must match `selected_provider_closure`.
     selected_provider_closure: Option<[u8; 32]>, // SHA-256 digest of the closed provider selection.
     scalar_applications: Option<AdmittedScalarApplications>,
-    selected_program_entry_call: Option<SelectedProgramEntryCall>,
     plan: AbstractOperationPlan,
     context: VerifiedPsiOptimizationContext,
     admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
@@ -270,7 +266,6 @@ impl VerifiedPsiOptimizationInput {
             scalar_applications: None,
             boundary_calls: Default::default(),
             settled_entry: None,
-            selected_program_entry_call: None,
             admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort::empty(
                 plan.psi,
             ),
@@ -303,11 +298,7 @@ impl VerifiedPsiOptimizationInput {
             input.target_context = Some(selection.target);
             if let Some(scope) = &selection.scope {
                 input.require_native_scope(scope, selection.provider_closure)?;
-                if scope.entry_call() != selection.entry_call.as_ref() {
-                    return Err("native input changes its checked semantic entry call");
-                }
             }
-            input.selected_program_entry_call = selection.entry_call;
             input.scalar_applications = selection.scalar_applications;
             input.native_execution_scope = selection.scope;
             input.selected_provider_closure = Some(selection.provider_closure);
@@ -529,9 +520,6 @@ impl VerifiedPsiOptimizationInput {
         Ok(())
     }
 
-    pub const fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
-        self.selected_program_entry_call.as_ref()
-    }
     /// Split the verified input into its abstract plan and the admitted facts
     /// that authorize lowering it.
     pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
@@ -545,7 +533,6 @@ impl VerifiedPsiOptimizationInput {
             selected_provider_closure: self.selected_provider_closure,
             boundary_calls: self.boundary_calls,
             settled_entry: self.settled_entry,
-            program_entry: self.selected_program_entry_call,
             artifact: self.context.artifact,
             target_context: self.target_context,
             x86_features: self.x86_features,
@@ -638,7 +625,6 @@ pub struct AdmittedLoweringFacts {
     native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>,
     selected_provider_closure: Option<[u8; 32]>,
     artifact: psi_authorization::AdmittedTerminalArtifact,
-    program_entry: Option<SelectedProgramEntryCall>,
     target_context: Option<TerminalTargetContext>,
     x86_features: target::X86FeatureSet,
     native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
@@ -765,10 +751,6 @@ impl AdmittedLoweringFacts {
 
     pub const fn authorization(&self) -> &psi_authorization::AdmittedTerminalArtifact {
         &self.artifact
-    }
-
-    pub const fn program_entry(&self) -> Option<&SelectedProgramEntryCall> {
-        self.program_entry.as_ref()
     }
 
     pub const fn target_context(&self) -> Option<&TerminalTargetContext> {

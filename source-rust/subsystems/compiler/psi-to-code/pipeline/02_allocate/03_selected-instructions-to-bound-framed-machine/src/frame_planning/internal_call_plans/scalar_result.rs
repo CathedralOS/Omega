@@ -24,8 +24,7 @@ pub(super) fn result<'a>(
     let invalid = || Error::Mismatch("structural scalar call result differs from current source");
     let abstracted = source::function_facts(source, selected.machine)?;
     let installed_boundary = match &contract.call.source {
-        target_vocabulary::NativeCallOrigin::InstalledProvider { boundary, .. }
-        | target_vocabulary::NativeCallOrigin::ProgramEntry { boundary, .. } => Some(*boundary),
+        target_vocabulary::NativeCallOrigin::InstalledProvider { boundary, .. } => Some(*boundary),
         target_vocabulary::NativeCallOrigin::Authored => None,
     };
     let mut operations = abstracted.scalar_call_results.iter().filter_map(|row| {

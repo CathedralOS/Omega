@@ -1,5 +1,5 @@
 // 1:1 Omega port of `invocations/synchronous_calls/{synchronous_calls.rs, service_reach.rs, scalar_conditions.rs}`:
-// - `lookup_boundary_callee`: entry-bridge override + binary-searched boundary call map
+// - `lookup_boundary_callee`: step-worker resolution and installed provider calls
 // - `collect_synchronous_closure`: dual-space visited closure over machines and boundaries,
 //   stopping at installation-bound requirements
 // - `compute_service_reach_from`: concrete service union (declared + instruction + parent +
@@ -232,34 +232,16 @@ machine find_service_loop(
     }
 }
 
+// Prepared steps follow their worker even if a provider also names this boundary.
 public machine lookup_boundary_callee(
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
-    bindings: @[BoundaryBinding],
-    boundary: u64
-) -> LookupU64 {
-    match has_bridge && bridge_boundary == boundary {
-        true -> LookupU64 { found: true, value: bridge_machine },
-        false -> bsearch_binding(bindings, boundary, 0u64, bindings.length)
-    }
-}
-
-// Mirrors `synchronous_calls.rs::SynchronousCallGraph::boundary_callee` (`#24423`):
-// checks `step_worker` bindings first so prepared steps inherit the selected
-// worker's synchronous entry requirements before falling back to entry bridges.
-public machine lookup_boundary_callee_with_step_workers(
     step_workers: @[BoundaryBinding],
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
     bindings: @[BoundaryBinding],
     boundary: u64
 ) -> LookupU64 {
     let worker_lookup: LookupU64 = bsearch_binding(step_workers, boundary, 0u64, step_workers.length);
     match worker_lookup.found {
         true -> worker_lookup,
-        false -> lookup_boundary_callee(has_bridge, bridge_boundary, bridge_machine, bindings, boundary)
+        false -> bsearch_binding(bindings, boundary, 0, bindings.length)
     }
 }
 
@@ -312,9 +294,7 @@ machine closure_dfs(
     machines: @[MachineRow],
     boundaries: @[BoundaryRow],
     edges: @[CallableRef],
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
+    step_workers: @[BoundaryBinding],
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     visited_m: @mutable [bool8],
@@ -354,9 +334,7 @@ machine closure_dfs(
                                         machines,
                                         boundaries,
                                         edges,
-                                        has_bridge,
-                                        bridge_boundary,
-                                        bridge_machine,
+                                        step_workers,
                                         bindings,
                                         install_reqs,
                                         visited_m,
@@ -388,13 +366,7 @@ machine closure_dfs(
                                                     out_boundaries[out_b_len] = b_hit.value;
                                                     let next_b_len: u64 = out_b_len + 1u64;
                                                     let stopped: bool8 = bsearch_u64(install_reqs, item.id, 0u64, install_reqs.length);
-                                                    let callee: LookupU64 = lookup_boundary_callee(
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
-                                                        bindings,
-                                                        item.id
-                                                    );
+                                                    let callee: LookupU64 = lookup_boundary_callee(step_workers, bindings, item.id);
                                                     let next_p_len: u64 = match !stopped && callee.found {
                                                         true -> {
                                                             pending[top] = CallableRef { kind: CALLABLE_MACHINE, id: callee.value };
@@ -406,9 +378,7 @@ machine closure_dfs(
                                                         machines,
                                                         boundaries,
                                                         edges,
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
+                                                        step_workers,
                                                         bindings,
                                                         install_reqs,
                                                         visited_m,
@@ -449,9 +419,7 @@ machine closure_dfs(
                                                 machines,
                                                 boundaries,
                                                 edges,
-                                                has_bridge,
-                                                bridge_boundary,
-                                                bridge_machine,
+                                                step_workers,
                                                 bindings,
                                                 install_reqs,
                                                 visited_m,
@@ -499,9 +467,7 @@ machine closure_dfs(
                                                                         machines,
                                                                         boundaries,
                                                                         edges,
-                                                                        has_bridge,
-                                                                        bridge_boundary,
-                                                                        bridge_machine,
+                                                                        step_workers,
                                                                         bindings,
                                                                         install_reqs,
                                                                         visited_m,
@@ -540,9 +506,7 @@ public machine collect_synchronous_closure(
     machines: @[MachineRow],
     boundaries: @[BoundaryRow],
     edges: @[CallableRef],
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
+    step_workers: @[BoundaryBinding],
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     root_machine: u64,
@@ -567,9 +531,7 @@ public machine collect_synchronous_closure(
                 machines,
                 boundaries,
                 edges,
-                has_bridge,
-                bridge_boundary,
-                bridge_machine,
+                step_workers,
                 bindings,
                 install_reqs,
                 visited_m,
@@ -679,9 +641,7 @@ machine has_identity_loop(
 
 machine collect_boundaries_reach_loop(
     boundaries: @[BoundaryRow],
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
+    step_workers: @[BoundaryBinding],
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     out_boundaries: @[u64],
@@ -743,9 +703,7 @@ machine collect_boundaries_reach_loop(
                                                             dep_identities[deps_len] = brow.identity;
                                                             collect_boundaries_reach_loop(
                                                                 boundaries,
-                                                                has_bridge,
-                                                                bridge_boundary,
-                                                                bridge_machine,
+                                                                step_workers,
                                                                 bindings,
                                                                 install_reqs,
                                                                 out_boundaries,
@@ -762,7 +720,7 @@ machine collect_boundaries_reach_loop(
                                 false ->
                                     match brow.is_installation_bound {
                                         true -> {
-                                            let callee: LookupU64 = lookup_boundary_callee(has_bridge, bridge_boundary, bridge_machine, bindings, brow.id);
+                                            let callee: LookupU64 = lookup_boundary_callee(step_workers, bindings, brow.id);
                                             match callee.found {
                                                 false -> ServiceReachResult {
                                                         status: REACH_UNBOUND_INSTALLATION,
@@ -772,9 +730,7 @@ machine collect_boundaries_reach_loop(
                                                 true ->
                                                     collect_boundaries_reach_loop(
                                                         boundaries,
-                                                        has_bridge,
-                                                        bridge_boundary,
-                                                        bridge_machine,
+                                                        step_workers,
                                                         bindings,
                                                         install_reqs,
                                                         out_boundaries,
@@ -789,9 +745,7 @@ machine collect_boundaries_reach_loop(
                                         false ->
                                             collect_boundaries_reach_loop(
                                                 boundaries,
-                                                has_bridge,
-                                                bridge_boundary,
-                                                bridge_machine,
+                                                step_workers,
                                                 bindings,
                                                 install_reqs,
                                                 out_boundaries,
@@ -816,9 +770,7 @@ public machine compute_service_reach_from(
     services: @[ServiceRow],
     instr_services: @[u64],
     edges: @[CallableRef],
-    has_bridge: bool8,
-    bridge_boundary: u64,
-    bridge_machine: u64,
+    step_workers: @[BoundaryBinding],
     bindings: @[BoundaryBinding],
     install_reqs: @[u64],
     root_machine: u64,
@@ -833,9 +785,7 @@ public machine compute_service_reach_from(
         machines,
         boundaries,
         edges,
-        has_bridge,
-        bridge_boundary,
-        bridge_machine,
+        step_workers,
         bindings,
         install_reqs,
         root_machine,
@@ -858,9 +808,7 @@ public machine compute_service_reach_from(
                 true ->
                     collect_boundaries_reach_loop(
                         boundaries,
-                        has_bridge,
-                        bridge_boundary,
-                        bridge_machine,
+                        step_workers,
                         bindings,
                         install_reqs,
                         out_boundaries,

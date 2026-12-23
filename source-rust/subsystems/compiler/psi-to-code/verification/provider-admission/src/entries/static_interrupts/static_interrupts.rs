@@ -199,7 +199,6 @@ fn require_helper_associations(
             artifact.view(),
             analyses,
             input.target_context(),
-            None,
             installation,
             request.profile,
         )

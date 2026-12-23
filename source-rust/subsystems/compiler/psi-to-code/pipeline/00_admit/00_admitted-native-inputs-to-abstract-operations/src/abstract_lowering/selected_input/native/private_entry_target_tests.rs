@@ -107,7 +107,6 @@ fn checked_private_entry_recipe_cannot_rebind_target() {
                 providers: &[],
                 plans: &build_providers::selections::SelectedProviderPlanFacts::default(),
                 callbacks: &[],
-                entry_call: None,
             },
         )
         .expect_err("same checked receipt cannot be rebound to another target");

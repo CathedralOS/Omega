@@ -26,13 +26,6 @@ pub struct InternalUnitCallRecord {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InternalUnitCallSource {
-    ProgramEntry {
-        boundary: BoundaryMachineId,
-        entry: MachineId,
-        source_signature: [u8; 32],
-        completion_claim_sources: Vec<target_vocabulary::CompletionClaimSource>,
-        completion_receipts: Vec<CompletionReceipt>,
-    },
     Authored,
     InstalledProvider {
         boundary: BoundaryMachineId,

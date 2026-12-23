@@ -497,7 +497,6 @@ fn check_callback_publication(retain_body_source: bool) {
         providers: &[],
         plans: &fixture.selected,
         callbacks: &fixture.occurrences,
-        entry_call: None,
     };
     let admit = || {
         let input = VerifiedNativeArtifactInput::prepare_with_private_entry_ram(

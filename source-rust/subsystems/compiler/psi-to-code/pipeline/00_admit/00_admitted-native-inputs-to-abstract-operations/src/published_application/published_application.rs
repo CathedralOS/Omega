@@ -255,9 +255,7 @@ fn prepare_published_application<Publisher>(
                 .as_ref()
             {
                 Ok(shared) => Ok(shared.calls()),
-                Err(_) => {
-                    terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module, None)
-                }
+                Err(_) => terminal_semantics::synchronous_calls::SynchronousCallGraph::new(module),
             },
         };
         let closure = base_graph

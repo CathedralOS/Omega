@@ -635,8 +635,7 @@ fn require_masked_before_install_is_cfg_sound_and_rejects_missing_installer() {
     let body_id = body.id;
     let mut module = TerminalModule::declarations();
     module.machines.push(body);
-    let calls =
-        terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module, None).unwrap();
+    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module).unwrap();
     let mut lease = ConfigurationLease::new(service);
     assert!(
         require_masked_before_install(&module, body_id, install_op, &calls, &mut lease).is_err(),
@@ -904,8 +903,7 @@ fn privilege_exit_is_admitted_post_publication_with_interrupt_control_and_reject
     );
 
     // Negative 4: Pre-publication PrivilegeExit on an installer branch before Install rejects.
-    let calls =
-        terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module, None).unwrap();
+    let calls = terminal_semantics::synchronous_calls::SynchronousCallGraph::new(&module).unwrap();
     let err = require_masked_before_install(
         &module,
         pre_pub_installer_id,

@@ -149,82 +149,18 @@ public machine test_sync_provider_adapters()
     require_true(|iih|::require_program_provider_context(ctx, 10, 3, 555) == |iih|::ERR_CTX_PROFILE_MISMATCH);
     require_true(|iih|::require_program_provider_context(ctx, 10, 2, 556) == |iih|::ERR_CTX_PLANS_MISMATCH);
 
-    // Synchronous provider calls with entry_bridge overriding boundary 100.
-    mutable target_machines: [u64; 8];
-    target_machines[0] = 7;
-    target_machines[1] = 8;
-    mutable installed: [|iih|::BoundaryCallPair; 8];
-    installed[0] = |iih|::BoundaryCallPair { boundary_id: 100, machine_id: 7 };
-    installed[1] = |iih|::BoundaryCallPair { boundary_id: 200, machine_id: 8 };
-    let bridge: |iih|::BoundaryCallPair = |iih|::BoundaryCallPair { boundary_id: 100, machine_id: 99 };
-
-    let graph: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(
-        10,
-        2,
-        1,
-        10,
-        2,
-        @target_machines[..],
-        2,
-        1,
-        10,
-        @installed[..],
-        2,
-        1,
-        bridge
-    );
-    require_true(graph.status == |iih|::IIH_OK);
-    require_true(graph.call_count == 2);
-    require_true(graph.calls[0].boundary_id == 200 && graph.calls[0].machine_id == 8);
-    require_true(graph.calls[1].boundary_id == 100 && graph.calls[1].machine_id == 99);
-
-    // Empty installation with entry_bridge takes fast path.
-    let empty_with_bridge: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(
-        10,
-        2,
-        0,
-        0,
-        0,
-        @target_machines[..],
-        0,
-        0,
-        0,
-        @installed[..],
-        0,
-        1,
-        bridge
-    );
-    require_true(empty_with_bridge.status == |iih|::IIH_OK);
-    require_true(empty_with_bridge.call_count == 1);
-    require_true(empty_with_bridge.calls[0].machine_id == 99);
-
-    // Missing target member refused.
-    installed[1].machine_id = 404;
-    let missing_member: |iih|::SyncCallGraphResult = |iih|::build_synchronous_provider_calls(
-        10,
-        2,
-        1,
-        10,
-        2,
-        @target_machines[..],
-        2,
-        1,
-        10,
-        @installed[..],
-        2,
-        0,
-        bridge
-    );
-    require_true(missing_member.status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
-
-    // Non-0/1 flags must fail closed instead of bypassing target-member or installation checks.
-    require_true(|iih|::build_synchronous_provider_calls(10, 2, 2, 999, 999, @target_machines[..], 2, 1, 10, @installed[..], 2, 0, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
-    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines[..], 0, 2, 999, @installed[..], 2, 0, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
-    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines[..], 0, 0, 0, @installed[..], 0, 2, bridge).status == |iih|::ERR_GRAPH_INVALID_INPUT);
-
-    // Over-capacity counts must fail closed instead of clamping.
-    require_true(|iih|::build_synchronous_provider_calls(10, 2, 1, 10, 2, @target_machines[..], 9, 1, 10, @installed[..], 2, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
-    require_true(|iih|::build_synchronous_provider_calls(10, 2, 0, 0, 0, @target_machines[..], 0, 1, 10, @installed[..], 9, 0, bridge).status == |iih|::ERR_GRAPH_CAPACITY);
+    let targets: [u64; 2] = [7u64, 8u64];
+    mutable calls: [|iih|::BoundaryCallPair; 2] = [
+        |iih|::BoundaryCallPair { boundary_id: 100, machine_id: 7 },
+        |iih|::BoundaryCallPair { boundary_id: 200, machine_id: 8 }
+    ];
+    mutable scratch: [u64; 0];
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @targets[..], 10, @calls[..], @mutable scratch[..]) == |iih|::IIH_OK);
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, false, 0, 0, @targets[..0], 10, @calls[..0], @mutable scratch[..]) == |iih|::IIH_OK);
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 3, @targets[..], 10, @calls[..], @mutable scratch[..]) == |iih|::ERR_GRAPH_TARGET_MISMATCH);
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @targets[..], 11, @calls[..], @mutable scratch[..]) == |iih|::ERR_GRAPH_INSTALL_MISMATCH);
+    calls[1].boundary_id = 100;
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @targets[..], 10, @calls[..], @mutable scratch[..]) == |iih|::ERR_GRAPH_INVALID_INPUT);
 }
 
 machine init_unbounded_helpers_80(
@@ -385,62 +321,9 @@ public machine test_unbounded_interrupt_helpers_80_and_fail_closed()
     mutable installed: [|iih|::BoundaryCallPair; 80];
     init_sync_80(@mutable target_machines[..], @mutable installed[..], 0u64);
 
-    // Unbounded build_synchronous_provider_calls: 80 unsorted targets + 80 installed + bridge override on boundary 100.
-    let bridge: |iih|::BoundaryCallPair = |iih|::BoundaryCallPair { boundary_id: 100u64, machine_id: 9999u64 };
     mutable target_scratch: [u64; 80];
-    mutable out_calls: [|iih|::BoundaryCallPair; 80];
-    let graph: |iih|::UnboundedSyncCallGraphResult = |iih|::build_synchronous_provider_calls_unbounded(
-        10u64,
-        2u64,
-        1u64,
-        10u64,
-        2u64,
-        @target_machines[..],
-        1u64,
-        10u64,
-        @installed[..],
-        1u64,
-        bridge,
-        @mutable target_scratch[..],
-        @mutable out_calls[..]
-    );
-    require_true(graph.status == |iih|::IIH_OK && graph.call_count == 80u64);
-    require_true(out_calls[0u64].boundary_id == 101u64 && out_calls[0u64].machine_id == 1001u64);
-    require_true(out_calls[79u64].boundary_id == 100u64 && out_calls[79u64].machine_id == 9999u64);
-
-    // Fail-closed twin 3: undersized out_calls -> ERR_GRAPH_CAPACITY.
-    mutable small_calls: [|iih|::BoundaryCallPair; 79];
-    require_true(|iih|::build_synchronous_provider_calls_unbounded(
-        10u64,
-        2u64,
-        1u64,
-        10u64,
-        2u64,
-        @target_machines[..],
-        1u64,
-        10u64,
-        @installed[..],
-        1u64,
-        bridge,
-        @mutable target_scratch[..],
-        @mutable small_calls[..]
-    ).status == |iih|::ERR_GRAPH_CAPACITY);
-
-    // Fail-closed twin 4: absent target member at installed[79] -> ERR_GRAPH_TARGET_MEMBER_ABSENT.
-    installed[79u64].machine_id = 40404u64;
-    require_true(|iih|::build_synchronous_provider_calls_unbounded(
-        10u64,
-        2u64,
-        1u64,
-        10u64,
-        2u64,
-        @target_machines[..],
-        1u64,
-        10u64,
-        @installed[..],
-        0u64,
-        bridge,
-        @mutable target_scratch[..],
-        @mutable out_calls[..]
-    ).status == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @target_machines[..], 10, @installed[..], @mutable target_scratch[..]) == |iih|::IIH_OK);
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @target_machines[..], 10, @installed[..], @mutable target_scratch[..79]) == |iih|::ERR_GRAPH_CAPACITY);
+    installed[79].machine_id = 40404;
+    require_true(|iih|::validate_synchronous_provider_calls(10, 2, true, 10, 2, @target_machines[..], 10, @installed[..], @mutable target_scratch[..]) == |iih|::ERR_GRAPH_TARGET_MEMBER_ABSENT);
 }

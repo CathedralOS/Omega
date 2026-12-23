@@ -72,7 +72,6 @@ impl NativeRoot {
 pub struct NativeScopeSource {
     artifact: TerminalArtifactIdentity, // Canonical artifact identity every binding and scope must match.
     root: NativeRoot, // Top-level external nomination (program, component export, or shared library).
-    entry_call: Option<crate::SelectedProgramEntryCall>, // Settled program-entry call when `root` is a Program with an entry boundary.
     cohort_extra_roots: Vec<MachineId>, // Extra free `Unit` roots admitted for cohort program builds.
     selection: Arc<SelectedProviderPlanFacts>, // Proposal-time provider selection shared across all entries in this scope.
     adapters: SelectedProviderAdapters, // Local provider adapters verified against `selection`.
@@ -97,7 +96,7 @@ impl NativeScopeSource {
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
             ]
         })?;
-        let entry_call = match &root {
+        match &root {
             NativeRoot::Program(program) => {
                 if program.artifact_identity() != authorization.identity() {
                     return Err(vec![
@@ -118,16 +117,30 @@ impl NativeScopeSource {
                         .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
                     ]);
                 }
-                crate::entry_settlement::bind_selected_program_entry_call(
-                    artifact, program, &selection, executions,
-                )
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason).with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ExecutionScopeInvalid,
-                        ),
-                    ]
-                })?
+                // A program's provider facts and selected intrinsic rows
+                // must describe the same plans before reach is computed.
+                let plans = selection.plans();
+                if plans.len() != executions.len() {
+                    return Err(vec![
+                        Diagnostic::error(
+                            "program provider plan count differs from intrinsic execution rows",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+                    ]);
+                }
+                for (plan, rows) in plans.iter().zip(executions) {
+                    if plan.rows.len() != rows.len() {
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "program intrinsic rows do not match provider plan `{}`",
+                                plan.name
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ExecutionScopeInvalid,
+                            ),
+                        ]);
+                    }
+                }
             }
             NativeRoot::Component { export, .. } => {
                 if export.provider() != artifact.view().identity() {
@@ -138,14 +151,12 @@ impl NativeScopeSource {
                             ),
                     ]);
                 }
-                None
             }
-            NativeRoot::SharedLibrary { .. } => None,
+            NativeRoot::SharedLibrary { .. } => {}
         };
         Ok(Self {
             artifact: authorization.identity(),
             root,
-            entry_call,
             cohort_extra_roots: Vec::new(),
             selection,
             adapters,
@@ -202,9 +213,7 @@ impl NativeScopeSource {
                     .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
             ]
         };
-        if self.artifact != authorization.identity()
-            || !matches!(self.root, NativeRoot::Program(_))
-            || self.entry_call.is_some()
+        if self.artifact != authorization.identity() || !matches!(self.root, NativeRoot::Program(_))
         {
             return Err(refuse(
                 "cohort extra entries require an owned free Program root belonging to this artifact",
@@ -352,14 +361,6 @@ impl<'a> NativeScopeBinding<'a> {
                 })
         });
         exits
-    }
-
-    pub fn entry_call(&self) -> Option<&crate::SelectedProgramEntryCall> {
-        if self.parent.is_some() {
-            None
-        } else {
-            self.source.entry_call.as_ref()
-        }
     }
 
     pub fn local_adapters(&self) -> &[SelectedProviderAdapter] {
@@ -542,13 +543,6 @@ impl NativeExecutionScope {
 
     pub fn local_adapters(&self) -> &[SelectedProviderAdapter] {
         self.source.adapters.rows()
-    }
-    pub fn entry_call(&self) -> Option<&crate::SelectedProgramEntryCall> {
-        if self.program_entry {
-            self.source.entry_call.as_ref()
-        } else {
-            None
-        }
     }
     pub const fn selected_provider_closure(&self) -> [u8; 32] {
         self.selected_provider_closure

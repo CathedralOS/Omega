@@ -1,5 +1,4 @@
-// Terminal Psi provenance (`TerminalPsiProvenance`), disjoint call-site ownership
-// (`CallSiteOwner`), and program-entry origin records.
+// Terminal Psi provenance and disjoint call-site ownership.
 
 use semantic_vocabulary::{EdgeId, InvocationSite, OperationId};
 
@@ -76,13 +75,6 @@ impl From<InvocationSite> for CallSiteOwner {
             },
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProgramEntryOrigin {
-    pub boundary: semantic_vocabulary::BoundaryMachineId,
-    pub entry: semantic_vocabulary::MachineId,
-    pub source_signature: [u8; 32],
 }
 
 #[cfg(test)]

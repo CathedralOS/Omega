@@ -68,7 +68,7 @@ fn program_context_rejects_another_selector_of_the_same_implementation() {
         program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([1; 32]),
     };
     let profile = target::TargetProfile::WindowsX64;
-    let context = AdmittedProgramProviderContext::new(psi, profile, &first, None, None);
+    let context = AdmittedProgramProviderContext::new(psi, profile, &first, None);
     assert!(context.require(psi, profile, &first).is_ok());
     assert_eq!(
         context.require(psi, profile, &other).unwrap_err(),
