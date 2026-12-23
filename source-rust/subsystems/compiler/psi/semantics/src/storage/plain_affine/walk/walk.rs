@@ -971,6 +971,15 @@ pub(super) fn walk(
             );
         }
     }
+    // The settled walk has the original operation or edge for a storage
+    // error. Publishing claims from that invalid frontier can turn a vacant
+    // field into a spurious disagreement with the declared result catalogue.
+    // Receivers still reconstruct and check all supplied claim rows.
+    if claim_mode == Some(claims::Mode::Publish)
+        && let Some(unavailable) = analysis.unavailable.first()
+    {
+        return Err(Error::Unavailable(unavailable.clone()));
+    }
     if !cleanup.is_sorted_by_key(|(edge, _)| *edge) {
         cleanup.sort_by_key(|(edge, _)| *edge);
     }
