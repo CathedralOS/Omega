@@ -1,7 +1,6 @@
 // Package entry point for `wire` (`source/foundation/wire`).
 //
 // Directory map:
-// - `codec.omg`             — legacy byte codec helpers
 // - `codec_bytes.omg`       — little-endian scalar byte codecs
 // - `cursor.omg`            — bounded read cursor
 // - `cpu_feature_tags.omg`  — portable CPU architecture and feature tags
@@ -10,7 +9,6 @@
 // - `tagged_vocabulary.omg` — tagged variant descriptors
 // - `hashes/`               — BLAKE3, SHA-256, checked SHA-1, FNV-1a, and domain digest encoders
 
-use codec.omg as legacy_codec;
 use codec_bytes.omg as cb;
 use cursor.omg as cur;
 use error_display.omg as ed;
@@ -22,22 +20,21 @@ use hashes/fnv1a.omg as fnv;
 use hashes/sha1_checked.omg as sha1;
 use hashes/sha256.omg;
 
-// 1. codec.omg
-public machine wire_legacy_u32_from_le_bytes(
-    b0: u8,
-    b1: u8,
-    b2: u8,
-    b3: u8
-) -> u32 {
-    |legacy_codec|::u32_from_le_bytes(b0, b1, b2, b3)
-}
-
-// 2. codec_bytes.omg
+// 1. codec_bytes.omg
 public machine wire_u16_from_le_bytes(
     b0: u8,
     b1: u8
 ) -> u16 {
     |cb|::u16_from_le_bytes(b0, b1)
+}
+
+public machine wire_u32_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32 {
+    |cb|::u32_from_le_bytes(b0, b1, b2, b3)
 }
 
 // 3. cursor.omg

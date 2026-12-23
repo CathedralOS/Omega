@@ -3,7 +3,6 @@
 // and `source-rust/foundation/wire/src/crypto/tests.rs` including the 512-byte
 // SHA-MBLES collision vector.
 
-use codec.omg as legacy_codec;
 use codec_bytes.omg as cb;
 use cursor.omg as cur;
 use hashes/fnv1a.omg as fnv;
@@ -138,8 +137,7 @@ public machine test_codec_header_and_cursor_roundtrip(
 )
     satisfies WireTests::run
     crashes? Trap {
-    // Legacy `codec.omg::u32_from_le_bytes` compatibility check
-    require_true(|legacy_codec|::u32_from_le_bytes(1u8, 2u8, 3u8, 4u8) == 67305985u32);
+    require_true(|cb|::u32_from_le_bytes(1u8, 2u8, 3u8, 4u8) == 67305985u32);
 
     // Doctest from `wire/src/lib.rs`:
     // encode_header("EXAMPLE\0", 1), push_count_u32(1), push_encoded(513u16)
@@ -1076,8 +1074,8 @@ public machine test_wired_all_wire_entrypoints(
 )
     satisfies WireTests::run
     crashes? Trap {
-    // 1. codec.omg & 2. codec_bytes.omg
-    require_true(|we|::wire_legacy_u32_from_le_bytes(1u8, 0u8, 0u8, 0u8) == 1u32);
+    // 1. codec_bytes.omg
+    require_true(|we|::wire_u32_from_le_bytes(1u8, 0u8, 0u8, 0u8) == 1u32);
     require_true(|we|::wire_u16_from_le_bytes(2u8, 1u8) == 258u16);
 
     // 3. cursor.omg
@@ -1099,22 +1097,7 @@ public machine test_wired_all_wire_entrypoints(
     // 7. hashes/blake3.omg
     let cv_zero: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let blk_zero: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     let b3_out: [u32; 8] = |we|::wire_blake3_compress(@cv_zero, @blk_zero, 0u64, 0u32, 0u32);
     require_true(b3_out[0u64] != 0u32 || b3_out[1u64] != 0u32);
