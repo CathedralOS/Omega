@@ -28,7 +28,7 @@ pub(crate) use traversal_observations::{
 };
 
 use super::ResolvedLocalSource;
-use super::filesystem::{IoResultAt, open_canonical_source_root};
+use super::filesystem::{IoResultAt, open_canonical_source_root_with_metadata};
 use super::identity::SourceIdentityHasher;
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
@@ -94,11 +94,16 @@ pub(crate) fn capture_selected_local_source(
     selected: &SourceCaptureRequest,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
     let root = requested_root.canonicalize().at(requested_root)?;
-    if !root.is_dir() {
-        return Err(SourceResolveError::NotDirectory { path: root });
-    }
-    let root_directory = open_canonical_source_root(&root)?;
-    capture_selected_source_from_open_root(root, &root_directory, limits, policy, selected, false)
+    let (root_directory, opening_root) = open_canonical_source_root_with_metadata(&root)?;
+    capture_selected_source_from_open_root_with_metadata(
+        root,
+        &root_directory,
+        opening_root,
+        limits,
+        policy,
+        selected,
+        false,
+    )
 }
 
 fn capture_selected_source_from_open_root(
@@ -109,17 +114,36 @@ fn capture_selected_source_from_open_root(
     selected: &SourceCaptureRequest,
     verify_opening_path: bool,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
-    let mut entries = Vec::new();
     let opening_root = root_directory.dir_metadata().at(&root)?;
+    capture_selected_source_from_open_root_with_metadata(
+        root,
+        root_directory,
+        opening_root,
+        limits,
+        policy,
+        selected,
+        verify_opening_path,
+    )
+}
+
+fn capture_selected_source_from_open_root_with_metadata(
+    root: PathBuf,
+    root_directory: &CapabilityDirectory,
+    opening_root: platform_custody::capability::fs::Metadata,
+    limits: LocalSourceLimits,
+    policy: SourceTreePolicy,
+    selected: &SourceCaptureRequest,
+    verify_opening_path: bool,
+) -> Result<CapturedLocalTree, SourceResolveError> {
+    let mut entries = Vec::new();
     if verify_opening_path {
-        let named_root = open_canonical_source_root(&root)?
-            .dir_metadata()
-            .at(&root)?;
+        let (_, named_root) = open_canonical_source_root_with_metadata(&root)?;
         policy.verify_entry(&opening_root, &named_root, &root)?;
     }
     let mut tree_observations = CapturedTreeObservations::default();
     selection::capture_members(
         root_directory,
+        &opening_root,
         &root,
         limits,
         policy,
@@ -128,9 +152,7 @@ fn capture_selected_source_from_open_root(
         &mut tree_observations,
     )?;
     verify_captured_tree(root_directory, &root, &tree_observations, policy)?;
-    let closing_root = open_canonical_source_root(&root)?
-        .dir_metadata()
-        .at(&root)?;
+    let (_, closing_root) = open_canonical_source_root_with_metadata(&root)?;
     policy.verify_entry(&opening_root, &closing_root, &root)?;
     if !entries.is_sorted_by(|left, right| left.relative_bytes <= right.relative_bytes) {
         entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
@@ -177,7 +199,8 @@ mod tests {
         let second = root.join("second");
         std::fs::create_dir_all(&first).expect("create first root");
         std::fs::create_dir(&second).expect("create second root");
-        let retained = open_canonical_source_root(&first).expect("retain first root");
+        let (retained, _) =
+            open_canonical_source_root_with_metadata(&first).expect("retain first root");
         let result = capture_local_source_from_open_root(
             second,
             retained,
@@ -197,7 +220,7 @@ mod tests {
         let child = root.join("src");
         std::fs::create_dir_all(&child).unwrap();
         std::fs::write(child.join("main.omg"), b"source").unwrap();
-        let directory = open_canonical_source_root(&root).unwrap();
+        let (directory, root_metadata) = open_canonical_source_root_with_metadata(&root).unwrap();
         let output = root.join(crate::source_acquisition::limits::DEFAULT_BUILD_OUTPUT_DIRECTORY);
         let limits = LocalSourceLimits::default();
         let local = SourceTreePolicy::LocalPackage;
@@ -212,6 +235,7 @@ mod tests {
             let mut observations = CapturedTreeObservations::default();
             selection::capture_members(
                 &directory,
+                &root_metadata,
                 &root,
                 limits,
                 policy,
@@ -286,11 +310,13 @@ mod tests {
 
         // Verify the parallel closing sweep catches a single nested member change.
         let canonical = root.canonicalize().expect("canonicalize root");
-        let root_dir = open_canonical_source_root(&canonical).expect("open root");
+        let (root_dir, root_metadata) =
+            open_canonical_source_root_with_metadata(&canonical).expect("open root");
         let mut entries = Vec::new();
         let mut observations = CapturedTreeObservations::default();
         selection::capture_members(
             &root_dir,
+            &root_metadata,
             &canonical,
             limits,
             SourceTreePolicy::LocalPackage,
@@ -343,11 +369,13 @@ mod tests {
         let standalone = capture_local_source(&root, limits, SourceTreePolicy::LocalPackage)
             .expect("standalone capture");
         let canonical = root.canonicalize().expect("canonicalize root");
-        let root_dir = open_canonical_source_root(&canonical).expect("open root");
+        let (root_dir, root_metadata) =
+            open_canonical_source_root_with_metadata(&canonical).expect("open root");
         let mut entries = Vec::new();
         let mut observations = CapturedTreeObservations::default();
         selection::capture_members(
             &root_dir,
+            &root_metadata,
             &canonical,
             limits,
             SourceTreePolicy::LocalPackage,

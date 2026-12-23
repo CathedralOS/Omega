@@ -13,7 +13,7 @@ use platform_custody::capability::fs::Dir as CapabilityDirectory;
 use super::traversal::{
     CapturedDirectoryObservation, CapturedMemberObservation, CapturedTreeObservations,
     OpenDirectoryHandles, canonical_relative_path_bytes, excluded_from_capture,
-    open_verified_child, push_entry, read_and_validate_symlink_target,
+    open_verified_child_with_metadata, push_entry, read_and_validate_symlink_target,
 };
 use super::traversal_observations::{SourceEntry, SourceEntryKind, SourceTreePolicy};
 use crate::source_acquisition::SourceResolveError;
@@ -240,6 +240,7 @@ impl<'a> SeenScopedPaths<'a> {
 
 pub(super) fn capture_members(
     root_directory: &CapabilityDirectory,
+    root_metadata: &platform_custody::capability::fs::Metadata,
     root: &Path,
     limits: LocalSourceLimits,
     policy: SourceTreePolicy,
@@ -247,7 +248,6 @@ pub(super) fn capture_members(
     entries: &mut Vec<SourceEntry>,
     observations: &mut CapturedTreeObservations,
 ) -> Result<(), SourceResolveError> {
-    let root_metadata = root_directory.dir_metadata().at(root)?;
     if !root_metadata.is_dir() {
         return Err(selection_io_error(
             root,
@@ -386,8 +386,8 @@ pub(super) fn capture_members(
                 budget.admit_path(declared)?;
                 if opening.is_dir() {
                     let display = root.join(&declared_path);
-                    let child_dir = open_verified_child(&parent_dir, &leaf_name, &display)?;
-                    let dir_meta = child_dir.dir_metadata().at(&display)?;
+                    let (child_dir, dir_meta) =
+                        open_verified_child_with_metadata(&parent_dir, &leaf_name, &display)?;
                     policy.verify_entry(&opening, &dir_meta, &display)?;
                     observations.members.push(CapturedMemberObservation {
                         relative_path: declared_path.clone(),
@@ -439,7 +439,7 @@ pub(super) fn capture_members(
     drop(open_dirs);
 
     if !enumerated_root {
-        partial_ancestors.push((PathBuf::new(), root_metadata));
+        partial_ancestors.push((PathBuf::new(), root_metadata.clone()));
     }
     for (relative_path, metadata) in partial_ancestors {
         observations.directories.push(CapturedDirectoryObservation {
@@ -526,9 +526,16 @@ fn list_and_partition_directory(
     output: &mut WorkerOutput,
 ) -> Result<(Vec<ChildWork>, Vec<ChildWork>), SourceResolveError> {
     let display = root.join(&dir.relative_path);
-    let mut raw_entries: Vec<(OsString, Option<platform_custody::capability::fs::FileType>)> =
-        Vec::new();
-    for member in dir.directory.entries().at(&display)? {
+    let mut raw_entries: Vec<(
+        OsString,
+        Option<platform_custody::capability::fs::FileType>,
+        Option<platform_custody::capability::fs::Metadata>,
+    )> = Vec::new();
+    for member in dir
+        .directory
+        .entries_with_volume(dir.metadata.volume_serial_number())
+        .at(&display)?
+    {
         let entry = member.at(&display)?;
         let name = entry.file_name();
         if excluded_from_capture(policy, &dir.relative_path, &name) {
@@ -538,10 +545,11 @@ fn list_and_partition_directory(
             return Err(too_many_files(limits.max_entries));
         }
         let file_type = entry.file_type().ok();
-        raw_entries.push((name, file_type));
+        let listing_metadata = entry.listing_metadata();
+        raw_entries.push((name, file_type, listing_metadata));
     }
-    if !raw_entries.is_sorted_by(|(left, _), (right, _)| left <= right) {
-        raw_entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    if !raw_entries.is_sorted_by(|(left, _, _), (right, _, _)| left <= right) {
+        raw_entries.sort_unstable_by(|(left, _, _), (right, _, _)| left.cmp(right));
     }
     for pair in raw_entries.windows(2) {
         if pair[0].0 == pair[1].0 {
@@ -552,7 +560,10 @@ fn list_and_partition_directory(
             ));
         }
     }
-    let all_names: Vec<OsString> = raw_entries.iter().map(|(name, _)| name.clone()).collect();
+    let all_names: Vec<OsString> = raw_entries
+        .iter()
+        .map(|(name, _, _)| name.clone())
+        .collect();
     output.directories.push(CapturedDirectoryObservation {
         relative_path: dir.relative_path.clone(),
         metadata: dir.metadata,
@@ -562,7 +573,7 @@ fn list_and_partition_directory(
     let child_depth = dir.depth + 1;
     let mut child_dirs = Vec::new();
     let mut child_leaves = Vec::with_capacity(raw_entries.len());
-    for (name, file_type) in raw_entries {
+    for (name, file_type, listing_metadata) in raw_entries {
         let child_path = dir.relative_path.join(&name);
         let child_bytes = join_canonical_child_bytes(&dir.relative_bytes, &child_path, &name);
         budget.admit_path(&child_bytes)?;
@@ -588,7 +599,11 @@ fn list_and_partition_directory(
             depth: child_depth,
             leaf_name: name,
             hint,
-            expected_opening: None,
+            expected_opening: if matches!(hint, ChildKindHint::File) {
+                listing_metadata
+            } else {
+                None
+            },
         };
         if matches!(hint, ChildKindHint::Directory) {
             child_dirs.push(work);
@@ -702,6 +717,7 @@ fn process_child(
                 |len| budget.reserve_file_bytes(len),
                 limits.max_bytes,
                 scratch,
+                false, // Verified by closing `verify_captured_tree` sweep immediately after capture.
             )?;
             output.members.push(CapturedMemberObservation {
                 relative_path: item.relative_path.clone(),
@@ -715,8 +731,11 @@ fn process_child(
             Ok(())
         }
         ChildKindHint::Directory => {
-            let child_dir = open_verified_child(&item.parent_directory, &item.leaf_name, &display)?;
-            let dir_meta = child_dir.dir_metadata().at(&display)?;
+            let (child_dir, dir_meta) = open_verified_child_with_metadata(
+                &item.parent_directory,
+                &item.leaf_name,
+                &display,
+            )?;
             if let Some(opening) = &item.expected_opening {
                 policy.verify_entry(opening, &dir_meta, &display)?;
             }
@@ -780,9 +799,11 @@ fn process_child(
                         limit: limits.max_depth,
                     });
                 }
-                let child_dir =
-                    open_verified_child(&item.parent_directory, &item.leaf_name, &display)?;
-                let dir_meta = child_dir.dir_metadata().at(&display)?;
+                let (child_dir, dir_meta) = open_verified_child_with_metadata(
+                    &item.parent_directory,
+                    &item.leaf_name,
+                    &display,
+                )?;
                 policy.verify_entry(&opening, &dir_meta, &display)?;
                 output.members.push(CapturedMemberObservation {
                     relative_path: item.relative_path.clone(),
@@ -811,6 +832,7 @@ fn process_child(
                     |len| budget.reserve_file_bytes(len),
                     limits.max_bytes,
                     scratch,
+                    false, // Verified by closing `verify_captured_tree` sweep immediately after capture.
                 )?;
                 output.members.push(CapturedMemberObservation {
                     relative_path: item.relative_path.clone(),
@@ -927,14 +949,14 @@ mod tests {
     use super::*;
     use crate::source_acquisition::selection::SourceCaptureObligation;
     use crate::source_acquisition::tree::capture::traversal::verify_captured_tree;
-    use crate::source_acquisition::tree::filesystem::open_canonical_source_root;
+    use crate::source_acquisition::tree::filesystem::open_canonical_source_root_with_metadata;
 
     fn observed_selection(name: &str) -> (PathBuf, CapabilityDirectory, CapturedTreeObservations) {
         let root = crate::source_acquisition::test_support::temp_root(name);
         std::fs::create_dir_all(root.join("private")).unwrap();
         std::fs::write(root.join("private/main.omg"), "selected source").unwrap();
         std::fs::write(root.join("private/unselected.txt"), "outside capture").unwrap();
-        let directory = open_canonical_source_root(&root).unwrap();
+        let (directory, root_metadata) = open_canonical_source_root_with_metadata(&root).unwrap();
         let request = SourceCaptureRequest::new([(
             b"private/main.omg".to_vec(),
             SourceCaptureObligation::Required,
@@ -943,6 +965,7 @@ mod tests {
         let mut observations = CapturedTreeObservations::default();
         capture_members(
             &directory,
+            &root_metadata,
             &root,
             LocalSourceLimits::default(),
             SourceTreePolicy::LocalPackage,

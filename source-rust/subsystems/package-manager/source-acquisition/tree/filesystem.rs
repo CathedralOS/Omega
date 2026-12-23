@@ -16,22 +16,43 @@ use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::capture::read_accounting::record_source_file_read;
 use crate::source_acquisition::error::local_source_changed;
 
-pub(crate) fn open_canonical_source_root(
+pub(crate) fn open_canonical_source_root_with_metadata(
     canonical_root: &Path,
-) -> Result<CapabilityDirectory, SourceResolveError> {
-    let directory = open_absolute_directory_nofollow(canonical_root).at(canonical_root)?;
-    let metadata = directory.dir_metadata().at(canonical_root)?;
-    if !metadata.is_dir() {
-        return Err(SourceResolveError::NotDirectory {
-            path: canonical_root.to_path_buf(),
-        });
-    }
-    Ok(directory)
+) -> Result<
+    (
+        CapabilityDirectory,
+        platform_custody::capability::fs::Metadata,
+    ),
+    SourceResolveError,
+> {
+    let (directory, metadata) = open_absolute_directory_nofollow_with_metadata(canonical_root)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotADirectory {
+                SourceResolveError::NotDirectory {
+                    path: canonical_root.to_path_buf(),
+                }
+            } else {
+                io_error(canonical_root, error)
+            }
+        })?;
+    Ok((directory, metadata))
 }
 
 pub(crate) fn open_absolute_directory_nofollow(
     canonical_root: &Path,
 ) -> Result<CapabilityDirectory, std::io::Error> {
+    open_absolute_directory_nofollow_with_metadata(canonical_root).map(|(directory, _)| directory)
+}
+
+pub(crate) fn open_absolute_directory_nofollow_with_metadata(
+    canonical_root: &Path,
+) -> Result<
+    (
+        CapabilityDirectory,
+        platform_custody::capability::fs::Metadata,
+    ),
+    std::io::Error,
+> {
     use std::path::Component;
 
     let mut prefix_anchor: Option<PathBuf> = None;
@@ -82,7 +103,7 @@ pub(crate) fn open_absolute_directory_nofollow(
             "opened path is not a directory",
         ));
     }
-    Ok(directory)
+    Ok((directory, metadata))
 }
 
 pub(crate) fn open_captured_directory(
@@ -90,8 +111,23 @@ pub(crate) fn open_captured_directory(
     name: &OsStr,
     display_path: &Path,
 ) -> Result<CapabilityDirectory, std::io::Error> {
+    open_captured_directory_with_metadata(directory, name, display_path).map(|(child, _)| child)
+}
+
+pub(crate) fn open_captured_directory_with_metadata(
+    directory: &CapabilityDirectory,
+    name: &OsStr,
+    display_path: &Path,
+) -> Result<
+    (
+        CapabilityDirectory,
+        platform_custody::capability::fs::Metadata,
+    ),
+    std::io::Error,
+> {
     let child = directory.open_dir_nofollow(name)?;
-    if !child.dir_metadata()?.is_dir() {
+    let metadata = child.dir_metadata()?;
+    if !metadata.is_dir() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotADirectory,
             format!(
@@ -100,7 +136,7 @@ pub(crate) fn open_captured_directory(
             ),
         ));
     }
-    Ok(child)
+    Ok((child, metadata))
 }
 
 pub(crate) const FILE_READ_BUFFER_BYTES: usize = 64 * 1024;
@@ -123,6 +159,7 @@ pub(crate) fn read_capability_file_bounded(
         |_len| Ok(remaining),
         limit,
         &mut chunk,
+        true,
     )?;
     Ok((bytes.to_vec(), executable))
 }
@@ -139,6 +176,7 @@ pub(crate) fn read_capability_file_observed(
     reserve_budget: impl FnOnce(u64) -> Result<u64, SourceResolveError>,
     limit: u64,
     chunk: &mut Vec<u8>,
+    verify_closing: bool,
 ) -> Result<
     (
         platform_custody::capability::fs::Metadata,
@@ -240,16 +278,21 @@ pub(crate) fn read_capability_file_observed(
             is_omega_source,
         )?
     };
-    // Resolve the closing metadata through the retained parent handle rather than
-    // `display_path` so a concurrent parent rename cannot redirect this check.
-    let final_entry = match directory.symlink_metadata(name) {
-        Ok(entry) => entry,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(local_source_changed(display_path));
-        }
-        Err(error) => return Err(io_error(display_path, error)),
-    };
-    require_unchanged_source_file(&metadata, &final_entry, display_path)?;
+    // When called from `capture_members`, `verify_captured_tree` immediately
+    // re-verifies every captured member against the closing parent listing so
+    // callers pass `verify_closing = false` to avoid a duplicate stat per file.
+    if verify_closing {
+        // Resolve the closing metadata through the retained parent handle rather than
+        // `display_path` so a concurrent parent rename cannot redirect this check.
+        let final_entry = match directory.symlink_metadata(name) {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(local_source_changed(display_path));
+            }
+            Err(error) => return Err(io_error(display_path, error)),
+        };
+        require_unchanged_source_file(&metadata, &final_entry, display_path)?;
+    }
 
     let bytes = match reads {
         Some(reads) if missing => reads.retain_file(display_path, &metadata, bytes),

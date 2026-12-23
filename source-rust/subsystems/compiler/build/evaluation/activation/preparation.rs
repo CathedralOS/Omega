@@ -7,15 +7,30 @@ use diagnostics::Diagnostic;
 use package_compilation::build_declarations::BuildRequest;
 use std::sync::Arc;
 
+enum ExecutionArtifacts {
+    Active {
+        original_sources: Option<Arc<super::OriginalBuildSources>>,
+        produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
+        accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
+        providers:
+            Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
+        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
+        resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
+    },
+    Released {
+        custody_identity: terminal_codec::TerminalExecutionIdentity,
+        retained_code: terminal_codec::RetainedTerminalCode,
+        selected_build_declaration: source_admission::RetainedDeclaration,
+        callable_identity: String,
+    },
+    Empty,
+}
+
 pub struct PreparedBuildExecution {
     arguments: Arc<[String]>,
     pub(crate) network: package_compilation::build_execution::BuildNetworkInvocation,
     pub(crate) programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
-    original_sources: Option<Arc<super::OriginalBuildSources>>,
-    produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
-    accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
-    providers:
-        Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
+    artifacts: ExecutionArtifacts,
     account: build_model::accounting::EvaluationInvocationAccount, // 100,000-work invocation account; must match `ReturnedBuild.account` on completion.
     entry_name: String,
     entry_span: source_text::SourceSpan,
@@ -23,9 +38,7 @@ pub struct PreparedBuildExecution {
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
     host_issued: bool, // One-shot guard so a dropped or failed activation cannot restart.
     default_source: bool,
-    default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
     execution_profile: Option<target::TargetProfile>,
-    resolved_provider_backings: Vec<source_compiler::ResolvedBuildProviderBacking>,
 }
 
 impl PreparedBuildExecution {
@@ -52,10 +65,14 @@ impl PreparedBuildExecution {
             arguments,
             network,
             programs,
-            original_sources,
-            accepted: invocation.accepted,
-            produced: Arc::new(invocation.produced),
-            providers: Arc::new(providers),
+            artifacts: ExecutionArtifacts::Active {
+                original_sources,
+                accepted: invocation.accepted,
+                produced: Arc::new(invocation.produced),
+                providers: Arc::new(providers),
+                default_sources,
+                resolved_provider_backings: invocation.resolved_provider_backings,
+            },
             account,
             entry_name: invocation.entry_name,
             entry_span: invocation.entry_span,
@@ -63,9 +80,7 @@ impl PreparedBuildExecution {
             filesystem_scope,
             host_issued: false,
             default_source,
-            default_sources,
             execution_profile,
-            resolved_provider_backings: invocation.resolved_provider_backings,
         })
     }
 
@@ -75,11 +90,22 @@ impl PreparedBuildExecution {
         if self.host_issued {
             return Err(self.refuse("Build invocation already issued its execution host"));
         }
+        let ExecutionArtifacts::Active {
+            original_sources,
+            produced,
+            accepted,
+            providers,
+            default_sources,
+            resolved_provider_backings,
+        } = &self.artifacts
+        else {
+            return Err(self.refuse("Build invocation already released its execution host"));
+        };
         self.host_issued = true;
         super::TerminalBuildHost::from_admitted_summary(
-            Arc::clone(&self.produced),
-            Arc::clone(&self.accepted),
-            Arc::clone(&self.providers),
+            Arc::clone(produced),
+            Arc::clone(accepted),
+            Arc::clone(providers),
             &self.account,
             &self.entry_name,
             self.entry_span,
@@ -88,21 +114,96 @@ impl PreparedBuildExecution {
             self.network,
             self.execution_profile,
             self.default_source,
-            self.default_sources.clone(),
-            self.original_sources.clone(),
+            default_sources.clone(),
+            original_sources.clone(),
             self.arguments.clone(),
-            self.resolved_provider_backings.clone(),
+            resolved_provider_backings.clone(),
         )
         .map_err(|reason| self.refuse(&reason))
     }
 
     pub(crate) fn validate_return(&self, returned: &ReturnedBuild) -> Result<(), Vec<Diagnostic>> {
+        let identity_matches = match &self.artifacts {
+            ExecutionArtifacts::Active { produced, .. } => {
+                returned.identity == produced.view().custody_identity()
+            }
+            ExecutionArtifacts::Released {
+                custody_identity, ..
+            } => returned.identity == *custody_identity,
+            ExecutionArtifacts::Empty => false,
+        };
         if !self.host_issued
             || !self.account.same_invocation(&returned.account)
-            || returned.identity != self.produced.view().custody_identity()
+            || !identity_matches
         {
             return Err(self.refuse("Build completion belongs to another invocation"));
         }
+        Ok(())
+    }
+
+    /// Release retained checked summaries, source maps, and host installations
+    /// immediately after interpretation returns so pending settlements across
+    /// a dependency graph only keep compact entry metadata and retained code.
+    pub(crate) fn release_after_interpret(&mut self) -> Result<(), Vec<Diagnostic>> {
+        if !self.host_issued {
+            return Err(
+                self.refuse("Build invocation must issue its host before releasing artifacts")
+            );
+        }
+        if matches!(self.artifacts, ExecutionArtifacts::Released { .. }) {
+            return Ok(());
+        }
+        let artifacts = std::mem::replace(&mut self.artifacts, ExecutionArtifacts::Empty);
+        let ExecutionArtifacts::Active {
+            original_sources,
+            produced,
+            accepted,
+            providers,
+            default_sources,
+            resolved_provider_backings,
+        } = artifacts
+        else {
+            self.artifacts = artifacts;
+            return Err(self.refuse("Build invocation already released its execution artifacts"));
+        };
+        let entry_span = self.entry_span;
+        let source_file = accepted
+            .source_map()
+            .and_then(|map| map.file_at(entry_span))
+            .ok_or_else(|| self.refuse("side-table Build entry lost its source file"))?;
+        let selected_build_declaration =
+            source_admission::RetainedDeclaration::from_retained_parts(
+                source_file.clone(),
+                entry_span.span,
+                symbols::SymbolKind::Machine,
+            )
+            .map_err(|reason| self.refuse(reason))?;
+        let view = produced.view();
+        let custody_identity = view.custody_identity();
+        let module = view.module();
+        let callable_identity = module
+            .entry
+            .and_then(|entry| match entry {
+                semantic_vocabulary::TargetMachineCallable::Machine(id) => module.machine(id),
+                _ => None,
+            })
+            .and_then(|body| body.declaration.as_ref())
+            .and_then(|decl| module.identities.text(decl.callable))
+            .map(str::to_owned)
+            .unwrap_or_else(|| self.entry_name.clone());
+        let retained_code = produced.retain_code();
+        drop(resolved_provider_backings);
+        drop(default_sources);
+        drop(providers);
+        drop(accepted);
+        drop(original_sources);
+        drop(produced);
+        self.artifacts = ExecutionArtifacts::Released {
+            custody_identity,
+            retained_code,
+            selected_build_declaration,
+            callable_identity,
+        };
         Ok(())
     }
 
@@ -156,7 +257,7 @@ impl PreparedBuildExecution {
         self.freeze(completed)
     }
 
-    fn freeze(self, completed: ReturnedBuild) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
+    fn freeze(mut self, completed: ReturnedBuild) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
         let declaration = completed.declaration().cloned();
         let entry_schema = package_compilation::build_declarations::CheckedEntrySchema::check(
             declaration.as_ref(),
@@ -205,36 +306,22 @@ impl PreparedBuildExecution {
                 .map_err(|reason| self.refuse(&reason))?,
             ))
         };
-        let entry_span = self.entry_span;
-        let source_file = self
-            .accepted
-            .source_map()
-            .and_then(|map| map.file_at(entry_span))
-            .ok_or_else(|| self.refuse("side-table Build entry lost its source file"))?;
-        let selected_build_declaration =
-            source_admission::RetainedDeclaration::from_retained_parts(
-                source_file.clone(),
-                entry_span.span,
-                symbols::SymbolKind::Machine,
-            )
-            .map_err(|reason| self.refuse(reason))?;
-        let module = self.produced.view().module();
-        let callable_identity = module
-            .entry
-            .and_then(|entry| match entry {
-                semantic_vocabulary::TargetMachineCallable::Machine(id) => module.machine(id),
-                _ => None,
-            })
-            .and_then(|body| body.declaration.as_ref())
-            .and_then(|decl| module.identities.text(decl.callable))
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.entry_name.clone());
+        self.release_after_interpret()?;
+        let ExecutionArtifacts::Released {
+            custody_identity: _,
+            retained_code,
+            selected_build_declaration,
+            callable_identity,
+        } = std::mem::replace(&mut self.artifacts, ExecutionArtifacts::Empty)
+        else {
+            return Err(self.refuse("side-table Build entry lost its released artifacts"));
+        };
         validate_native_export_locators(&completed.native_exports)
             .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {
             entry_schema,
             dependency_preparations: preparations,
-            accepted_builds: vec![self.produced.retain_code()],
+            accepted_builds: vec![retained_code],
             settings: completed.settings,
             native_binding_evaluation,
             root_binding_requests: completed.root_bindings,
