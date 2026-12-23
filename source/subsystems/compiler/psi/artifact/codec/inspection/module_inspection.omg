@@ -103,8 +103,124 @@ public machine read(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection {
-    mutable goals: [|evidence|::GoalLink; 8192];
-    read_indexed(bytes, limits, identities, declaration_scratch, metadata, tables, @mutable goals[..])
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        @mutable tables.goals_scratch[..]
+    );
+    match inspection_records {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let start: u64 = layout.sections.semantic_start;
+            let len: u64 = layout.sections.semantic_len;
+            let count: u64 = layout.identity_count;
+            let cap: u64 = identities.length;
+            transition {
+                start > bytes.length || len > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                len == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > cap -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = cap - count;
+                    transition {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, len);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            transition {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > tables.goals_scratch.length ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_module_in_tables(
+                                        bytes,
+                                        @bytes[start..start + len],
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    }
+}
+
+machine close_module_in_tables(
+    artifact: @[u8],
+    semantic: @[u8],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    let keys_end: u64 = count + size;
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_in_tables(
+        semantic,
+        layout.next_semantic_table,
+        @mutable identities[scratch_start..],
+        tables,
+        @identities[count..keys_end],
+        work
+    );
+    let live_identities: @[|prefix|::IdentitySlot] = @identities[..count];
+    transition {
+        module.status != |codec|::CODEC_OK ->
+            match |codec|::codec_error_is_resource_refusal(module.status) {
+                true -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                false -> ModuleInspection::InvalidCatalog {
+                        status: module.status,
+                        failed_section: module.failed_section,
+                        failed_offset: module.failed_offset
+                    }
+            },
+        tables.sites_scratch.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        !|records|::valid_goals(artifact, layout, @tables.sites_scratch, @tables.goals_scratch[..], size) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
+        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        !validate_declaration_references(semantic, live_identities, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        _ ->
+            ModuleInspection::Module {
+                summary: ModuleSummary {
+                    identity: layout.semantic_identity,
+                    optimization_identity: layout.optimization_identity,
+                    sections: layout.sections,
+                    entry: layout.entry,
+                    identity_count: layout.identity_count,
+                    identity_start: layout.identity_start,
+                    next_semantic_table: layout.next_semantic_table,
+                    evidence_index_size: size,
+                    seal_count: layout.seal_count,
+                    matched_seal_count: tables.sites_scratch.matched,
+                    counts: module.counts,
+                    work: tables.sites_scratch.work
+                }
+            }
+    }
 }
 
 // Body readers retain the matched goal links alongside the catalog.

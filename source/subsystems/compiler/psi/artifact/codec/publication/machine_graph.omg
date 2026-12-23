@@ -425,17 +425,15 @@ machine classify_machine_cfg(
 ) -> |scalar|::ControlFlow {
     let invalid: |scalar|::ControlFlow = |scalar|::ControlFlow { valid: false, cyclic: false };
     match spec.block_ext_count == 0u32 {
-        true -> {
-            let body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
-                first_block: spec.first_block,
-                block_count: spec.block_count,
-                entry_block: spec.entry_block,
-                declared_must_crash: spec.declared_must_crash,
-                crash_mask: spec.promises.crash_mask,
-                ..
-            };
-            |scalar|::classify_blocks(@input.blocks, @body)
-        },
+        true ->
+            |scalar|::classify_blocks_range(
+                @input.blocks,
+                spec.first_block,
+                spec.block_count,
+                spec.entry_block,
+                spec.declared_must_crash,
+                spec.promises.crash_mask
+            ),
         false -> {
             transition spec.block_count > 0u64 && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && input.blocks.count <= |scalar|::MAX_BLOCKS
                     && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS

@@ -74,8 +74,11 @@ machine intern_boundary(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
     spec: |canon|::PublishedBoundaryMachineSpec,
-    slot: u64
-) -> bool8 {
+    slot: u64,
+    text_a: @mutable [u8],
+    text_b: @mutable [u8]
+) -> bool8
+    requires text_a.length >= 8192 && text_b.length >= 8192 {
     let row: |canon|::PublishedBoundarySource = spec.source;
     let at: u64 = scratch.checked_boundary_count;
     let start: u64 = row.requirement.start;
@@ -102,8 +105,8 @@ machine intern_boundary(
             let requirement: @[u8] = @input.name_pool[start..start + size];
             let output: @[u8] = @input.name_pool[result..result + length];
             let types: bool8 = formals(@input.name_pool[..input.name_len], @input.boundary_parameter_types[first..first + count], scratch, first, 0);
-            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row);
-            let semantic: u32 = coordinate(scratch, "side_table::boundary::", requirement, "");
+            let state: u32 = entry(@input.name_pool[..input.name_len], scratch, row, text_a, text_b);
+            let semantic: u32 = coordinate(scratch, "side_table::boundary::", requirement, "", text_a);
             let result_id: u32 = |identity_table|::intern_identity(scratch, output);
             mutable enc: |digest|::DomainDigestEncoder;
             |boundary_contract|::begin(@mutable enc, requirement, output, spec.unconditional_termination);
@@ -146,23 +149,24 @@ machine intern_boundary(
     machine entry(
         pool: @[u8],
         scratch: @mutable |canon|::CanonicalPublishScratch,
-        row: |canon|::PublishedBoundarySource
-    ) -> u32 {
+        row: |canon|::PublishedBoundarySource,
+        path: @mutable [u8],
+        text: @mutable [u8]
+    ) -> u32
+        requires path.length >= 8192 && text.length >= 8192 {
         let start: u64 = row.path.start;
         let size: u64 = row.path.len;
         transition {
             size == 0 || start > pool.length || size > pool.length - start -> 0,
             _ -> {
-                mutable path: [u8; 8192];
                 mutable writer: |identity|::Writer = |identity|::start();
-                |identity|::append(@mutable path[..], @mutable writer, @pool[start..start + size]);
-                |identity|::append(@mutable path[..], @mutable writer, "::entry");
+                |identity|::append(path, @mutable writer, @pool[start..start + size]);
+                |identity|::append(path, @mutable writer, "::entry");
                 transition writer.ok && writer.length <= path.length {
                     false -> 0,
                     true -> {
-                        mutable text: [u8; 8192];
                         mutable state: |identity|::Writer = |identity|::start();
-                        |identity|::nominal(@mutable text[..], @mutable state, @row.package_key, @path[..writer.length]);
+                        |identity|::nominal(text, @mutable state, @row.package_key, @path[..writer.length]);
                         transition state.ok && state.length <= text.length {
                             true -> |identity_table|::intern_identity(scratch, @text[..state.length]),
                             false -> 0
@@ -177,13 +181,14 @@ machine intern_boundary(
         scratch: @mutable |canon|::CanonicalPublishScratch,
         before: @[u8],
         name: @[u8],
-        after: @[u8]
-    ) -> u32 {
-        mutable text: [u8; 8192];
+        after: @[u8],
+        text: @mutable [u8]
+    ) -> u32
+        requires text.length >= 8192 {
         mutable writer: |identity|::Writer = |identity|::start();
-        |identity|::append(@mutable text[..], @mutable writer, before);
-        |identity|::append(@mutable text[..], @mutable writer, name);
-        |identity|::append(@mutable text[..], @mutable writer, after);
+        |identity|::append(text, @mutable writer, before);
+        |identity|::append(text, @mutable writer, name);
+        |identity|::append(text, @mutable writer, after);
         transition writer.ok && writer.length <= text.length {
             true -> |identity_table|::intern_identity(scratch, @text[..writer.length]),
             false -> 0
