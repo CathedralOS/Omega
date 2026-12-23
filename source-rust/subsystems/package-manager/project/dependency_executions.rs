@@ -60,13 +60,84 @@ pub(super) fn require_programs(
     Ok(())
 }
 
+const SETTLED_INDEX_INLINE_LIMIT: usize = 16;
+const EMPTY_SETTLED_SLOT: u32 = u32::MAX;
+
+/// Flat open-addressed index mapping `AcquiredBuildSource` identity to its row
+/// in `SourceHost::settled` with zero heap hashing until more than 16 packages settle.
+#[derive(Default)]
+pub(super) struct SettledSourceIndex {
+    slots: Option<Box<[u32]>>,
+}
+
+impl SettledSourceIndex {
+    fn find(&self, settled: &[SettledSource], target: &AcquiredBuildSource) -> Option<usize> {
+        let Some(slots) = self.slots.as_deref() else {
+            return settled
+                .iter()
+                .position(|entry| entry.source.same_source(target));
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = target.source_hash() & mask;
+        loop {
+            let settled_slot = slots[slot_position];
+            if settled_slot == EMPTY_SETTLED_SLOT {
+                return None;
+            }
+            let settled_index = settled_slot as usize;
+            if settled[settled_index].source.same_source(target) {
+                return Some(settled_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    fn rebuild(&mut self, settled: &[SettledSource], slot_count: usize) {
+        let mut slots = vec![EMPTY_SETTLED_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (settled_index, entry) in settled.iter().enumerate() {
+            let settled_slot = u32::try_from(settled_index).expect("settled source index fits u32");
+            assert!(
+                settled_slot != EMPTY_SETTLED_SLOT,
+                "settled source index collides with empty slot sentinel"
+            );
+            let mut slot_position = entry.source.source_hash() & mask;
+            while slots[slot_position] != EMPTY_SETTLED_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = settled_slot;
+        }
+        self.slots = Some(slots);
+    }
+
+    fn insert(&mut self, settled: &[SettledSource], settled_index: usize) {
+        if let Some(slots) = self.slots.as_deref_mut() {
+            if settled.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild(settled, next_slot_count);
+            } else {
+                let settled_slot =
+                    u32::try_from(settled_index).expect("settled source index fits u32");
+                assert!(
+                    settled_slot != EMPTY_SETTLED_SLOT,
+                    "settled source index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = settled[settled_index].source.source_hash() & mask;
+                while slots[slot_position] != EMPTY_SETTLED_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = settled_slot;
+            }
+        } else if settled.len() > SETTLED_INDEX_INLINE_LIMIT {
+            self.rebuild(settled, 64);
+        }
+    }
+}
+
 impl SourceHost<'_, '_> {
     pub(super) fn find_settled_by_source(&self, target: &AcquiredBuildSource) -> Option<usize> {
-        super::search_sorted_by(&self.settled_by_source, |&settled_index| {
-            self.settled[settled_index].source.cmp_source(target)
-        })
-        .ok()
-        .map(|slot| self.settled_by_source[slot])
+        self.settled_by_source.find(&self.settled, target)
     }
 
     /// Each live registration ran with independent admission and effects. The
@@ -102,14 +173,7 @@ impl SourceHost<'_, '_> {
         let index = self.settled.len();
         let identity = source.declaration.identity();
         self.settled.push(source);
-        match super::search_sorted_by(&self.settled_by_source, |&existing_index| {
-            self.settled[existing_index]
-                .source
-                .cmp_source(&self.settled[index].source)
-        }) {
-            Ok(slot) => self.settled_by_source[slot] = index,
-            Err(slot) => self.settled_by_source.insert(slot, index),
-        }
+        self.settled_by_source.insert(&self.settled, index);
         match super::search_sorted_by(&self.settled_by_identity, |(existing, _)| {
             existing.cmp(&identity)
         }) {

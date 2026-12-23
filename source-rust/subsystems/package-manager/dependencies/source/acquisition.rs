@@ -679,6 +679,30 @@ impl AcquiredBuildSource {
         self.lineage == other.lineage && self.navigation == other.navigation
     }
 
+    pub fn source_hash(&self) -> usize {
+        use std::hash::{Hash, Hasher};
+
+        struct FnvHasher(u64);
+
+        impl Hasher for FnvHasher {
+            fn finish(&self) -> u64 {
+                self.0
+            }
+
+            fn write(&mut self, bytes: &[u8]) {
+                for &byte in bytes {
+                    self.0 ^= u64::from(byte);
+                    self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+        }
+
+        let mut hasher = FnvHasher(0xcbf2_9ce4_8422_2325);
+        self.lineage.hash(&mut hasher);
+        self.navigation.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+
     pub fn cmp_source(&self, other: &Self) -> std::cmp::Ordering {
         self.lineage
             .cmp(&other.lineage)

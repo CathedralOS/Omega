@@ -516,7 +516,7 @@ impl SourceHost<'_, '_> {
                     stored_handoffs: stored_handoffs.clone(),
                     transitive_children: transitive_children.clone(),
                 });
-                super::bundled_store::store_record(key, record, child.source_capture().tree());
+                super::bundled_store::store_record(key, record, child.source_capture().clone());
                 if !self.keep_live_bundled_builds {
                     settled = settled.into_restored_bundled();
                 }
@@ -702,7 +702,21 @@ pub(super) struct HandoffSources<'a> {
     pub accepted: Option<crate::operations::AcceptedDeployment<'a>>, // Present when opening under an accepted lockfile deployment policy.
     pub profile: target::TargetProfile, // Host profile executing Build-purpose dependencies.
     pub settled: &'a [super::SettledSource],
+    pub settled_by_identity: &'a [(semantic_vocabulary::PackageKeyIdentity, usize)],
     pub timings: bool,
+}
+
+impl HandoffSources<'_> {
+    fn find_settled_by_identity(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+    ) -> Option<usize> {
+        super::search_sorted_by(self.settled_by_identity, |(existing, _)| {
+            existing.cmp(&package)
+        })
+        .ok()
+        .map(|slot| self.settled_by_identity[slot].1)
+    }
 }
 
 pub(super) enum HandoffFailure {
@@ -728,6 +742,7 @@ impl SourceHost<'_, '_> {
             accepted: None,
             profile: self.profile,
             settled: &self.settled,
+            settled_by_identity: &self.settled_by_identity,
             timings: self.timings,
         }
     }
@@ -1354,13 +1369,9 @@ impl HandoffSources<'_> {
                     uncompleted_dependencies.push(node_index_by_key[found_slot].1);
                     continue;
                 }
-                let child_index = sources
-                    .settled
-                    .iter()
-                    .position(|child| child.declaration.identity() == package)
-                    .ok_or_else(|| {
-                        refused("dependency graph has no corresponding settled Build")
-                    })?;
+                let child_index = sources.find_settled_by_identity(package).ok_or_else(|| {
+                    refused("dependency graph has no corresponding settled Build")
+                })?;
                 let child = &sources.settled[child_index];
                 let selected =
                     sources.select_dependency_inputs(&child.build, purpose, deployment)?;
@@ -1431,188 +1442,278 @@ impl HandoffSources<'_> {
 
             // `nodes` is in topological post-order (every dependency has a smaller
             // index than its dependents), so a single reverse pass computes exact
-            // critical-path depth to the root for priority scheduling.
+            // byte-weighted critical-path work and depth for priority scheduling.
+            let mut critical_work = vec![0u64; node_count];
             let mut critical_depth = vec![1u32; node_count];
             for node_index in (0..node_count).rev() {
+                let self_bytes = self.settled[nodes[node_index].child_index]
+                    .source
+                    .source_capture()
+                    .normalized()
+                    .byte_count
+                    .max(1);
+                let mut deepest_work = 0u64;
                 let mut deepest_dependent = 0u32;
                 for &dependent in &dependents[node_index] {
+                    deepest_work = deepest_work.max(critical_work[dependent]);
                     deepest_dependent = deepest_dependent.max(critical_depth[dependent]);
                 }
+                critical_work[node_index] = self_bytes.saturating_add(deepest_work);
                 critical_depth[node_index] = deepest_dependent.saturating_add(1);
+            }
+
+            enum DependencyBundleRef<'a> {
+                Produced(std::sync::Arc<PackageBuildHandoff>),
+                Completed(&'a PackageBuildHandoff),
             }
 
             struct DagState<'batch> {
                 ready: Vec<usize>,
                 active: usize,
                 remaining_deps: Vec<usize>,
-                handoffs: Vec<Option<PackageBuildHandoff>>,
+                handoffs: Vec<Option<std::sync::Arc<PackageBuildHandoff>>>,
                 outcomes: Vec<Option<WaveOutcome<'batch>>>,
-                closed: bool,
             }
 
-            let state = std::sync::Mutex::new(DagState {
-                ready: initial_ready,
-                active: 0,
-                remaining_deps,
-                handoffs: vec![None; node_count],
-                outcomes: (0..node_count).map(|_| None).collect(),
-                closed: false,
-            });
-            let wake = std::sync::Condvar::new();
-            let worker_count = worker_budget::current_workers().min(node_count).max(1);
-            let run_worker = || {
-                loop {
-                    let (node_index, prepared_bundles) = {
-                        let mut guard = state.lock().expect("handoff DAG lock poisoned");
-                        loop {
-                            if guard.closed {
-                                return;
-                            }
-                            if !guard.ready.is_empty() {
-                                let last_slot = guard.ready.len() - 1;
-                                let mut best_slot = last_slot;
-                                let mut best_key = (
-                                    critical_depth[guard.ready[last_slot]],
-                                    dependents[guard.ready[last_slot]].len(),
-                                );
-                                for (slot, &candidate) in
-                                    guard.ready.iter().enumerate().take(last_slot)
-                                {
-                                    let key =
-                                        (critical_depth[candidate], dependents[candidate].len());
-                                    if key > best_key {
-                                        best_key = key;
-                                        best_slot = slot;
-                                    }
-                                }
-                                let node_index = guard.ready.swap_remove(best_slot);
-                                guard.active += 1;
-                                let node = &nodes[node_index];
-                                let mut bundles = Vec::with_capacity(node.required_instances.len());
-                                let mut missing_bundle = false;
-                                for &(dep_package, dep_purpose) in &node.required_instances {
-                                    let dep_deployment = match dep_purpose {
-                                        DependencyPurpose::Product => node.deployment,
-                                        DependencyPurpose::Build => self.profile,
-                                    };
-                                    let dep_key =
-                                        (dep_package, dep_purpose, dep_deployment.target_name());
-                                    if let Ok(slot) =
-                                        lookup_node_index(&node_index_by_key, &dep_key)
-                                    {
-                                        if let Some(bundle) =
-                                            &guard.handoffs[node_index_by_key[slot].1]
-                                        {
-                                            bundles.push(bundle.clone());
-                                        } else {
-                                            missing_bundle = true;
-                                            break;
-                                        }
-                                    } else if let Some(row) = products.find_completed(
-                                        dep_package,
-                                        dep_purpose,
-                                        dep_deployment,
-                                    ) {
-                                        bundles.push(row.handoff.clone());
-                                    } else {
-                                        missing_bundle = true;
-                                        break;
-                                    }
-                                }
-                                break (node_index, (!missing_bundle).then_some(bundles));
-                            }
-                            if guard.active == 0 {
-                                guard.closed = true;
-                                wake.notify_all();
-                                return;
-                            }
-                            guard = wake.wait(guard).expect("handoff DAG lock poisoned");
-                        }
-                    };
+            struct DagContext<'a, 'batch> {
+                sources: &'a HandoffSources<'batch>,
+                products: &'a DependencyProducts,
+                nodes: &'a [HandoffNode],
+                node_index_by_key: &'a [(CompletedDependencyKey, usize)],
+                dependents: &'a [Vec<usize>],
+                critical_work: &'a [u64],
+                critical_depth: &'a [u32],
+                max_concurrency: usize,
+                state: std::sync::Mutex<DagState<'batch>>,
+            }
 
-                    let node = &nodes[node_index];
-                    let (produced_handoff, outcome) = match prepared_bundles {
-                        None => (
-                            None,
-                            WaveOutcome::Failure(
-                                refused("dependency Product did not produce its requested handoff")
-                                    .into(),
-                            ),
+            fn pop_next_ready<'a, 'batch>(
+                context: &'a DagContext<'a, 'batch>,
+                guard: &mut DagState<'batch>,
+            ) -> Option<(usize, Option<Vec<DependencyBundleRef<'a>>>)> {
+                if guard.ready.is_empty() || guard.active >= context.max_concurrency {
+                    return None;
+                }
+                let last_slot = guard.ready.len() - 1;
+                let mut best_slot = last_slot;
+                let mut best_key = (
+                    context.critical_work[guard.ready[last_slot]],
+                    context.critical_depth[guard.ready[last_slot]],
+                    context.dependents[guard.ready[last_slot]].len(),
+                );
+                for (slot, &candidate) in guard.ready.iter().enumerate().take(last_slot) {
+                    let key = (
+                        context.critical_work[candidate],
+                        context.critical_depth[candidate],
+                        context.dependents[candidate].len(),
+                    );
+                    if key > best_key {
+                        best_key = key;
+                        best_slot = slot;
+                    }
+                }
+                let node_index = guard.ready.swap_remove(best_slot);
+                guard.active += 1;
+                let node = &context.nodes[node_index];
+                let mut bundle_refs = Vec::with_capacity(node.required_instances.len());
+                let mut missing_bundle = false;
+                for &(dep_package, dep_purpose) in &node.required_instances {
+                    let dep_deployment = match dep_purpose {
+                        DependencyPurpose::Product => node.deployment,
+                        DependencyPurpose::Build => context.sources.profile,
+                    };
+                    let dep_key = (dep_package, dep_purpose, dep_deployment.target_name());
+                    if let Ok(slot) = lookup_node_index(context.node_index_by_key, &dep_key) {
+                        if let Some(bundle) = &guard.handoffs[context.node_index_by_key[slot].1] {
+                            bundle_refs
+                                .push(DependencyBundleRef::Produced(std::sync::Arc::clone(bundle)));
+                        } else {
+                            missing_bundle = true;
+                            break;
+                        }
+                    } else if let Some(row) =
+                        context
+                            .products
+                            .find_completed(dep_package, dep_purpose, dep_deployment)
+                    {
+                        bundle_refs.push(DependencyBundleRef::Completed(&row.handoff));
+                    } else {
+                        missing_bundle = true;
+                        break;
+                    }
+                }
+                Some((node_index, (!missing_bundle).then_some(bundle_refs)))
+            }
+
+            fn execute_node<'a, 'batch>(
+                context: &'a DagContext<'a, 'batch>,
+                node_index: usize,
+                bundle_refs: Option<Vec<DependencyBundleRef<'a>>>,
+            ) -> (
+                Option<std::sync::Arc<PackageBuildHandoff>>,
+                WaveOutcome<'batch>,
+            ) {
+                let node = &context.nodes[node_index];
+                let Some(bundle_refs) = bundle_refs else {
+                    return (
+                        None,
+                        WaveOutcome::Failure(
+                            refused("dependency Product did not produce its requested handoff")
+                                .into(),
                         ),
-                        Some(bundles) => {
-                            let assembled = node
-                                .selected
-                                .clone()
-                                .with_complete_dependency_build_handoffs(bundles)
-                                .map_err(|errors| {
-                                    HandoffFailure::from(refused(format!(
-                                        "cannot admit dependency Build handoffs: {errors:?}"
-                                    )))
-                                })
-                                .and_then(|joined| {
-                                    joined
-                                        .validate_execution_context(
-                                            Some(node.deployment),
-                                            Some(self.profile),
-                                        )
-                                        .map_err(CompileFailure::from)
-                                        .map_err(HandoffFailure::from)?;
-                                    Ok(joined)
-                                });
-                            match assembled {
-                                Err(failure) => (None, WaveOutcome::Failure(failure)),
-                                Ok(child_inputs) => {
-                                    let child = &self.settled[node.child_index];
-                                    match stored_handoff(
-                                        child,
-                                        node.purpose,
-                                        node.deployment,
-                                        &child_inputs,
-                                    ) {
-                                        Ok(Some(bundle)) => {
-                                            let bundle = bundle.clone();
-                                            (
-                                                Some(bundle.clone()),
-                                                WaveOutcome::Stored {
-                                                    package: node.package,
-                                                    purpose: node.purpose,
-                                                    deployment: node.deployment,
-                                                    handoff: bundle,
-                                                },
-                                            )
-                                        }
-                                        Err(failure) => {
-                                            (None, WaveOutcome::Failure(failure.into()))
-                                        }
-                                        Ok(None) if !child.build.has_live_source() => (
-                                            None,
-                                            WaveOutcome::Failure(HandoffFailure::NeedsLiveBuild(
-                                                node.child_index,
-                                            )),
-                                        ),
-                                        Ok(None) => {
-                                            let mut job = OpenHandoff {
-                                                package: node.package,
-                                                purpose: node.purpose,
-                                                deployment: node.deployment,
-                                                settled: &child.build,
-                                                inputs: Some(child_inputs),
-                                                product: None,
-                                                keep_supplier: false,
-                                                reuse: None,
-                                                timings: super::planning_timings(self.timings),
-                                            };
-                                            let result = job.open_and_form();
-                                            let ok_bundle = result.as_ref().ok().cloned();
-                                            (ok_bundle, WaveOutcome::Opened { job, result })
-                                        }
-                                    }
-                                }
+                    );
+                };
+                let bundles: Vec<PackageBuildHandoff> = bundle_refs
+                    .into_iter()
+                    .map(|bundle_ref| match bundle_ref {
+                        DependencyBundleRef::Produced(bundle) => (*bundle).clone(),
+                        DependencyBundleRef::Completed(bundle) => bundle.clone(),
+                    })
+                    .collect();
+                let assembled = node
+                    .selected
+                    .clone()
+                    .with_complete_dependency_build_handoffs(bundles)
+                    .map_err(|errors| {
+                        HandoffFailure::from(refused(format!(
+                            "cannot admit dependency Build handoffs: {errors:?}"
+                        )))
+                    })
+                    .and_then(|joined| {
+                        joined
+                            .validate_execution_context(
+                                Some(node.deployment),
+                                Some(context.sources.profile),
+                            )
+                            .map_err(CompileFailure::from)
+                            .map_err(HandoffFailure::from)?;
+                        Ok(joined)
+                    });
+                match assembled {
+                    Err(failure) => (None, WaveOutcome::Failure(failure)),
+                    Ok(child_inputs) => {
+                        let child = &context.sources.settled[node.child_index];
+                        match stored_handoff(child, node.purpose, node.deployment, &child_inputs) {
+                            Ok(Some(bundle)) => {
+                                let bundle = bundle.clone();
+                                (
+                                    Some(std::sync::Arc::new(bundle.clone())),
+                                    WaveOutcome::Stored {
+                                        package: node.package,
+                                        purpose: node.purpose,
+                                        deployment: node.deployment,
+                                        handoff: bundle,
+                                    },
+                                )
+                            }
+                            Err(failure) => (None, WaveOutcome::Failure(failure.into())),
+                            Ok(None) if !child.build.has_live_source() => (
+                                None,
+                                WaveOutcome::Failure(HandoffFailure::NeedsLiveBuild(
+                                    node.child_index,
+                                )),
+                            ),
+                            Ok(None) => {
+                                let mut job = OpenHandoff {
+                                    package: node.package,
+                                    purpose: node.purpose,
+                                    deployment: node.deployment,
+                                    settled: &child.build,
+                                    inputs: Some(child_inputs),
+                                    product: None,
+                                    keep_supplier: false,
+                                    reuse: None,
+                                    timings: super::planning_timings(context.sources.timings),
+                                };
+                                let result = job.open_and_form();
+                                let ok_bundle = result
+                                    .as_ref()
+                                    .ok()
+                                    .map(|handoff| std::sync::Arc::new(handoff.clone()));
+                                (ok_bundle, WaveOutcome::Opened { job, result })
                             }
                         }
-                    };
+                    }
+                }
+            }
 
-                    let mut guard = state.lock().expect("handoff DAG lock poisoned");
+            fn finish_node<'a, 'batch>(
+                context: &'a DagContext<'a, 'batch>,
+                node_index: usize,
+                produced_handoff: Option<std::sync::Arc<PackageBuildHandoff>>,
+                outcome: WaveOutcome<'batch>,
+            ) -> Vec<(usize, Option<Vec<DependencyBundleRef<'a>>>)> {
+                let mut guard = context.state.lock().expect("handoff DAG lock poisoned");
+                guard.active -= 1;
+                let succeeded = produced_handoff.is_some();
+                if let Some(bundle) = produced_handoff {
+                    guard.handoffs[node_index] = Some(bundle);
+                }
+                guard.outcomes[node_index] = Some(outcome);
+                if succeeded {
+                    for &dependent in &context.dependents[node_index] {
+                        guard.remaining_deps[dependent] -= 1;
+                        if guard.remaining_deps[dependent] == 0 {
+                            guard.ready.push(dependent);
+                        }
+                    }
+                }
+                let mut next_batch = Vec::new();
+                while let Some(next_item) = pop_next_ready(context, &mut guard) {
+                    next_batch.push(next_item);
+                }
+                next_batch
+            }
+
+            fn spawn_batch<'scope, 'batch>(
+                scope: &worker_budget::Scope<'scope>,
+                context: &'scope DagContext<'scope, 'batch>,
+                batch: Vec<(usize, Option<Vec<DependencyBundleRef<'scope>>>)>,
+            ) {
+                for (node_index, bundle_refs) in batch {
+                    scope.spawn(move |inner_scope| {
+                        let (produced_handoff, outcome) =
+                            execute_node(context, node_index, bundle_refs);
+                        let next_batch =
+                            finish_node(context, node_index, produced_handoff, outcome);
+                        if !next_batch.is_empty() {
+                            spawn_batch(inner_scope, context, next_batch);
+                        }
+                    });
+                }
+            }
+
+            let worker_count = worker_budget::current_workers().min(node_count).max(1);
+            let context = DagContext {
+                sources: self,
+                products,
+                nodes: &nodes,
+                node_index_by_key: &node_index_by_key,
+                dependents: &dependents,
+                critical_work: &critical_work,
+                critical_depth: &critical_depth,
+                max_concurrency: worker_count,
+                state: std::sync::Mutex::new(DagState {
+                    ready: initial_ready,
+                    active: 0,
+                    remaining_deps,
+                    handoffs: vec![None; node_count],
+                    outcomes: (0..node_count).map(|_| None).collect(),
+                }),
+            };
+
+            if worker_count <= 1 {
+                loop {
+                    let next = {
+                        let mut guard = context.state.lock().expect("handoff DAG lock poisoned");
+                        pop_next_ready(&context, &mut guard)
+                    };
+                    let Some((node_index, bundle_refs)) = next else {
+                        break;
+                    };
+                    let (produced_handoff, outcome) =
+                        execute_node(&context, node_index, bundle_refs);
+                    let mut guard = context.state.lock().expect("handoff DAG lock poisoned");
                     guard.active -= 1;
                     let succeeded = produced_handoff.is_some();
                     if let Some(bundle) = produced_handoff {
@@ -1620,34 +1721,33 @@ impl HandoffSources<'_> {
                     }
                     guard.outcomes[node_index] = Some(outcome);
                     if succeeded {
-                        let mut newly_ready = 0usize;
-                        for &dependent in &dependents[node_index] {
+                        for &dependent in &context.dependents[node_index] {
                             guard.remaining_deps[dependent] -= 1;
                             if guard.remaining_deps[dependent] == 0 {
                                 guard.ready.push(dependent);
-                                newly_ready += 1;
                             }
                         }
-                        if newly_ready == 1 {
-                            wake.notify_one();
-                        } else if newly_ready > 1 {
-                            wake.notify_all();
-                        }
-                    }
-                    if guard.active == 0 && guard.ready.is_empty() {
-                        guard.closed = true;
-                        wake.notify_all();
                     }
                 }
-            };
-
-            if worker_count <= 1 {
-                run_worker();
             } else {
-                use worker_budget::prelude::*;
-                (0..worker_count).into_par_iter().for_each(|_| run_worker());
+                // Spawn only ready DAG nodes onto `worker_budget::scope` with zero
+                // `Condvar`-blocked worker threads, so remaining workers stay free
+                // to run background Build rechecks and internal parallel work during
+                // narrow critical-path tails.
+                worker_budget::scope(|scope| {
+                    let initial_batch = {
+                        let mut guard = context.state.lock().expect("handoff DAG lock poisoned");
+                        let mut batch = Vec::new();
+                        while let Some(item) = pop_next_ready(&context, &mut guard) {
+                            batch.push(item);
+                        }
+                        batch
+                    };
+                    spawn_batch(scope, &context, initial_batch);
+                });
             }
-            let outcomes = state
+            let outcomes = context
+                .state
                 .into_inner()
                 .expect("handoff DAG lock poisoned")
                 .outcomes;
@@ -1746,9 +1846,7 @@ impl HandoffSources<'_> {
                 continue;
             }
             let child_index = self
-                .settled
-                .iter()
-                .position(|child| child.declaration.identity() == package)
+                .find_settled_by_identity(package)
                 .ok_or_else(|| refused("dependency graph has no corresponding settled Build"))?;
             let child = &self.settled[child_index];
             let selected = self.select_dependency_inputs(&child.build, purpose, deployment)?;

@@ -42,6 +42,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 static PACKAGE_BUILD_SESSION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -57,6 +58,7 @@ const PACKAGE_RESULT_TEXT_BYTE_CEILING: u64 = 64 * 1024 * 1024;
 pub struct PackageBuildSession {
     root: PathBuf, // Canonical private staging root under the caller's build workspace.
     filesystem_sponsor: FilesystemSponsor,
+    staging_transaction: Arc<Mutex<()>>, // Serializes `FilesystemSponsor` prepare/commit transactions across worker threads.
     evaluation_sponsor: BuildEvaluationSponsor, // Shared across all Build activations in this invocation; never replenished.
     next_occurrence: u64, // Monotonic suffix for per-activation empty staging directories.
     active: bool, // Cleared by `close`; checked before creating new directories and on `Drop`.
@@ -113,6 +115,7 @@ impl PackageBuildSession {
                     return Ok(Self {
                         root: canonical_root,
                         filesystem_sponsor,
+                        staging_transaction: Arc::new(Mutex::new(())),
                         evaluation_sponsor,
                         next_occurrence: 0,
                         active: true,
@@ -135,32 +138,12 @@ impl PackageBuildSession {
         ))
     }
 
-    /// Run an acquired Build under this command's retained resource grants.
-    pub fn source_build_inputs(
+    /// Reserve a unique staging occurrence path under this session without
+    /// touching the filesystem yet, allowing worker threads to create the
+    /// sponsored empty directory in parallel.
+    pub(crate) fn reserve_build_occurrence(
         &mut self,
-        profile: target::TargetProfile,
-        snapshot: Option<package_compilation::BuildSnapshotRequest>,
-        dependency_activation: bool,
-    ) -> Result<package_compilation::BuildExecutionInputs, CompileResolvedPackageReviewsError> {
-        let directory = self.create_build_directory(self.root.join("source"))?;
-        Ok(package_compilation::BuildExecutionInputs {
-            diagnostic_output_bytes: Some(PACKAGE_BUILD_LOG_CEILING),
-            profile: Some(profile),
-            directory: Some(directory),
-            filesystem_sponsor: Some(self.filesystem_sponsor.clone()),
-            evaluation_sponsor: Some(self.evaluation_sponsor.clone()),
-            snapshot: Some(snapshot.unwrap_or_else(|| {
-                package_compilation::BuildSnapshotRequest::for_activation(dependency_activation)
-            })),
-            dependency_activation,
-            ..Default::default()
-        })
-    }
-
-    fn create_build_directory(
-        &mut self,
-        base: PathBuf,
-    ) -> Result<PathBuf, CompileResolvedPackageReviewsError> {
+    ) -> Result<ReservedBuildOccurrence, CompileResolvedPackageReviewsError> {
         self.require_open()?;
         let sequence = self.next_occurrence;
         self.next_occurrence = sequence.checked_add(1).ok_or_else(|| {
@@ -169,22 +152,27 @@ impl PackageBuildSession {
                 io::Error::other("package build occurrence sequence exhausted"),
             )
         })?;
-        let directory = base.with_extension(sequence.to_string());
-        let sponsor_error = |error| staging_sponsor(directory.clone(), error);
-        let path = self
-            .filesystem_sponsor
-            .bind_path(&directory)
-            .map_err(sponsor_error)?;
-        let prepared = self
-            .filesystem_sponsor
-            .prepare_create_directory(&path)
-            .map_err(sponsor_error)?;
-        if let Err(error) = fs::create_dir(&directory) {
-            prepared.abort();
-            return Err(staging_create(directory, error));
-        }
-        prepared.commit().map_err(sponsor_error)?;
-        Ok(directory)
+        let directory = self
+            .root
+            .join("source")
+            .with_extension(sequence.to_string());
+        Ok(ReservedBuildOccurrence {
+            directory,
+            filesystem_sponsor: self.filesystem_sponsor.clone(),
+            staging_transaction: Arc::clone(&self.staging_transaction),
+            evaluation_sponsor: self.evaluation_sponsor.clone(),
+        })
+    }
+
+    /// Run an acquired Build under this command's retained resource grants.
+    pub fn source_build_inputs(
+        &mut self,
+        profile: target::TargetProfile,
+        snapshot: Option<package_compilation::BuildSnapshotRequest>,
+        dependency_activation: bool,
+    ) -> Result<package_compilation::BuildExecutionInputs, CompileResolvedPackageReviewsError> {
+        self.reserve_build_occurrence()?
+            .materialize_source_build_inputs(profile, snapshot, dependency_activation)
     }
 
     pub(crate) fn require_open(&self) -> Result<(), CompileResolvedPackageReviewsError> {
@@ -261,4 +249,100 @@ fn staging_sponsor(
     CompileResolvedPackageReviewsError::new(
         crate::review::CompileResolvedPackageReviewCause::BuildStagingSponsor { path, error },
     )
+}
+
+/// Reserved per-Build staging directory slot whose sponsored directory creation
+/// can execute concurrently on worker threads under the session's shared grants.
+pub(crate) struct ReservedBuildOccurrence {
+    directory: PathBuf,
+    filesystem_sponsor: FilesystemSponsor,
+    staging_transaction: Arc<Mutex<()>>,
+    evaluation_sponsor: BuildEvaluationSponsor,
+}
+
+impl ReservedBuildOccurrence {
+    pub(crate) fn materialize_source_build_inputs(
+        self,
+        profile: target::TargetProfile,
+        snapshot: Option<package_compilation::BuildSnapshotRequest>,
+        dependency_activation: bool,
+    ) -> Result<package_compilation::BuildExecutionInputs, CompileResolvedPackageReviewsError> {
+        let sponsor_error = |error| staging_sponsor(self.directory.clone(), error);
+        let bound_path = self
+            .filesystem_sponsor
+            .bind_path(&self.directory)
+            .map_err(sponsor_error)?;
+        {
+            let _transaction = self
+                .staging_transaction
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let prepared = self
+                .filesystem_sponsor
+                .prepare_create_directory(&bound_path)
+                .map_err(sponsor_error)?;
+            if let Err(error) = fs::create_dir(&self.directory) {
+                prepared.abort();
+                return Err(staging_create(self.directory, error));
+            }
+            prepared.commit().map_err(sponsor_error)?;
+        }
+        Ok(package_compilation::BuildExecutionInputs {
+            diagnostic_output_bytes: Some(PACKAGE_BUILD_LOG_CEILING),
+            profile: Some(profile),
+            directory: Some(self.directory),
+            filesystem_sponsor: Some(self.filesystem_sponsor),
+            evaluation_sponsor: Some(self.evaluation_sponsor),
+            snapshot: Some(snapshot.unwrap_or_else(|| {
+                package_compilation::BuildSnapshotRequest::for_activation(dependency_activation)
+            })),
+            dependency_activation,
+            ..Default::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod build_occurrence_reservation_tests {
+    use super::*;
+    use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn reserved_occurrences_materialize_unique_sponsored_directories_in_parallel() {
+        let workspace = TemporaryDirectory::create("reserved-build-occurrences", false).unwrap();
+        let mut session = PackageBuildSession::create(workspace.path()).unwrap();
+        let reservations: Vec<ReservedBuildOccurrence> = (0..8)
+            .map(|_| session.reserve_build_occurrence().unwrap())
+            .collect();
+        let mut created_directories: Vec<PathBuf> = std::thread::scope(|scope| {
+            let handles: Vec<_> = reservations
+                .into_iter()
+                .map(|reservation| {
+                    scope.spawn(move || {
+                        let inputs = reservation
+                            .materialize_source_build_inputs(
+                                target::TargetProfile::LinuxX64,
+                                None,
+                                true,
+                            )
+                            .unwrap();
+                        inputs.directory.unwrap()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        for directory in &created_directories {
+            assert!(directory.is_dir());
+        }
+        created_directories.sort();
+        created_directories.dedup();
+        assert_eq!(created_directories.len(), 8);
+        session
+            .dispose::<(), CompileResolvedPackageReviewsError>(Ok(()))
+            .unwrap();
+    }
 }

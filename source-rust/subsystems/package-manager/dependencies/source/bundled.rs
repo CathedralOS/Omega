@@ -78,6 +78,26 @@ impl BuildSourceAcquisitions<'_> {
         self.acquire_bundled(&name, limits)
     }
 
+    pub(crate) fn acquire_bundled_relative(
+        &mut self,
+        owner: &SourceContentDigest,
+        base: &SourceRelativePath,
+        location: &str,
+        limits: LocalSourceLimits,
+    ) -> Result<AcquiredBuildSource, String> {
+        if self.bundled.is_none() {
+            self.bundled = Some(BundledPackages::open().map_err(|error| {
+                format!("cannot select bundled package at {location}: {error}")
+            })?);
+        }
+        let name = self
+            .bundled
+            .as_ref()
+            .expect("opened the installed package catalog")
+            .relative_name(owner, base, location)?;
+        self.acquire_bundled(&name, limits)
+    }
+
     pub(super) fn acquire_bundled(
         &mut self,
         name: &PackageName,
