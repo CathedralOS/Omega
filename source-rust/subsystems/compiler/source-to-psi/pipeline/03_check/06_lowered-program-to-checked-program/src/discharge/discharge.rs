@@ -463,8 +463,7 @@ impl PassOneMachineReuse {
             .into_iter()
             .enumerate()
             .map(|(slot, saved)| {
-                if changed_machines.get(slot).copied() == Some(true)
-                    && changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
+                if changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
                     && has_runtime_index.get(slot).copied() == Some(false)
                 {
                     saved
