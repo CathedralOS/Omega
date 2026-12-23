@@ -797,7 +797,7 @@ impl SourceHost<'_, '_> {
                         }
                         let entry = child.entry_path();
                         let source = child.source_capture();
-                        let mut preparation = if isolated_bundled {
+                        let preparation = if isolated_bundled {
                             project_build::SourcePreparation::default()
                         } else {
                             context
@@ -806,7 +806,6 @@ impl SourceHost<'_, '_> {
                                 .and_then(|base| base.fork_catalogue().ok())
                                 .unwrap_or_default()
                         };
-                        preparation.frontends = Default::default();
                         let mut worker_core = context.shared_project_core.clone();
                         let Ok(stage) = project_build::prepare_in_project(
                             PlanningRequest {
@@ -1422,12 +1421,11 @@ fn run_speculative_local_pre_execute(
                 }
                 let entry = child.entry_path();
                 let source = child.source_capture();
-                let mut preparation = context
+                let preparation = context
                     .base_preparation
                     .as_ref()
                     .and_then(|base| base.fork_catalogue().ok())
                     .unwrap_or_default();
-                preparation.frontends = Default::default();
                 let mut worker_core = context.shared_project_core.clone();
                 let Ok(stage) = project_build::prepare_in_project(
                     PlanningRequest {
