@@ -770,23 +770,7 @@ machine statement(
                                         true -> refused(Issue::BlockStatement, cursor),
                                         false -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor)
                                     },
-                                |dispatch|::STATEMENT_WORD_CRASH -> {
-                                    transition parse_crash(source, stream, cursor, generation) {
-                                        CrashStep::Invalid { issue, site } -> refused(issue, site),
-                                        CrashStep::Parsed { cause, rest } -> {
-                                            transition append_transition(
-                                                    @mutable table.statements,
-                                                    generation,
-                                                    keyword_site(cursor, span),
-                                                    |flow|::TransitionTargetNode::Terminal,
-                                                    |flow|::TransitionExit::Crash { cause: cause }
-                                                ) {
-                                                true -> ExpressionStep::Parsed { rest: rest },
-                                                false -> ExpressionStep::Stop { result: Result::Incomplete }
-                                            }
-                                        }
-                                    }
-                                },
+                                |dispatch|::STATEMENT_WORD_CRASH -> crash_statement(source, stream, cursor, generation, table, span),
                                 |dispatch|::STATEMENT_WORD_TRANSITION ->
                                     dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
                                 |dispatch|::STATEMENT_WORD_EXPRESSION -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
@@ -797,6 +781,32 @@ machine statement(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine crash_statement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    span: |tokens|::TokenSpan
+) -> ExpressionStep
+    crashes? Trap {
+    transition parse_crash(source, stream, cursor, generation) {
+        CrashStep::Invalid { issue, site } -> refused(issue, site),
+        CrashStep::Parsed { cause, rest } -> {
+            transition append_transition(
+                    @mutable table.statements,
+                    generation,
+                    keyword_site(cursor, span),
+                    |flow|::TransitionTargetNode::Terminal,
+                    |flow|::TransitionExit::Crash { cause: cause }
+                ) {
+                true -> ExpressionStep::Parsed { rest: rest },
+                false -> ExpressionStep::Stop { result: Result::Incomplete }
             }
         }
     }
