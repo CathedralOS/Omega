@@ -719,11 +719,11 @@ machine copy_slice_into_slice(
             |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(source, offset));
             copy_slice_into_slice(dst, source, offset + 4u64)
         },
-        offset < source.length -> {
+        offset == source.length -> {},
+        _ -> {
             dst[offset] = source[offset];
             copy_slice_into_slice(dst, source, offset + 1u64)
-        },
-        _ -> {}
+        }
     }
 }
 
@@ -2823,12 +2823,12 @@ public machine spelling_equals(
                     true -> compare_bytes(left, right, byte_index + 4u64),
                     false -> false
                 },
-            byte_index < left.length ->
+            byte_index == left.length -> true,
+            _ ->
                 match left[byte_index] == right[byte_index] {
                     true -> compare_bytes(left, right, byte_index + 1u64),
                     false -> false
-                },
-            _ -> true
+                }
         }
     }
 }
