@@ -301,6 +301,7 @@ fn collect(
         }
 
         let mut generated_effects = protocol.effects.clone();
+        let mut has_direct_call = false;
         let mut masked_refusal = None;
         let mut checked_inline = true;
 
@@ -352,7 +353,7 @@ fn collect(
                 .and_then(|target| target.machine())
                 .is_some()
             {
-                generated_effects = generated_effects.compose(&call_effects);
+                has_direct_call = true;
                 continue;
             }
             let effects = &row.alternative.encoded;
@@ -483,6 +484,9 @@ fn collect(
             }
         }
 
+        if has_direct_call {
+            generated_effects = generated_effects.compose(&call_effects);
+        }
         if !checked_inline || selected_cursor.next().is_some() {
             masked_refusal = None;
             for instruction in selected.instructions_and_terminators() {

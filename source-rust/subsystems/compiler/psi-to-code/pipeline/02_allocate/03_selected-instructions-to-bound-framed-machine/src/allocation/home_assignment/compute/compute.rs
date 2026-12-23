@@ -196,13 +196,6 @@ impl FunctionHomeReuse {
         &mut self.scratch
     }
 
-    pub(crate) fn clear_all(&mut self) {
-        self.functions.clear();
-        self.failures.clear();
-        self.pressure.clear();
-        self.ipra.clear();
-    }
-
     pub(crate) fn take_pressure(&mut self) -> Vec<RegisterHomeError> {
         std::mem::take(&mut self.pressure)
     }

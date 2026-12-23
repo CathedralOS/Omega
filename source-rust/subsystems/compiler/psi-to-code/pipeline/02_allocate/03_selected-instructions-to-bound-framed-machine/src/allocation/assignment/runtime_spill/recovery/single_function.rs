@@ -377,6 +377,26 @@ fn flush_pending_cold_splits(
     })
 }
 
+fn flush_pending_remats(
+    current: RuntimeSpillStepRewrite,
+    pending_remats: &mut crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch,
+) -> Result<RuntimeSpillStepRewrite, RuntimeSpillAllocationError> {
+    if pending_remats.is_empty() {
+        return Ok(current);
+    }
+    let (plan, optimization_unit, work_schedule) = take_owned_selected_plan(current);
+    let transformed = pending_remats
+        .flush_into_plan(plan)
+        .map_err(RuntimeSpillAllocationError::Rematerialization)?;
+    Ok(RuntimeSpillStepRewrite::Merged(
+        selected_instructions::SelectedProgram {
+            plan: std::sync::Arc::new(transformed),
+            optimization_unit,
+            work_schedule,
+        },
+    ))
+}
+
 fn flush_pending_spills(
     current: RuntimeSpillStepRewrite,
     pending_spills_function: &mut Option<usize>,
@@ -492,6 +512,9 @@ fn recover_single_function_pass(
     let mut round_had_single_failure = pending_pressure.is_empty();
     let mut constants =
         crate::allocation::rewrites::runtime_rematerialization::constants::ConstantBatch::default();
+    let mut pending_remats =
+        crate::allocation::rewrites::runtime_rematerialization::rewrite::PendingRematBatch::default(
+        );
     let mut batch_spills = 0usize;
     let mut direct_batch = true;
     let mut pending_spills: Vec<(
@@ -706,6 +729,7 @@ fn recover_single_function_pass(
             && recorded.is_empty()
             && pending_spills.is_empty()
             && pending_cold_splits.is_empty()
+            && pending_remats.is_empty()
             && let Some(ranges) = current_facts.range_functions().get(pressured)
         {
             let tree = step_dominance(&mut dominance, &selected, pressured)?;
@@ -774,6 +798,7 @@ fn recover_single_function_pass(
             && batch.is_none()
             && pending_spills.is_empty()
             && pending_cold_splits.is_empty()
+            && pending_remats.is_empty()
             && (!pending_pressure.is_empty() || !constants.is_empty())
             && let Some(pressure) = domain.as_ref()
             && !pressure.intrinsic
@@ -846,9 +871,12 @@ fn recover_single_function_pass(
             None
         };
         let remat = if let Some(completed) = completed_constants {
-            Some(completed)
+            Some(selection::RematChoice::Applied(completed.0, completed.1))
         } else if regional.is_none() && batch.is_none() && split.is_none() && before_use.is_none() {
-            admissible_rematerialization_indexed(
+            let allow_queue = pending_spills.is_empty()
+                && pending_cold_splits.is_empty()
+                && (!pending_pressure.is_empty() || !pending_remats.is_empty());
+            selection::admissible_rematerialization_batched(
                 domain.as_ref(),
                 scope,
                 roster,
@@ -856,9 +884,73 @@ fn recover_single_function_pass(
                 environment,
                 budget,
                 &mut dominance,
+                &mut pending_remats,
+                allow_queue,
             )?
         } else {
             None
+        };
+        if let Some(selection::RematChoice::Queued(candidate)) = remat {
+            roster.remove_register(candidate.1);
+            recorded.push(PostAllocationSelectedTransformation::RuntimeRematerialization);
+            if let Some(domain) = &domain {
+                domain.retain_unrelieved(candidate.1, &mut pending_pressure);
+            } else {
+                pending_pressure.clear();
+            }
+            if let Some(next_failure) = pending_pressure.pop() {
+                failure = next_failure;
+                continue;
+            }
+            drop(domain);
+            let rewrite = flush_pending_remats(current, &mut pending_remats)?;
+            for index in batch_indices.drain(..).flatten() {
+                batch_index_scratch.recycle(index);
+            }
+            let unsealed = reanalyze_unsealed_with_scratch(
+                environment,
+                availability,
+                &analysis_source.selected(),
+                &current_facts,
+                &rewrite.selected(),
+                &mut reanalysis_scratch,
+            )?;
+            let probe_result = home_reuse.probe_all(
+                environment.identity(),
+                rewrite.selected().selected_plan(),
+                unsealed.legality_functions(),
+                unsealed.range_functions(),
+                environment.physical(),
+                callees,
+            );
+            match probe_result {
+                Ok(()) => {
+                    return finish(rewrite, unsealed, &mut home_reuse, recorded);
+                }
+                Err(error) if error.admits_runtime_recovery() => {
+                    failure = error;
+                    current_facts = unsealed;
+                    current = rewrite;
+                    analysis_source = current.clone();
+                    pending_pressure = home_reuse.take_pressure();
+                    pending_pressure.reverse();
+                    pending_pressure.pop();
+                    round_had_single_failure = pending_pressure.is_empty();
+                    batch_spills = 0;
+                    direct_batch = true;
+                    continue;
+                }
+                Err(error) => {
+                    return Err(RuntimeSpillAllocationError::Homes(
+                        remap_home_error_function(error, func_idx),
+                    ));
+                }
+            }
+        }
+        let remat = match remat {
+            Some(selection::RematChoice::Applied(candidate, remat)) => Some((candidate, remat)),
+            Some(selection::RematChoice::Queued(_)) => unreachable!("handled above"),
+            None => None,
         };
         let planned_cold_split = if regional.is_none()
             && search.cold_call_split
@@ -912,6 +1004,18 @@ fn recover_single_function_pass(
                 .as_ref()
                 .map(|planned| &planned.candidate))
         ));
+        if (batch.is_some()
+            || split.is_some()
+            || before_use.is_some()
+            || remat.is_some()
+            || regional.is_some()
+            || planned_cold_split.is_some())
+            && !pending_remats.is_empty()
+        {
+            drop(domain);
+            current = flush_pending_remats(current, &mut pending_remats)?;
+            continue;
+        }
         if (batch.is_some()
             || split.is_some()
             || before_use.is_some()
@@ -1056,10 +1160,18 @@ fn recover_single_function_pass(
                 )
             }
         } else {
+            if !pending_remats.is_empty() {
+                drop(domain);
+                current = flush_pending_remats(current, &mut pending_remats)?;
+                continue;
+            }
             let Some((function, register, pressure_block)) =
                 select_spill(&failure, roster, domain.as_ref())
             else {
-                if !pending_spills.is_empty() {
+                if !pending_remats.is_empty() {
+                    drop(domain);
+                    current = flush_pending_remats(current, &mut pending_remats)?;
+                } else if !pending_spills.is_empty() {
                     drop(domain);
                     current = flush_pending_spills(
                         current,
@@ -1071,7 +1183,11 @@ fn recover_single_function_pass(
                     drop(domain);
                 }
                 let selected = current.selected();
-                if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
+                if !std::ptr::eq(
+                    selected.selected_plan(),
+                    analysis_source.selected().selected_plan(),
+                ) && *selected.selected_plan() != *analysis_source.selected().selected_plan()
+                {
                     for index in batch_indices.drain(..).flatten() {
                         batch_index_scratch.recycle(index);
                     }
@@ -1140,6 +1256,11 @@ fn recover_single_function_pass(
                 }
             };
             if let Some(rewrite) = remat_result {
+                if !pending_remats.is_empty() {
+                    drop(domain);
+                    current = flush_pending_remats(current, &mut pending_remats)?;
+                    continue;
+                }
                 if !pending_spills.is_empty() {
                     current = flush_pending_spills(
                         current,

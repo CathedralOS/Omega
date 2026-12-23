@@ -354,20 +354,46 @@ impl RuntimeSpillStepRewrite {
     /// Release a rewrite whose program has been superseded. Functions still
     /// shared with another plan only lose this reference.
     pub(crate) fn parallel_drop(self) {
-        let shared_plan = match &self {
-            Self::FixedOccurrences(rewrite) => rewrite.shared_transformed(),
-            Self::Split(rewrite) => rewrite.shared_transformed(),
-            Self::Spill(rewrite) => rewrite.shared_transformed(),
-            Self::Rematerialization(rewrite) => rewrite.shared_transformed(),
-            Self::Merged(program) => program.shared_plan(),
+        use std::sync::Arc;
+        let (source_plan, transformed_plan) = match &self {
+            Self::FixedOccurrences(rewrite) => (
+                Some(Arc::clone(rewrite.receipt().source_selected())),
+                rewrite.shared_transformed(),
+            ),
+            Self::Split(rewrite) => (
+                Some(Arc::clone(rewrite.receipt().source_selected())),
+                rewrite.shared_transformed(),
+            ),
+            Self::Spill(rewrite) => (
+                Some(Arc::clone(rewrite.receipt().source_selected())),
+                rewrite.shared_transformed(),
+            ),
+            Self::Rematerialization(rewrite) => (
+                Some(Arc::clone(rewrite.receipt().source_selected())),
+                rewrite.shared_transformed(),
+            ),
+            Self::Merged(program) => (None, program.shared_plan()),
         };
+        let source_plan = source_plan.filter(|src| !Arc::ptr_eq(src, &transformed_plan));
         drop(self);
-        if let Some(mut plan) = std::sync::Arc::into_inner(shared_plan) {
-            use worker_budget::prelude::*;
-            plan.functions
-                .take_owned_entries()
-                .into_par_iter()
-                .for_each(drop);
+        let drop_plan = |shared: Arc<SelectedInstructionPlan>| {
+            if let Some(mut plan) = Arc::into_inner(shared) {
+                if worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    plan.functions
+                        .take_owned_entries()
+                        .into_par_iter()
+                        .with_min_len(64)
+                        .for_each(drop);
+                } else {
+                    drop(plan);
+                }
+            }
+        };
+        if let Some(src) = source_plan {
+            worker_budget::join(|| drop_plan(src), || drop_plan(transformed_plan));
+        } else {
+            drop_plan(transformed_plan);
         }
     }
 }

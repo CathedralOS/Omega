@@ -248,7 +248,7 @@ pub(super) fn recover_over(
     let source = source.into_released();
     let mut home_reuse = home_reuse;
     if fixed_changed {
-        home_reuse.clear_all();
+        home_reuse.ipra_mut().clear();
     }
     recover_over_unsealed(
         source,
@@ -820,7 +820,11 @@ fn recover_over_unsealed(
             let Some((function, register, pressure_block)) =
                 select_spill(&failure, roster, domain.as_ref())
             else {
-                if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
+                if !std::ptr::eq(
+                    selected.selected_plan(),
+                    analysis_source.selected().selected_plan(),
+                ) && *selected.selected_plan() != *analysis_source.selected().selected_plan()
+                {
                     drop(domain);
                     batch_indices.clear();
                     let unsealed = reanalyze_unsealed(
