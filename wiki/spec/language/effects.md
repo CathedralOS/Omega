@@ -562,6 +562,41 @@ crash routes compose in [guarded crashes](#guarded-crashes), and termination
 premises compose in
 [published guarantees](termination.md#published-guarantees-and-private-witnesses).
 
+### Boundary static-callback delegation
+
+Because a bodyless `boundary machine` or `boundary trait` requirement has no
+body for the checker to derive dependencies from, it never infers operational
+dependencies from a static callback binder. Instead, a generic boundary
+declaration may explicitly delegate any of the four relaxed (`?`) operational
+axes to one or more in-scope static callback binders:
+
+| Clause | Specialized meaning |
+| --- | --- |
+| `suspends? from A` / `suspends? from A + B` | May suspend iff any named selected callback may suspend; otherwise never suspends. |
+| `blocks? from A` / `blocks? from A + B` | May block iff any named selected callback may block; otherwise never blocks. |
+| `terminates? from A` / `terminates? from A + B` | Terminates once every named selected callback terminates; otherwise remains `terminates?`. |
+| `crashes? Cause from A` | Contributes `Cause` (unconditionally `true`) iff `A` publishes any `Cause` route; contributes nothing if `A` cannot crash with `Cause`. |
+| `crashes? Cause from A(arg1, ...)` | Substitutes `arg1, ...` into `A`'s published `Cause` guards in the boundary's scalar parameter scope, falling back conservatively to `true` if any guard is `true` or cannot be expressed as a declaration-local scalar predicate. |
+
+Independent fixed `crashes? Cause` clauses on the same boundary declaration
+union with any delegated `crashes? Cause from ...` clauses for that cause
+(leaving, for example, a scheduler's own `crashes? Trap` alongside
+`crashes? Abort from Target`). Bare `Must` clauses (`suspends`, `blocks`,
+`crashes Cause`), checked bodies, ordinary trait requirements, and runtime
+callable types do not accept `from` delegation.
+
+Every provider implementing a delegated `boundary trait` requirement must honor
+the specialized bound for every admitted callback selection—it may not
+introduce independent suspension, blocking, divergence, or crashes outside the
+union of the boundary's fixed clauses and the delegated callback's published
+contract, and for mapped `from A(arg1, ...)` it must invoke `A` with arguments
+whose crash routes are implied by `A`'s guards on `arg1, ...`. Host adapters
+enforce the specialized routes at runtime under
+[boundary crash contracts](../terminal-psi/boundary_calls.md#boundary-crash-contracts).
+When a checked generic machine forwards its static callback binder into a
+delegated boundary call, the forwarded binder dependency composes with the
+wrapper's own [static binder contract dependencies](#static-binder-contract-dependencies).
+
 ### Callback result relations
 
 Each static callback binder carries a proof-only result relation: the selected
@@ -1027,5 +1062,8 @@ manifest and lineage checks; matching rows never prove protocol identity.
 Automatic dependency propagation covers only the axes in the
 [per-axis table](#static-binder-contract-dependencies): reach unions,
 suspension/blocking OR summaries, crash route unions, and termination premises.
+Bodyless boundary declarations never infer these dependencies automatically and
+opt in explicitly through
+[boundary static-callback delegation](#boundary-static-callback-delegation).
 It adds neither arbitrary callback-contract projections, new source
 acknowledgement syntax, nor anonymous machines or lambdas.
