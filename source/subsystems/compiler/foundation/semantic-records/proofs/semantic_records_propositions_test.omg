@@ -15,6 +15,39 @@ use semantic-records/proofs/proof_terms_ops.omg;
 use semantic-records/proofs/propositions.omg as props_mod;
 use foundation.omg as fe;
 
+const TEST_MAX_SCALAR_NODES: u64 = 32u64;
+const TEST_MAX_SCALAR_PROJECTIONS: u64 = 32u64;
+const TEST_MAX_SCALAR_PATH_SEGMENTS: u64 = 32u64;
+const TEST_MAX_SCALAR_ARGUMENTS: u64 = 32u64;
+const TEST_MAX_SCALAR_LIMBS: u64 = 128u64;
+const TEST_MAX_MATH_NODES: u64 = 32u64;
+
+data TestScalarArena {
+    nodes: [|scalar_terms|::FullScalarNode; 32];
+    node_len: u64;
+    projections: [|scalar_terms|::ScalarReadProjectionEntry; 32];
+    projection_len: u64;
+    path_segments: [|scalar_terms|::CanonicalPathSegment; 32];
+    path_segment_len: u64;
+    arguments: [u16; 32];
+    argument_len: u64;
+    limbs: [u64; 128];
+    limb_len: u64;
+}
+
+data TestScalarEvalTable {
+    integers: [|scalar_terms|::ScalarOptTypedInt; 32];
+    booleans: [|scalar_terms|::ScalarOptBool; 32];
+    magnitudes: [|scalar_terms|::EvaluatedMagnitude; 32];
+    limbs: [u64; 288];
+    limb_len: u64;
+}
+
+data TestMathArena {
+    nodes: [|scalar_terms|::MathNode; 32];
+    node_len: u64;
+}
+
 data TestPropArena {
     nodes: [|value_ids|::FullPropNode; 32];
     node_len: u64;
@@ -92,11 +125,11 @@ data TestPropScratch {
 }
 
 public data PropositionsTestBufs {
-    scalars_a: |scalar_terms|::FullScalarArena;
-    scalars_b: |scalar_terms|::FullScalarArena;
-    eval_table: |scalar_terms|::FullScalarEvalTable;
-    maths_a: |scalar_terms|::MathArena;
-    maths_b: |scalar_terms|::MathArena;
+    scalars_a: TestScalarArena;
+    scalars_b: TestScalarArena;
+    eval_table: TestScalarEvalTable;
+    maths_a: TestMathArena;
+    maths_b: TestMathArena;
     props_a: TestPropArena;
     props_b: TestPropArena;
     expr_scratch: TestExprScratch;
@@ -187,7 +220,7 @@ machine require_bound(
 }
 
 machine reset_scalar_arena(
-    arena: @mutable |scalar_terms|::FullScalarArena
+    arena: @mutable TestScalarArena
 ) {
     arena.node_len = 0u64;
     arena.projection_len = 0u64;
@@ -215,34 +248,395 @@ machine reset_proof_arena(
     arena.byte_len = 0u64;
 }
 
+machine test_scalar_append_operands(
+    arena: @TestScalarArena,
+    node_index: u64,
+    output: @mutable [u16],
+    output_start: u64
+) -> u64
+    crashes? Trap {
+    let nlen: u64 = require_bound(arena.node_len, TEST_MAX_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    mutable ovf: bool8 = false;
+    |scalar_terms|::full_scalar_append_operands_slice(
+        @arena.nodes[0u64..nlen],
+        @arena.projections[0u64..plen],
+        @arena.arguments[0u64..alen],
+        node_index,
+        output,
+        output_start,
+        @mutable ovf
+    )
+}
+
+machine test_validate_scalar_node(
+    arena: @TestScalarArena,
+    node_index: u64
+) -> u8
+    requires node_index < TEST_MAX_SCALAR_NODES
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::validate_full_scalar_node_slice(
+        @arena.nodes[..],
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        node_index
+    )
+}
+
+machine test_validate_scalar_arena(
+    arena: @TestScalarArena,
+    limit: u64
+) -> u8
+    crashes? Trap {
+    match limit > arena.node_len || limit > TEST_MAX_SCALAR_NODES {
+        true -> |scalar_terms|::SCALAR_ERR_OUT_OF_BOUNDS,
+        false -> {
+            let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+            let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+            let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+            let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+            |scalar_terms|::validate_full_scalar_arena_slice(
+                @arena.nodes[0u64..limit],
+                @arena.projections[0u64..plen],
+                @arena.path_segments[0u64..slen],
+                @arena.arguments[0u64..alen],
+                @arena.limbs[0u64..llen],
+                limit
+            )
+        }
+    }
+}
+
+machine test_scalar_push_integer(
+    arena: @mutable TestScalarArena,
+    integer_type: |integer_types|::IntegerType,
+    value: |integer_types|::IntegerVal
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_integer_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        integer_type,
+        value
+    )
+}
+
+machine test_scalar_push_wide_integer(
+    arena: @mutable TestScalarArena,
+    carrier: |integer_types|::IntegerType,
+    negative: bool8,
+    limbs: @[u64]
+) -> |scalar_terms|::ScalarBuildResult {
+    |scalar_terms|::scalar_push_wide_integer_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @mutable arena.limbs[..],
+        @mutable arena.limb_len,
+        carrier,
+        negative,
+        limbs
+    )
+}
+
+machine test_scalar_push_value(
+    arena: @mutable TestScalarArena,
+    value_id: u64,
+    scalar_type: |scalars|::ScalarTypeDesc
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_value_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        value_id,
+        scalar_type
+    )
+}
+
+machine test_scalar_push_float_literal(
+    arena: @mutable TestScalarArena,
+    format: u8,
+    bits: u64
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_float_literal_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        format,
+        bits
+    )
+}
+
+machine test_scalar_push_ieee_float_bits(
+    arena: @mutable TestScalarArena,
+    format: u8,
+    operand_node: u16
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_ieee_float_bits_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        format,
+        operand_node
+    )
+}
+
+machine test_scalar_push_unary(
+    arena: @mutable TestScalarArena,
+    kind: u8,
+    source_type: |integer_types|::IntegerType,
+    target_type: |integer_types|::IntegerType,
+    operand_node: u16
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_unary_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        kind,
+        source_type,
+        target_type,
+        operand_node
+    )
+}
+
+machine test_scalar_push_binary(
+    arena: @mutable TestScalarArena,
+    kind: u8,
+    primary_type: |integer_types|::IntegerType,
+    secondary_type: |integer_types|::IntegerType,
+    left_node: u16,
+    right_node: u16
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_binary_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        kind,
+        primary_type,
+        secondary_type,
+        left_node,
+        right_node
+    )
+}
+
+machine test_scalar_push_structural_read(
+    arena: @mutable TestScalarArena,
+    root_place: u64,
+    projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+    scalar_type: |scalars|::ScalarTypeDesc
+) -> |scalar_terms|::ScalarBuildResult
+    crashes? Trap {
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    |scalar_terms|::scalar_push_structural_read_into(
+        @mutable arena.nodes[..],
+        @mutable arena.node_len,
+        @mutable arena.projections[..],
+        @mutable arena.projection_len,
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        root_place,
+        projections,
+        scalar_type
+    )
+}
+
+machine test_eval_scalar_arena(
+    arena: @TestScalarArena,
+    output: @mutable TestScalarEvalTable
+)
+    crashes? Trap {
+    let nlen: u64 = require_bound(arena.node_len, TEST_MAX_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llen: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    mutable tmp_limbs: [u64; 128];
+    mutable tmp_scratch: [u64; 128];
+    mutable ovf: bool8 = false;
+    |scalar_terms|::eval_full_scalar_arena_into(
+        @arena.nodes[0u64..nlen],
+        @arena.projections[0u64..plen],
+        @arena.path_segments[0u64..slen],
+        @arena.arguments[0u64..alen],
+        @arena.limbs[0u64..llen],
+        @mutable output.integers[..],
+        @mutable output.booleans[..],
+        @mutable output.magnitudes[..],
+        @mutable output.limbs[..],
+        @mutable output.limb_len,
+        @mutable tmp_limbs[..],
+        @mutable tmp_scratch[..],
+        @mutable ovf
+    )
+}
+
+machine test_math_push_literal(
+    arena: @mutable TestMathArena,
+    value: |integer_types|::IntegerVal
+) -> |scalar_terms|::MathBuildResult {
+    |scalar_terms|::math_push_literal_into(@mutable arena.nodes[..], @mutable arena.node_len, value)
+}
+
+machine test_math_push_value(
+    arena: @mutable TestMathArena,
+    source_type: |integer_types|::IntegerType,
+    value_id: u64
+) -> |scalar_terms|::MathBuildResult {
+    |scalar_terms|::math_push_value_into(@mutable arena.nodes[..], @mutable arena.node_len, source_type, value_id)
+}
+
+machine test_math_push_binary(
+    arena: @mutable TestMathArena,
+    kind: u8,
+    left_node: u16,
+    right_node: u16
+) -> |scalar_terms|::MathBuildResult {
+    |scalar_terms|::math_push_binary_into(@mutable arena.nodes[..], @mutable arena.node_len, kind, left_node, right_node)
+}
+
+machine test_math_embed_scalar(
+    math_arena: @mutable TestMathArena,
+    scalar_arena: @TestScalarArena,
+    scalar_node_index: u64
+) -> |scalar_terms|::MathBuildResult
+    crashes? Trap {
+    let sn: u64 = require_bound(scalar_arena.node_len, TEST_MAX_SCALAR_NODES);
+    |scalar_terms|::math_embed_scalar_into(@mutable math_arena.nodes[..], @mutable math_arena.node_len, @scalar_arena.nodes[0u64..sn], scalar_node_index)
+}
+
+machine test_math_carrier_minimum(
+    math_arena: @mutable TestMathArena,
+    integer_type: |integer_types|::IntegerType
+) -> |scalar_terms|::MathBuildResult {
+    |scalar_terms|::math_carrier_minimum_into(@mutable math_arena.nodes[..], @mutable math_arena.node_len, integer_type)
+}
+
+machine test_math_carrier_maximum(
+    math_arena: @mutable TestMathArena,
+    integer_type: |integer_types|::IntegerType
+) -> |scalar_terms|::MathBuildResult {
+    |scalar_terms|::math_carrier_maximum_into(@mutable math_arena.nodes[..], @mutable math_arena.node_len, integer_type)
+}
+
+machine test_validate_math_arena(
+    math_arena: @TestMathArena,
+    scalar_arena: @TestScalarArena,
+    limit: u64
+) -> u8
+    crashes? Trap {
+    match limit > math_arena.node_len || limit > TEST_MAX_MATH_NODES {
+        true -> |scalar_terms|::SCALAR_ERR_OUT_OF_BOUNDS,
+        false -> {
+            let sn: u64 = require_bound(scalar_arena.node_len, TEST_MAX_SCALAR_NODES);
+            |scalar_terms|::validate_math_arena_slice(@math_arena.nodes[0u64..limit], @scalar_arena.nodes[0u64..sn], limit)
+        }
+    }
+}
+
+machine test_scalar_lower_math_cmp(
+    scalar_arena: @TestScalarArena,
+    eval_table: @TestScalarEvalTable,
+    scalar_node_index: u64,
+    positive: bool8,
+    math_arena: @mutable TestMathArena
+) -> |scalar_terms|::LoweredMathComparison
+    crashes? Trap {
+    let sn: u64 = require_bound(scalar_arena.node_len, TEST_MAX_SCALAR_NODES);
+    |scalar_terms|::scalar_lower_mathematical_comparison_into(
+        @scalar_arena.nodes[0u64..sn],
+        @eval_table.integers[..],
+        scalar_node_index,
+        positive,
+        @mutable math_arena.nodes[..],
+        @mutable math_arena.node_len
+    )
+}
+
 machine test_scalar_arity(
-    arena: @|scalar_terms|::FullScalarArena,
+    arena: @TestScalarArena,
     node_index: u64
 ) -> u64
     crashes? Trap {
-    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let plen: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
+    let nlen: u64 = require_bound(arena.node_len, TEST_MAX_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
     |expression_ops|::scalar_term_arity_slice(@arena.nodes[0u64..nlen], @arena.projections[0u64..plen], node_index)
 }
 
 machine test_scalar_cmp(
-    left_arena: @|scalar_terms|::FullScalarArena,
+    left_arena: @TestScalarArena,
     left_root: u16,
-    right_arena: @|scalar_terms|::FullScalarArena,
+    right_arena: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestExprScratch
 ) -> u8
     crashes? Trap {
-    let lnlen: u64 = require_bound(left_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lproj: u64 = require_bound(left_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lpath: u64 = require_bound(left_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let larg: u64 = require_bound(left_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let llimb: u64 = require_bound(left_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    let rnlen: u64 = require_bound(right_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rproj: u64 = require_bound(right_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rpath: u64 = require_bound(right_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rarg: u64 = require_bound(right_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rlimb: u64 = require_bound(right_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let lnlen: u64 = require_bound(left_arena.node_len, TEST_MAX_SCALAR_NODES);
+    let lproj: u64 = require_bound(left_arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let lpath: u64 = require_bound(left_arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = require_bound(left_arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llimb: u64 = require_bound(left_arena.limb_len, TEST_MAX_SCALAR_LIMBS);
+    let rnlen: u64 = require_bound(right_arena.node_len, TEST_MAX_SCALAR_NODES);
+    let rproj: u64 = require_bound(right_arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let rpath: u64 = require_bound(right_arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = require_bound(right_arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let rlimb: u64 = require_bound(right_arena.limb_len, TEST_MAX_SCALAR_LIMBS);
     |expression_ops|::scalar_term_cmp_into(
         @left_arena.nodes[0u64..lnlen],
         @left_arena.projections[0u64..lproj],
@@ -263,9 +657,9 @@ machine test_scalar_cmp(
 }
 
 machine test_scalar_eq(
-    left_arena: @|scalar_terms|::FullScalarArena,
+    left_arena: @TestScalarArena,
     left_root: u16,
-    right_arena: @|scalar_terms|::FullScalarArena,
+    right_arena: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestExprScratch
 ) -> bool8
@@ -274,16 +668,16 @@ machine test_scalar_eq(
 }
 
 machine test_scalar_hash(
-    arena: @|scalar_terms|::FullScalarArena,
+    arena: @TestScalarArena,
     root: u16,
     scratch: @mutable TestExprScratch
 ) -> u64
     crashes? Trap {
-    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let proj: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let path: u64 = require_bound(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let arg: u64 = require_bound(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let limb: u64 = require_bound(arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let nlen: u64 = require_bound(arena.node_len, TEST_MAX_SCALAR_NODES);
+    let proj: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let path: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let limb: u64 = require_bound(arena.limb_len, TEST_MAX_SCALAR_LIMBS);
     |expression_ops|::scalar_term_hash_slice(
         @arena.nodes[0u64..nlen],
         @arena.projections[0u64..proj],
@@ -298,28 +692,28 @@ machine test_scalar_hash(
 }
 
 machine test_math_cmp(
-    left_math: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_math: @TestMathArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
-    right_math: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_math: @TestMathArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     math_scratch: @mutable TestExprScratch,
     scalar_scratch: @mutable TestExprScratch
 ) -> u8
     crashes? Trap {
-    let lmlen: u64 = require_bound(left_math.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let lnlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lproj: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lpath: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let larg: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let llimb: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    let rmlen: u64 = require_bound(right_math.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let rnlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rproj: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rpath: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rarg: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rlimb: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let lmlen: u64 = require_bound(left_math.node_len, TEST_MAX_MATH_NODES);
+    let lnlen: u64 = require_bound(left_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let lproj: u64 = require_bound(left_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let lpath: u64 = require_bound(left_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let larg: u64 = require_bound(left_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let llimb: u64 = require_bound(left_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
+    let rmlen: u64 = require_bound(right_math.node_len, TEST_MAX_MATH_NODES);
+    let rnlen: u64 = require_bound(right_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let rproj: u64 = require_bound(right_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let rpath: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let rarg: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let rlimb: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |expression_ops|::integer_math_cmp_into(
         @left_math.nodes[0u64..lmlen],
         @left_scalars.nodes[0u64..lnlen],
@@ -343,11 +737,11 @@ machine test_math_cmp(
 }
 
 machine test_math_eq(
-    left_math: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_math: @TestMathArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
-    right_math: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_math: @TestMathArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     math_scratch: @mutable TestExprScratch,
     scalar_scratch: @mutable TestExprScratch
@@ -357,19 +751,19 @@ machine test_math_eq(
 }
 
 machine test_math_hash(
-    math_arena: @|scalar_terms|::MathArena,
-    scalar_arena: @|scalar_terms|::FullScalarArena,
+    math_arena: @TestMathArena,
+    scalar_arena: @TestScalarArena,
     root: u16,
     math_scratch: @mutable TestExprScratch,
     scalar_scratch: @mutable TestExprScratch
 ) -> u64
     crashes? Trap {
-    let mlen: u64 = require_bound(math_arena.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let nlen: u64 = require_bound(scalar_arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let proj: u64 = require_bound(scalar_arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let path: u64 = require_bound(scalar_arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let arg: u64 = require_bound(scalar_arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let limb: u64 = require_bound(scalar_arena.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let mlen: u64 = require_bound(math_arena.node_len, TEST_MAX_MATH_NODES);
+    let nlen: u64 = require_bound(scalar_arena.node_len, TEST_MAX_SCALAR_NODES);
+    let proj: u64 = require_bound(scalar_arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let path: u64 = require_bound(scalar_arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let arg: u64 = require_bound(scalar_arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let limb: u64 = require_bound(scalar_arena.limb_len, TEST_MAX_SCALAR_LIMBS);
     |expression_ops|::integer_math_hash_slice(
         @math_arena.nodes[0u64..mlen],
         @scalar_arena.nodes[0u64..nlen],
@@ -386,19 +780,19 @@ machine test_math_hash(
 }
 
 machine test_clone_or_sub_scalar_arena(
-    source: @|scalar_terms|::FullScalarArena,
-    destination: @mutable |scalar_terms|::FullScalarArena,
+    source: @TestScalarArena,
+    destination: @mutable TestScalarArena,
     scratch: @mutable TestExprScratch,
     enable_substitute: bool8,
     replace_value_id: u64,
     replacement_dest_node: u16
 ) -> u8
     crashes? Trap {
-    let sn: u64 = require_bound(source.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(source.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = require_bound(source.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = require_bound(source.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = require_bound(source.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let sn: u64 = require_bound(source.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(source.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(source.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(source.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(source.limb_len, TEST_MAX_SCALAR_LIMBS);
     |expression_ops|::clone_or_substitute_scalar_arena_into(
         @source.nodes[0u64..sn],
         @source.projections[0u64..sp],
@@ -424,15 +818,15 @@ machine test_clone_or_sub_scalar_arena(
 }
 
 machine test_normalize_scalar_arena(
-    arena: @mutable |scalar_terms|::FullScalarArena,
-    eval_table: @mutable |scalar_terms|::FullScalarEvalTable,
+    arena: @mutable TestScalarArena,
+    eval_table: @mutable TestScalarEvalTable,
     scratch: @mutable TestExprScratch
 ) -> u64
     crashes? Trap {
-    let nlen: u64 = require_bound(arena.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let plen: u64 = require_bound(arena.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let slen: u64 = require_bound(arena.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let alen: u64 = require_bound(arena.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let nlen: u64 = require_bound(arena.node_len, TEST_MAX_SCALAR_NODES);
+    let plen: u64 = require_bound(arena.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let slen: u64 = require_bound(arena.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let alen: u64 = require_bound(arena.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     mutable tmp_limbs: [u64; 128];
     mutable tmp_scratch: [u64; 128];
     |expression_ops|::normalize_scalar_arena_into(
@@ -482,13 +876,13 @@ public machine test_scalar_terms_carriers_projections_and_folding(
 
     // 2. Unbounded integers reject word operations (`numeric_carrier_tests.rs`).
     let unbounded_signed: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
-    let unbounded_zero: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
+    let unbounded_zero: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(
         @mutable bufs.scalars_a,
         unbounded_signed,
         |integer_types|::int_val_s(0i64)
     );
     require_true(unbounded_zero.status == |scalar_terms|::SCALAR_OK);
-    let bad_not: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+    let bad_not: |scalar_terms|::ScalarBuildResult = test_scalar_push_unary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_NOT,
         unbounded_signed,
@@ -496,7 +890,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         unbounded_zero.node_index
     );
     require_true(bad_not.status == |scalar_terms|::SCALAR_ERR_WORD_REQUIRES_WIDTH);
-    let bad_wrap_add: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let bad_wrap_add: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
         unbounded_signed,
@@ -505,7 +899,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         unbounded_zero.node_index
     );
     require_true(bad_wrap_add.status == |scalar_terms|::SCALAR_ERR_WORD_REQUIRES_WIDTH);
-    let bad_shift: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let bad_shift: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_LEFT,
         unbounded_signed,
@@ -520,7 +914,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     let canon_proj: |scalar_terms|::ScalarReadProjectionEntry = |scalar_terms|::scalar_read_projection_from_canonical(ref_seg);
     require_true(canon_proj.kind == |scalar_terms|::PROJ_REFERENT);
     let canon_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [canon_proj];
-    let ok_sread: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_structural_read(
+    let ok_sread: |scalar_terms|::ScalarBuildResult = test_scalar_push_structural_read(
         @mutable bufs.scalars_a,
         1u64,
         @canon_projs[..],
@@ -530,7 +924,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
 
     // Duplicate Static(Referent) spelling is rejected.
     let bad_projs: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [|scalar_terms|::ScalarReadProjectionEntry { kind: |scalar_terms|::PROJ_STATIC, static_segment: ref_seg, index_node: 0u16 }];
-    let bad_sread: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_structural_read(
+    let bad_sread: |scalar_terms|::ScalarBuildResult = test_scalar_push_structural_read(
         @mutable bufs.scalars_a,
         1u64,
         @bad_projs[..],
@@ -541,8 +935,8 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     // Alignment projection requires terminal position and u64 result type.
     let align_proj: [|scalar_terms|::ScalarReadProjectionEntry; 1] = [|scalar_terms|::ScalarReadProjectionEntry { kind: |scalar_terms|::PROJ_ALIGNMENT, static_segment: ref_seg, index_node: 0u16 }];
     let u64_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
-    require_true(|scalar_terms|::scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_integer(u64_ty)).status == |scalar_terms|::SCALAR_OK);
-    require_true(|scalar_terms|::scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_boolean()).status == |scalar_terms|::SCALAR_ERR_NON_CANONICAL_PROJECTION);
+    require_true(test_scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_integer(u64_ty)).status == |scalar_terms|::SCALAR_OK);
+    require_true(test_scalar_push_structural_read(@mutable bufs.scalars_a, 1u64, @align_proj[..], |scalar_terms|::scalar_type_boolean()).status == |scalar_terms|::SCALAR_ERR_NON_CANONICAL_PROJECTION);
 
     // IeeeFloatStructuralField rejects empty paths and rebases non-empty paths.
     let field_seg_a: |scalar_terms|::CanonicalPathSegment = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIELD, value: 2u64 };
@@ -557,33 +951,25 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         && rebased.field_path.segments[1u64].value == 2u64);
 
     // 4. `ieee_float_bits` literal folding (`bits(from_bits(c)) == c`).
-    let flit: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
-        @mutable bufs.scalars_a,
-        |scalars|::IEEE_FMT_BINARY32,
-        1065353216u64
-    );
+    let flit: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable bufs.scalars_a, |scalars|::IEEE_FMT_BINARY32, 1065353216u64);
     require_true(flit.status == |scalar_terms|::SCALAR_OK);
-    let fbits: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(
-        @mutable bufs.scalars_a,
-        |scalars|::IEEE_FMT_BINARY32,
-        flit.node_index
-    );
+    let fbits: |scalar_terms|::ScalarBuildResult = test_scalar_push_ieee_float_bits(@mutable bufs.scalars_a, |scalars|::IEEE_FMT_BINARY32, flit.node_index);
     require_true(fbits.status == |scalar_terms|::SCALAR_OK);
-    let fbits_idx: u64 = require_index(fbits.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let fbits_idx: u64 = require_index(fbits.node_index as u64, TEST_MAX_SCALAR_NODES);
     require_true(bufs.scalars_a.nodes[fbits_idx].kind == |scalar_terms|::SCALAR_KIND_INTEGER && bufs.scalars_a.nodes[fbits_idx].integer_value.unsigned_val == 1065353216u64);
 
     // 5. Full constant evaluation across wrapping/saturating/exact arithmetic, bitwise, and shifts.
     let i8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 8u16).value;
     let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
-    let s_min: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-128i64));
-    let s_neg1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-1i64));
-    let u_200: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(200u64));
-    let u_2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(2u64));
+    let s_min: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-128i64));
+    let s_neg1: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, i8_ty, |integer_types|::int_val_s(-1i64));
+    let u_200: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(200u64));
+    let u_2: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(2u64));
     require_true(s_min.status == |scalar_terms|::SCALAR_OK && s_neg1.status == |scalar_terms|::SCALAR_OK && u_200.status == |scalar_terms|::SCALAR_OK
         && u_2.status == |scalar_terms|::SCALAR_OK);
 
     // Wrapping mul (200 * 2 mod 256 = 144), saturating mul (200 * 2 -> 255).
-    let wmul: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let wmul: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
         u8_ty,
@@ -591,7 +977,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         u_200.node_index,
         u_2.node_index
     );
-    let smul: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let smul: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
         u8_ty,
@@ -600,7 +986,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         u_2.node_index
     );
     // Wrapping div (-128 / -1 -> -128), saturating div (-128 / -1 -> 127), wrapping rem (-128 % -1 -> 0).
-    let wdiv: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let wdiv: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_WRAPPING_DIVIDE,
         i8_ty,
@@ -608,7 +994,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         s_min.node_index,
         s_neg1.node_index
     );
-    let sdiv: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let sdiv: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_SATURATING_DIVIDE,
         i8_ty,
@@ -616,7 +1002,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         s_min.node_index,
         s_neg1.node_index
     );
-    let wrem: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let wrem: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_WRAPPING_REMAINDER,
         i8_ty,
@@ -625,7 +1011,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
         s_neg1.node_index
     );
     // Cross-signedness comparison: u8(200) < i8(-1) is false.
-    let cross_cmp: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let cross_cmp: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN,
         u8_ty,
@@ -636,15 +1022,15 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(wmul.status == |scalar_terms|::SCALAR_OK && smul.status == |scalar_terms|::SCALAR_OK && wdiv.status == |scalar_terms|::SCALAR_OK
         && sdiv.status == |scalar_terms|::SCALAR_OK && wrem.status == |scalar_terms|::SCALAR_OK && cross_cmp.status == |scalar_terms|::SCALAR_OK);
 
-    require_true(|scalar_terms|::validate_full_scalar_arena(@bufs.scalars_a, bufs.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
-    |scalar_terms|::eval_full_scalar_arena(@bufs.scalars_a, @mutable bufs.eval_table);
+    require_true(test_validate_scalar_arena(@bufs.scalars_a, bufs.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
+    test_eval_scalar_arena(@bufs.scalars_a, @mutable bufs.eval_table);
 
-    let wmul_i: u64 = require_index(wmul.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let smul_i: u64 = require_index(smul.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let wdiv_i: u64 = require_index(wdiv.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sdiv_i: u64 = require_index(sdiv.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let wrem_i: u64 = require_index(wrem.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let cross_i: u64 = require_index(cross_cmp.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let wmul_i: u64 = require_index(wmul.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let smul_i: u64 = require_index(smul.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let wdiv_i: u64 = require_index(wdiv.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let sdiv_i: u64 = require_index(sdiv.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let wrem_i: u64 = require_index(wrem.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let cross_i: u64 = require_index(cross_cmp.node_index as u64, TEST_MAX_SCALAR_NODES);
     require_true(bufs.eval_table.integers[wmul_i].some && bufs.eval_table.integers[wmul_i].value.unsigned_val == 144u64);
     require_true(bufs.eval_table.integers[smul_i].some && bufs.eval_table.integers[smul_i].value.unsigned_val == 255u64);
     require_true(bufs.eval_table.integers[wdiv_i].some && bufs.eval_table.integers[wdiv_i].value.signed_val == -128i64);
@@ -653,14 +1039,8 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(bufs.eval_table.booleans[cross_i].some && !bufs.eval_table.booleans[cross_i].value);
 
     // 6. Mixed-carrier mathematical comparison lowering + carrier endpoints.
-    let lowered_pos: |scalar_terms|::LoweredMathComparison = |scalar_terms|::scalar_lower_mathematical_comparison(
-        @bufs.scalars_a,
-        @bufs.eval_table,
-        cross_i,
-        true,
-        @mutable bufs.maths_a
-    );
-    let lowered_neg: |scalar_terms|::LoweredMathComparison = |scalar_terms|::scalar_lower_mathematical_comparison(
+    let lowered_pos: |scalar_terms|::LoweredMathComparison = test_scalar_lower_math_cmp(@bufs.scalars_a, @bufs.eval_table, cross_i, true, @mutable bufs.maths_a);
+    let lowered_neg: |scalar_terms|::LoweredMathComparison = test_scalar_lower_math_cmp(
         @bufs.scalars_a,
         @bufs.eval_table,
         cross_i,
@@ -670,15 +1050,15 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(lowered_pos.some && lowered_pos.comparison_kind == 1u8);
     require_true(lowered_neg.some && lowered_neg.comparison_kind == 2u8);
 
-    let min_term: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_minimum(@mutable bufs.maths_a, i8_ty);
-    let max_term: |scalar_terms|::MathBuildResult = |scalar_terms|::math_carrier_maximum(@mutable bufs.maths_a, u8_ty);
+    let min_term: |scalar_terms|::MathBuildResult = test_math_carrier_minimum(@mutable bufs.maths_a, i8_ty);
+    let max_term: |scalar_terms|::MathBuildResult = test_math_carrier_maximum(@mutable bufs.maths_a, u8_ty);
     require_true(min_term.some && max_term.some);
-    require_true(|scalar_terms|::validate_math_arena(@bufs.maths_a, @bufs.scalars_a, bufs.maths_a.node_len) == |scalar_terms|::SCALAR_OK);
+    require_true(test_validate_math_arena(@bufs.maths_a, @bufs.scalars_a, bufs.maths_a.node_len) == |scalar_terms|::SCALAR_OK);
 
     // Remainder operands query.
     let rem_q: |scalar_terms|::RemainderOperandsResult = |scalar_terms|::full_scalar_remainder_operands(@bufs.scalars_a.nodes[wrem_i]);
     require_true(rem_q.some && rem_q.left_node == s_min.node_index && rem_q.right_node == s_neg1.node_index);
-    let op_count: u64 = |scalar_terms|::full_scalar_append_operands(@bufs.scalars_a, wrem_i, @mutable bufs.operand_buf[..], 0u64);
+    let op_count: u64 = test_scalar_append_operands(@bufs.scalars_a, wrem_i, @mutable bufs.operand_buf[..], 0u64);
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
@@ -726,7 +1106,7 @@ machine push_typed_binary(
     count: u16
 ) -> u16
     crashes? Trap {
-    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, value_type, count_type, value, count);
+    let result: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(@mutable buffers.scalars_a, kind, value_type, count_type, value, count);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
 }
@@ -793,7 +1173,7 @@ machine push_compact(
     value: |integer_types|::IntegerVal
 ) -> u16
     crashes? Trap {
-    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable buffers.scalars_a, carrier, value);
+    let result: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable buffers.scalars_a, carrier, value);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
 }
@@ -804,7 +1184,7 @@ machine check_unknown(
     operand: u16
 )
     crashes? Trap {
-    let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let comparison: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable buffers.scalars_a,
         |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL,
         carrier,
@@ -813,8 +1193,8 @@ machine check_unknown(
         operand
     );
     require_true(comparison.status == |scalar_terms|::SCALAR_OK);
-    let index: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    let index: u64 = require_index(comparison.node_index as u64, TEST_MAX_SCALAR_NODES);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[index].some);
 }
 
@@ -856,7 +1236,7 @@ machine push_integer_unary(
     operand: u16
 ) -> u16
     crashes? Trap {
-    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(@mutable buffers.scalars_a, kind, source, target, operand);
+    let result: |scalar_terms|::ScalarBuildResult = test_scalar_push_unary(@mutable buffers.scalars_a, kind, source, target, operand);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
 }
@@ -879,10 +1259,10 @@ public machine test_conversions_switch_storage_and_feed_arithmetic(
     let unbounded: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
     let lifted: u16 = push_integer_unary(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, wider, unbounded, negative);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, lifted, negative, true);
-    let index: u64 = require_index(round_trip as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let index: u64 = require_index(round_trip as u64, TEST_MAX_SCALAR_NODES);
     require_true(buffers.eval_table.integers[index].some && buffers.eval_table.integers[index].value.unsigned_val == 0xffffffffffffffffu64);
     // The promotion must not outlive the source type check when reusing scratch.
-    let conversion: u64 = require_index(promoted as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let conversion: u64 = require_index(promoted as u64, TEST_MAX_SCALAR_NODES);
     buffers.scalars_a.nodes[conversion].primary_int_type = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 32u16).value;
     check_unknown(buffers, wider, promoted);
     check_unknown(buffers, word, round_trip);
@@ -1429,16 +1809,16 @@ public machine test_wide_scalar_limbs_enforce_canonical_ranges(
     let excess: [u64; 4] = [0u64, 1u64, 0u64, 256u64];
     let redundant: [u64; 3] = [1u64, 1u64, 0u64];
     let invalid: u8 = |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL;
-    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @excess[..]).status == invalid);
-    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, false, @power[..]).status == invalid);
-    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[..]).status == invalid);
-    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[0u64..1u64]).status == invalid);
+    require_true(test_scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @excess[..]).status == invalid);
+    require_true(test_scalar_push_wide_integer(@mutable buffers.scalars_a, signed, false, @power[..]).status == invalid);
+    require_true(test_scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[..]).status == invalid);
+    require_true(test_scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[0u64..1u64]).status == invalid);
     require_true(buffers.scalars_a.node_len == 0u64 && buffers.scalars_a.limb_len == 0u64);
     let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, minimum, minimum, true);
     buffers.scalars_a.nodes[0u64].child_start = 1u16;
-    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, 0u64) == invalid);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(test_validate_scalar_node(@buffers.scalars_a, 0u64) == invalid);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[1u64].some);
     require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, false, 0u64, 0u16) == invalid);
     require_true(buffers.scalars_b.node_len == 0u64 && buffers.scalars_b.limb_len == 0u64);
@@ -1456,8 +1836,8 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     let maximum: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
     magnitude[0u64] = 0xfffffffffffffffeu64;
     let adjacent: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
-    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]).status == |scalar_terms|::SCALAR_ERR_CAPACITY);
-    require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS && buffers.scalars_a.node_len == 2u64);
+    require_true(test_scalar_push_wide_integer(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]).status == |scalar_terms|::SCALAR_ERR_CAPACITY);
+    require_true(buffers.scalars_a.limb_len == TEST_MAX_SCALAR_LIMBS && buffers.scalars_a.node_len == 2u64);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, unsigned, adjacent, maximum, true);
     // Evaluation has independent scratch. A full literal pool must not
     // prevent a wide result being consumed, or cause a partial rewrite.
@@ -1467,9 +1847,9 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     let sum: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, adjacent, difference);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
     require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 4u64);
-    let index: u64 = require_index(sum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let index: u64 = require_index(sum as u64, TEST_MAX_SCALAR_NODES);
     require_true(buffers.scalars_a.nodes[index].kind == |scalar_terms|::SCALAR_KIND_EXACT_ADD);
-    require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    require_true(buffers.scalars_a.limb_len == TEST_MAX_SCALAR_LIMBS);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, maximum, true);
     // The sum and product each use 64 words of evaluation storage.
     let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, unsigned, sum, one);
@@ -1494,13 +1874,13 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
 }
 
 machine push_limbs(
-    arena: @mutable |scalar_terms|::FullScalarArena,
+    arena: @mutable TestScalarArena,
     carrier: |integer_types|::IntegerType,
     negative: bool8,
     limbs: @[u64]
 ) -> u16
     crashes? Trap {
-    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(arena, carrier, negative, limbs);
+    let literal: |scalar_terms|::ScalarBuildResult = test_scalar_push_wide_integer(arena, carrier, negative, limbs);
     require_true(literal.status == |scalar_terms|::SCALAR_OK);
     literal.node_index
 }
@@ -1518,7 +1898,7 @@ public machine test_wide_integer_comparisons_keep_the_mathematical_order(
     let larger: u16 = push_wide(@mutable buffers.scalars_a, unsigned, false, 1u64, 1u64);
     let negative: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
     let smaller: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 1u64);
-    let compact: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
+    let compact: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(
         @mutable buffers.scalars_a,
         unsigned,
         |integer_types|::int_val_u(0xffffffffffffffffu64)
@@ -1544,28 +1924,28 @@ public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 65u16).value;
     let minimum: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
-    let zero: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable buffers.scalars_a, signed, |integer_types|::int_val_s(0i64));
+    let zero: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable buffers.scalars_a, signed, |integer_types|::int_val_s(0i64));
     require_true(zero.status == |scalar_terms|::SCALAR_OK);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, minimum, zero.node_index, true);
-    let index: u64 = require_index(minimum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let index: u64 = require_index(minimum as u64, TEST_MAX_SCALAR_NODES);
     // The previous comparison becomes unknown if the literal no longer
     // fits its carrier after a limb changes.
     buffers.scalars_a.limbs[0u64] = 1u64;
-    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(test_validate_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[2u64].some);
     buffers.scalars_a.limbs[0u64] = 0u64;
     buffers.scalars_a.nodes[index].wide_is_negative = false;
-    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
+    require_true(test_validate_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
     buffers.scalars_a.nodes[index].wide_is_negative = true;
     buffers.scalars_a.nodes[1u64].primary_int_type = |integer_types|::int_type_address(64u16).value;
     buffers.scalars_a.nodes[1u64].integer_value = |integer_types|::int_val_u(0u64);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[2u64].some);
 }
 
 machine push_wide(
-    arena: @mutable |scalar_terms|::FullScalarArena,
+    arena: @mutable TestScalarArena,
     carrier: |integer_types|::IntegerType,
     negative: bool8,
     high: u64,
@@ -1588,10 +1968,10 @@ machine check_order(
     expected: bool8
 )
     crashes? Trap {
-    let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
+    let comparison: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
     require_true(comparison.status == |scalar_terms|::SCALAR_OK);
-    let index: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    let index: u64 = require_index(comparison.node_index as u64, TEST_MAX_SCALAR_NODES);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(buffers.eval_table.booleans[index].some && buffers.eval_table.booleans[index].value == expected);
 }
 
@@ -1601,39 +1981,27 @@ public machine test_float_literal_width_is_checked_before_publication(
     satisfies SemanticRecordsPropositionsTests::run
     crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
-    let wide: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
-        @mutable buffers.scalars_a,
-        |scalars|::IEEE_FMT_BINARY32,
-        0x100000000u64
-    );
+    let wide: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable buffers.scalars_a, |scalars|::IEEE_FMT_BINARY32, 0x100000000u64);
     require_true(wide.status == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
     require_true(buffers.scalars_a.node_len == 0u64);
-    let invalid: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_a, 3u8, 0u64);
+    let invalid: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable buffers.scalars_a, 3u8, 0u64);
     require_true(invalid.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
     require_true(buffers.scalars_a.node_len == 0u64);
-    let unknown: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
-        @mutable buffers.scalars_a,
-        1u64,
-        |scalar_terms|::scalar_type_ieee_float(0u8)
-    );
+    let unknown: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable buffers.scalars_a, 1u64, |scalar_terms|::scalar_type_ieee_float(0u8));
     require_true(unknown.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
     require_true(buffers.scalars_a.node_len == 0u64);
-    let narrow: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
-        @mutable buffers.scalars_a,
-        |scalars|::IEEE_FMT_BINARY32,
-        0xffffffffu64
-    );
-    let full: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+    let narrow: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable buffers.scalars_a, |scalars|::IEEE_FMT_BINARY32, 0xffffffffu64);
+    let full: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(
         @mutable buffers.scalars_a,
         |scalars|::IEEE_FMT_BINARY64,
         0xffffffffffffffffu64
     );
     require_true(narrow.status == |scalar_terms|::SCALAR_OK && full.status == |scalar_terms|::SCALAR_OK);
     require_true(buffers.scalars_a.node_len == 2u64);
-    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_OK);
+    require_true(test_validate_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_OK);
     buffers.scalars_a.nodes[0u64].float_bits = 0x1ffffffffu64;
-    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
-    let projected: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(
+    require_true(test_validate_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_LITERAL_OUTSIDE_TYPE);
+    let projected: |scalar_terms|::ScalarBuildResult = test_scalar_push_ieee_float_bits(
         @mutable buffers.scalars_a,
         |scalars|::IEEE_FMT_BINARY32,
         narrow.node_index
@@ -1648,7 +2016,7 @@ public machine test_normalization_does_not_erase_a_malformed_float_projection(
     satisfies SemanticRecordsPropositionsTests::run
     crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
-    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
+    let source: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(
         @mutable buffers.scalars_a,
         |scalars|::IEEE_FMT_BINARY64,
         0x8000000000000000u64
@@ -1661,7 +2029,7 @@ public machine test_normalization_does_not_erase_a_malformed_float_projection(
     buffers.scalars_a.nodes[1u64] = projection;
     buffers.scalars_a.node_len = 2u64;
     require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
-    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
+    require_true(test_validate_scalar_arena(@buffers.scalars_a, 2u64) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
     buffers.scalars_a.nodes[1u64].float_format = |scalars|::IEEE_FMT_BINARY64;
     require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 1u64);
     require_true(buffers.scalars_a.nodes[1u64].kind == |scalar_terms|::SCALAR_KIND_INTEGER);
@@ -1684,22 +2052,14 @@ machine check_float_bits_comparison(
 )
     crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
-    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
-        @mutable buffers.scalars_a,
-        1u64,
-        |scalar_terms|::scalar_type_ieee_float(format)
-    );
+    let source: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable buffers.scalars_a, 1u64, |scalar_terms|::scalar_type_ieee_float(format));
     require_true(source.status == |scalar_terms|::SCALAR_OK);
-    let read: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
+    let read: |scalar_terms|::ScalarBuildResult = test_scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
     require_true(read.status == |scalar_terms|::SCALAR_OK);
     let unsigned: |integer_types|::IntegerType = |scalar_terms|::ieee_float_bits_type(format);
-    let expected: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
-        @mutable buffers.scalars_a,
-        unsigned,
-        |integer_types|::int_val_u(bits)
-    );
+    let expected: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable buffers.scalars_a, unsigned, |integer_types|::int_val_u(bits));
     require_true(expected.status == |scalar_terms|::SCALAR_OK);
-    let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let comparison: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable buffers.scalars_a,
         |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL,
         unsigned,
@@ -1708,19 +2068,19 @@ machine check_float_bits_comparison(
         expected.node_index
     );
     require_true(comparison.status == |scalar_terms|::SCALAR_OK);
-    let result: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    let result: u64 = require_index(comparison.node_index as u64, TEST_MAX_SCALAR_NODES);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[result].some);
 
     // Close the source while preserving the projection and comparison.
-    let index: u64 = require_index(source.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let index: u64 = require_index(source.node_index as u64, TEST_MAX_SCALAR_NODES);
     mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
     literal.kind = |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_LITERAL;
     literal.float_format = format;
     literal.float_bits = bits;
     buffers.scalars_a.nodes[index] = literal;
-    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, buffers.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
-    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(test_validate_scalar_arena(@buffers.scalars_a, buffers.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
+    test_eval_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(buffers.eval_table.booleans[result].some && buffers.eval_table.booleans[result].value);
     require_true(test_normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 2u64);
     require_true(buffers.scalars_a.nodes[result].kind == |scalar_terms|::SCALAR_KIND_BOOLEAN && buffers.scalars_a.nodes[result].bool_value);
@@ -1744,15 +2104,11 @@ machine check_projection(
     crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     reset_scalar_arena(@mutable buffers.scalars_b);
-    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
-        @mutable buffers.scalars_a,
-        1u64,
-        |scalar_terms|::scalar_type_ieee_float(format)
-    );
+    let source: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable buffers.scalars_a, 1u64, |scalar_terms|::scalar_type_ieee_float(format));
     require_true(source.status == |scalar_terms|::SCALAR_OK);
-    let projection: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
+    let projection: |scalar_terms|::ScalarBuildResult = test_scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
     require_true(projection.status == |scalar_terms|::SCALAR_OK);
-    let index: u64 = require_index(projection.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let index: u64 = require_index(projection.node_index as u64, TEST_MAX_SCALAR_NODES);
     // The projection stays open when cloning the source.
     require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, false, 1u64, 0u16) == |scalar_terms|::SCALAR_OK);
     require_true(buffers.scalars_b.nodes[index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS);
@@ -1761,14 +2117,14 @@ machine check_projection(
         true -> |scalars|::IEEE_FMT_BINARY64,
         false -> |scalars|::IEEE_FMT_BINARY32
     };
-    let other: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, other_format, 0u64);
+    let other: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable buffers.scalars_b, other_format, 0u64);
     require_true(other.status == |scalar_terms|::SCALAR_OK);
     require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, true, 1u64, other.node_index) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
     reset_scalar_arena(@mutable buffers.scalars_b);
-    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, format, bits);
+    let literal: |scalar_terms|::ScalarBuildResult = test_scalar_push_float_literal(@mutable buffers.scalars_b, format, bits);
     require_true(literal.status == |scalar_terms|::SCALAR_OK);
     require_true(test_clone_or_sub_scalar_arena(@buffers.scalars_a, @mutable buffers.scalars_b, @mutable buffers.expr_scratch, true, 1u64, literal.node_index) == |scalar_terms|::SCALAR_OK);
-    let mapped: u64 = require_index(buffers.expr_scratch.remap_nodes[index] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let mapped: u64 = require_index(buffers.expr_scratch.remap_nodes[index] as u64, TEST_MAX_SCALAR_NODES);
     let result: |scalar_terms|::FullScalarNode = buffers.scalars_b.nodes[mapped];
     require_true(result.kind == |scalar_terms|::SCALAR_KIND_INTEGER);
     require_true(result.primary_int_type.width.bits == |scalar_terms|::ieee_float_bits_type(format).width.bits);
@@ -1802,9 +2158,9 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     // 2. Build deep chain (20 nested WrappingAdd nodes) and verify eq/cmp/hash.
     let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
     let u8_scalar: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_integer(u8_ty);
-    let v1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, u8_scalar);
-    let v2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 2u64, u8_scalar);
-    let c5: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(5u64));
+    let v1: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 1u64, u8_scalar);
+    let v2: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 2u64, u8_scalar);
+    let c5: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(5u64));
     require_true(v1.status == |scalar_terms|::SCALAR_OK && v2.status == |scalar_terms|::SCALAR_OK && c5.status == |scalar_terms|::SCALAR_OK);
 
     let chain_root: u16 = build_wrap_chain(@mutable bufs.scalars_a, u8_ty, v1.node_index, v2.node_index, 20u64);
@@ -1821,9 +2177,9 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
 
     // 3. Value substitution: replace ValueId(1) -> Integer(5) and ValueId(2) -> Integer(5), then normalize.
     reset_scalar_arena(@mutable bufs.scalars_b);
-    let repl_five: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_b, u8_ty, |integer_types|::int_val_u(5u64));
+    let repl_five: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_b, u8_ty, |integer_types|::int_val_u(5u64));
     require_true(repl_five.status == |scalar_terms|::SCALAR_OK);
-    let add_v1_c5: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+    let add_v1_c5: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_EXACT_ADD,
         u8_ty,
@@ -1834,27 +2190,17 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     require_true(add_v1_c5.status == |scalar_terms|::SCALAR_OK);
     require_true(test_clone_or_sub_scalar_arena(@bufs.scalars_a, @mutable bufs.scalars_b, @mutable bufs.expr_scratch, true, 1u64, repl_five.node_index) == |scalar_terms|::SCALAR_OK);
 
-    let add_idx: u64 = require_index(add_v1_c5.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let mapped_add_idx: u64 = require_index(bufs.expr_scratch.remap_nodes[add_idx] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let add_idx: u64 = require_index(add_v1_c5.node_index as u64, TEST_MAX_SCALAR_NODES);
+    let mapped_add_idx: u64 = require_index(bufs.expr_scratch.remap_nodes[add_idx] as u64, TEST_MAX_SCALAR_NODES);
     let folded: u64 = test_normalize_scalar_arena(@mutable bufs.scalars_b, @mutable bufs.eval_table, @mutable bufs.expr_scratch);
     require_true(folded >= 1u64);
     require_true(bufs.scalars_b.nodes[mapped_add_idx].kind == |scalar_terms|::SCALAR_KIND_INTEGER && bufs.scalars_b.nodes[mapped_add_idx].integer_value.unsigned_val == 10u64);
 
     // 4. IntegerMathTerm eq/cmp/hash consistency.
-    let m1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v1.node_index as u64);
-    let m2: |scalar_terms|::MathBuildResult = |scalar_terms|::math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v2.node_index as u64);
-    let m_add_12: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
-        @mutable bufs.maths_a,
-        |scalar_terms|::MATH_KIND_ADD,
-        m1.node_index,
-        m2.node_index
-    );
-    let m_add_21: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
-        @mutable bufs.maths_a,
-        |scalar_terms|::MATH_KIND_ADD,
-        m2.node_index,
-        m1.node_index
-    );
+    let m1: |scalar_terms|::MathBuildResult = test_math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v1.node_index as u64);
+    let m2: |scalar_terms|::MathBuildResult = test_math_embed_scalar(@mutable bufs.maths_a, @bufs.scalars_a, v2.node_index as u64);
+    let m_add_12: |scalar_terms|::MathBuildResult = test_math_push_binary(@mutable bufs.maths_a, |scalar_terms|::MATH_KIND_ADD, m1.node_index, m2.node_index);
+    let m_add_21: |scalar_terms|::MathBuildResult = test_math_push_binary(@mutable bufs.maths_a, |scalar_terms|::MATH_KIND_ADD, m2.node_index, m1.node_index);
     require_true(m1.some && m2.some && m_add_12.some && m_add_21.some);
     require_true(test_math_cmp(
         @bufs.maths_a,
@@ -1871,7 +2217,7 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     require_true(mh1 != mh2);
 
     machine build_wrap_chain(
-        arena: @mutable |scalar_terms|::FullScalarArena,
+        arena: @mutable TestScalarArena,
         u8_ty: |integer_types|::IntegerType,
         current: u16,
         rhs: u16,
@@ -1882,7 +2228,7 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
         match remaining == 0u64 {
             true -> current,
             false -> {
-                let next: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+                let next: |scalar_terms|::ScalarBuildResult = test_scalar_push_binary(
                     arena,
                     |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
                     u8_ty,
@@ -1899,8 +2245,8 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
 
 machine test_prop_visit_value_ids(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     root_prop: u16,
     scratch: @mutable TestWalkScratch
 ) -> |value_ids|::WalkResult
@@ -1908,10 +2254,10 @@ machine test_prop_visit_value_ids(
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
     let ps: u64 = require_bound(props.scalar_ref_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     mutable counts: |value_ids|::WalkScratchCounts = zero_value::<|value_ids|::WalkScratchCounts>();
     let result: |value_ids|::WalkResult = |value_ids|::prop_visit_value_ids_into(
         @props.nodes[0u64..pn],
@@ -1939,8 +2285,8 @@ machine test_prop_visit_value_ids(
 
 machine test_prop_visit_value_ids_bounded(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     root_prop: u16,
     budget: u64,
     scratch: @mutable TestWalkScratch
@@ -1949,10 +2295,10 @@ machine test_prop_visit_value_ids_bounded(
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
     let ps: u64 = require_bound(props.scalar_ref_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     let step_cap: u64 = match budget < 1024u64 {
         true -> budget + 65u64,
         false -> 1024u64
@@ -1985,8 +2331,8 @@ machine test_prop_visit_value_ids_bounded(
 
 machine test_prop_any_value_id(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     root_prop: u16,
     target_value_id: u64,
     scratch: @mutable TestWalkScratch
@@ -1995,10 +2341,10 @@ machine test_prop_any_value_id(
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
     let ps: u64 = require_bound(props.scalar_ref_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     mutable counts: |value_ids|::WalkScratchCounts = zero_value::<|value_ids|::WalkScratchCounts>();
     let result: |value_ids|::WalkResult = |value_ids|::prop_any_value_id_into(
         @props.nodes[0u64..pn],
@@ -2027,8 +2373,8 @@ machine test_prop_any_value_id(
 
 machine test_scalar_visit_terms(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     root_scalar: u16,
     scratch: @mutable TestWalkScratch
 ) -> |value_ids|::WalkResult
@@ -2036,10 +2382,10 @@ machine test_scalar_visit_terms(
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
     let ps: u64 = require_bound(props.scalar_ref_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     mutable counts: |value_ids|::WalkScratchCounts = zero_value::<|value_ids|::WalkScratchCounts>();
     let result: |value_ids|::WalkResult = |value_ids|::scalar_visit_terms_into(
         @props.nodes[0u64..pn],
@@ -2078,9 +2424,9 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
     // Implication(Equal(BooleanNot(v1), v2), MathLessOrEqual(Add(v3, 7), v1)) -> [1, 2, 3, 1], exact budget = 10.
     let bool_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_boolean();
     let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
-    let bv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, bool_ty);
-    let bv2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 2u64, bool_ty);
-    let not_bv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+    let bv1: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 1u64, bool_ty);
+    let bv2: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 2u64, bool_ty);
+    let not_bv1: |scalar_terms|::ScalarBuildResult = test_scalar_push_unary(
         @mutable bufs.scalars_a,
         |scalar_terms|::SCALAR_KIND_BOOLEAN_NOT,
         u8_ty,
@@ -2089,15 +2435,10 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
     );
     require_true(bv1.status == |scalar_terms|::SCALAR_OK && bv2.status == |scalar_terms|::SCALAR_OK && not_bv1.status == |scalar_terms|::SCALAR_OK);
 
-    let mv3: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_value(@mutable bufs.maths_a, u8_ty, 3u64);
-    let mlit7: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(7u64));
-    let madd: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_binary(
-        @mutable bufs.maths_a,
-        |scalar_terms|::MATH_KIND_ADD,
-        mv3.node_index,
-        mlit7.node_index
-    );
-    let mv1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_value(@mutable bufs.maths_a, u8_ty, 1u64);
+    let mv3: |scalar_terms|::MathBuildResult = test_math_push_value(@mutable bufs.maths_a, u8_ty, 3u64);
+    let mlit7: |scalar_terms|::MathBuildResult = test_math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(7u64));
+    let madd: |scalar_terms|::MathBuildResult = test_math_push_binary(@mutable bufs.maths_a, |scalar_terms|::MATH_KIND_ADD, mv3.node_index, mlit7.node_index);
+    let mv1: |scalar_terms|::MathBuildResult = test_math_push_value(@mutable bufs.maths_a, u8_ty, 1u64);
     require_true(mv3.some && mlit7.some && madd.some && mv1.some);
 
     mutable eq_node: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
@@ -2233,8 +2574,8 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
 
     // 3. Mirrors `renaming_float_comparison_operands_preserves_canonical_form_and_direction`.
     let f64_ty: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_ieee_float(|scalars|::IEEE_FMT_BINARY64);
-    let fv1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 10u64, f64_ty);
-    let fv2: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 20u64, f64_ty);
+    let fv1: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 10u64, f64_ty);
+    let fv2: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 20u64, f64_ty);
     require_true(fv1.status == |scalar_terms|::SCALAR_OK && fv2.status == |scalar_terms|::SCALAR_OK);
 
     mutable sym_cmp: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
@@ -2255,12 +2596,12 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
     bufs.remap_table.use_offset = false;
     require_true(|value_ids|::remap_table_insert_into(@mutable bufs.remap_table.entries[..], @mutable bufs.remap_table.len, 10u64, 30u64));
     let pn: u64 = require_bound(bufs.props_a.node_len, 32u64);
-    let mn: u64 = require_bound(bufs.maths_a.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(bufs.scalars_a.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(bufs.scalars_a.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = require_bound(bufs.scalars_a.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = require_bound(bufs.scalars_a.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = require_bound(bufs.scalars_a.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let mn: u64 = require_bound(bufs.maths_a.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(bufs.scalars_a.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(bufs.scalars_a.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(bufs.scalars_a.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(bufs.scalars_a.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(bufs.scalars_a.limb_len, TEST_MAX_SCALAR_LIMBS);
     mutable remap_ovf: bool8 = false;
     let remapped: u64 = |value_ids|::remap_prop_nodes_value_ids_into(
         @mutable bufs.props_a.nodes[0u64..pn],
@@ -2290,20 +2631,20 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
 
 machine test_full_prop_validate_node(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     prop_index: u64,
     scratch: @mutable TestPropScratch
 ) -> u8
     requires prop_index < 32u64
     crashes? Trap {
     let pc: u64 = require_bound(props.child_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |value_operations|::full_prop_validate_node_slice(
         @props.nodes[..],
         @props.children[0u64..pc],
@@ -2322,8 +2663,8 @@ machine test_full_prop_validate_node(
 
 machine test_full_prop_same_commutative(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     left_root: u16,
     right_root: u16,
     scratch: @mutable TestPropScratch
@@ -2331,12 +2672,12 @@ machine test_full_prop_same_commutative(
     crashes? Trap {
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |value_operations|::full_prop_same_commutative_into(
         @props.nodes[0u64..pn],
         @props.children[0u64..pc],
@@ -2358,32 +2699,32 @@ machine test_full_prop_same_commutative(
 
 machine test_full_prop_cmp(
     left_props: @TestPropArena,
-    left_maths: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_maths: @TestMathArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
     right_props: @TestPropArena,
-    right_maths: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_maths: @TestMathArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestPropScratch
 ) -> u8
     crashes? Trap {
     let lpn: u64 = require_bound(left_props.node_len, 32u64);
     let lpc: u64 = require_bound(left_props.child_len, 32u64);
-    let lm: u64 = require_bound(left_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let lsn: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lsp: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lss: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let lsa: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let lsl: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let lm: u64 = require_bound(left_maths.node_len, TEST_MAX_MATH_NODES);
+    let lsn: u64 = require_bound(left_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let lsp: u64 = require_bound(left_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let lss: u64 = require_bound(left_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let lsa: u64 = require_bound(left_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let lsl: u64 = require_bound(left_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     let rpn: u64 = require_bound(right_props.node_len, 32u64);
     let rpc: u64 = require_bound(right_props.child_len, 32u64);
-    let rm: u64 = require_bound(right_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let rsn: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rsp: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rss: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rsa: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rsl: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rm: u64 = require_bound(right_maths.node_len, TEST_MAX_MATH_NODES);
+    let rsn: u64 = require_bound(right_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let rsp: u64 = require_bound(right_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let rss: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let rsa: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let rsl: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |value_operations|::full_prop_cmp_into(
         @left_props.nodes[0u64..lpn],
         @left_props.children[0u64..lpc],
@@ -2413,32 +2754,32 @@ machine test_full_prop_cmp(
 
 machine test_full_prop_eq(
     left_props: @TestPropArena,
-    left_maths: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_maths: @TestMathArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
     right_props: @TestPropArena,
-    right_maths: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_maths: @TestMathArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestPropScratch
 ) -> bool8
     crashes? Trap {
     let lpn: u64 = require_bound(left_props.node_len, 32u64);
     let lpc: u64 = require_bound(left_props.child_len, 32u64);
-    let lm: u64 = require_bound(left_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let lsn: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lsp: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lss: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let lsa: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let lsl: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let lm: u64 = require_bound(left_maths.node_len, TEST_MAX_MATH_NODES);
+    let lsn: u64 = require_bound(left_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let lsp: u64 = require_bound(left_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let lss: u64 = require_bound(left_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let lsa: u64 = require_bound(left_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let lsl: u64 = require_bound(left_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     let rpn: u64 = require_bound(right_props.node_len, 32u64);
     let rpc: u64 = require_bound(right_props.child_len, 32u64);
-    let rm: u64 = require_bound(right_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let rsn: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rsp: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rss: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rsa: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rsl: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let rm: u64 = require_bound(right_maths.node_len, TEST_MAX_MATH_NODES);
+    let rsn: u64 = require_bound(right_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let rsp: u64 = require_bound(right_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let rss: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let rsa: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let rsl: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |value_operations|::full_prop_eq_into(
         @left_props.nodes[0u64..lpn],
         @left_props.children[0u64..lpc],
@@ -2468,20 +2809,20 @@ machine test_full_prop_eq(
 
 machine test_full_prop_hash(
     props: @TestPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    maths: @TestMathArena,
+    scalars: @TestScalarArena,
     root: u16,
     scratch: @mutable TestPropScratch
 ) -> u64
     crashes? Trap {
     let pn: u64 = require_bound(props.node_len, 32u64);
     let pc: u64 = require_bound(props.child_len, 32u64);
-    let mn: u64 = require_bound(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let mn: u64 = require_bound(maths.node_len, TEST_MAX_MATH_NODES);
+    let sn: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sp: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let ss: u64 = require_bound(scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sl: u64 = require_bound(scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |value_operations|::full_prop_hash_slice(
         @props.nodes[0u64..pn],
         @props.children[0u64..pc],
@@ -2521,9 +2862,9 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     // 2. Build predicates for nested commutative equivalence (`proposition/tests.rs`):
     // zero := (v1 == 0), one := (v1 == 1), reversed_zero := (0 == v1).
     let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
-    let s_v1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 1u64, |scalar_terms|::scalar_type_integer(u8_ty));
-    let s_0: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(0u64));
-    let s_1: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(1u64));
+    let s_v1: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 1u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    let s_0: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(0u64));
+    let s_1: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u8_ty, |integer_types|::int_val_u(1u64));
     require_true(s_v1.status == |scalar_terms|::SCALAR_OK && s_0.status == |scalar_terms|::SCALAR_OK && s_1.status == |scalar_terms|::SCALAR_OK);
 
     mutable eq_z: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
@@ -2670,8 +3011,8 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
 
     // 4. Full validation positive and negative twins:
     // Non-canonical IntegerMathEqual (lit(2) == lit(1)) must be rejected.
-    let ml1: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(1u64));
-    let ml2: |scalar_terms|::MathBuildResult = |scalar_terms|::math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(2u64));
+    let ml1: |scalar_terms|::MathBuildResult = test_math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(1u64));
+    let ml2: |scalar_terms|::MathBuildResult = test_math_push_literal(@mutable bufs.maths_a, |integer_types|::int_val_u(2u64));
     require_true(ml1.some && ml2.some);
     mutable meq_bad: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
     meq_bad.kind = |value_ids|::FULL_PROP_MATH_EQUAL;
@@ -2684,7 +3025,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
 
     // PortWritten requires (u16, u8).
     let u16_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 16u16).value;
-    let s_port: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable bufs.scalars_a, u16_ty, |integer_types|::int_val_u(1016u64));
+    let s_port: |scalar_terms|::ScalarBuildResult = test_scalar_push_integer(@mutable bufs.scalars_a, u16_ty, |integer_types|::int_val_u(1016u64));
     require_true(s_port.status == |scalar_terms|::SCALAR_OK);
     mutable pw_ok: |value_ids|::FullPropNode = |value_ids|::zero_full_prop_node();
     pw_ok.kind = |value_ids|::FULL_PROP_PORT_WRITTEN;
@@ -2703,10 +3044,10 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
 
 machine test_proof_cmp(
     left: @TestProofArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
     right: @TestProofArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestProofScratch
 ) -> u8
@@ -2717,22 +3058,22 @@ machine test_proof_cmp(
     let l_alen: u64 = require_bound(left.argument_len, 32u64);
     let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
     let l_blen: u64 = require_bound(left.byte_len, 256u64);
-    let l_snlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let l_splen: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let l_salen: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let l_sllen: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let l_snlen: u64 = require_bound(left_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let l_splen: u64 = require_bound(left_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let l_salen: u64 = require_bound(left_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let l_sllen: u64 = require_bound(left_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     let r_elen: u64 = require_bound(right.entry_len, 32u64);
     let r_clen: u64 = require_bound(right.element_len, 32u64);
     let r_flen: u64 = require_bound(right.field_len, 32u64);
     let r_alen: u64 = require_bound(right.argument_len, 32u64);
     let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
     let r_blen: u64 = require_bound(right.byte_len, 256u64);
-    let r_snlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let r_splen: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let r_salen: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let r_sllen: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let r_snlen: u64 = require_bound(right_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let r_splen: u64 = require_bound(right_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let r_salen: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let r_sllen: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_cmp_into(
         @left.entries[0u64..l_elen],
         @left.elements[0u64..l_clen],
@@ -2767,10 +3108,10 @@ machine test_proof_cmp(
 
 machine test_proof_eq(
     left: @TestProofArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
+    left_scalars: @TestScalarArena,
     left_root: u16,
     right: @TestProofArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
+    right_scalars: @TestScalarArena,
     right_root: u16,
     scratch: @mutable TestProofScratch
 ) -> bool8
@@ -2781,22 +3122,22 @@ machine test_proof_eq(
     let l_alen: u64 = require_bound(left.argument_len, 32u64);
     let l_plen: u64 = require_bound(left.proj_field_len, 32u64);
     let l_blen: u64 = require_bound(left.byte_len, 256u64);
-    let l_snlen: u64 = require_bound(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let l_splen: u64 = require_bound(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let l_salen: u64 = require_bound(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let l_sllen: u64 = require_bound(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let l_snlen: u64 = require_bound(left_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let l_splen: u64 = require_bound(left_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let l_sslen: u64 = require_bound(left_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let l_salen: u64 = require_bound(left_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let l_sllen: u64 = require_bound(left_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     let r_elen: u64 = require_bound(right.entry_len, 32u64);
     let r_clen: u64 = require_bound(right.element_len, 32u64);
     let r_flen: u64 = require_bound(right.field_len, 32u64);
     let r_alen: u64 = require_bound(right.argument_len, 32u64);
     let r_plen: u64 = require_bound(right.proj_field_len, 32u64);
     let r_blen: u64 = require_bound(right.byte_len, 256u64);
-    let r_snlen: u64 = require_bound(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let r_splen: u64 = require_bound(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let r_salen: u64 = require_bound(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let r_sllen: u64 = require_bound(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let r_snlen: u64 = require_bound(right_scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let r_splen: u64 = require_bound(right_scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let r_sslen: u64 = require_bound(right_scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let r_salen: u64 = require_bound(right_scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let r_sllen: u64 = require_bound(right_scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_eq_into(
         @left.entries[0u64..l_elen],
         @left.elements[0u64..l_clen],
@@ -2831,7 +3172,7 @@ machine test_proof_eq(
 
 machine test_proof_hash(
     arena: @TestProofArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    scalars: @TestScalarArena,
     root: u16,
     scratch: @mutable TestProofScratch
 ) -> u64
@@ -2842,11 +3183,11 @@ machine test_proof_hash(
     let alen: u64 = require_bound(arena.argument_len, 32u64);
     let plen: u64 = require_bound(arena.proj_field_len, 32u64);
     let blen: u64 = require_bound(arena.byte_len, 256u64);
-    let snlen: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let splen: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sslen: u64 = require_bound(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let salen: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sllen: u64 = require_bound(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let snlen: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let splen: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sslen: u64 = require_bound(scalars.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let salen: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sllen: u64 = require_bound(scalars.limb_len, TEST_MAX_SCALAR_LIMBS);
     |proof_terms_ops|::proof_term_hash_into(
         @arena.entries[0u64..elen],
         @arena.elements[0u64..clen],
@@ -2869,7 +3210,7 @@ machine test_proof_hash(
 
 machine test_proof_visit(
     arena: @TestProofArena,
-    scalars: @|scalar_terms|::FullScalarArena,
+    scalars: @TestScalarArena,
     root: u16,
     scratch: @mutable TestProofScratch
 ) -> u64
@@ -2878,9 +3219,9 @@ machine test_proof_visit(
     let clen: u64 = require_bound(arena.element_len, 32u64);
     let flen: u64 = require_bound(arena.field_len, 32u64);
     let alen: u64 = require_bound(arena.argument_len, 32u64);
-    let snode_len: u64 = require_bound(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sproj_len: u64 = require_bound(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sarg_len: u64 = require_bound(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
+    let snode_len: u64 = require_bound(scalars.node_len, TEST_MAX_SCALAR_NODES);
+    let sproj_len: u64 = require_bound(scalars.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sarg_len: u64 = require_bound(scalars.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
     |proof_terms_ops|::proof_term_visit_value_ids_into(
         @arena.entries[0u64..elen],
         @arena.elements[0u64..clen],
@@ -2914,8 +3255,8 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     reset_proof_arena(@mutable bufs.proof_arena_b);
 
     let u8_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
-    let sv7: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 7u64, |scalar_terms|::scalar_type_integer(u8_ty));
-    let sv9: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 9u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    let sv7: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 7u64, |scalar_terms|::scalar_type_integer(u8_ty));
+    let sv9: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 9u64, |scalar_terms|::scalar_type_integer(u8_ty));
     require_true(sv7.status == |scalar_terms|::SCALAR_OK && sv9.status == |scalar_terms|::SCALAR_OK);
 
     let ty_u8_bytes: [u8; 2] = "u8";
@@ -3028,11 +3369,11 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     let a_alen: u64 = require_bound(bufs.proof_arena_a.argument_len, 32u64);
     let a_plen: u64 = require_bound(bufs.proof_arena_a.proj_field_len, 32u64);
     let a_blen: u64 = require_bound(bufs.proof_arena_a.byte_len, 256u64);
-    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, TEST_MAX_SCALAR_NODES);
+    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, TEST_MAX_SCALAR_LIMBS);
     require_true(|proof_terms_ops|::proof_term_validate_slice(
         @bufs.proof_arena_a.entries[0u64..a_elen],
         @bufs.proof_arena_a.elements[0u64..a_clen],
@@ -3188,8 +3529,8 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     // Step-budget / stack exhaustion on a cyclic scalar node fails closed with EXPR_CMP_ERROR (eq == false).
     reset_scalar_arena(@mutable bufs.scalars_b);
     let cyc_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 8u16).value;
-    let cyc_leaf: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_b, 1u64, |scalar_terms|::scalar_type_boolean());
-    let cyc_node: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(
+    let cyc_leaf: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_b, 1u64, |scalar_terms|::scalar_type_boolean());
+    let cyc_node: |scalar_terms|::ScalarBuildResult = test_scalar_push_unary(
         @mutable bufs.scalars_b,
         |scalar_terms|::SCALAR_KIND_BOOLEAN_NOT,
         cyc_ty,
@@ -3817,7 +4158,7 @@ public machine test_proof_terms_ops_unbounded_slices(
     reset_scalar_arena(@mutable bufs.scalars_a);
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
-    let s0: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(@mutable bufs.scalars_a, 42u64, st_u64);
+    let s0: |scalar_terms|::ScalarBuildResult = test_scalar_push_value(@mutable bufs.scalars_a, 42u64, st_u64);
     require_true(s0.status == |scalar_terms|::SCALAR_OK);
 
     // 1. Intern > 256 bytes (300 bytes) into caller byte buffer:
@@ -3899,11 +4240,11 @@ public machine test_proof_terms_ops_unbounded_slices(
     require_true(prj_res.some && prj_res.term_index == 73u16 && elen_a == 74u64 && plen_a == 40u64);
 
     // 3. Validate all 74 entries over caller slices:
-    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
+    let sa_nlen: u64 = require_bound(bufs.scalars_a.node_len, TEST_MAX_SCALAR_NODES);
+    let sa_plen: u64 = require_bound(bufs.scalars_a.projection_len, TEST_MAX_SCALAR_PROJECTIONS);
+    let sa_slen: u64 = require_bound(bufs.scalars_a.path_segment_len, TEST_MAX_SCALAR_PATH_SEGMENTS);
+    let sa_alen: u64 = require_bound(bufs.scalars_a.argument_len, TEST_MAX_SCALAR_ARGUMENTS);
+    let sa_llen: u64 = require_bound(bufs.scalars_a.limb_len, TEST_MAX_SCALAR_LIMBS);
     let val_status: u8 = |fe|::fe_proof_term_validate_slice(
         @entries_a[0u64..74u64],
         @elems_a[0u64..70u64],
