@@ -102,34 +102,35 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let neg_imm: u64 = 0u64 -% imm_val;
-                    let can_imm12_sh: bool8 = (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
-                    let can_cmn_imm12: bool8 = neg_imm > 0u64 && neg_imm <= 4095u64;
-                    let can_cmn_imm12_sh: bool8 = neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
-                    let next_len: u64 = match {
-                        imm_val <= 4095u64 -> {
+                    let next_len: u64 = match imm_val <= 4095u64 {
+                        true -> {
                             let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
                             |text|::append_u32_le_text(word, cursor.text_len, text_store)
                         },
-                        can_imm12_sh -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
-                            |text|::append_u32_le_text(word, cursor.text_len, text_store)
-                        },
-                        can_cmn_imm12 -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | ((neg_imm as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
-                            |text|::append_u32_le_text(word, cursor.text_len, text_store)
-                        },
-                        can_cmn_imm12_sh -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((neg_imm >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
-                            |text|::append_u32_le_text(word, cursor.text_len, text_store)
-                        },
-                        _ -> {
-                            let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
-                            match after_mov > |text|::REL32_SPAN {
-                                true -> after_mov,
-                                false -> {
-                                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_REG | (16u32 << 16u32) | ((lhs as u32) << 5u32);
-                                    |text|::append_u32_le_text(word, after_mov, text_store)
+                        false -> {
+                            let neg_imm: u64 = 0u64 -% imm_val;
+                            match {
+                                (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                    |text|::append_u32_le_text(word, cursor.text_len, text_store)
+                                },
+                                neg_imm > 0u64 && neg_imm <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | ((neg_imm as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                    |text|::append_u32_le_text(word, cursor.text_len, text_store)
+                                },
+                                neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64 -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_CMN_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | (((neg_imm >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                                    |text|::append_u32_le_text(word, cursor.text_len, text_store)
+                                },
+                                _ -> {
+                                    let after_mov: u64 = |arm64_integer|::encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, text_store);
+                                    match after_mov > |text|::REL32_SPAN {
+                                        true -> after_mov,
+                                        false -> {
+                                            let word: u32 = |opcodes|::ARM64_OPC_CMP_X_REG | (16u32 << 16u32) | ((lhs as u32) << 5u32);
+                                            |text|::append_u32_le_text(word, after_mov, text_store)
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -52,117 +52,123 @@ machine encode_aarch64_mov_imm64(
     text: @mutable [u8]
 ) -> u64
     requires dst <= 30u8 {
-    let cap: u64 = text.length;
     let rd: u32 = dst as u32;
-    let hw0: u32 = (imm & 65535u64) as u32;
-    let hw1: u32 = ((imm >> 16u64) & 65535u64) as u32;
-    let hw2: u32 = ((imm >> 32u64) & 65535u64) as u32;
-    let hw3: u32 = ((imm >> 48u64) & 65535u64) as u32;
-    let zero_chunks: u32 = (
-        match hw0 == 0u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw1 == 0u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw2 == 0u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw3 == 0u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    );
-    let ones_chunks: u32 = (
-        match hw0 == 65535u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw1 == 65535u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw2 == 65535u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    ) + (
-        match hw3 == 65535u32 {
-            true -> 1u32,
-            false -> 0u32
-        }
-    );
-    let log_enc: |a64_imm|::OptionalU32 = match zero_chunks < 3u32 && ones_chunks < 3u32 {
-        true -> |a64_imm|::aarch64_logical_immediate_encoding(imm),
-        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
-    };
-    match {
-        log_enc.present -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X_IMM | (log_enc.value <<% 10u32) | (31u32 <<% 5u32) | rd, text_len, text),
-        ones_chunks > zero_chunks -> {
-            // Use MOVN on the first non-0xFFFF chunk (or chunk 0 with #0 for -1), then MOVK for remaining non-0xFFFF chunks.
-            let first_shift: u32 = match {
-                hw0 != 65535u32 -> 0u32,
-                hw1 != 65535u32 -> 1u32,
-                hw2 != 65535u32 -> 2u32,
-                hw3 != 65535u32 -> 3u32,
-                _ -> 0u32
+    match imm <= 65535u64 {
+        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | ((imm as u32) <<% 5u32) | rd, text_len, text),
+        false -> {
+            let cap: u64 = text.length;
+            let hw0: u32 = (imm & 65535u64) as u32;
+            let hw1: u32 = ((imm >> 16u64) & 65535u64) as u32;
+            let hw2: u32 = ((imm >> 32u64) & 65535u64) as u32;
+            let hw3: u32 = ((imm >> 48u64) & 65535u64) as u32;
+            let zero_chunks: u32 = (
+                match hw0 == 0u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw1 == 0u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw2 == 0u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw3 == 0u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            );
+            let ones_chunks: u32 = (
+                match hw0 == 65535u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw1 == 65535u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw2 == 65535u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            ) + (
+                match hw3 == 65535u32 {
+                    true -> 1u32,
+                    false -> 0u32
+                }
+            );
+            let log_enc: |a64_imm|::OptionalU32 = match zero_chunks < 3u32 && ones_chunks < 3u32 {
+                true -> |a64_imm|::aarch64_logical_immediate_encoding(imm),
+                false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
             };
-            let first_hw: u32 = match first_shift {
-                0u32 -> hw0,
-                1u32 -> hw1,
-                2u32 -> hw2,
-                _ -> hw3
-            };
-            let inv_hw: u32 = (first_hw ^ 65535u32) & 65535u32;
-            let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVN_X | (first_shift <<% 21u32) | (inv_hw <<% 5u32) | rd, text_len, text);
-            let len2: u64 = match first_shift < 1u32 && hw1 != 65535u32 && len1 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
-                false -> len1
-            };
-            let len3: u64 = match first_shift < 2u32 && hw2 != 65535u32 && len2 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
-                false -> len2
-            };
-            match first_shift < 3u32 && hw3 != 65535u32 && len3 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
-                false -> len3
-            }
-        },
-        _ -> {
-            // Use MOVZ on the first non-zero chunk (or chunk 0 with #0 for 0), then MOVK for remaining non-zero chunks.
-            let first_shift: u32 = match {
-                hw0 != 0u32 -> 0u32,
-                hw1 != 0u32 -> 1u32,
-                hw2 != 0u32 -> 2u32,
-                hw3 != 0u32 -> 3u32,
-                _ -> 0u32
-            };
-            let first_hw: u32 = match first_shift {
-                0u32 -> hw0,
-                1u32 -> hw1,
-                2u32 -> hw2,
-                _ -> hw3
-            };
-            let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | (first_shift <<% 21u32) | (first_hw <<% 5u32) | rd, text_len, text);
-            let len2: u64 = match first_shift < 1u32 && hw1 != 0u32 && len1 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
-                false -> len1
-            };
-            let len3: u64 = match first_shift < 2u32 && hw2 != 0u32 && len2 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
-                false -> len2
-            };
-            match first_shift < 3u32 && hw3 != 0u32 && len3 <= cap {
-                true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
-                false -> len3
+            match {
+                log_enc.present ->
+                    |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X_IMM | (log_enc.value <<% 10u32) | (31u32 <<% 5u32) | rd, text_len, text),
+                ones_chunks > zero_chunks -> {
+                    // Use MOVN on the first non-0xFFFF chunk (or chunk 0 with #0 for -1), then MOVK for remaining non-0xFFFF chunks.
+                    let first_shift: u32 = match {
+                        hw0 != 65535u32 -> 0u32,
+                        hw1 != 65535u32 -> 1u32,
+                        hw2 != 65535u32 -> 2u32,
+                        hw3 != 65535u32 -> 3u32,
+                        _ -> 0u32
+                    };
+                    let first_hw: u32 = match first_shift {
+                        0u32 -> hw0,
+                        1u32 -> hw1,
+                        2u32 -> hw2,
+                        _ -> hw3
+                    };
+                    let inv_hw: u32 = (first_hw ^ 65535u32) & 65535u32;
+                    let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVN_X | (first_shift <<% 21u32) | (inv_hw <<% 5u32) | rd, text_len, text);
+                    let len2: u64 = match first_shift < 1u32 && hw1 != 65535u32 && len1 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                        false -> len1
+                    };
+                    let len3: u64 = match first_shift < 2u32 && hw2 != 65535u32 && len2 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                        false -> len2
+                    };
+                    match first_shift < 3u32 && hw3 != 65535u32 && len3 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                        false -> len3
+                    }
+                },
+                _ -> {
+                    // Use MOVZ on the first non-zero chunk (or chunk 0 with #0 for 0), then MOVK for remaining non-zero chunks.
+                    let first_shift: u32 = match {
+                        hw0 != 0u32 -> 0u32,
+                        hw1 != 0u32 -> 1u32,
+                        hw2 != 0u32 -> 2u32,
+                        hw3 != 0u32 -> 3u32,
+                        _ -> 0u32
+                    };
+                    let first_hw: u32 = match first_shift {
+                        0u32 -> hw0,
+                        1u32 -> hw1,
+                        2u32 -> hw2,
+                        _ -> hw3
+                    };
+                    let len1: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | (first_shift <<% 21u32) | (first_hw <<% 5u32) | rd, text_len, text);
+                    let len2: u64 = match first_shift < 1u32 && hw1 != 0u32 && len1 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                        false -> len1
+                    };
+                    let len3: u64 = match first_shift < 2u32 && hw2 != 0u32 && len2 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                        false -> len2
+                    };
+                    match first_shift < 3u32 && hw3 != 0u32 && len3 <= cap {
+                        true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                        false -> len3
+                    }
+                }
             }
         }
     }

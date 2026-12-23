@@ -9,6 +9,7 @@ use calls.omg;
 use x86_memory_forms.omg as x86_bytes;
 use x86_instructions.omg as x86;
 use arm64_instructions.omg as arm64;
+use arm64_opcodes.omg as a64_opcodes;
 use terminators.omg;
 use container.omg;
 use x86_flags.omg;
@@ -609,43 +610,96 @@ machine emit_hosted_image(
                 ) && !prog.instructions[islot].high_result.present && prog.instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
                 transition fast_a64 {
                     true -> {
-                        let next_a64: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
-                            @prog.external_imports,
-                            @prog.trapping,
-                            text_store,
-                            @prog.instructions[islot],
-                            islot,
-                            |text|::EncodeCursor {
-                                status: |pipeline|::EMIT_OK,
-                                site: 0u64,
-                                text_len: text_len,
-                                encoded_count: encoded_count
+                        let inst_a64: @|bound_ir|::BoundInstructionEntry = @prog.instructions[islot];
+                        let a_dst: u8 = inst_a64.destination_preg;
+                        let inline_word: u32 = match {
+                            fast_op == |machine_forms|::OP_MOV_IMM64 && a_dst <= 30u8 && inst_a64.immediate_value <= 65535u64 ->
+                                |a64_opcodes|::ARM64_OPC_MOVZ_X | ((inst_a64.immediate_value as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_ADD_RR && a_dst <= 30u8 && fast_lhs <= 30u8 && fast_rhs <= 30u8 && inst_a64.auxiliary_kind == |machine_forms|::ARITH_WRAPPING ->
+                                |a64_opcodes|::ARM64_OPC_ADD_X | ((fast_rhs as u32) <<% 16u32) | ((fast_lhs as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_SUB_RR && a_dst <= 30u8 && fast_lhs <= 30u8 && fast_rhs <= 30u8 && fast_lhs != fast_rhs && inst_a64.auxiliary_kind == |machine_forms|::ARITH_WRAPPING ->
+                                |a64_opcodes|::ARM64_OPC_SUB_X | ((fast_rhs as u32) <<% 16u32) | ((fast_lhs as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_AND_RR && a_dst <= 30u8 && fast_lhs <= 30u8 && fast_rhs <= 30u8 && fast_lhs != fast_rhs ->
+                                |a64_opcodes|::ARM64_OPC_AND_X | ((fast_rhs as u32) <<% 16u32) | ((fast_lhs as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_OR_RR && a_dst <= 30u8 && fast_lhs <= 30u8 && fast_rhs <= 30u8 && fast_lhs != fast_rhs ->
+                                |a64_opcodes|::ARM64_OPC_ORR_X | ((fast_rhs as u32) <<% 16u32) | ((fast_lhs as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_XOR_RR && a_dst <= 30u8 && fast_lhs <= 30u8 && fast_rhs <= 30u8 && fast_lhs != fast_rhs ->
+                                |a64_opcodes|::ARM64_OPC_EOR_X | ((fast_rhs as u32) <<% 16u32) | ((fast_lhs as u32) <<% 5u32) | (a_dst as u32),
+                            fast_op == |machine_forms|::OP_CMP_RI && fast_lhs <= 30u8 && inst_a64.immediate_value <= 4095u64 ->
+                                |a64_opcodes|::ARM64_OPC_CMP_X_IMM | ((inst_a64.immediate_value as u32) <<% 10u32) | ((fast_lhs as u32) <<% 5u32),
+                            _ -> 0u32
+                        };
+                        match inline_word != 0u32 {
+                            true -> {
+                                let fast_next_len: u64 = |text|::append_u32_le_text(inline_word, text_len, text_store);
+                                match fast_next_len > |text|::REL32_SPAN {
+                                    true ->
+                                        |text|::EncodeCursor {
+                                            status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                                            site: islot,
+                                            text_len: 0u64,
+                                            encoded_count: encoded_count
+                                        },
+                                    false ->
+                                        encode_block_insts(
+                                            text_store,
+                                            events,
+                                            flags_dead_at_end,
+                                            flags_cursor,
+                                            prog,
+                                            spill_slot_count,
+                                            istart,
+                                            ioffset + 1u64,
+                                            ilen,
+                                            fast_next_len,
+                                            encoded_count +% 1u64,
+                                            ws,
+                                            slot_calls,
+                                            call_patch_offsets,
+                                            calls
+                                        )
+                                }
                             },
-                            ws,
-                            slot_calls,
-                            call_patch_offsets,
-                            calls
-                        );
-                        transition next_a64.status != |pipeline|::EMIT_OK {
-                            true -> next_a64,
-                            false ->
-                                encode_block_insts(
+                            false -> {
+                                let next_a64: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+                                    @prog.external_imports,
+                                    @prog.trapping,
                                     text_store,
-                                    events,
-                                    flags_dead_at_end,
-                                    flags_cursor,
-                                    prog,
-                                    spill_slot_count,
-                                    istart,
-                                    ioffset + 1u64,
-                                    ilen,
-                                    next_a64.text_len,
-                                    next_a64.encoded_count,
+                                    inst_a64,
+                                    islot,
+                                    |text|::EncodeCursor {
+                                        status: |pipeline|::EMIT_OK,
+                                        site: 0u64,
+                                        text_len: text_len,
+                                        encoded_count: encoded_count
+                                    },
                                     ws,
                                     slot_calls,
                                     call_patch_offsets,
                                     calls
-                                )
+                                );
+                                match next_a64.status != |pipeline|::EMIT_OK {
+                                    true -> next_a64,
+                                    false ->
+                                        encode_block_insts(
+                                            text_store,
+                                            events,
+                                            flags_dead_at_end,
+                                            flags_cursor,
+                                            prog,
+                                            spill_slot_count,
+                                            istart,
+                                            ioffset + 1u64,
+                                            ilen,
+                                            next_a64.text_len,
+                                            next_a64.encoded_count,
+                                            ws,
+                                            slot_calls,
+                                            call_patch_offsets,
+                                            calls
+                                        )
+                                }
+                            }
                         }
                     },
                     false -> {
