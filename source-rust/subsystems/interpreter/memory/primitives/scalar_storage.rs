@@ -240,6 +240,19 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             version: 0,
         }
     }
+
+    pub(crate) const fn new_detached() -> Self {
+        Self {
+            rows: RuntimeRows::new_detached(),
+            may_have_residents: false,
+            version: 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn attach_account(&mut self, account: Option<&EvaluationInvocationAccount>) {
+        self.rows.attach_account(account);
+    }
     #[inline]
     pub(crate) fn version(&self) -> u64 {
         self.version

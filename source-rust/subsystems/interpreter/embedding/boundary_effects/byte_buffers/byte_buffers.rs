@@ -279,7 +279,7 @@ impl BoundaryArguments {
         Ok(StructuralCallArguments {
             aggregate_backings,
             local_identity_cursor: self.local_identity_cursor,
-            descriptor_parameters: parameters.to_vec(),
+            descriptor_parameters: None,
             values,
             byte_sequences,
             primitive_loans,
@@ -582,71 +582,170 @@ impl TerminalExecution<'_> {
             primitive_loans: Vec::with_capacity(arguments.len()),
             element_views: Vec::with_capacity(arguments.len()),
         };
-        let mut local_array_roots = RuntimeRows::new(self.account.as_ref());
+        let mut local_array_roots: Option<
+            RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
+        > = None;
         for (parameter, argument) in parameters.iter().zip(arguments) {
             self.require_owned_value_claims(argument)?;
-            if matches!(
-                self.structural_declaration(parameter.structural_type)?
-                    .shape,
+            let declaration = self.structural_declaration(parameter.structural_type)?;
+            match &declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(_)
-            ) && parameter.access != StructuralAccess::Owned
-            {
-                let loan = self.capture_primitive_loan(
-                    parameter,
-                    argument,
-                    &mut resolved.local_identity_cursor,
-                )?;
-                resolved.values.push(loan.referent.clone());
-                resolved.aggregate_backings.push(None);
-                resolved.primitive_loans.push(Some(loan));
-                resolved.byte_sequences.push(None);
-                resolved.element_views.push(None);
-                continue;
+                    if parameter.access != StructuralAccess::Owned =>
+                {
+                    let loan = self.capture_primitive_loan(
+                        parameter,
+                        argument,
+                        &mut resolved.local_identity_cursor,
+                    )?;
+                    resolved.values.push(loan.referent.clone());
+                    resolved.aggregate_backings.push(None);
+                    resolved.primitive_loans.push(Some(loan));
+                    resolved.byte_sequences.push(None);
+                    resolved.element_views.push(None);
+                }
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter
+                | StructuralTypeShape::PrimitiveScalar(_) => {
+                    resolved.primitive_loans.push(None);
+                    let (value, backing) = self
+                        .present_structural_argument(argument, parameter.structural_type)
+                        .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
+                    resolved.aggregate_backings.push(backing);
+                    resolved.byte_sequences.push(None);
+                    resolved.element_views.push(None);
+                    resolved.values.push(value);
+                }
+                StructuralTypeShape::FixedArray { .. } => {
+                    resolved.primitive_loans.push(None);
+                    let roots = local_array_roots
+                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    if let Some((referent, loan)) = self
+                        .prepare_scalar_array_loan(
+                            parameter,
+                            argument,
+                            &mut resolved.local_identity_cursor,
+                            roots,
+                        )
+                        .map_err(|error| {
+                            error.in_argument_preparation("prepare array backing loan")
+                        })?
+                    {
+                        resolved.values.push(referent);
+                        resolved.aggregate_backings.push(None);
+                        resolved.byte_sequences.push(None);
+                        resolved.element_views.push(Some(loan));
+                        continue;
+                    }
+                    let (value, backing) = self
+                        .present_structural_argument(argument, parameter.structural_type)
+                        .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
+                    resolved.aggregate_backings.push(backing);
+                    resolved.byte_sequences.push(None);
+                    resolved.element_views.push(None);
+                    resolved.values.push(value);
+                }
+                StructuralTypeShape::ElementView { .. } => {
+                    resolved.primitive_loans.push(None);
+                    let roots = local_array_roots
+                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    if let Some((referent, loan)) = self
+                        .prepare_scalar_array_loan(
+                            parameter,
+                            argument,
+                            &mut resolved.local_identity_cursor,
+                            roots,
+                        )
+                        .map_err(|error| {
+                            error.in_argument_preparation("prepare array backing loan")
+                        })?
+                    {
+                        resolved.values.push(referent);
+                        resolved.aggregate_backings.push(None);
+                        resolved.byte_sequences.push(None);
+                        resolved.element_views.push(Some(loan));
+                        continue;
+                    }
+                    let (value, backing) = self
+                        .present_structural_argument(argument, parameter.structural_type)
+                        .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
+                    resolved.aggregate_backings.push(backing);
+                    resolved.byte_sequences.push(None);
+                    let element_view = self
+                        .bind_element_view_argument(parameter, argument, &value)
+                        .map_err(|error| {
+                            error.in_argument_preparation("bind element descriptor")
+                        })?;
+                    resolved.element_views.push(element_view);
+                    resolved.values.push(value);
+                }
+                StructuralTypeShape::ByteSequence(_) => {
+                    resolved.primitive_loans.push(None);
+                    let roots = local_array_roots
+                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    if let Some((referent, binding)) = self
+                        .prepare_byte_sequence_loan(
+                            parameter,
+                            argument,
+                            &mut resolved.local_identity_cursor,
+                            roots,
+                        )
+                        .map_err(|error| {
+                            error.in_argument_preparation("prepare byte backing loan")
+                        })?
+                    {
+                        resolved.values.push(referent);
+                        resolved.aggregate_backings.push(None);
+                        resolved.byte_sequences.push(Some(binding));
+                        resolved.element_views.push(None);
+                        continue;
+                    }
+                    let (value, backing) = self
+                        .present_structural_argument(argument, parameter.structural_type)
+                        .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
+                    resolved.aggregate_backings.push(backing);
+                    let binding = self
+                        .bind_byte_sequence_argument(parameter, argument, &value, None)
+                        .map_err(|error| error.in_argument_preparation("bind byte descriptor"))?;
+                    resolved.byte_sequences.push(binding);
+                    resolved.element_views.push(None);
+                    resolved.values.push(value);
+                }
+                StructuralTypeShape::Reference { .. } => {
+                    resolved.primitive_loans.push(None);
+                    let roots = local_array_roots
+                        .get_or_insert_with(|| RuntimeRows::new(self.account.as_ref()));
+                    if let Some((referent, binding)) = self
+                        .prepare_byte_sequence_loan(
+                            parameter,
+                            argument,
+                            &mut resolved.local_identity_cursor,
+                            roots,
+                        )
+                        .map_err(|error| {
+                            error.in_argument_preparation("prepare byte backing loan")
+                        })?
+                    {
+                        resolved.values.push(referent);
+                        resolved.aggregate_backings.push(None);
+                        resolved.byte_sequences.push(Some(binding));
+                        resolved.element_views.push(None);
+                        continue;
+                    }
+                    let (value, backing) = self
+                        .present_structural_argument(argument, parameter.structural_type)
+                        .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
+                    resolved.aggregate_backings.push(backing);
+                    resolved.byte_sequences.push(None);
+                    resolved.element_views.push(None);
+                    resolved.values.push(value);
+                }
             }
-            resolved.primitive_loans.push(None);
-            if let Some((referent, loan)) = self
-                .prepare_scalar_array_loan(
-                    parameter,
-                    argument,
-                    &mut resolved.local_identity_cursor,
-                    &mut local_array_roots,
-                )
-                .map_err(|error| error.in_argument_preparation("prepare array backing loan"))?
-            {
-                resolved.values.push(referent);
-                resolved.aggregate_backings.push(None);
-                resolved.byte_sequences.push(None);
-                resolved.element_views.push(Some(loan));
-                continue;
-            }
-            if let Some((referent, binding)) = self
-                .prepare_byte_sequence_loan(
-                    parameter,
-                    argument,
-                    &mut resolved.local_identity_cursor,
-                    &mut local_array_roots,
-                )
-                .map_err(|error| error.in_argument_preparation("prepare byte backing loan"))?
-            {
-                resolved.values.push(referent);
-                resolved.aggregate_backings.push(None);
-                resolved.byte_sequences.push(Some(binding));
-                resolved.element_views.push(None);
-                continue;
-            }
-            let (value, backing) = self
-                .present_structural_argument(argument, parameter.structural_type)
-                .map_err(|error| error.in_argument_preparation("resolve source storage"))?;
-            resolved.aggregate_backings.push(backing);
-            let binding = self
-                .bind_byte_sequence_argument(parameter, argument, &value, None)
-                .map_err(|error| error.in_argument_preparation("bind byte descriptor"))?;
-            resolved.byte_sequences.push(binding);
-            let element_view = self
-                .bind_element_view_argument(parameter, argument, &value)
-                .map_err(|error| error.in_argument_preparation("bind element descriptor"))?;
-            resolved.element_views.push(element_view);
-            resolved.values.push(value);
         }
         Ok(resolved)
     }

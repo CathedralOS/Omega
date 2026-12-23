@@ -84,10 +84,10 @@ impl TerminalExecution<'_> {
             &mut storage,
             &mut cursor,
         )?;
-        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
-        self.structural_values.validate_append(&value_row)?;
+        let mut budget = self.reserve_cell_budget(1)?;
         storage.publish(self)?;
-        self.structural_values.append(&mut value_row)?;
+        self.structural_values
+            .insert_funded(result.place, value, &mut budget)?;
         self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(())
