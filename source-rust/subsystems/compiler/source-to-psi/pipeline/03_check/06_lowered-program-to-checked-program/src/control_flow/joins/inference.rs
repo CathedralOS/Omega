@@ -164,6 +164,7 @@ fn infer<'a>(
     let mut cached_knowledge: Option<crate::KnowledgeIndex> = None;
     let mut dirty_blocks: Vec<BlockId> = Vec::new();
     let mut dominating_rows = Vec::new();
+    let mut reaching_pool = crate::places::ReachingPool::default();
     let view_roots = ForwardedViewRoots::compute(storage.module(), lowered);
     let monotone_inputs = MonotoneInputBounds::compute(lowered, tables, graph, &view_roots)?;
     for candidate in &plan.candidates {
@@ -278,15 +279,17 @@ fn infer<'a>(
                     .zip(arguments)
                     .map(|(formal, actual)| (formal.id, *actual))
                     .collect::<Vec<_>>();
-                let mut inputs = storage.at_join(
-                    references,
-                    tables,
-                    &join.structural_parameters,
-                    structural,
-                    &renaming,
-                    at_edge,
-                    concerns,
-                )?;
+                let mut inputs = storage
+                    .at_join(
+                        references,
+                        tables,
+                        &join.structural_parameters,
+                        structural,
+                        &renaming,
+                        at_edge,
+                        concerns,
+                    )?
+                    .with_reaching_pool(&mut reaching_pool);
                 for &(value, scalar_type) in snapshots {
                     match crate::Bindings::value(&mut inputs, value, scalar_type) {
                         Ok(actual) => snapshot_bindings.push(Proposition::Equal(

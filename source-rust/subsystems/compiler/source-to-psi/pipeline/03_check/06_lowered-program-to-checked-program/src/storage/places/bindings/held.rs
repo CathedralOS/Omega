@@ -182,6 +182,15 @@ impl Held<'_, '_> {
         leaf: &Lineage,
         scalar_type: ScalarType,
     ) -> Result<ScalarTerm, crate::Unbound> {
+        self.observation_with_pool(leaf, scalar_type, None)
+    }
+
+    pub(in crate::storage::places) fn observation_with_pool(
+        &mut self,
+        leaf: &Lineage,
+        scalar_type: ScalarType,
+        mut pool: Option<&mut ReachingPool>,
+    ) -> Result<ScalarTerm, crate::Unbound> {
         let storage = self.storage;
         if !matches!(
             storage
@@ -194,21 +203,46 @@ impl Held<'_, '_> {
                 "a clause names storage with another scalar type",
             )));
         }
-        let mut budget = storage.snapshot_budget();
+        let mut budget = match pool.as_deref_mut() {
+            Some(pool) => {
+                let mut reused = pool.checkout(
+                    storage.graph.block_count(),
+                    storage.boundaries.reaching_budget,
+                );
+                reused.observations = Observations::All;
+                reused
+            }
+            None => storage.snapshot_budget(),
+        };
         budget.used = self.point;
         budget.preserve_cross_carrier_scalar_view = self.recast_bounds.is_some();
-        let reached = storage
-            .reaching(
-                self.references,
-                self.tables,
-                Asked::Contents(leaf),
-                (self.block, self.up_to),
-                &mut budget,
-                self.concerns,
-            )
-            .map_err(crate::Unbound::Refused)?;
+        let reached_result = storage.reaching(
+            self.references,
+            self.tables,
+            Asked::Contents(leaf),
+            (self.block, self.up_to),
+            &mut budget,
+            self.concerns,
+        );
+        let reached = match reached_result {
+            Ok(reached) => reached,
+            Err(error) => {
+                if let Some(pool) = pool {
+                    pool.recycle(budget);
+                }
+                return Err(crate::Unbound::Refused(error));
+            }
+        };
         if let Reached::Extent(producer) = reached {
-            let block = storage.block(self.block).map_err(crate::Unbound::Refused)?;
+            let block = match storage.block(self.block) {
+                Ok(block) => block,
+                Err(error) => {
+                    if let Some(pool) = pool {
+                        pool.recycle(budget);
+                    }
+                    return Err(crate::Unbound::Refused(error));
+                }
+            };
             let point = self
                 .up_to
                 .min(block.operations.len())
@@ -216,19 +250,25 @@ impl Held<'_, '_> {
                 .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
                     ProgramPoint::AfterOperation(block.operations[previous].id)
                 });
-            return storage
-                .extent_contents(
-                    self.references,
-                    self.tables,
-                    producer,
-                    point,
-                    scalar_type,
-                    &budget,
-                )
+            let extent = storage.extent_contents(
+                self.references,
+                self.tables,
+                producer,
+                point,
+                scalar_type,
+                &budget,
+            );
+            if let Some(pool) = pool {
+                pool.recycle(budget);
+            }
+            return extent
                 .map_err(crate::Unbound::Refused)?
                 .ok_or(crate::Unbound::Unproved(
                     "the descriptor's extent has no current endpoint correspondence",
                 ));
+        }
+        if let Some(pool) = pool {
+            pool.recycle(budget);
         }
         let Some((held, held_type)) = storage
             .reached_scalar_term(self.tables, reached, self.concerns)

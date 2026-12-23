@@ -1,4 +1,5 @@
 use arena::NumericId;
+use std::hash::BuildHasher;
 // Indexes dominating knowledge rows for fast variable-component and cone-of-influence narrowing, and runs proof evidence search.
 
 use super::goals::concrete;
@@ -970,11 +971,28 @@ impl KnowledgeIndex {
             return Ok(false);
         }
         let mut dense_vals = Vec::with_capacity(values.len());
+        let mut pending_new_vals: Vec<(ValueId, usize)> = Vec::new();
+        let dense_limit = (shared.distinct_values.len() + values.len()) * 4 + 64;
         for &val in values {
-            let Some(dense) = shared.lookup_val(val) else {
+            if let Some(dense) = shared.lookup_val(val) {
+                dense_vals.push(dense);
+            } else if !shared.val_dense.is_empty()
+                && let Ok(slot) = usize::try_from(val.get() - 1)
+                && slot < dense_limit
+            {
+                let next_dense = if let Some(pos) =
+                    pending_new_vals.iter().position(|(seen, _)| *seen == val)
+                {
+                    (shared.distinct_values.len() + pos) as u32
+                } else {
+                    let assigned = (shared.distinct_values.len() + pending_new_vals.len()) as u32;
+                    pending_new_vals.push((val, slot));
+                    assigned
+                };
+                dense_vals.push(next_dense);
+            } else {
                 return Ok(false);
-            };
-            dense_vals.push(dense);
+            }
         }
         let has_symbolic_app = proposition
             .as_ref()
@@ -985,6 +1003,24 @@ impl KnowledgeIndex {
             return Ok(false);
         }
         let (_, pos, _) = graph.locate_with_dominance_info(knowledge_row.available_from)?;
+        if !pending_new_vals.is_empty() {
+            let max_slot = pending_new_vals
+                .iter()
+                .map(|(_, slot)| *slot)
+                .max()
+                .unwrap_or(0);
+            if max_slot >= shared.val_dense.len() {
+                shared.val_dense.resize(max_slot + 1, u32::MAX);
+            }
+            for (val, slot) in pending_new_vals {
+                let dense = shared.distinct_values.len() as u32;
+                shared.distinct_values.push(val);
+                shared.val_dense[slot] = dense;
+                shared.val_row_ranges.push((0, 0));
+                shared.cone_val_row_ranges.push((0, 0));
+                self.visited_val.push(0);
+            }
+        }
         let val_start = shared.row_vals.len() as u32;
         shared.row_vals.extend(dense_vals);
         let val_end = shared.row_vals.len() as u32;
@@ -2481,10 +2517,15 @@ pub(crate) fn formed_observation_axioms<'a>(
     axioms
 }
 
-/// Zero-allocation fast path for obligations already satisfied directly by an
-/// assumption, semantic axiom, conjunction elimination, symmetric equality,
-/// `Truth`, or reflexive equality — avoiding `Prover`/`Known` setup and fact
-/// normalization completely when no proof search is needed.
+/// Direct proof fast path for obligations already satisfied by an assumption,
+/// semantic axiom, conjunction elimination, symmetric equality, `Truth`, or
+/// reflexive equality, avoiding `Prover`/`Known` setup and fact normalization
+/// completely when no proof search is needed.
+///
+/// Wide conjunction goals build a one-pass `DirectPremiseIndex` so every
+/// conjunct resolves in O(1) expected time and shares a single `Arc<ProofNode>`
+/// for every enclosing `Conjunction` premise instead of re-scanning premises
+/// and cloning parent conjunctions per conjunct.
 fn try_direct_proof(
     context: &PropositionContext,
     goal: &Proposition,
@@ -2492,6 +2533,12 @@ fn try_direct_proof(
     axioms: &[Proposition],
     depth: u8,
 ) -> Option<ProofNode> {
+    if depth == 0 && should_index_direct_premises(goal) {
+        let mut index = DirectPremiseIndex::build(assumptions, axioms);
+        let proof = try_direct_proof_indexed(context, goal, assumptions, axioms, &mut index, 0)?;
+        drop(index);
+        return Some(std::sync::Arc::try_unwrap(proof).unwrap_or_else(|shared| (*shared).clone()));
+    }
     if let Some(proof) = find_direct_premise(goal, assumptions, true)
         .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
     {
@@ -2582,6 +2629,399 @@ fn try_direct_proof(
     }
 }
 
+const DIRECT_PREMISE_EMPTY_SLOT: u32 = u32::MAX;
+const DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH: u8 = 16;
+const DIRECT_PREMISE_INDEX_MIN_LEAVES: usize = 16;
+
+fn should_index_direct_premises(goal: &Proposition) -> bool {
+    count_conjunction_leaves_bounded(goal, 0, DIRECT_PREMISE_INDEX_MIN_LEAVES)
+        >= DIRECT_PREMISE_INDEX_MIN_LEAVES
+}
+
+fn count_conjunction_leaves_bounded(goal: &Proposition, depth: u8, limit: usize) -> usize {
+    if limit == 0 {
+        return 0;
+    }
+    let Proposition::Conjunction(parts) = goal else {
+        return 1;
+    };
+    if depth >= 8 || parts.is_empty() {
+        return 1;
+    }
+    let mut total = 0usize;
+    for part in parts {
+        total += count_conjunction_leaves_bounded(part, depth + 1, limit - total);
+        if total >= limit {
+            return limit;
+        }
+    }
+    total
+}
+
+struct DirectPremiseEntry<'premise> {
+    hash: u64,
+    proposition: &'premise Proposition,
+    parent: u32,
+    index_or_conjunct: u32,
+    is_assumption: bool,
+    built_node: Option<std::sync::Arc<ProofNode>>,
+}
+
+struct DirectPremiseIndex<'premise> {
+    entries: Vec<DirectPremiseEntry<'premise>>,
+    proposition_slots: Vec<u32>,
+    symmetric_equal_slots: Vec<u32>,
+}
+
+impl<'premise> DirectPremiseIndex<'premise> {
+    fn build(assumptions: PropositionSlice<'premise>, axioms: &'premise [Proposition]) -> Self {
+        let mut total_entries = 0usize;
+        let mut total_leaf_entries = 0usize;
+        let mut total_equalities = 0usize;
+        for premise in assumptions.iter() {
+            Self::count_entries(
+                premise,
+                0,
+                &mut total_entries,
+                &mut total_leaf_entries,
+                &mut total_equalities,
+            );
+        }
+        for premise in axioms {
+            Self::count_entries(
+                premise,
+                0,
+                &mut total_entries,
+                &mut total_leaf_entries,
+                &mut total_equalities,
+            );
+        }
+        let proposition_capacity = if total_leaf_entries == 0 {
+            0
+        } else {
+            total_leaf_entries
+                .saturating_mul(2)
+                .max(16)
+                .next_power_of_two()
+        };
+        let symmetric_capacity = if total_equalities == 0 {
+            0
+        } else {
+            total_equalities
+                .saturating_mul(2)
+                .max(16)
+                .next_power_of_two()
+        };
+        let mut index = Self {
+            entries: Vec::with_capacity(total_entries),
+            proposition_slots: vec![DIRECT_PREMISE_EMPTY_SLOT; proposition_capacity],
+            symmetric_equal_slots: vec![DIRECT_PREMISE_EMPTY_SLOT; symmetric_capacity],
+        };
+        for (premise_index, premise) in assumptions.iter().enumerate() {
+            index.record_premise(
+                premise,
+                DIRECT_PREMISE_EMPTY_SLOT,
+                premise_index as u32,
+                0,
+                true,
+            );
+        }
+        for (premise_index, premise) in axioms.iter().enumerate() {
+            index.record_premise(
+                premise,
+                DIRECT_PREMISE_EMPTY_SLOT,
+                premise_index as u32,
+                0,
+                false,
+            );
+        }
+        index
+    }
+
+    fn count_entries(
+        proposition: &Proposition,
+        depth: u8,
+        total_entries: &mut usize,
+        total_leaf_entries: &mut usize,
+        total_equalities: &mut usize,
+    ) {
+        *total_entries += 1;
+        if let Proposition::Conjunction(parts) = proposition {
+            if depth < DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH {
+                for part in parts {
+                    Self::count_entries(
+                        part,
+                        depth + 1,
+                        total_entries,
+                        total_leaf_entries,
+                        total_equalities,
+                    );
+                }
+            }
+            return;
+        }
+        *total_leaf_entries += 1;
+        if matches!(proposition, Proposition::Equal(..)) {
+            *total_equalities += 1;
+        }
+    }
+
+    fn record_premise(
+        &mut self,
+        proposition: &'premise Proposition,
+        parent: u32,
+        index_or_conjunct: u32,
+        depth: u8,
+        is_assumption: bool,
+    ) {
+        // Conjunctions act purely as parent pointers for `ConjunctionElimination`;
+        // skipping their outer hash keeps indexing strictly O(total leaves) even
+        // on deeply nested conjunctions.
+        if let Proposition::Conjunction(parts) = proposition {
+            if depth < DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH && !parts.is_empty() {
+                let entry_index = self.entries.len() as u32;
+                self.entries.push(DirectPremiseEntry {
+                    hash: 0,
+                    proposition,
+                    parent,
+                    index_or_conjunct,
+                    is_assumption,
+                    built_node: None,
+                });
+                for (conjunct, part) in parts.iter().enumerate() {
+                    self.record_premise(
+                        part,
+                        entry_index,
+                        conjunct as u32,
+                        depth + 1,
+                        is_assumption,
+                    );
+                }
+            }
+            return;
+        }
+
+        if self.proposition_slots.is_empty() {
+            return;
+        }
+        let hash = arena::BuildIndexHasher.hash_one(proposition);
+        let mask = self.proposition_slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            let slot_entry = self.proposition_slots[slot_index];
+            if slot_entry == DIRECT_PREMISE_EMPTY_SLOT {
+                break;
+            }
+            let entry = &self.entries[slot_entry as usize];
+            if entry.hash == hash && entry.proposition == proposition {
+                return;
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+
+        let entry_index = self.entries.len() as u32;
+        self.entries.push(DirectPremiseEntry {
+            hash,
+            proposition,
+            parent,
+            index_or_conjunct,
+            is_assumption,
+            built_node: None,
+        });
+        self.proposition_slots[slot_index] = entry_index;
+
+        if let Proposition::Equal(existing_left, existing_right) = proposition
+            && !self.symmetric_equal_slots.is_empty()
+        {
+            let symmetric_hash = arena::BuildIndexHasher.hash_one((existing_right, existing_left));
+            let symmetric_mask = self.symmetric_equal_slots.len() - 1;
+            let mut symmetric_slot = (symmetric_hash as usize) & symmetric_mask;
+            loop {
+                let slot_entry = self.symmetric_equal_slots[symmetric_slot];
+                if slot_entry == DIRECT_PREMISE_EMPTY_SLOT {
+                    self.symmetric_equal_slots[symmetric_slot] = entry_index;
+                    break;
+                }
+                if let Proposition::Equal(recorded_left, recorded_right) =
+                    self.entries[slot_entry as usize].proposition
+                    && *recorded_left == *existing_left
+                    && *recorded_right == *existing_right
+                {
+                    break;
+                }
+                symmetric_slot = (symmetric_slot + 1) & symmetric_mask;
+            }
+        }
+    }
+
+    fn find_direct(&mut self, goal: &Proposition) -> Option<std::sync::Arc<ProofNode>> {
+        if self.proposition_slots.is_empty() || matches!(goal, Proposition::Conjunction(_)) {
+            return None;
+        }
+        let hash = arena::BuildIndexHasher.hash_one(goal);
+        let mask = self.proposition_slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            let slot_entry = self.proposition_slots[slot_index];
+            if slot_entry == DIRECT_PREMISE_EMPTY_SLOT {
+                return None;
+            }
+            let entry = &self.entries[slot_entry as usize];
+            if entry.hash == hash && entry.proposition == goal {
+                return Some(self.materialize_shared(slot_entry as usize));
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn find_symmetric_equality(
+        &mut self,
+        left: &ScalarTerm,
+        right: &ScalarTerm,
+    ) -> Option<std::sync::Arc<ProofNode>> {
+        if self.symmetric_equal_slots.is_empty() {
+            return None;
+        }
+        let hash = arena::BuildIndexHasher.hash_one((left, right));
+        let mask = self.symmetric_equal_slots.len() - 1;
+        let mut slot_index = (hash as usize) & mask;
+        loop {
+            let slot_entry = self.symmetric_equal_slots[slot_index];
+            if slot_entry == DIRECT_PREMISE_EMPTY_SLOT {
+                return None;
+            }
+            if let Proposition::Equal(recorded_left, recorded_right) =
+                self.entries[slot_entry as usize].proposition
+                && *recorded_left == *right
+                && *recorded_right == *left
+            {
+                return Some(self.materialize_shared(slot_entry as usize));
+            }
+            slot_index = (slot_index + 1) & mask;
+        }
+    }
+
+    fn materialize_shared(&mut self, entry_index: usize) -> std::sync::Arc<ProofNode> {
+        if let Some(existing) = &self.entries[entry_index].built_node {
+            return std::sync::Arc::clone(existing);
+        }
+        let parent = self.entries[entry_index].parent;
+        let index_or_conjunct = self.entries[entry_index].index_or_conjunct as usize;
+        let is_assumption = self.entries[entry_index].is_assumption;
+        let conclusion = self.entries[entry_index].proposition.clone();
+        let rule = if parent == DIRECT_PREMISE_EMPTY_SLOT {
+            if is_assumption {
+                ProofRule::Assumption {
+                    index: index_or_conjunct,
+                }
+            } else {
+                ProofRule::SemanticAxiom {
+                    index: index_or_conjunct,
+                }
+            }
+        } else {
+            let conjunction = self.materialize_shared(parent as usize);
+            ProofRule::ConjunctionElimination {
+                conjunction,
+                conjunct: index_or_conjunct,
+            }
+        };
+        let built = std::sync::Arc::new(ProofNode { conclusion, rule });
+        self.entries[entry_index].built_node = Some(std::sync::Arc::clone(&built));
+        built
+    }
+}
+
+fn try_direct_proof_indexed(
+    context: &PropositionContext,
+    goal: &Proposition,
+    assumptions: PropositionSlice<'_>,
+    axioms: &[Proposition],
+    index: &mut DirectPremiseIndex<'_>,
+    depth: u8,
+) -> Option<std::sync::Arc<ProofNode>> {
+    if let Some(proof) = index.find_direct(goal) {
+        return Some(proof);
+    }
+    match goal {
+        Proposition::Truth => Some(std::sync::Arc::new(ProofNode {
+            conclusion: Proposition::Truth,
+            rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+        })),
+        Proposition::Equal(left, right) => {
+            if left == right
+                && decide_primitive(context, goal, PrimitiveJudgment::ReflexiveEquality).is_ok()
+            {
+                return Some(std::sync::Arc::new(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                }));
+            }
+            if let Some(equality) = index.find_symmetric_equality(left, right) {
+                return Some(std::sync::Arc::new(ProofNode {
+                    conclusion: goal.clone(),
+                    rule: ProofRule::EqualitySymmetry { equality },
+                }));
+            }
+            None
+        }
+        Proposition::IntegerMathEqual(left, right) if left == right => {
+            decide_primitive(context, goal, PrimitiveJudgment::ReflexiveEquality)
+                .ok()
+                .map(|()| {
+                    std::sync::Arc::new(ProofNode {
+                        conclusion: goal.clone(),
+                        rule: ProofRule::Primitive(PrimitiveJudgment::ReflexiveEquality),
+                    })
+                })
+        }
+        Proposition::Conjunction(parts) if depth < 8 && !parts.is_empty() => {
+            let mut subproofs = Vec::with_capacity(parts.len());
+            for part in parts {
+                subproofs.push(try_direct_proof_indexed(
+                    context,
+                    part,
+                    assumptions,
+                    axioms,
+                    index,
+                    depth + 1,
+                )?);
+            }
+            Some(std::sync::Arc::new(ProofNode {
+                conclusion: goal.clone(),
+                rule: ProofRule::ConjunctionIntroduction(subproofs),
+            }))
+        }
+        Proposition::Conjunction(_) => find_direct_premise(goal, assumptions, true)
+            .or_else(|| find_direct_premise(goal, PropositionSlice::Contiguous(axioms), false))
+            .map(std::sync::Arc::new),
+        Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Disjunction(_)
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => None,
+    }
+}
+
 fn find_direct_premise(
     goal: &Proposition,
     premises: PropositionSlice<'_>,
@@ -2625,7 +3065,7 @@ fn find_in_conjunction(
     make_parent: &dyn Fn() -> ProofNode,
     depth: u8,
 ) -> Option<ProofNode> {
-    if depth >= 16 {
+    if depth >= DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH {
         return None;
     }
     let Proposition::Conjunction(parts) = current else {
@@ -2668,9 +3108,9 @@ fn find_symmetric_equality(
     is_assumption: bool,
 ) -> Option<ProofNode> {
     for (index, premise) in premises.iter().enumerate() {
-        if let Proposition::Equal(a, b) = premise
-            && a == right
-            && b == left
+        if let Proposition::Equal(recorded_left, recorded_right) = premise
+            && recorded_left == right
+            && recorded_right == left
         {
             return Some(ProofNode {
                 conclusion: premise.clone(),
@@ -2710,16 +3150,16 @@ fn find_symmetric_in_conjunction(
     make_parent: &dyn Fn() -> ProofNode,
     depth: u8,
 ) -> Option<ProofNode> {
-    if depth >= 16 {
+    if depth >= DIRECT_PREMISE_MAX_CONJUNCTION_DEPTH {
         return None;
     }
     let Proposition::Conjunction(parts) = current else {
         return None;
     };
     for (conjunct, part) in parts.iter().enumerate() {
-        if let Proposition::Equal(a, b) = part
-            && a == right
-            && b == left
+        if let Proposition::Equal(recorded_left, recorded_right) = part
+            && recorded_left == right
+            && recorded_right == left
         {
             return Some(ProofNode {
                 conclusion: part.clone(),
@@ -2803,4 +3243,191 @@ machine entry(opcode: u8, left: u64, right: u64, known: @[bool8]) -> u64 {
             expected
         );
     }
+}
+
+#[test]
+fn direct_premise_index_proves_wide_conjunction_sharing_parent_arc_and_matching_kernel() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, PropositionId, ScalarType};
+
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let scalar_type = ScalarType::Integer(integer);
+    let value_id = |raw: u64| ValueId::new(raw).expect("nonzero value id");
+    let value_term = |raw: u64| ScalarTerm::value(value_id(raw), scalar_type);
+    let atom = |raw: u64| Proposition::Atom(PropositionId::new(raw).expect("nonzero atom id"));
+
+    let nested_conjunction = Proposition::Conjunction(vec![
+        atom(10),
+        Proposition::Equal(value_term(1), value_term(2)),
+    ]);
+    let mut wide_parts = vec![
+        atom(1),
+        atom(2),
+        atom(3),
+        atom(4),
+        nested_conjunction,
+        atom(5),
+    ];
+    for extra in 100..115 {
+        wide_parts.push(atom(extra));
+    }
+    let wide_premise = Proposition::Conjunction(wide_parts);
+    let assumptions = [wide_premise, atom(1)];
+    let axioms = [atom(20)];
+    let context = PropositionContext::from_value_types([
+        (value_id(1), scalar_type),
+        (value_id(2), scalar_type),
+        (value_id(3), scalar_type),
+    ])
+    .expect("value types");
+
+    let mut goal_parts = vec![
+        atom(1),
+        atom(2),
+        atom(3),
+        atom(10),
+        Proposition::Equal(value_term(2), value_term(1)),
+        Proposition::Equal(value_term(3), value_term(3)),
+        atom(20),
+        Proposition::Truth,
+    ];
+    for extra in 100..115 {
+        goal_parts.push(atom(extra));
+    }
+    let goal = Proposition::Conjunction(goal_parts);
+    let proof = try_direct_proof(
+        &context,
+        &goal,
+        PropositionSlice::Contiguous(&assumptions),
+        &axioms,
+        0,
+    )
+    .expect("wide conjunction goal must prove via DirectPremiseIndex");
+
+    proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &axioms, &proof)
+        .expect("direct proof from DirectPremiseIndex must pass kernel verification");
+
+    let ProofRule::ConjunctionIntroduction(subproofs) = &proof.rule else {
+        panic!("expected ConjunctionIntroduction root");
+    };
+    let ProofRule::ConjunctionElimination {
+        conjunction: first_parent,
+        ..
+    } = &subproofs[0].rule
+    else {
+        panic!("expected first conjunct to use ConjunctionElimination");
+    };
+    let ProofRule::ConjunctionElimination {
+        conjunction: second_parent,
+        ..
+    } = &subproofs[1].rule
+    else {
+        panic!("expected second conjunct to use ConjunctionElimination");
+    };
+    assert!(
+        std::sync::Arc::ptr_eq(first_parent, second_parent),
+        "conjunction eliminations from the same premise must share one Arc<ProofNode>"
+    );
+
+    // Negative twin: adding one unproved conjunct must fail closed with None.
+    let mut unprovable_parts: Vec<Proposition> = (100..115).map(atom).collect();
+    unprovable_parts.push(atom(1));
+    unprovable_parts.push(atom(99));
+    let unprovable_goal = Proposition::Conjunction(unprovable_parts);
+    assert!(
+        try_direct_proof(
+            &context,
+            &unprovable_goal,
+            PropositionSlice::Contiguous(&assumptions),
+            &axioms,
+            0,
+        )
+        .is_none(),
+        "unproved conjunct must return None from try_direct_proof"
+    );
+}
+
+#[test]
+fn try_push_block_entry_row_registers_fresh_value_and_matches_full_rebuild() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+
+    let mut input = crate::test_pipeline::lower_entry_with_core(
+        r#"
+machine entry(a: u64, b: u64, flag: bool8) -> u64 requires a < 100u64 && b < 100u64 {
+    let chosen: u64 = match flag {
+        true -> a,
+        false -> b
+    };
+    chosen
+}
+"#,
+    );
+    let _results = crate::discharge(&mut input, &mut ProofSearchActivity::default()).unwrap();
+    let machine = input
+        .module
+        .machines
+        .iter()
+        .max_by_key(|body| body.blocks.len())
+        .expect("entry machine")
+        .clone();
+    let tables = input.tables.machines.get_mut(machine.id).expect("tables");
+    let graph = Graph::new(machine.id, &machine, tables).expect("graph");
+    let mut incremental = KnowledgeIndex::new(&graph, tables).expect("initial index");
+
+    let fresh_value = ValueId::new(tables.values.keys().map(|id| id.get()).max().unwrap_or(0) + 10)
+        .expect("fresh value id");
+    let join_block = machine.blocks.last().expect("block").id;
+    let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let scalar_type = ScalarType::Integer(integer);
+    let proposition = Proposition::LessThan(
+        ScalarTerm::value(fresh_value, scalar_type),
+        ScalarTerm::integer(integer, IntegerValue::Unsigned(42)).expect("42"),
+    );
+    let fact_id = tables.propositions.intern(proposition);
+    let row_id = tables
+        .knowledge
+        .push(terminal_check_tables::values::KnowledgeRow {
+            proposition: fact_id,
+            available_from: ProgramPoint::BlockEntry(join_block),
+            justification: Justification::BlockInvariant { block: join_block },
+            premises: Vec::new(),
+        });
+
+    let pushed = incremental
+        .try_push_block_entry_row(&graph, tables, join_block, row_id)
+        .expect("push succeeds");
+    assert!(
+        pushed,
+        "fresh ValueId in block-entry row must register incrementally without full rebuild"
+    );
+
+    let rebuilt = KnowledgeIndex::new(&graph, tables).expect("rebuilt index");
+    let query_point = ProgramPoint::BlockEntry(join_block);
+    let (block, position, dominance) = graph
+        .locate_with_dominance_info(query_point)
+        .expect("locate");
+    assert_eq!(
+        incremental
+            .shared
+            .count_dominating(&graph, query_point, block, position, dominance)
+            .expect("incremental count"),
+        rebuilt
+            .shared
+            .count_dominating(&graph, query_point, block, position, dominance)
+            .expect("rebuilt count")
+    );
+    let dense_slot = (fresh_value.get() - 1) as usize;
+    assert_ne!(
+        incremental
+            .shared
+            .val_dense
+            .get(dense_slot)
+            .copied()
+            .unwrap_or(u32::MAX),
+        u32::MAX,
+        "fresh ValueId must be mapped in val_dense"
+    );
+    assert_eq!(
+        incremental.shared.distinct_values.len(),
+        rebuilt.shared.distinct_values.len()
+    );
 }
