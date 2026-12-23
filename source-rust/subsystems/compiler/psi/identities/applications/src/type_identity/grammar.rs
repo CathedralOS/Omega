@@ -8,10 +8,10 @@ use super::{
     Error, Result, TypeIdentityPackageOwnerVisitor, framing::Reader, index, scoped, unadmitted,
 };
 
-pub(super) fn compound<'text, T>(
+pub(super) fn compound<'text, V: TypeIdentityPackageOwnerVisitor + ?Sized, T>(
     reader: &mut Reader<'text>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
-    children: impl FnOnce(&mut Reader<'text>, &mut dyn TypeIdentityPackageOwnerVisitor) -> Result<T>,
+    visitor: &mut V,
+    children: impl FnOnce(&mut Reader<'text>, &mut V) -> Result<T>,
 ) -> Result<T> {
     scoped(visitor, |visitor| {
         reader.expect(b'(')?;
@@ -21,9 +21,9 @@ pub(super) fn compound<'text, T>(
     })
 }
 
-pub(super) fn type_identity(
+pub(super) fn type_identity<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let type_start = reader.position();
     let form = reader.production::<TypeForm>()?;
@@ -120,9 +120,9 @@ pub(super) fn type_identity(
 // Schema regions describe a declaration's binder, never a live value's
 // lifetime. Ordinary identity consumers still refuse them through the
 // default visitor; a declaration reader must explicitly request them.
-pub(super) fn declared_region(
+pub(super) fn declared_region<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
     owner_start: usize,
 ) -> Result {
     match reader.peek::<RegionForm>() {
@@ -167,9 +167,9 @@ pub(super) fn declared_region(
     Ok(())
 }
 
-pub(super) fn callable_child(
+pub(super) fn callable_child<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let form = reader.production::<CallableForm>()?;
     compound(reader, visitor, |reader, visitor| {
@@ -202,9 +202,9 @@ pub(super) fn callable_child(
     })
 }
 
-pub(super) fn canonical_const(
+pub(super) fn canonical_const<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     compound(reader, visitor, |reader, visitor| {
         if reader.callable_regions {
@@ -221,9 +221,9 @@ pub(super) fn canonical_const(
     })
 }
 
-pub(super) fn region(
+pub(super) fn region<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     match reader.production::<RegionForm>()? {
         RegionForm::Region if reader.callable_regions => {
@@ -251,10 +251,10 @@ pub(super) fn region(
     }
 }
 
-pub(super) fn name_atom(
+pub(super) fn name_atom<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
     tag: impl Spelled,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let start = reader.position();
     let name = reader.atom(tag, visitor)?;
@@ -269,9 +269,9 @@ pub(super) fn name_atom(
     Ok(())
 }
 
-pub(super) fn name_value(
+pub(super) fn name_value<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let start = reader.position();
     let name = reader.leaf_atom(visitor)?;
@@ -286,17 +286,17 @@ pub(super) fn name_value(
     visitor.static_name(&name)
 }
 
-pub(super) fn semantic_name(
+pub(super) fn semantic_name<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     name: &str,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
     callable_regions: bool,
 ) -> Result {
     project_name(name, visitor, callable_regions, false).map(drop)
 }
 
-fn project_name(
+fn project_name<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     name: &str,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
     callable_regions: bool,
     project: bool,
 ) -> Result<Option<String>> {
@@ -338,9 +338,9 @@ fn project_name(
     })
 }
 
-pub(super) fn nominal_coordinates<'text>(
+pub(super) fn nominal_coordinates<'text, V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'text>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result<(OwnerForm, Option<[u8; 32]>, std::borrow::Cow<'text, str>)> {
     let (owner, digest) = owner(reader, visitor)?;
     reader.expect(b',')?;
@@ -348,21 +348,24 @@ pub(super) fn nominal_coordinates<'text>(
     Ok((owner, digest, path))
 }
 
-fn nominal(reader: &mut Reader<'_>, visitor: &mut dyn TypeIdentityPackageOwnerVisitor) -> Result {
+fn nominal<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
+    reader: &mut Reader<'_>,
+    visitor: &mut V,
+) -> Result {
     let (owner, digest, path) = nominal_coordinates(reader, visitor)?;
     visitor.nominal_declaration(owner, digest, &path)
 }
 
-fn compiler_type(
+fn compiler_type<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     reader.opaque(Label::Atom, visitor)
 }
 
-fn placed_field(
+fn placed_field<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     type_identity(reader, visitor)?;
     reader.expect(b',')?;
@@ -372,9 +375,9 @@ fn placed_field(
     }
 }
 
-fn owner_digest(
+fn owner_digest<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result<[u8; 32]> {
     let hexadecimal = reader.leaf_byte_atom(visitor)?;
     if hexadecimal.len() != 64 {
@@ -397,9 +400,9 @@ fn owner_digest(
     Ok(digest)
 }
 
-fn owner(
+fn owner<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result<(OwnerForm, Option<[u8; 32]>)> {
     let start = reader.position();
     let form = reader.production::<OwnerForm>()?;
@@ -428,9 +431,9 @@ fn owner(
     }
 }
 
-pub(super) fn constraint(
+pub(super) fn constraint<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     match reader.production::<ConstraintForm>()? {
         ConstraintForm::ArithmeticDomain => compound(reader, visitor, |reader, visitor| {
@@ -441,9 +444,9 @@ pub(super) fn constraint(
     }
 }
 
-fn declared_domain(
+fn declared_domain<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let start = reader.position();
     let name = reader.atom(Label::Name, visitor)?;
@@ -480,9 +483,9 @@ fn declared_domain(
     Ok(())
 }
 
-fn compiler_domain(
+fn compiler_domain<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
     reader: &mut Reader<'_>,
-    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+    visitor: &mut V,
 ) -> Result {
     let family = reader.atom(Label::Family, visitor)?;
     let family = DomainFamily::parse(&family).ok_or(Error::MalformedIdentity)?;

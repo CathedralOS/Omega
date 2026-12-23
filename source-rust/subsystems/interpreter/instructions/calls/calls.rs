@@ -285,7 +285,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         &mut self,
         operation: &terminal_psi::Operation,
         handler: &mut impl TerminalEffectHandler,
-        meter: &mut dyn terminal_work::ExecutionMeter,
+        meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
         components: &mut crate::embedding::instance::ComponentBindings<'_, 'artifact>,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         if let Some(pending) = self.awaiting_effect.as_mut() {

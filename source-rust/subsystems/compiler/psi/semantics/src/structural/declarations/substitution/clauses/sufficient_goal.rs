@@ -12,7 +12,7 @@ use super::*;
 /// This is never an assumption or an equality with the current cell.
 pub fn substitute_sufficient_clause<Error: From<&'static str>>(
     proposition: &Proposition,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
 ) -> Result<Proposition, Error> {
     if let Proposition::Conjunction(parts) = proposition {
         let mut goals = Vec::with_capacity(parts.len());
@@ -74,7 +74,7 @@ impl GoalApproximation {
 /// each nested disjunction whole would repeatedly traverse the same subtree.
 fn substitute_goal_parts<Error: From<&'static str>>(
     proposition: &Proposition,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     approximation: GoalApproximation,
 ) -> Result<Proposition, Error> {
     match proposition {
@@ -105,7 +105,7 @@ fn substitute_goal_parts<Error: From<&'static str>>(
 
 fn substitute_observed_goal<Error: From<&'static str>>(
     proposition: &Proposition,
-    bindings: &mut dyn ClauseBindings<Error = Error>,
+    bindings: &mut (impl ClauseBindings<Error = Error> + ?Sized),
     approximation: GoalApproximation,
 ) -> Result<Proposition, Error> {
     if let Ok(exact) = substitute_clause(proposition, bindings) {
@@ -153,26 +153,26 @@ enum GoalObservation {
     StructuralRead(PlaceId, Vec<ScalarReadProjection>, ScalarType),
 }
 
-struct GoalAlternatives<'a, Error> {
-    bindings: &'a mut dyn ClauseBindings<Error = Error>,
+struct GoalAlternatives<'a, B: ?Sized> {
+    bindings: &'a mut B,
     // At most one uncertain observation per atom so we never form a Cartesian product across two.
     observation: Option<(GoalObservation, Vec<ScalarTerm>)>,
     selected: usize,
 }
 
-impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
+impl<B: ClauseBindings + ?Sized> GoalAlternatives<'_, B> {
     fn select(
         &mut self,
         make_key: impl FnOnce() -> GoalObservation,
         scalar_type: ScalarType,
         mut values: Vec<ScalarTerm>,
-    ) -> Result<ScalarTerm, Error> {
+    ) -> Result<ScalarTerm, B::Error> {
         if values.is_empty()
             || values
                 .iter()
                 .any(|value| value.scalar_type() != scalar_type)
         {
-            return Err(Error::from(
+            return Err(B::Error::from(
                 "a scalar observation has no typed reaching alternatives",
             ));
         }
@@ -184,7 +184,7 @@ impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
             return Ok(values.pop().expect("one value"));
         }
         if self.observation.is_some() {
-            return Err(Error::from(
+            return Err(B::Error::from(
                 "a goal relates multiple uncertain storage observations",
             ));
         }
@@ -194,10 +194,10 @@ impl<Error: From<&'static str>> GoalAlternatives<'_, Error> {
     }
 }
 
-impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
-    type Error = Error;
+impl<B: ClauseBindings + ?Sized> ClauseBindings for GoalAlternatives<'_, B> {
+    type Error = B::Error;
 
-    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, Error> {
+    fn value(&mut self, id: ValueId, scalar_type: ScalarType) -> Result<ScalarTerm, B::Error> {
         if let Some((GoalObservation::Value(saved_id, saved_type), values)) = &self.observation
             && *saved_id == id
             && *saved_type == scalar_type
@@ -218,7 +218,7 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: ScalarType,
-    ) -> Result<ScalarTerm, Error> {
+    ) -> Result<ScalarTerm, B::Error> {
         if let Some((GoalObservation::Field(sv, sr, sp, st), values)) = &self.observation
             && *sv == version
             && *sr == root
@@ -242,7 +242,7 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         root: PlaceId,
         path: &[ScalarReadProjection],
         ty: ScalarType,
-    ) -> Result<ScalarTerm, Error> {
+    ) -> Result<ScalarTerm, B::Error> {
         if let Some((GoalObservation::StructuralRead(sr, sp, st), values)) = &self.observation
             && *sr == root
             && *st == ty
@@ -263,7 +263,7 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         scalar_type: semantic_vocabulary::IntegerType,
-    ) -> Result<ScalarTerm, Error> {
+    ) -> Result<ScalarTerm, B::Error> {
         self.bindings.extent(root, path, scalar_type)
     }
 
@@ -272,7 +272,7 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         predicate: semantic_vocabulary::ByteSequencePredicate,
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
-    ) -> Result<ScalarTerm, Error> {
+    ) -> Result<ScalarTerm, B::Error> {
         self.bindings.byte_predicate(predicate, root, path)
     }
 
@@ -281,7 +281,7 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
-    ) -> Result<CaseAnswer, Error> {
+    ) -> Result<CaseAnswer, B::Error> {
         self.bindings.case(root, path, case)
     }
 
@@ -290,11 +290,11 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         root: PlaceId,
         path: &[CanonicalStructuralPathSegment],
         case: StructuralCaseId,
-    ) -> Result<Proposition, Error> {
+    ) -> Result<Proposition, B::Error> {
         self.bindings.case_predicate(root, path, case)
     }
 
-    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), Error> {
+    fn validate_float_meaning_source(&mut self, source: &ScalarTerm) -> Result<(), B::Error> {
         self.bindings.validate_float_meaning_source(source)
     }
 
@@ -302,11 +302,14 @@ impl<Error: From<&'static str>> ClauseBindings for GoalAlternatives<'_, Error> {
         self.bindings.requires_complete_terms()
     }
 
-    fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, Error> {
+    fn computed(&mut self, term: ScalarTerm) -> Result<ScalarTerm, B::Error> {
         self.bindings.computed(term)
     }
 
-    fn computed_integer_math(&mut self, term: IntegerMathTerm) -> Result<IntegerMathTerm, Error> {
+    fn computed_integer_math(
+        &mut self,
+        term: IntegerMathTerm,
+    ) -> Result<IntegerMathTerm, B::Error> {
         self.bindings.computed_integer_math(term)
     }
 

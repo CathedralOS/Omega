@@ -399,7 +399,7 @@ fn build_denotation(
     schema: ProofBearingScalarLeafSchema,
     inputs: ProofBearingInputs,
     result_type: IntegerType,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<(ScalarTerm, IntegerType), OperationSemanticError> {
     let invalid = || OperationSemanticError::DenotationShapeMismatch(tag);
     let built = match (schema.operands, schema.denotation, inputs) {
@@ -493,7 +493,7 @@ fn build_denotation(
 
 pub fn proof_bearing_scalar_leaf_semantics(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<ProofBearingScalarLeafSemantics>, OperationSemanticError> {
     let Some(row) = proof_bearing_scalar_semantic_row(&operation.kind)? else {
         return Ok(None);
@@ -535,7 +535,7 @@ pub fn proof_bearing_scalar_leaf_semantics(
 
 pub(crate) fn proof_bearing_scalar_leaf_denotation(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<ScalarTerm>, OperationSemanticError> {
     let Some(row) = proof_bearing_scalar_semantic_row(&operation.kind)? else {
         return Ok(None);
@@ -610,7 +610,7 @@ impl TrappingIntegerSemantics {
 /// from the same canonical primitive used by its Exact counterpart.
 pub fn trapping_integer_semantics(
     operation: &Operation,
-    value_types: &dyn ValueTypes,
+    value_types: &(impl ValueTypes + ?Sized),
 ) -> Result<Option<TrappingIntegerSemantics>, OperationSemanticError> {
     use terminal_psi::TrappingIntegerOperation as Trapping;
     let OperationKind::TrappingInteger {

@@ -724,7 +724,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
 
     pub fn invoke(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
         self.invoke_in_scope(meter, psi_provider_selections::ProgressScope::Executable)
     }
@@ -735,7 +735,7 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
     pub fn recheck_suspension(
         &mut self,
         suspension: &crate::TerminalSuspension,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
     ) -> Result<Option<TerminalExecutionStatus>, TerminalInstanceError> {
         if self.is_parked_at(suspension) {
             self.invoke(meter).map(Some)

@@ -53,7 +53,7 @@ pub fn substitute_proposition_values(
 
 pub fn substitute_proposition_values_with<'input>(
     proposition: &Proposition,
-    substitutions: &dyn Fn(ValueId) -> Option<&'input ScalarTerm>,
+    substitutions: &(impl Fn(ValueId) -> Option<&'input ScalarTerm> + ?Sized),
 ) -> Result<Proposition, &'static str> {
     Ok(match proposition {
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
@@ -218,9 +218,9 @@ pub fn substitute_proposition_structural_places(
 
 pub fn substitute_proposition_structural_places_with<'input>(
     proposition: &Proposition,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
 ) -> Result<Proposition, &'static str> {
     substitute_structural_places(proposition, substitutions, &|path| {
         path.iter()
@@ -236,9 +236,9 @@ pub fn substitute_proposition_structural_places_with<'input>(
 
 pub fn substitute_scalar_term_structural_places_with<'input>(
     term: &ScalarTerm,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
 ) -> ScalarTerm {
     substitute_scalar_term_places(term, substitutions)
 }
@@ -268,15 +268,17 @@ pub(crate) fn substitute_result_place(
     )
 }
 
-type ContentPrefix<'a> = dyn Fn(&[CanonicalStructuralPathSegment]) -> Option<Vec<semantic_vocabulary::ContentPlaceSegment>>
-    + 'a;
-
 fn substitute_structural_places<'input>(
     proposition: &Proposition,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
-    content_prefix: &ContentPrefix<'_>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
+    content_prefix: &(
+         impl Fn(
+        &[CanonicalStructuralPathSegment],
+    ) -> Option<Vec<semantic_vocabulary::ContentPlaceSegment>>
+         + ?Sized
+     ),
 ) -> Result<Proposition, &'static str> {
     Ok(match proposition {
         Proposition::DeclarationIdentity(clause) if clause.is_float_meaning() => {
@@ -489,7 +491,7 @@ fn substitute_structural_places<'input>(
 
 fn substitute_integer_math_term_values<'input>(
     term: &IntegerMathTerm,
-    substitutions: &dyn Fn(ValueId) -> Option<&'input ScalarTerm>,
+    substitutions: &(impl Fn(ValueId) -> Option<&'input ScalarTerm> + ?Sized),
 ) -> IntegerMathTerm {
     match term {
         IntegerMathTerm::Embed(scalar) => {
@@ -533,9 +535,9 @@ fn substitute_integer_math_term_values<'input>(
 
 fn substitute_integer_math_term_places<'input>(
     term: &IntegerMathTerm,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
 ) -> IntegerMathTerm {
     match term {
         IntegerMathTerm::IntegerLiteral(_) | IntegerMathTerm::MathValue { .. } => {
@@ -563,17 +565,16 @@ fn substitute_integer_math_term_places<'input>(
 
 fn substitute_scalar_term_places<'input>(
     term: &ScalarTerm,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
 ) -> ScalarTerm {
     let mut term = term.clone();
     fn substitute<'input>(
         term: &mut ScalarTerm,
-        substitutions: &dyn Fn(
-            PlaceId,
-        )
-            -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
+        substitutions: &(
+             impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+         ),
     ) {
         match term {
             ScalarTerm::StructuralRead { root, path, .. } => {
@@ -628,10 +629,15 @@ fn substitute_scalar_term_places<'input>(
 
 fn substitute_content_term_places<'input>(
     term: &ContentTerm,
-    substitutions: &dyn Fn(
-        PlaceId,
-    ) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)>,
-    content_prefix: &ContentPrefix<'_>,
+    substitutions: &(
+         impl Fn(PlaceId) -> Option<&'input (PlaceId, Vec<CanonicalStructuralPathSegment>)> + ?Sized
+     ),
+    content_prefix: &(
+         impl Fn(
+        &[CanonicalStructuralPathSegment],
+    ) -> Option<Vec<semantic_vocabulary::ContentPlaceSegment>>
+         + ?Sized
+     ),
 ) -> Result<ContentTerm, &'static str> {
     match term {
         ContentTerm::Projection {
@@ -728,7 +734,7 @@ pub(crate) fn substitute_scalar_term_values(
 
 pub(crate) fn substitute_scalar_term_values_with<'input>(
     term: &ScalarTerm,
-    substitutions: &dyn Fn(ValueId) -> Option<&'input ScalarTerm>,
+    substitutions: &(impl Fn(ValueId) -> Option<&'input ScalarTerm> + ?Sized),
 ) -> ScalarTerm {
     let recurse = |term: &ScalarTerm| substitute_scalar_term_values_with(term, substitutions);
     macro_rules! typed_binary_body {

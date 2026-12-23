@@ -154,10 +154,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(super) fn opaque(
+    pub(super) fn opaque<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
         tag: impl Spelled,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result {
         scoped(visitor, |_| {
             self.expect_tag(tag)
@@ -166,17 +166,17 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(super) fn leaf_opaque(
+    pub(super) fn leaf_opaque<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result {
         scoped(visitor, |_| self.raw_value().map(|_| ()))
     }
 
-    pub(super) fn atom(
+    pub(super) fn atom<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
         tag: impl Spelled,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result<Cow<'a, str>> {
         scoped(visitor, |visitor| {
             self.expect_tag(tag)
@@ -184,16 +184,16 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(super) fn leaf_atom(
+    pub(super) fn leaf_atom<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result<Cow<'a, str>> {
         scoped(visitor, |visitor| self.unescaped_value(visitor))
     }
 
-    fn unescaped_value(
+    fn unescaped_value<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result<Cow<'a, str>> {
         let (raw, decoded) = self.raw_value()?;
         // Borrow directly when no escape sequences appeared, skipping both allocation and visitor byte reservation.
@@ -226,9 +226,9 @@ impl<'a> Reader<'a> {
         Ok(Cow::Owned(output))
     }
 
-    pub(super) fn leaf_byte_atom(
+    pub(super) fn leaf_byte_atom<V: TypeIdentityPackageOwnerVisitor + ?Sized>(
         &mut self,
-        visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+        visitor: &mut V,
     ) -> Result<&'a str> {
         scoped(visitor, |_| self.hexadecimal_value())
     }

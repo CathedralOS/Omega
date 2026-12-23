@@ -40,7 +40,7 @@ impl CertifiedPsi<'_> {
     /// the caller's handler cannot replace an installed component.
     pub fn resume(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         handler: &mut impl TerminalEffectHandler,
     ) -> Result<TerminalExecutionStatus, TerminalInterpretError> {
         CertifiedStep {
@@ -133,7 +133,7 @@ pub(super) struct CheckedProgress {
 impl TerminalInstance<'_, '_> {
     pub(super) fn invoke_in_scope(
         &mut self,
-        meter: &mut dyn ExecutionMeter,
+        meter: &mut (impl ExecutionMeter + ?Sized),
         scope: psi_provider_selections::ProgressScope,
     ) -> Result<TerminalExecutionStatus, TerminalInstanceError> {
         if self.closed {
