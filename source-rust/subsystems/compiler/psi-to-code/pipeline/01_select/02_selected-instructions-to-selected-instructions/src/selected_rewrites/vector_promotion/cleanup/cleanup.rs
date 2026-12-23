@@ -2469,6 +2469,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     copy_source_vregs.clear();
     copy_source_vregs.resize(max_vreg, false);
     let mut has_any_frame_address = false;
+    let mut has_any_copy = false;
+    let mut has_any_store_or_zero = false;
     for inst in function.blocks.iter().flat_map(block_instructions) {
         if matches!(
             inst.kind,
@@ -2477,6 +2479,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                 | SelectedInstructionKind::PackedCopy256Reg
                 | SelectedInstructionKind::PackedCopy512Reg
         ) {
+            has_any_copy = true;
             if let Some(src_op) = inst.operands.first()
                 && let Some(slot) = copy_source_vregs.get_mut(src_op.virtual_register.0 as usize)
             {
@@ -2484,6 +2487,17 @@ pub(super) fn dce_and_copy_prop_with_scratch(
             }
         } else if matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }) {
             has_any_frame_address = true;
+        } else if !has_any_store_or_zero
+            && (matches!(
+                inst.kind,
+                SelectedInstructionKind::ZeroBytes
+                    | SelectedInstructionKind::CopyBytes
+                    | SelectedInstructionKind::Store64 { .. }
+            ) || direct_frame_access(&inst.kind).is_some_and(|(_, writes, ..)| writes)
+                || pointer_access(&inst.kind).is_some_and(|(writes, ..)| writes)
+                || packed_op_spec(&inst.kind).is_some())
+        {
+            has_any_store_or_zero = true;
         }
         for op in &inst.operands {
             if (op.fixed_view.is_some() || op.tied_to.is_some())
@@ -2627,16 +2641,18 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     protected_ids.clear();
     let vreg_to_prot_slot = &mut scratch.vreg_to_prot_slot;
     vreg_to_prot_slot.clear();
-    vreg_to_prot_slot.resize(max_vreg, usize::MAX);
-    for (vid, ((&fe, &hf), &is_copy_src)) in fixed_entry_vregs
-        .iter()
-        .zip(hard_fixed_vregs.iter())
-        .zip(copy_source_vregs.iter())
-        .enumerate()
-    {
-        if fe && !hf && is_copy_src {
-            vreg_to_prot_slot[vid] = protected_ids.len();
-            protected_ids.push(VirtualRegisterId(vid as u32));
+    if has_any_copy {
+        vreg_to_prot_slot.resize(max_vreg, usize::MAX);
+        for (vid, ((&fe, &hf), &is_copy_src)) in fixed_entry_vregs
+            .iter()
+            .zip(hard_fixed_vregs.iter())
+            .zip(copy_source_vregs.iter())
+            .enumerate()
+        {
+            if fe && !hf && is_copy_src {
+                vreg_to_prot_slot[vid] = protected_ids.len();
+                protected_ids.push(VirtualRegisterId(vid as u32));
+            }
         }
     }
     let prot_words = protected_ids.len().div_ceil(64);
@@ -2759,31 +2775,34 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         // Track whether each vreg occurs exclusively in a single block (`Some(b_idx)`)
         // or in multiple blocks (`Some(usize::MAX)`), avoiding per-vreg HashSet allocations.
         vreg_single_block.clear();
-        let record_vreg_block = |map: &mut StampMap<usize>, v: VirtualRegisterId, b_idx: usize| {
-            let entry = map.get_or_insert_with(v.0, || b_idx);
-            if *entry != b_idx {
-                *entry = usize::MAX;
-            }
-        };
-        for (b_idx, block) in function.blocks.iter().enumerate() {
-            for inst in block_instructions(block) {
-                for op in &inst.operands {
-                    record_vreg_block(vreg_single_block, op.virtual_register, b_idx);
-                }
-            }
-            for succ in terminator_successors(&block.terminator) {
-                successor_registers(succ, |role, register| {
-                    if matches!(
-                        role,
-                        EdgeRegister::Argument
-                            | EdgeRegister::Parameter
-                            | EdgeRegister::Structural
-                            | EdgeRegister::Case
-                            | EdgeRegister::CaseParameter
-                    ) {
-                        record_vreg_block(vreg_single_block, register, b_idx);
+        if num_blocks > 1 {
+            let record_vreg_block =
+                |map: &mut StampMap<usize>, v: VirtualRegisterId, b_idx: usize| {
+                    let entry = map.get_or_insert_with(v.0, || b_idx);
+                    if *entry != b_idx {
+                        *entry = usize::MAX;
                     }
-                });
+                };
+            for (b_idx, block) in function.blocks.iter().enumerate() {
+                for inst in block_instructions(block) {
+                    for op in &inst.operands {
+                        record_vreg_block(vreg_single_block, op.virtual_register, b_idx);
+                    }
+                }
+                for succ in terminator_successors(&block.terminator) {
+                    successor_registers(succ, |role, register| {
+                        if matches!(
+                            role,
+                            EdgeRegister::Argument
+                                | EdgeRegister::Parameter
+                                | EdgeRegister::Structural
+                                | EdgeRegister::Case
+                                | EdgeRegister::CaseParameter
+                        ) {
+                            record_vreg_block(vreg_single_block, register, b_idx);
+                        }
+                    });
+                }
             }
         }
 
@@ -3075,45 +3094,57 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         // same-block PackedStore256 -> PackedLoad256 on FrameAddress slots.
         cse_removable_loads.clear();
         for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-            last_use_in_block.clear();
-            defined_in_block.clear();
-            for (inst_idx, inst) in block.instructions.iter().enumerate() {
-                for op in &inst.operands {
-                    let vid = op.virtual_register.0;
-                    if (vid as usize) < max_vreg {
-                        if matches!(
-                            op.access,
-                            RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                        ) {
-                            last_use_in_block.insert(vid, inst_idx);
-                        }
-                        if matches!(
-                            op.access,
-                            RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) {
-                            defined_in_block.insert(vid);
+            let block_has_copy_inst = has_any_copy
+                && block.instructions.iter().any(|inst| {
+                    matches!(
+                        inst.kind,
+                        SelectedInstructionKind::CopyI64
+                            | SelectedInstructionKind::PackedCopy128Reg
+                            | SelectedInstructionKind::PackedCopy256Reg
+                            | SelectedInstructionKind::PackedCopy512Reg
+                    )
+                });
+            if block_has_copy_inst {
+                last_use_in_block.clear();
+                defined_in_block.clear();
+                for (inst_idx, inst) in block.instructions.iter().enumerate() {
+                    for op in &inst.operands {
+                        let vid = op.virtual_register.0;
+                        if (vid as usize) < max_vreg {
+                            if matches!(
+                                op.access,
+                                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                            ) {
+                                last_use_in_block.insert(vid, inst_idx);
+                            }
+                            if matches!(
+                                op.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            ) {
+                                defined_in_block.insert(vid);
+                            }
                         }
                     }
                 }
-            }
-            let term = terminator_instruction(&block.terminator);
-            for op in &term.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && (op.virtual_register.0 as usize) < max_vreg
-                {
-                    last_use_in_block.insert(op.virtual_register.0, usize::MAX);
+                let term = terminator_instruction(&block.terminator);
+                for op in &term.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) && (op.virtual_register.0 as usize) < max_vreg
+                    {
+                        last_use_in_block.insert(op.virtual_register.0, usize::MAX);
+                    }
                 }
-            }
-            if has_protected_liveness {
-                let b_row = b_idx * prot_words;
-                for word_index in 0..prot_words {
-                    let mut live_bits = protected_live_out[b_row + word_index];
-                    while live_bits != 0 {
-                        let slot = (word_index << 6) + live_bits.trailing_zeros() as usize;
-                        live_bits &= live_bits - 1;
-                        last_use_in_block.insert(protected_ids[slot].0, usize::MAX);
+                if has_protected_liveness {
+                    let b_row = b_idx * prot_words;
+                    for word_index in 0..prot_words {
+                        let mut live_bits = protected_live_out[b_row + word_index];
+                        while live_bits != 0 {
+                            let slot = (word_index << 6) + live_bits.trailing_zeros() as usize;
+                            live_bits &= live_bits - 1;
+                            last_use_in_block.insert(protected_ids[slot].0, usize::MAX);
+                        }
                     }
                 }
             }
@@ -3212,7 +3243,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         && !is_fixed_entry(dst)
                         && scalar_type_of(dst) == Some(expected_ty)
                         && reg_class_of(xmm_src) == reg_class_of(dst)
-                        && vreg_single_block.get(dst.0) == Some(&b_idx)
+                        && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
                     {
                         copy_map.insert(dst.0, xmm_src);
                         has_copy = true;
@@ -3261,7 +3292,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         && root_safe
                         && !is_fixed_entry(dst)
                         && reg_class_of(root) == reg_class_of(dst)
-                        && vreg_single_block.get(dst.0) == Some(&b_idx)
+                        && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
                     {
                         copy_map.insert(dst.0, root);
                         has_copy = true;
@@ -3297,7 +3328,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                             && prev != dst
                             && !is_fixed_entry(prev)
                             && reg_class_of(prev) == reg_class_of(dst)
-                            && vreg_single_block.get(dst.0) == Some(&b_idx)
+                            && (num_blocks == 1 || vreg_single_block.get(dst.0) == Some(&b_idx))
                         {
                             copy_map.insert(dst.0, prev);
                             has_copy = true;
@@ -3328,7 +3359,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 if prev != dst
                                     && !is_fixed_entry(root)
                                     && reg_class_of(root) == reg_class_of(dst)
-                                    && vreg_single_block.get(dst.0) == Some(&b_idx)
+                                    && (num_blocks == 1
+                                        || vreg_single_block.get(dst.0) == Some(&b_idx))
                                 {
                                     copy_map.insert(dst.0, root);
                                     has_copy = true;
@@ -3380,7 +3412,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                     if prev != dst
                                         && !is_fixed_entry(root)
                                         && reg_class_of(root) == reg_class_of(dst)
-                                        && vreg_single_block.get(dst.0) == Some(&b_idx)
+                                        && (num_blocks == 1
+                                            || vreg_single_block.get(dst.0) == Some(&b_idx))
                                     {
                                         copy_map.insert(dst.0, root);
                                         has_copy = true;
@@ -3396,7 +3429,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 if prev != dst
                                     && !is_fixed_entry(root)
                                     && reg_class_of(root) == reg_class_of(dst)
-                                    && vreg_single_block.get(dst.0) == Some(&b_idx)
+                                    && (num_blocks == 1
+                                        || vreg_single_block.get(dst.0) == Some(&b_idx))
                                 {
                                     copy_map.insert(dst.0, root);
                                     has_copy = true;
@@ -3412,7 +3446,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                     if prev != dst
                                         && !is_fixed_entry(root)
                                         && reg_class_of(root) == reg_class_of(dst)
-                                        && vreg_single_block.get(dst.0) == Some(&b_idx)
+                                        && (num_blocks == 1
+                                            || vreg_single_block.get(dst.0) == Some(&b_idx))
                                     {
                                         copy_map.insert(dst.0, root);
                                         has_copy = true;
@@ -3967,18 +4002,20 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         }
         if need_dead_store_pass {
             need_dead_store_pass = false;
-            if !slot_sizes.is_empty() {
+            if !slot_sizes.is_empty() && has_any_store_or_zero {
                 collect_const_u64_into(function, is_multi_def, const_u64);
-                if eliminate_dead_local_stores_cfg_with_scratch(
-                    function,
-                    slot_sizes,
-                    non_escaping_slots,
-                    frame_slot_ptr,
-                    structural_edge_read_slots,
-                    const_u64,
-                    protected_origin_insts,
-                    &mut scratch.dse_scratch,
-                ) {
+                if !non_escaping_slots.is_empty()
+                    && eliminate_dead_local_stores_cfg_with_scratch(
+                        function,
+                        slot_sizes,
+                        non_escaping_slots,
+                        frame_slot_ptr,
+                        structural_edge_read_slots,
+                        const_u64,
+                        protected_origin_insts,
+                        &mut scratch.dse_scratch,
+                    )
+                {
                     changed = true;
                 }
                 if eliminate_entry_block_dead_zero_init(

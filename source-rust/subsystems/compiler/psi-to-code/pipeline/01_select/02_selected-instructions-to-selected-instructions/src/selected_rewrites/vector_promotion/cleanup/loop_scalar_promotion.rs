@@ -605,27 +605,45 @@ pub(super) fn promote_loop_scalar_fields(
                     }
                 }
             }
-            if !loop_ptr_edges.is_empty() {
-                for _ in 0..loop_ptr_edges.len() {
-                    let prev_len = loop_ptr_origins.len();
-                    for &(src, dst, maybe_offset) in &loop_ptr_edges {
-                        match maybe_offset {
-                            None => {
-                                if let Some(&origin) = loop_ptr_origins.get(&src) {
-                                    loop_ptr_origins.insert(dst, origin);
-                                }
-                            }
-                            Some(byte_offset) => {
-                                if let Some(&(root, base_off)) = loop_ptr_origins.get(&src)
-                                    && let Some(total_off) = base_off.checked_add(byte_offset)
-                                {
-                                    loop_ptr_origins.insert(dst, (root, total_off));
-                                }
-                            }
+            if !loop_ptr_edges.is_empty() && loop_ptr_origins.len() > 0 {
+                // O(E log E) sorted-edge BFS worklist replacing O(E^2) full-edge passes.
+                loop_ptr_edges.sort_unstable_by_key(|&(src, _, _)| src);
+                let mut queue: Vec<VirtualRegisterId> = Vec::new();
+                let mut prev_src: Option<VirtualRegisterId> = None;
+                for &(src, _, _) in &loop_ptr_edges {
+                    if prev_src != Some(src) {
+                        prev_src = Some(src);
+                        if loop_ptr_origins.get(&src).is_some() {
+                            queue.push(src);
                         }
                     }
-                    if loop_ptr_origins.len() == prev_len {
-                        break;
+                }
+                let mut q_head = 0usize;
+                while q_head < queue.len() {
+                    let src = queue[q_head];
+                    q_head += 1;
+                    let Some(&(root, base_off)) = loop_ptr_origins.get(&src) else {
+                        continue;
+                    };
+                    let start = loop_ptr_edges.partition_point(|&(s, _, _)| s < src);
+                    for &(s, dst, maybe_offset) in &loop_ptr_edges[start..] {
+                        if s != src {
+                            break;
+                        }
+                        if loop_ptr_origins.get(&dst).is_some() {
+                            continue;
+                        }
+                        let origin = match maybe_offset {
+                            None => (root, base_off),
+                            Some(byte_offset) => {
+                                let Some(total_off) = base_off.checked_add(byte_offset) else {
+                                    continue;
+                                };
+                                (root, total_off)
+                            }
+                        };
+                        loop_ptr_origins.insert(dst, origin);
+                        queue.push(dst);
                     }
                 }
             }

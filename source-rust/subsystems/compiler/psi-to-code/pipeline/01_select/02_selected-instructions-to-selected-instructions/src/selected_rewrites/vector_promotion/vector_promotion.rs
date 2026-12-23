@@ -151,6 +151,15 @@ pub(crate) fn promote_and_simplify_tracking_changes(
     environment: &ValidatedTargetRegisterEnvironment,
     contracts: Option<&selected_instructions::SelectedProgramContracts>,
 ) -> Result<Vec<semantic_vocabulary::MachineId>, StructuralRewriteError> {
+    promote_and_simplify_tracking_changes_with_policy(functions, environment, contracts, None)
+}
+
+pub(crate) fn promote_and_simplify_tracking_changes_with_policy(
+    functions: &mut [SelectedFunction],
+    environment: &ValidatedTargetRegisterEnvironment,
+    contracts: Option<&selected_instructions::SelectedProgramContracts>,
+    search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
+) -> Result<Vec<semantic_vocabulary::MachineId>, StructuralRewriteError> {
     let keys = environment.selected_keys();
     let packed_keys = PackedRegKeys::from_keys(&keys, environment).ok_or(
         StructuralRewriteError::UnsupportedTarget {
@@ -239,6 +248,7 @@ pub(crate) fn promote_and_simplify_tracking_changes(
             vec128_class,
             gpr64_class,
             PromotionMode::Explicit(ranges, admitted),
+            search_policy,
             dce_scratch,
             aegraph_scratch,
             if_convert_scratch,
@@ -962,6 +972,7 @@ fn promote_function(
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
     mode: PromotionMode<'_>,
+    search_policy: Option<crate::aegraph::dp_extract::SearchPolicy>,
     dce_scratch: &mut cleanup::DceScratch,
     aegraph_scratch: &mut crate::aegraph::AeGraphBodyScratch,
     if_convert_scratch: &mut if_convert::IfConvertScratch,
@@ -1552,7 +1563,10 @@ fn promote_function(
     if !machine_fresh || cfg_mutated || folded_addr || folded_mem_alu || dirty_for_machine {
         machine.refresh(function);
     }
-    let model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+    let mut model = crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
+    if let Some(policy) = search_policy {
+        model.search = policy.resolved();
+    }
     let aeg_changed = crate::aegraph::optimize_function_aegraph_with_scratch(
         function,
         environment,
