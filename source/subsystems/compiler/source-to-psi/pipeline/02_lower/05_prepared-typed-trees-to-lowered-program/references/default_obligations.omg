@@ -807,37 +807,3 @@ public machine install_machine_default_obligations_into(
         built_contents_mask: res.contents_mask_built
     }
 }
-
-public machine install_machine_default_obligations(
-    blocks: @[|re|::BlockSpan],
-    ops: @[DefaultOpSpec],
-    resolve_reads: bool8,
-    clauses: @[RequiredClauseSpec],
-    backings: @[ResolvedBackingSpec],
-    places: @[|re|::PlaceNode],
-    segments: @[|re|::PathSegment],
-    values: @[ValueOriginEntry],
-    out_obligations: @mutable [DataDomainObligation],
-    out_ob_origins: @mutable [u64],
-    out_extra_clauses: @mutable [ExtraClauseDemand],
-    out_extra_reads: @mutable [ExtraReadDemand]
-) -> InstallDefaultsResult {
-    mutable read_path_buf: [|re|::PathSegment; 16];
-    mutable contents_present: [bool8; 64];
-    install_machine_default_obligations_into(
-        blocks,
-        ops,
-        resolve_reads,
-        clauses,
-        backings,
-        places,
-        segments,
-        values,
-        out_obligations,
-        out_ob_origins,
-        out_extra_clauses,
-        out_extra_reads,
-        @mutable read_path_buf[..],
-        @mutable contents_present[..]
-    )
-}
