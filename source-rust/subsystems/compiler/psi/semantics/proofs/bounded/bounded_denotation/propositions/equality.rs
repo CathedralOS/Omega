@@ -1579,4 +1579,4 @@ mod closed_eval;
 #[path = "equality/tests.rs"]
 mod tests;
 #[path = "equality/transport.rs"]
-mod transport;
+pub(super) mod transport;

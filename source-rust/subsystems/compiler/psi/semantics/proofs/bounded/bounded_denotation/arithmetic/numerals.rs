@@ -35,6 +35,18 @@ impl Denotation {
         constructor: NumeralCtor,
         prefix_declaration_index: u32,
     ) -> Result<u32, BoundedDenotationError> {
+        if let Some(chains) = self.tables.integer_theory.common_numerals()
+            && self.tables.numeral_zero == Some(chains.zero)
+        {
+            let shared = match constructor {
+                NumeralCtor::Double => chains.lookup_double(prefix_declaration_index),
+                NumeralCtor::Odd => chains.lookup_odd(prefix_declaration_index),
+                NumeralCtor::Negate => chains.lookup_negate(prefix_declaration_index),
+            };
+            if let Some(declaration_index) = shared {
+                return Ok(declaration_index);
+            }
+        }
         if let Some(&declaration_index) = self
             .tables
             .numeral_prefixes

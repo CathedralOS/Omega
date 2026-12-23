@@ -47,6 +47,58 @@ mod pow2;
 #[cfg(test)]
 mod tests;
 
+/// Contiguous kernel-checked signed binary numeral chains emitted once inside
+/// `CORE_PREFIX` so obligations referencing powers of two, all-ones masks, or
+/// signed minimum powers do not re-declare and re-check bit-prefix definitions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommonNumeralChains {
+    pub zero: u32,
+    pub one: u32,
+    pub pow2_start: u32,     // 64 contiguous definitions: `2^1, 2^2, ..., 2^64`.
+    pub all_ones_start: u32, // 63 contiguous definitions: `2^2 - 1, ..., 2^64 - 1`.
+    pub neg_pow2_start: u32, // 8 contiguous definitions: `-2^k` for `k` in `[7, 8, 15, 16, 31, 32, 63, 64]`.
+}
+
+const COMMON_NEG_POW2_EXPONENTS: [u32; 8] = [7, 8, 15, 16, 31, 32, 63, 64];
+
+impl CommonNumeralChains {
+    #[inline]
+    pub fn lookup_double(&self, prefix: u32) -> Option<u32> {
+        if prefix == self.one {
+            Some(self.pow2_start)
+        } else if prefix >= self.pow2_start && prefix < self.pow2_start + 63 {
+            Some(prefix + 1)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn lookup_odd(&self, prefix: u32) -> Option<u32> {
+        if prefix == self.zero {
+            Some(self.one)
+        } else if prefix == self.one {
+            Some(self.all_ones_start)
+        } else if prefix >= self.all_ones_start && prefix < self.all_ones_start + 62 {
+            Some(prefix + 1)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn lookup_negate(&self, prefix: u32) -> Option<u32> {
+        if prefix < self.pow2_start || prefix >= self.pow2_start + 64 {
+            return None;
+        }
+        let exponent = prefix - self.pow2_start + 1;
+        COMMON_NEG_POW2_EXPONENTS
+            .iter()
+            .position(|&candidate| candidate == exponent)
+            .map(|slot| self.neg_pow2_start + slot as u32)
+    }
+}
+
 /// Declaration indices of the base `Nat` and `Int` inductive types, arithmetic
 /// operations, binary numeral constructors, and order relations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,6 +496,7 @@ pub struct IeeeOrderLaws {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct IntegerTheory {
     core: Option<IntegerCore>,
+    common_numerals: Option<CommonNumeralChains>,
     compare_ops: Option<IntegerCompareOps>,
     div_ops: Option<IntegerDivOps>,
     bitwise_ops: Option<IntegerBitwiseOps>,
@@ -473,6 +526,99 @@ pub struct IntegerTheory {
 impl IntegerTheory {
     pub fn core(&self) -> Option<IntegerCore> {
         self.core
+    }
+
+    pub fn common_numerals(&self) -> Option<CommonNumeralChains> {
+        self.common_numerals
+    }
+
+    pub fn ensure_common_numerals(
+        &mut self,
+        arena: &mut TermArena,
+        declarations: &mut Vec<Declaration>,
+    ) -> Option<CommonNumeralChains> {
+        let core = self.ensure_core(arena, declarations)?;
+        if let Some(chains) = self.common_numerals {
+            return Some(chains);
+        }
+        let int_ty = arena.insert(Term::Constant {
+            declaration: core.int,
+            levels: Vec::new(),
+        });
+        let zero_t = arena.insert(Term::Constant {
+            declaration: core.int_zero,
+            levels: Vec::new(),
+        });
+        let double_fn = arena.insert(Term::Constant {
+            declaration: core.int_double,
+            levels: Vec::new(),
+        });
+        let odd_fn = arena.insert(Term::Constant {
+            declaration: core.int_odd,
+            levels: Vec::new(),
+        });
+        let neg_fn = arena.insert(Term::Constant {
+            declaration: core.int_neg,
+            levels: Vec::new(),
+        });
+        let push_numeral = |declarations: &mut Vec<Declaration>, body: TermHandle| -> Option<u32> {
+            let pos = u32::try_from(declarations.len()).ok()?;
+            declarations.push(Declaration::definition(0, int_ty, body));
+            Some(pos)
+        };
+        let one_body = arena.insert(Term::Apply {
+            function: odd_fn,
+            argument: zero_t,
+        });
+        let one = push_numeral(declarations, one_body)?;
+        let pow2_start = u32::try_from(declarations.len()).ok()?;
+        let mut previous = one;
+        for _ in 1..=64 {
+            let previous_term = arena.insert(Term::Constant {
+                declaration: previous,
+                levels: Vec::new(),
+            });
+            let body = arena.insert(Term::Apply {
+                function: double_fn,
+                argument: previous_term,
+            });
+            previous = push_numeral(declarations, body)?;
+        }
+        let all_ones_start = u32::try_from(declarations.len()).ok()?;
+        let mut previous_ones = one;
+        for _ in 2..=64 {
+            let previous_term = arena.insert(Term::Constant {
+                declaration: previous_ones,
+                levels: Vec::new(),
+            });
+            let body = arena.insert(Term::Apply {
+                function: odd_fn,
+                argument: previous_term,
+            });
+            previous_ones = push_numeral(declarations, body)?;
+        }
+        let neg_pow2_start = u32::try_from(declarations.len()).ok()?;
+        for exponent in COMMON_NEG_POW2_EXPONENTS {
+            let source_decl = pow2_start + (exponent - 1);
+            let source_term = arena.insert(Term::Constant {
+                declaration: source_decl,
+                levels: Vec::new(),
+            });
+            let body = arena.insert(Term::Apply {
+                function: neg_fn,
+                argument: source_term,
+            });
+            push_numeral(declarations, body)?;
+        }
+        let chains = CommonNumeralChains {
+            zero: core.int_zero,
+            one,
+            pow2_start,
+            all_ones_start,
+            neg_pow2_start,
+        };
+        self.common_numerals = Some(chains);
+        Some(chains)
     }
 
     pub fn compare_ops(&self) -> Option<IntegerCompareOps> {
@@ -1378,6 +1524,9 @@ fn emit_core_stage(
     theory
         .ensure_core(arena, declarations)
         .expect("emit integer core theory");
+    theory
+        .ensure_common_numerals(arena, declarations)
+        .expect("emit common binary numeral chains");
 }
 
 fn emit_order_stage(

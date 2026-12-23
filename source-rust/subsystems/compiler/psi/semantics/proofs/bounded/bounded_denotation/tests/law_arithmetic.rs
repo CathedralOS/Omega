@@ -274,6 +274,22 @@ impl<'a> Model<'a> {
                 .expect("a numeral prefix is a definition");
             give(Some(p), Meaning::Defined(body));
         }
+        if let Some(chains) = t.integer_theory.common_numerals() {
+            let ranges = [
+                chains.one..=chains.one,
+                chains.pow2_start..=(chains.pow2_start + 63),
+                chains.all_ones_start..=(chains.all_ones_start + 62),
+                chains.neg_pow2_start..=(chains.neg_pow2_start + 7),
+            ];
+            for range in ranges {
+                for position in range {
+                    let body = denotation.declarations[position as usize]
+                        .body
+                        .expect("a common numeral is a definition");
+                    give(Some(position), Meaning::Defined(body));
+                }
+            }
+        }
         Self {
             denotation,
             meanings,
