@@ -11,6 +11,34 @@ public data Pool [copy] {
     bytes: [u8; 8192];
 }
 
+public machine copy_pool(
+    destination: @mutable Pool,
+    source: @Pool
+) {
+    let length: u64 = source.count;
+    destination.count = length;
+    match length <= source.bytes.length && length <= destination.bytes.length {
+        true -> copy_bytes(@mutable destination.bytes[..length], @source.bytes[..length], 0u64),
+        false -> {}
+    }
+
+    machine copy_bytes(
+        dst: @mutable [u8],
+        src: @[u8],
+        index: u64
+    )
+        requires index <= src.length && src.length == dst.length
+        terminates by src.length - index {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_bytes(dst, src, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine valid(
     pool: @Pool,
     span: Span

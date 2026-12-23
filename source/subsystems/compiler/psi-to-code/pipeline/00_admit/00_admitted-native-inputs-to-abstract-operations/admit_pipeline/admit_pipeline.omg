@@ -1383,8 +1383,8 @@ public machine admit_native_inputs_to_abstract_operations(
                             out_program.refusal_site = 0;
                             out_program.target_arch = input.target_arch;
                             out_program.entry_machine_id = input.entry_machine_id;
-                            out_program.literals = input.literals;
-                            out_program.external_imports = input.external_imports;
+                            |literals|::copy_pool(@mutable out_program.literals, @input.literals);
+                            |publication|::copy_external_imports(@mutable out_program.external_imports, @input.external_imports);
                             out_program.external_imports.darwin = |runtime_imports|::darwin_runtime();
                             out_program.function_count = function_limit;
                             out_program.block_count = block_limit;
