@@ -1123,6 +1123,15 @@ was below that field and advance the counter. An increase on the zero
 plateau supplies no progress. An exact subtraction still needs its entry
 bound.
 
+A lexicographic witness lists its components in order, for example
+`terminates by (remaining, 0u64, limit - index)`. Each component is
+an unsigned parameter, a small natural constant or a supported distance.
+Every subtraction needs its own entry proof. A transfer compares
+equal-length witnesses from left to right. The first strict decrease
+allows later components to reset. An increase or an unknown comparison
+before that decrease supplies no proof. Equal transfers still need a
+strict decrease elsewhere on every cycle.
+
 Other ranking views and ranked ordinary calls currently return `Incomplete`.
 Every member of an unranked cycle must declare `terminates?`, including
 states that transfer control within a single machine. Reusing a stack frame
@@ -2119,7 +2128,8 @@ for the payload-free closed external binding. That form terminates one bodyless
 external-leaf machine with its canonical empty implicit entry. The ledger also
 retains the private ranking witness `terminates by <path>` with its authored
 subject and exact `by` span. An explicit `-> View::Path` adds the view's
-members and arrow span. Tuple and non-path subjects, argumented views, rank ranges,
+members and arrow span. Tuple components retain their expression handles
+in source order through the argument links. Argumented views, rank ranges,
 generic satisfies arguments, aliases, other external binding cases, and empty or
 installation-bound reach rows remain incomplete. The parameter list
 retains optional `const` and shared/mutable/write-only

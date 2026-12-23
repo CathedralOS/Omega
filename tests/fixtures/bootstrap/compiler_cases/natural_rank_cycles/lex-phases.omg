@@ -1,0 +1,8 @@
+machine first(n: u64) -> u8 terminates by (n, 2u64, 0u64) {
+    transition n > 0 { true -> second(n), _ -> 42 }
+}
+machine second(n: u64) -> u8 terminates by (n, 1u64, 0u64) { last(n) }
+machine last(n: u64) -> u8 terminates by (n, 0u64, 0u64) {
+    transition n > 0 { true -> first(n - 1), _ -> 42 }
+}
+machine main() -> u8 { first(3) }

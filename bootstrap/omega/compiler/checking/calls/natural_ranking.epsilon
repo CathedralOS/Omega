@@ -5,6 +5,16 @@ data OmegaRankChange {
     case Strict;
 }
 
+// A component survives switching source units. All references here are
+// checked parameter slots, never handles into the active parser.
+data OmegaRankComponent {
+    // 0 constant, 1 parameter, 2 difference, 3 slice distance, 4 constant distance.
+    kind: i32;
+    low: i32;
+    high: i32;
+    constant: i32;
+}
+
 machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], state: i32, clause: i32) -> i32 {
     self.rank_wide_u128_pending = 0;
     let row: OmegaMachineClauseSyntax = self.parser.machine_clauses[clause];
@@ -20,7 +30,7 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
     }
     machine expression_form(row: OmegaMachineClauseSyntax) {
         transition (row.member_count == 0) && (row.view_argument_count == 0) &&
-            (row.subject_expression >= 0) {
+            ((row.subject_expression >= 0) || (row.first_rank_argument >= 0)) {
             true -> expression_view(row)
             _ -> unsupported()
         }
@@ -41,8 +51,8 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         }
     }
     machine expression_subject_or_tuple(row: OmegaMachineClauseSyntax) {
-        transition row.second_subject_expression >= 0 {
-            true -> lex_pair_first(row.subject_expression, row.second_subject_expression)
+        transition row.first_rank_argument >= 0 {
+            true -> components(row.first_rank_argument, self.rank_component_count)
             _ -> single_subject(row.subject_expression, self.parser.expressions[row.subject_expression])
         }
     }
@@ -77,71 +87,68 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         transition true { true -> remember(slot, 33, root, 1, 0)
         }
     }
-    machine lex_pair_first(e1: i32, e2: i32) {
-        let p1: i32 = self.rank_param_slot(source, state, e1);
-        transition (p1 >= 0) && (omega_unsigned_width(self.parameter_type(source, p1)) > 0) {
-            true -> lex_pair_second(p1, -1, 0, e2)
-            _ -> lex_pair_first_diff(e1, e2, self.decode_rank_diff_term(source, state, e1))
+    machine components(arg: i32, start: i32) {
+        transition arg >= 0 {
+            true -> component(arg, start, self.parser.pending_argument_values[arg])
+            _ -> remember(start, 20, self.rank_component_count, 1, 0)
         }
     }
-    machine lex_pair_first_diff(e1: i32, e2: i32, ok: i32) {
+    machine component(arg: i32, start: i32, expr: i32) {
+        let k: i32 = self.scan_rank_small_int(source, state, expr, 0);
+        transition k >= 0 {
+            true -> append_component(arg, start, 0, -1, -1, k)
+            _ -> component_param(arg, start, expr, self.rank_param_slot(source, state, expr))
+        }
+    }
+    machine component_param(arg: i32, start: i32, expr: i32, slot: i32) {
+        transition (slot >= 0) && (omega_unsigned_width(self.parameter_type(source, slot)) > 0) {
+            true -> append_component(arg, start, 1, slot, -1, 0)
+            _ -> component_diff(arg, start, expr, self.decode_rank_diff_term(source, state, expr))
+        }
+    }
+    machine component_diff(arg: i32, start: i32, expr: i32, ok: i32) {
         transition ok {
-            1 -> lex_pair_second(self.rank_tmp_lo, self.rank_tmp_hi, 1 + self.rank_tmp_slice, e2)
+            1 -> append_component(arg, start, 2 + self.rank_tmp_slice, self.rank_tmp_lo, self.rank_tmp_hi, 0)
+            _ -> component_distance(arg, start, self.parser.expressions[expr])
+        }
+    }
+    machine component_distance(arg: i32, start: i32, expr: OmegaExpressionSyntax) {
+        transition expr.kind {
+            OmegaExpressionKind::Binary -> component_binary(arg, start, self.parser.binary_expressions[expr.payload0])
             _ -> unsupported()
         }
     }
-    machine lex_pair_second(a_lo: i32, a_hi: i32, r1_sub: i32, e2: i32) {
-        let c2: i32 = self.scan_rank_small_int(source, state, e2, 0);
-        transition c2 >= 0 {
-            true -> remember_lex_pair(a_lo, a_hi, r1_sub, -1, -1, 0, c2)
-            _ -> lex_pair_second_param(a_lo, a_hi, r1_sub, e2, self.rank_param_slot(source, state, e2))
-        }
-    }
-    machine lex_pair_second_param(a_lo: i32, a_hi: i32, r1_sub: i32, e2: i32, p2: i32) {
-        transition (p2 >= 0) && (omega_unsigned_width(self.parameter_type(source, p2)) > 0) {
-            true -> remember_lex_pair(a_lo, a_hi, r1_sub, p2, -1, 1, 0)
-            _ -> lex_pair_second_diff(a_lo, a_hi, r1_sub, e2, self.decode_rank_diff_term(source, state, e2))
-        }
-    }
-    machine lex_pair_second_diff(a_lo: i32, a_hi: i32, r1_sub: i32, e2: i32, ok: i32) {
-        transition ok {
-            1 -> remember_lex_pair(a_lo, a_hi, r1_sub, self.rank_tmp_lo, self.rank_tmp_hi, 2 + self.rank_tmp_slice, 0)
-            _ -> lex_pair_second_cdiff(a_lo, a_hi, r1_sub, self.parser.expressions[e2])
-        }
-    }
-    machine lex_pair_second_cdiff(a_lo: i32, a_hi: i32, r1_sub: i32, ex2: OmegaExpressionSyntax) {
-        transition ex2.kind {
-            OmegaExpressionKind::Binary -> lex_pair_second_cdiff_op(a_lo, a_hi, r1_sub, self.parser.binary_expressions[ex2.payload0])
+    machine component_binary(arg: i32, start: i32, b: OmegaBinaryExpressionSyntax) {
+        transition b.operator {
+            OmegaBinaryOperatorKind::Subtract -> component_sub(arg, start, self.rank_param_slot(source, state, b.right), b.left)
             _ -> unsupported()
         }
     }
-    machine lex_pair_second_cdiff_op(a_lo: i32, a_hi: i32, r1_sub: i32, brow: OmegaBinaryExpressionSyntax) {
-        transition brow.operator {
-            OmegaBinaryOperatorKind::Subtract -> lex_pair_second_cdiff_parts(a_lo, a_hi, r1_sub,
-                self.rank_param_slot(source, state, brow.right), brow.left)
+    machine component_sub(arg: i32, start: i32, slot: i32, left: i32) {
+        transition (slot >= 0) && (omega_unsigned_width(self.parameter_type(source, slot)) > 0) {
+            true -> component_constant(arg, start, slot, self.scan_rank_small_int(source, state, left, self.parameter_type(source, slot)))
             _ -> unsupported()
         }
     }
-    machine lex_pair_second_cdiff_parts(a_lo: i32, a_hi: i32, r1_sub: i32, lo2: i32, lhs_expr: i32) {
-        transition (lo2 >= 0) && (omega_unsigned_width(self.parameter_type(source, lo2)) > 0) {
-            true -> lex_pair_second_cdiff_const(a_lo, a_hi, r1_sub, lo2,
-                self.scan_rank_small_int(source, state, lhs_expr, self.parameter_type(source, lo2)))
+    machine component_constant(arg: i32, start: i32, slot: i32, k: i32) {
+        transition k >= 0 {
+            true -> append_component(arg, start, 4, slot, -1, k)
             _ -> unsupported()
         }
     }
-    machine lex_pair_second_cdiff_const(a_lo: i32, a_hi: i32, r1_sub: i32, lo2: i32, c2: i32) {
-        transition c2 >= 0 {
-            true -> remember_lex_pair(a_lo, a_hi, r1_sub, lo2, -1, 4, c2)
+    machine append_component(arg: i32, start: i32, kind: i32, low: i32, high: i32, k: i32) {
+        transition self.rank_component_count < 131072 {
+            true -> store_component(arg, start, self.rank_component_count, kind, low, high, k)
             _ -> unsupported()
         }
     }
-    machine remember_lex_pair(a_lo: i32, a_hi: i32, r1_sub: i32, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        self.rank_extra_slots[state] = a_hi;
-        self.rank_scale_highs[state] = r1_sub;
-        self.rank_limit_offsets[state] = b_hi;
-        self.rank_limit_fields[state] = r2_sub;
-        self.rank_extra_scales[state] = b_const;
-        transition true { true -> remember(a_lo, 20, b_lo, 1, 0) }
+    machine store_component(arg: i32, start: i32, index: i32, kind: i32, low: i32, high: i32, k: i32) {
+        self.rank_components[index].kind = kind;
+        self.rank_components[index].low = low;
+        self.rank_components[index].high = high;
+        self.rank_components[index].constant = k;
+        self.rank_component_count = index + 1;
+        transition true { true -> components(self.parser.pending_argument_next[arg], start) }
     }
     machine peel_offset(expr: i32, acc_offset: i32, lit_kind: i32, depth: i32) {
         transition depth < 8 {
@@ -3388,8 +3395,7 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
                 self.rank_extra_slots[state], scale, self.rank_scale_highs[state], offset)
             19 -> check_weighted_quad(slot, limit, self.rank_limit_offsets[state], self.rank_extra_slots[state],
                 scale, self.rank_scale_highs[state], self.rank_limit_fields[state], self.rank_extra_scales[state], offset)
-            20 -> check_lex_pair(slot, self.rank_extra_slots[state], self.rank_scale_highs[state],
-                limit, self.rank_limit_offsets[state], self.rank_limit_fields[state], self.rank_extra_scales[state])
+            20 -> check_components(slot, limit)
             21 -> check_diff_triple(slot, limit, self.rank_limit_offsets[state], self.rank_limit_fields[state],
                 self.rank_extra_slots[state], self.rank_extra_scales[state], self.rank_scale_highs[state], offset)
             22 -> check_const_sub_pair(slot, self.rank_limit_offsets[state], limit)
@@ -3855,46 +3861,34 @@ machine OmegaScalarCompiler::check_difference_rank_entry(
             _ -> reject()
         }
     }
-    machine check_lex_pair(a_lo: i32, a_hi: i32, r1_sub: i32, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition r1_sub {
-            0 -> check_lex_pair_second(b_lo, b_hi, r2_sub, b_const)
-            1 -> check_lex_pair_r1_diff(a_lo, a_hi, 0, b_lo, b_hi, r2_sub, b_const)
-            2 -> check_lex_pair_r1_diff(a_lo, a_hi, 8, b_lo, b_hi, r2_sub, b_const)
+    // Each distance must be defined at entry, including those following
+    // a component that decreases on every outgoing edge.
+    machine check_components(index: i32, end: i32) {
+        transition index < end {
+            true -> check_component(index, end, self.rank_components[index])
+            _ -> 1
+        }
+    }
+    machine check_component(index: i32, end: i32, part: OmegaRankComponent) {
+        transition part.kind {
+            0 -> check_components(index + 1, end)
+            1 -> check_components(index + 1, end)
+            2 -> check_component_diff(index, end, part, 0)
+            3 -> check_component_diff(index, end, part, 8)
+            4 -> check_component_distance(index, end, part)
             _ -> reject()
         }
     }
-    machine check_lex_pair_r1_diff(a_lo: i32, a_hi: i32, off: i32, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition self.parameter_order(source, state, 0, a_lo, 0, a_hi, off, -1, 0, 0) {
-            1 -> check_lex_pair_second(b_lo, b_hi, r2_sub, b_const)
+    machine check_component_diff(index: i32, end: i32, part: OmegaRankComponent, off: i32) {
+        transition self.parameter_order(source, state, 0, part.low, 0, part.high, off, -1, 0, 0) {
+            1 -> check_components(index + 1, end)
             _ -> reject()
         }
     }
-    machine check_lex_pair_second(b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition r2_sub {
-            0 -> check_lex_pair_const(b_const)
-            1 -> 1
-            2 -> check_lex_pair_r2_diff(b_lo, b_hi, 0)
-            3 -> check_lex_pair_r2_diff(b_lo, b_hi, 8)
-            4 -> check_lex_pair_r2_cdiff(b_lo, b_const)
-            _ -> reject()
-        }
-    }
-    machine check_lex_pair_const(b_const: i32) {
-        transition b_const >= 0 {
-            true -> 1
-            _ -> reject()
-        }
-    }
-    machine check_lex_pair_r2_diff(b_lo: i32, b_hi: i32, off: i32) {
-        transition self.parameter_order(source, state, 0, b_lo, 0, b_hi, off, -1, 0, 0) {
-            1 -> 1
-            _ -> reject()
-        }
-    }
-    machine check_lex_pair_r2_cdiff(b_lo: i32, b_const: i32) {
-        transition (b_const >= 0) &&
-            (self.prove_place_bound(source, state, 0, b_lo, 0, -1, self.parameter_types[b_lo], 0, b_const, -1, 0) == 1) {
-            true -> 1
+    machine check_component_distance(index: i32, end: i32, part: OmegaRankComponent) {
+        transition self.prove_place_bound(source, state, 0, part.low, 0, -1,
+            self.parameter_types[part.low], 0, part.constant, -1, 0) {
+            1 -> check_components(index + 1, end)
             _ -> reject()
         }
     }
@@ -4330,11 +4324,36 @@ machine OmegaScalarCompiler::terminal_rank_change(
     @mutable self, source: @[u8], caller: i32, target: i32, before: i32,
     first: i32, count: i32, guard: i32, truth: i32
 ) -> OmegaRankChange {
-    let current: i32 = self.rank_slots[caller];
-    transition (current >= 0) && (self.rank_slots[target] < 0) &&
-        (self.preserve_entry_place(caller, before, current, 0) == 1) {
-        true -> try_inherit(current)
-        _ -> ready(current)
+    transition (self.rank_kinds[caller] == 20) || (self.rank_kinds[target] == 20) {
+        true -> tuple_shapes(self.rank_slots[caller], self.rank_slots[target])
+        _ -> scalar(self.rank_slots[caller])
+    }
+    machine tuple_shapes(left: i32, right: i32) {
+        transition (self.rank_kinds[caller] == 20) && (self.rank_kinds[target] == 20) &&
+            (self.rank_limits[caller] - left == self.rank_limits[target] - right) {
+            true -> compare_tuple(left, right)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine compare_tuple(left: i32, right: i32) {
+        transition left < self.rank_limits[caller] {
+            true -> component_result(left, right, self.component_change(source, caller, target, before,
+                first, count, guard, truth, self.rank_components[left], self.rank_components[right]))
+            _ -> OmegaRankChange::Equal
+        }
+    }
+    machine component_result(left: i32, right: i32, change: OmegaRankChange) {
+        transition change {
+            OmegaRankChange::Equal -> compare_tuple(left + 1, right + 1)
+            _ -> change
+        }
+    }
+    machine scalar(current: i32) {
+        transition (current >= 0) && (self.rank_slots[target] < 0) &&
+            (self.preserve_entry_place(caller, before, current, 0) == 1) {
+            true -> try_inherit(current)
+            _ -> ready(current)
+        }
     }
     machine try_inherit(current: i32) {
         let inherited: i32 = self.try_inherit_helper_rank(source, caller, target, before, first, count, guard, truth);
@@ -4478,9 +4497,6 @@ machine OmegaScalarCompiler::base_rank_change(
             self.rank_limits[target] - self.state_first_parameter(target),
             self.rank_limit_offsets[target] - self.state_first_parameter(target),
             self.rank_extra_slots[target] - self.state_first_parameter(target))
-        20 -> lex_pair(entry_slot, self.rank_extra_slots[caller], self.rank_scale_highs[caller],
-            self.rank_limits[caller], self.rank_limit_offsets[caller],
-            self.rank_limit_fields[caller], self.rank_extra_scales[caller])
         21 -> diff_triple(entry_slot, self.rank_limits[caller],
             self.rank_limit_offsets[caller], self.rank_limit_fields[caller],
             self.rank_extra_slots[caller], self.rank_extra_scales[caller],
@@ -5417,131 +5433,6 @@ machine OmegaScalarCompiler::base_rank_change(
         transition c2 {
             OmegaRankChange::Strict -> diff_pair_after_strict(c3)
             OmegaRankChange::Equal -> diff_pair_after_strict(c3)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair(a_lo: i32, a_hi: i32, r1_sub: i32, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition r1_sub == self.rank_scale_highs[target] {
-            true -> lex_pair_r1(a_lo, a_hi, r1_sub, b_lo, b_hi, r2_sub, b_const)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r1(a_lo: i32, a_hi: i32, r1_sub: i32, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition r1_sub {
-            0 -> lex_pair_after_r1(
-                self.base_rank_change(source, caller, target, before, first, count, guard, truth, actual, a_lo, 0),
-                b_lo, b_hi, r2_sub, b_const)
-            1 -> lex_pair_r1_diff(a_lo, a_hi, 0, self.rank_extra_slots[target] - self.state_first_parameter(target),
-                b_lo, b_hi, r2_sub, b_const)
-            2 -> lex_pair_r1_diff(a_lo, a_hi, 1, self.rank_extra_slots[target] - self.state_first_parameter(target),
-                b_lo, b_hi, r2_sub, b_const)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r1_diff(a_lo: i32, a_hi: i32, is_slice: i32, t_ahi_off: i32,
-        b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition (a_hi >= 0) && (t_ahi_off >= 0) && (t_ahi_off < count) {
-            true -> lex_pair_after_r1(
-                self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
-                    actual, self.parser.call_arguments[first + t_ahi_off], a_lo, a_hi, is_slice),
-                b_lo, b_hi, r2_sub, b_const)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_after_r1(c1: OmegaRankChange, b_lo: i32, b_hi: i32, r2_sub: i32, b_const: i32) {
-        transition c1 {
-            OmegaRankChange::Strict -> OmegaRankChange::Strict
-            OmegaRankChange::Equal -> lex_pair_r2(b_lo, b_hi, r2_sub, b_const,
-                self.rank_limit_fields[target], self.rank_extra_scales[target])
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tr2: i32, tc2: i32) {
-        transition tr2 {
-            0 -> lex_pair_r2_to_const(b_lo, b_hi, cr2, cc2, tc2)
-            _ -> lex_pair_r2_same_kind(b_lo, b_hi, cr2, cc2, tr2, tc2)
-        }
-    }
-    machine lex_pair_r2_to_const(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tc2: i32) {
-        transition cr2 {
-            0 -> lex_pair_const_cmp(cc2, tc2)
-            1 -> lex_pair_param_gt_zero(b_lo, tc2)
-            2 -> lex_pair_diff_gt_zero(b_lo, b_hi, 0, tc2)
-            3 -> lex_pair_diff_gt_zero(b_lo, b_hi, 8, tc2)
-            4 -> lex_pair_cdiff_gt_zero(b_lo, cc2, tc2)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_const_cmp(cc2: i32, tc2: i32) {
-        transition tc2 < cc2 {
-            true -> OmegaRankChange::Strict
-            _ -> lex_pair_const_eq(cc2, tc2)
-        }
-    }
-    machine lex_pair_const_eq(cc2: i32, tc2: i32) {
-        transition tc2 == cc2 {
-            true -> OmegaRankChange::Equal
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_param_gt_zero(b_lo: i32, tc2: i32) {
-        transition (tc2 == 0) && (b_lo >= 0) &&
-            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
-            (self.prove_place_bound(source, caller, before, b_lo, 0, -1, self.parameter_types[b_lo], 1, -1, guard, truth) == 1) {
-            true -> OmegaRankChange::Strict
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_diff_gt_zero(b_lo: i32, b_hi: i32, off: i32, tc2: i32) {
-        transition (tc2 == 0) && (b_lo >= 0) && (b_hi >= 0) &&
-            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
-            (self.preserve_entry_place(caller, before, b_hi, off) == 1) &&
-            (self.parameter_order(source, caller, before, b_lo, 0, b_hi, off, guard, truth, 1) == 1) {
-            true -> OmegaRankChange::Strict
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_cdiff_gt_zero(b_lo: i32, cc2: i32, tc2: i32) {
-        transition (tc2 == 0) && (b_lo >= 0) && (cc2 >= 1) &&
-            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
-            (self.prove_place_bound(source, caller, before, b_lo, 0, -1, self.parameter_types[b_lo], 0, cc2 - 1, guard, truth) == 1) {
-            true -> OmegaRankChange::Strict
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2_same_kind(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tr2: i32, tc2: i32) {
-        let t_blo_off: i32 = self.rank_limits[target] - self.state_first_parameter(target);
-        let t_bhi_off: i32 = self.rank_limit_offsets[target] - self.state_first_parameter(target);
-        transition (cr2 == tr2) && (b_lo >= 0) && (t_blo_off >= 0) && (t_blo_off < count) {
-            true -> lex_pair_r2_dispatch(b_lo, b_hi, cr2, cc2, tc2, self.parser.call_arguments[first + t_blo_off], t_bhi_off)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2_dispatch(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tc2: i32, b_actual: i32, t_bhi_off: i32) {
-        transition cr2 {
-            1 -> lex_pair_r2_param(b_lo, b_actual)
-            2 -> lex_pair_r2_diff(b_lo, b_hi, 0, b_actual, t_bhi_off)
-            3 -> lex_pair_r2_diff(b_lo, b_hi, 1, b_actual, t_bhi_off)
-            4 -> lex_pair_r2_cdiff(b_lo, cc2, tc2, b_actual)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2_param(b_lo: i32, b_actual: i32) {
-        transition self.preserve_entry_place(caller, before, b_lo, 0) {
-            1 -> self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, b_lo, 0)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2_diff(b_lo: i32, b_hi: i32, is_slice: i32, b_actual: i32, t_bhi_off: i32) {
-        transition (b_hi >= 0) && (t_bhi_off >= 0) && (t_bhi_off < count) {
-            true -> self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
-                b_actual, self.parser.call_arguments[first + t_bhi_off], b_lo, b_hi, is_slice)
-            _ -> OmegaRankChange::Unknown
-        }
-    }
-    machine lex_pair_r2_cdiff(b_lo: i32, cc2: i32, tc2: i32, b_actual: i32) {
-        transition (cc2 == tc2) && (self.preserve_entry_place(caller, before, b_lo, 0) == 1) {
-            true -> self.const_sub_component_change(source, caller, before, guard, truth, b_actual, b_lo)
             _ -> OmegaRankChange::Unknown
         }
     }
@@ -7781,5 +7672,101 @@ machine OmegaScalarCompiler::guard_proves_rec_field_diff_strict(
     transition (arg_root >= 0) && (cond >= 0) && (truth == 1) {
         true -> self.walk_rec_field_diff_guard(arg_root, caller_rec, field_hi, foff_hi, field_lo, foff_lo, cond, 0)
         _ -> 0
+    }
+}
+
+// Lexicographic comparison reads an actual argument only when its
+// component is reached. An unknown earlier component stops the proof.
+machine OmegaScalarCompiler::component_change(
+    @mutable self, source: @[u8], caller: i32, target: i32, before: i32,
+    first: i32, count: i32, guard: i32, truth: i32,
+    entry: OmegaRankComponent, dest: OmegaRankComponent
+) -> OmegaRankChange {
+    transition dest.kind {
+        0 -> component_to_const(entry.low, entry.high, entry.kind, entry.constant, dest.constant)
+        _ -> component_same_kind(entry.low, entry.high, entry.kind, entry.constant, dest.kind, dest.constant)
+    }
+    machine component_to_const(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tc2: i32) {
+        transition cr2 {
+            0 -> component_const_cmp(cc2, tc2)
+            1 -> component_param_gt_zero(b_lo, tc2)
+            2 -> component_diff_gt_zero(b_lo, b_hi, 0, tc2)
+            3 -> component_diff_gt_zero(b_lo, b_hi, 8, tc2)
+            4 -> component_cdiff_gt_zero(b_lo, cc2, tc2)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_const_cmp(cc2: i32, tc2: i32) {
+        transition tc2 < cc2 {
+            true -> OmegaRankChange::Strict
+            _ -> component_const_eq(cc2, tc2)
+        }
+    }
+    machine component_const_eq(cc2: i32, tc2: i32) {
+        transition tc2 == cc2 {
+            true -> OmegaRankChange::Equal
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_param_gt_zero(b_lo: i32, tc2: i32) {
+        transition (tc2 == 0) && (b_lo >= 0) &&
+            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
+            (self.prove_place_bound(source, caller, before, b_lo, 0, -1, self.parameter_types[b_lo], 1, -1, guard, truth) == 1) {
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_diff_gt_zero(b_lo: i32, b_hi: i32, off: i32, tc2: i32) {
+        transition (tc2 == 0) && (b_lo >= 0) && (b_hi >= 0) &&
+            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
+            (self.preserve_entry_place(caller, before, b_hi, off) == 1) &&
+            (self.parameter_order(source, caller, before, b_lo, 0, b_hi, off, guard, truth, 1) == 1) {
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_cdiff_gt_zero(b_lo: i32, cc2: i32, tc2: i32) {
+        transition (tc2 == 0) && (b_lo >= 0) && (cc2 >= 1) &&
+            (self.preserve_entry_place(caller, before, b_lo, 0) == 1) &&
+            (self.prove_place_bound(source, caller, before, b_lo, 0, -1, self.parameter_types[b_lo], 0, cc2 - 1, guard, truth) == 1) {
+            true -> OmegaRankChange::Strict
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_same_kind(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tr2: i32, tc2: i32) {
+        let t_blo_off: i32 = dest.low - self.state_first_parameter(target);
+        let t_bhi_off: i32 = dest.high - self.state_first_parameter(target);
+        transition (cr2 == tr2) && (b_lo >= 0) && (t_blo_off >= 0) && (t_blo_off < count) {
+            true -> component_dispatch(b_lo, b_hi, cr2, cc2, tc2, self.parser.call_arguments[first + t_blo_off], t_bhi_off)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_dispatch(b_lo: i32, b_hi: i32, cr2: i32, cc2: i32, tc2: i32, b_actual: i32, t_bhi_off: i32) {
+        transition cr2 {
+            1 -> component_param(b_lo, b_actual)
+            2 -> component_diff(b_lo, b_hi, 0, b_actual, t_bhi_off)
+            3 -> component_diff(b_lo, b_hi, 1, b_actual, t_bhi_off)
+            4 -> component_cdiff(b_lo, cc2, tc2, b_actual)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_param(b_lo: i32, b_actual: i32) {
+        transition self.preserve_entry_place(caller, before, b_lo, 0) {
+            1 -> self.base_rank_change(source, caller, target, before, first, count, guard, truth, b_actual, b_lo, 0)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_diff(b_lo: i32, b_hi: i32, is_slice: i32, b_actual: i32, t_bhi_off: i32) {
+        transition (b_hi >= 0) && (t_bhi_off >= 0) && (t_bhi_off < count) {
+            true -> self.diff_term_component_change(source, caller, target, before, first, count, guard, truth,
+                b_actual, self.parser.call_arguments[first + t_bhi_off], b_lo, b_hi, is_slice)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    machine component_cdiff(b_lo: i32, cc2: i32, tc2: i32, b_actual: i32) {
+        transition (cc2 == tc2) && (self.preserve_entry_place(caller, before, b_lo, 0) == 1) {
+            true -> self.const_sub_component_change(source, caller, before, guard, truth, b_actual, b_lo)
+            _ -> OmegaRankChange::Unknown
+        }
     }
 }
