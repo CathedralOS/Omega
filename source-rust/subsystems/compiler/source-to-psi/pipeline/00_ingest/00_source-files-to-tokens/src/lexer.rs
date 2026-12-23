@@ -54,9 +54,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use compact_prefixes::{
-    FAST_TOKEN_KIND_U8, FAST_TOKEN_KIND_WITH_SPECIAL, SPECIAL_WIDE_FIRST,
-    classify_ident_or_keyword, classify_ident_or_keyword_compact, classify_punct_pair_compact,
-    resolve_fast_kind_from_word,
+    FAST_TOKEN_KIND_128, FAST_TOKEN_KIND_U8, FAST_TOKEN_KIND_WITH_SPECIAL, FIRST_PREFIX_MASK_128,
+    SECOND_PREFIX_MASK_128, SPECIAL_WIDE_FIRST, WIDE_FAST_KIND_128, classify_ident_or_keyword,
+    classify_ident_or_keyword_compact, classify_punct_pair_compact, resolve_fast_kind_from_word,
 };
 use diagnostics::{Diagnostic, LexRefusalKind};
 use source_text::{SourcePosition, Span};
@@ -229,17 +229,26 @@ pub fn lex_unit_reusing<'source>(
         let token_count = bitmask_index::scan_unit_bitmask_into(source, &mut starts_masks)?;
         let mut tokens = TokenStream::with_scratch(source, token_count, scratch);
         let bytes = source.as_bytes();
-        let source_len = bytes.len();
         tokens.build_with(|kinds, starts, decoded_entries, decoded_bytes| {
-            simd::compact_masks_into(&starts_masks, token_count, starts);
-            starts.push(source_len as u32);
-
-            let fast_count = simd::fill_kinds_from_starts(
+            let fast_count = simd::compact_and_fill_kinds(
                 bytes,
-                starts,
+                &starts_masks,
                 token_count,
+                starts,
                 kinds,
                 &FAST_TOKEN_KIND_WITH_SPECIAL,
+                &FAST_TOKEN_KIND_128,
+                &WIDE_FAST_KIND_128,
+                &FIRST_PREFIX_MASK_128,
+                &SECOND_PREFIX_MASK_128,
+                simd::FastSimdKinds {
+                    identifier: CompactTokenKind::IDENTIFIER,
+                    dec_int_suffix: COMPACT_DEC_INT_SUFFIX,
+                    arrow: CompactTokenKind::encode_punctuation(PunctuationKind::Arrow),
+                    dot_dot: CompactTokenKind::encode_punctuation(PunctuationKind::DotDot),
+                    less_equal: CompactTokenKind::encode_punctuation(PunctuationKind::LessEqual),
+                    comment_line: CompactTokenKind::COMMENT_LINE,
+                },
                 |word, start, width, base| {
                     resolve_fast_kind_from_word(bytes, start, word, width, base)
                 },
@@ -369,116 +378,120 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         scratch.slots.resize_with(count, TokenScratch::default);
     }
 
-    if worker_count <= 1 {
-        let mut out = Vec::with_capacity(count);
-        for (source_index, &source) in sources.iter().enumerate() {
-            match lex_unit_reusing(source, &mut scratch.slots[source_index]) {
-                Ok(stream) => out.push(stream),
+    let slots = &mut scratch.slots[..count];
+    let earliest_error = AtomicUsize::new(count);
+
+    fn lex_compact_stream_batch<'source>(
+        first_source_index: usize,
+        sources: &[&'source str],
+        slots: &mut [TokenScratch],
+        earliest_error: &AtomicUsize,
+    ) -> Result<Vec<TokenStream<'source>>, (usize, LexError)> {
+        let mut streams: Vec<TokenStream<'source>> = Vec::with_capacity(sources.len());
+        for (offset, (&source, slot)) in sources.iter().zip(slots.iter_mut()).enumerate() {
+            let source_index = first_source_index + offset;
+            if source_index >= earliest_error.load(Ordering::Relaxed) {
+                for (stream, prev_slot) in streams.into_iter().zip(slots.iter_mut()) {
+                    stream.recycle(prev_slot);
+                }
+                return Err((
+                    usize::MAX,
+                    LexError::outside_lexical_profile(Span::new(0, 0)),
+                ));
+            }
+            match lex_unit_reusing(source, slot) {
+                Ok(stream) => streams.push(stream),
                 Err(error) => {
-                    scratch.recycle(out);
+                    earliest_error.fetch_min(source_index, Ordering::Relaxed);
+                    for (stream, prev_slot) in streams.into_iter().zip(slots.iter_mut()) {
+                        stream.recycle(prev_slot);
+                    }
                     return Err((source_index, error));
                 }
             }
         }
-        return Ok(out);
+        Ok(streams)
     }
 
-    let mut work_order: Vec<usize> = (0..count).collect();
-    if count > worker_count * 2 {
-        work_order.sort_unstable_by(|&left, &right| sources[right].len().cmp(&sources[left].len()));
+    if worker_count <= 1 {
+        return lex_compact_stream_batch(0, sources, slots, &earliest_error);
     }
 
-    // Lock-free thread-local parallel lexing: each worker owns a disjoint slice of
-    // retained `TokenScratch` slots and steals file indices via a single `AtomicUsize`,
-    // with zero `Mutex` locks in the hot loop.
-    let mut worker_scratch_pools: Vec<Vec<TokenScratch>> =
-        (0..worker_count).map(|_| Vec::new()).collect();
-    for (slot_index, slot) in scratch.slots.drain(..count).enumerate() {
-        worker_scratch_pools[slot_index % worker_count].push(slot);
-    }
-    let next_work_order_index = AtomicUsize::new(0);
-    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
-
-    let worker_results: Vec<(
-        Vec<(usize, TokenStream<'source>)>,
-        Option<(usize, LexError)>,
-        Vec<TokenScratch>,
-    )> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(worker_count);
-        for mut local_pool in worker_scratch_pools {
-            let work_order = &work_order;
-            let next_work_order_index = &next_work_order_index;
-            let earliest_error_source_index = &earliest_error_source_index;
-            handles.push(scope.spawn(move || {
-                let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
-                let mut local_error: Option<(usize, LexError)> = None;
-                loop {
-                    let work_order_index = next_work_order_index.fetch_add(1, Ordering::Relaxed);
-                    if work_order_index >= count {
-                        break;
-                    }
-                    let source_index = work_order[work_order_index];
-                    if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    let mut local_scratch = local_pool.pop().unwrap_or_default();
-                    match lex_unit_reusing(sources[source_index], &mut local_scratch) {
-                        Ok(stream) => {
-                            // The stream now owns both buffers. Leave the next warm slot on top.
-                            worker_streams.push((source_index, stream));
-                        }
-                        Err(error) => {
-                            local_pool.push(local_scratch);
-                            earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
-                            if local_error
-                                .as_ref()
-                                .is_none_or(|(prev, _)| source_index < *prev)
-                            {
-                                local_error = Some((source_index, error));
-                            }
-                        }
-                    }
-                }
-                (worker_streams, local_error, local_pool)
-            }));
-        }
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("compact lexer worker panicked"))
-            .collect()
-    });
+    // Contiguous byte-balanced static partitioning: each file `i` always reuses its own
+    // capacity-matched `scratch.slots[i]` with zero mutexes, zero atomic work-stealing
+    // contention, and zero scratch-size shuffling across runs.
+    let batch_results: Vec<(usize, Result<Vec<TokenStream<'source>>, (usize, LexError)>)> =
+        std::thread::scope(|scope| {
+            let mut ranges = bitmask_index::byte_balanced_ranges(sources, worker_count);
+            let first = ranges.next().expect("nonempty batch");
+            let (first_slots, mut remaining_slots) = slots.split_at_mut(first.len());
+            let mut workers = Vec::with_capacity(ranges.len());
+            for range in ranges {
+                let range_start = range.start;
+                let (worker_slots, unassigned) = remaining_slots.split_at_mut(range.len());
+                remaining_slots = unassigned;
+                let earliest_error = &earliest_error;
+                workers.push(scope.spawn(move || {
+                    (
+                        range_start,
+                        lex_compact_stream_batch(
+                            range_start,
+                            &sources[range],
+                            worker_slots,
+                            earliest_error,
+                        ),
+                    )
+                }));
+            }
+            let mut results = Vec::with_capacity(workers.len() + 1);
+            results.push((
+                first.start,
+                lex_compact_stream_batch(
+                    first.start,
+                    &sources[first],
+                    first_slots,
+                    &earliest_error,
+                ),
+            ));
+            for worker in workers {
+                results.push(worker.join().expect("compact lexer worker panicked"));
+            }
+            results
+        });
 
     let mut earliest_source_error: Option<(usize, LexError)> = None;
-    let mut streams_by_source: Vec<Option<TokenStream<'source>>> =
-        (0..count).map(|_| None).collect();
-    for (streams, local_error, local_pool) in worker_results {
-        scratch.slots.extend(local_pool);
-        if let Some((err_idx, err)) = local_error
+    for (_, batch) in &batch_results {
+        if let Err((err_idx, err)) = batch
+            && *err_idx < count
             && earliest_source_error
                 .as_ref()
-                .is_none_or(|(prev, _)| err_idx < *prev)
+                .is_none_or(|(prev, _)| *err_idx < *prev)
         {
-            earliest_source_error = Some((err_idx, err));
-        }
-        for (source_index, stream) in streams {
-            streams_by_source[source_index] = Some(stream);
+            earliest_source_error = Some((*err_idx, err.clone()));
         }
     }
-
     if let Some(error) = earliest_source_error {
-        for stream in streams_by_source.into_iter().flatten() {
-            let mut slot = TokenScratch::default();
-            stream.recycle(&mut slot);
-            scratch.slots.push(slot);
+        for (range_start, streams) in batch_results
+            .into_iter()
+            .filter_map(|(start, res)| res.ok().map(|streams| (start, streams)))
+        {
+            let batch_len = streams.len();
+            for (stream, slot) in streams
+                .into_iter()
+                .zip(slots[range_start..range_start + batch_len].iter_mut())
+            {
+                stream.recycle(slot);
+            }
         }
         scratch.slots.truncate(count);
         return Err(error);
     }
 
-    Ok(streams_by_source
-        .into_iter()
-        .map(|slot| slot.expect("every source index lexed"))
-        .collect())
+    let mut out = Vec::with_capacity(count);
+    for (_, batch) in batch_results {
+        out.extend(batch.expect("no batch failed"));
+    }
+    Ok(out)
 }
 
 pub(crate) fn resolve_thread_count(requested: usize, work_items: usize) -> usize {
