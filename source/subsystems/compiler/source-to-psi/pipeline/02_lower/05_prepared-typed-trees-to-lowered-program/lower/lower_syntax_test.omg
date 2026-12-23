@@ -3071,6 +3071,37 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
     |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
 
+    // The same label can be reached by a jump across an intervening
+    // block. A transition can only enter the next child or sibling.
+    tables.statements.assembly.used.blocks = 3;
+    tables.statements.assembly.graphs[0].blocks.count = 3;
+    tables.statements.assembly.blocks[2].parent = make_handle(0);
+    tables.statements.assembly.blocks[2].label = tables.expressions.path_members[0];
+    tables.statements.assembly.blocks[1].parent = make_handle(0);
+    tables.statements.assembly.blocks[1].label = tables.expressions.path_members[1];
+    tables.statements.assembly.blocks[1].label.source_gen = 1;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+
+    tables.statements.assembly.blocks[0].instructions = |rel|::PageHandleSpan { .. };
+    tables.statements.assembly.blocks[0].adjacent = tables.expressions.path_members[0];
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    tables.statements.assembly.blocks[0].adjacent = tables.statements.assembly.blocks[1].label;
+    tables.statements.assembly.blocks[1].adjacent = tables.statements.assembly.blocks[2].label;
+    |lowerer|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, src);
+    |lowerer|::lower_machine(decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+
+    tables.statements.assembly.blocks[0].instructions = make_span(0, 1);
+    tables.statements.assembly.blocks[0].adjacent = |ids|::Identifier { .. };
+    tables.statements.assembly.blocks[1].adjacent = |ids|::Identifier { .. };
     tables.statements.target_count = 0;
     |lowerer|::init_lowered_program(@mutable program);
     |fixtures|::prepare(@mutable tables.spellings, src);
