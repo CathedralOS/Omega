@@ -339,17 +339,11 @@ fn judge_publication_inner<Input: CompilationForPublication>(
             }
             Ok(rechecked)
         };
-        // Overlap Pass 1 `input_identity` + `advisories` + `drop_elaboration`
-        // with optimization and Pass 2 rechecking. `pass1_branch_warnings` was
-        // detached above (Pass 2 never reads it), and `pass1_elaboration` is
-        // immutable and dropped immediately once advisories finish.
-        let ((input_res, advisories), rechecked_res) = if worker_budget::current_workers() > 1 {
-            worker_budget::join(run_pass1_tail, run_optimize_and_recheck)
-        } else {
-            let tail = run_pass1_tail();
-            let opt = run_optimize_and_recheck();
-            (tail, opt)
-        };
+        // Run Pass 1 `input_identity` + `advisories` + `drop_elaboration`
+        // before optimization and Pass 2 rechecking so Pass 1's arenas are
+        // released before Pass 2 clones the closure.
+        let (input_res, advisories) = run_pass1_tail();
+        let rechecked_res = run_optimize_and_recheck();
         let input = input_res?;
         original_advisories = Some(advisories);
         let rechecked = rechecked_res?;
@@ -689,30 +683,12 @@ fn goal_form_provision(
     }
 }
 
-fn drop_elaboration_parallel(mut elaboration: terminal_check_tables::program::Elaboration) {
-    if worker_budget::current_workers() <= 1 || elaboration.module.machines.len() < 64 {
-        drop(elaboration);
-        return;
-    }
-    use worker_budget::prelude::*;
-    let machines = std::mem::take(&mut elaboration.module.machines);
-    let tables = std::mem::take(&mut elaboration.tables.machines).into_values();
-    machines.into_par_iter().for_each(drop);
-    tables.into_par_iter().for_each(drop);
+fn drop_elaboration_parallel(elaboration: terminal_check_tables::program::Elaboration) {
     drop(elaboration);
 }
 
 fn drop_discharge_parallel(discharge: crate::Discharge) {
-    if worker_budget::current_workers() <= 1 || discharge.machines.len() < 64 {
-        drop(discharge);
-        return;
-    }
-    use worker_budget::prelude::*;
-    discharge
-        .machines
-        .into_values()
-        .into_par_iter()
-        .for_each(drop);
+    drop(discharge);
 }
 
 fn accepted_optimization_identity(

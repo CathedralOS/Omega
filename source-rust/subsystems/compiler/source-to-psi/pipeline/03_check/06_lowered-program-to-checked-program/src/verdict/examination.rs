@@ -1013,42 +1013,69 @@ pub(super) fn conclude(
         }
     }
     let mut array_extent_conditions = Vec::new();
-    // Rebuild module analyses after the edits above so all machines share one
-    // snapshot. If rebuilding fails (e.g. duplicate machine), fall back to
-    // per-machine queries.
-    let analyses = terminal_semantics::ModuleAnalyses::new(&elaboration.module)
-        .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
-        .ok();
-    for machine in &elaboration.module.machines {
-        let conditions = match &analyses {
-            Some(analyses) => {
-                terminal_semantics::array_extent_literal_conditions_in(analyses, machine)
-            }
-            None => {
-                terminal_semantics::array_extent_literal_conditions(&elaboration.module, machine)
-            }
-        };
-        let machine_conditions = match conditions {
-            Ok(conditions) => conditions,
-            Err(detail) => {
-                return fall_back_or_defect(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine.id,
-                    Construct::Machine,
-                    detail,
-                ));
-            }
-        };
-        for condition in machine_conditions {
-            let terminal_psi::ScalarConditionSubject::Declaration(owner) = condition.subject else {
-                return fall_back_or_defect(refusal(
-                    RefusalReason::ForeignIdentity,
-                    machine.id,
-                    Construct::Machine,
-                    "array extent literal condition lost its declaration owner",
-                ));
+    // Skip rebuilding `ModuleAnalyses` across all machines when no fixed array
+    // uses a target-dependent `ArrayExtent::Application`.
+    let has_application_array_extent = !elaboration
+        .module
+        .scalars
+        .scalar_applications
+        .declarations()
+        .is_empty()
+        && elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|declaration| {
+                matches!(
+                    declaration.shape,
+                    terminal_psi::StructuralTypeShape::FixedArray {
+                        length: terminal_psi::ArrayExtent::Application(_),
+                        ..
+                    }
+                )
+            });
+    let analyses = has_application_array_extent
+        .then(|| {
+            terminal_semantics::ModuleAnalyses::new(&elaboration.module)
+                .map(|analyses| analyses.with_nominal_calls(&elaboration.nominal_calls))
+                .ok()
+        })
+        .flatten();
+    if has_application_array_extent {
+        for machine in &elaboration.module.machines {
+            let conditions = match &analyses {
+                Some(analyses) => {
+                    terminal_semantics::array_extent_literal_conditions_in(analyses, machine)
+                }
+                None => terminal_semantics::array_extent_literal_conditions(
+                    &elaboration.module,
+                    machine,
+                ),
             };
-            array_extent_conditions.push((owner, condition));
+            let machine_conditions = match conditions {
+                Ok(conditions) => conditions,
+                Err(detail) => {
+                    return fall_back_or_defect(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Machine,
+                        detail,
+                    ));
+                }
+            };
+            for condition in machine_conditions {
+                let terminal_psi::ScalarConditionSubject::Declaration(owner) = condition.subject
+                else {
+                    return fall_back_or_defect(refusal(
+                        RefusalReason::ForeignIdentity,
+                        machine.id,
+                        Construct::Machine,
+                        "array extent literal condition lost its declaration owner",
+                    ));
+                };
+                array_extent_conditions.push((owner, condition));
+            }
         }
     }
     drop(analyses);

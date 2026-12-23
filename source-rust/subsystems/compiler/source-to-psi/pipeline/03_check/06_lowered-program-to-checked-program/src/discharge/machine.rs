@@ -1126,99 +1126,41 @@ fn check_prepared_machine(
         });
         decided[index] = Some(verdict);
     }
-    if parallel_obligations.len() >= 8 && activity.has_constant_search_budget() {
-        use worker_budget::prelude::*;
-        let pool = super::knowledge_index::KnowledgeIndexPool::from_index(knowledge);
-        let mut results: Vec<_> = parallel_obligations
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(
-                || pool.checkout(),
-                |knowledge, (index, obligation, created_at, goal)| {
-                    let mut local_activity = activity.continuation();
-                    let mut local_counterexamples = Vec::new();
-                    let seal_mode = tables
-                        .obligations
-                        .get(obligation)
-                        .map_or(SealHintMode::Retained, |row| {
-                            seal_hint_mode(retention, tables, obligation, &row.kind)
-                        });
-                    let verdict = decide_indexed_discharged(
-                        &mut super::goals::DecisionContext {
-                            context,
-                            graph,
-                            tables,
-                            knowledge,
-                            id,
-                            activity: &mut local_activity,
-                            proof_hints,
-                            verified_goals: Some(&verified_goals),
-                        },
-                        super::goals::ObligationTarget {
-                            obligation,
-                            point: created_at,
-                            goal,
-                            unreached,
-                        },
-                        call_witnesses,
-                        Some(&mut local_counterexamples),
-                        seal_mode,
-                    );
-                    (index, verdict, local_activity, local_counterexamples)
-                },
-            )
-            .collect();
-        knowledge = pool.into_index();
-        for (_, _, local_activity, _) in &mut results {
-            activity.record_continuation_work(local_activity);
-        }
-        for (index, verdict, local_activity, local_counterexamples) in results {
-            activity.finish_continuation(local_activity);
-            counterexamples.extend(local_counterexamples);
-            decided[index] = Some(verdict.map(|(discharged, maybe_seal)| {
-                if let Some(seal) = maybe_seal {
-                    reused_seals.push(seal);
-                }
-                discharged
-            }));
-        }
-    } else {
-        for (index, obligation, created_at, goal) in parallel_obligations {
-            let seal_mode = tables
-                .obligations
-                .get(obligation)
-                .map_or(SealHintMode::Retained, |row| {
-                    seal_hint_mode(retention, tables, obligation, &row.kind)
-                });
-            let verdict = decide_indexed_discharged(
-                &mut super::goals::DecisionContext {
-                    context,
-                    graph,
-                    tables,
-                    knowledge: &mut knowledge,
-                    id,
-                    activity,
-                    proof_hints,
-                    verified_goals: Some(&verified_goals),
-                },
-                super::goals::ObligationTarget {
-                    obligation,
-                    point: created_at,
-                    goal,
-                    unreached,
-                },
-                call_witnesses,
-                Some(&mut counterexamples),
-                seal_mode,
-            )
-            .map(|(discharged, maybe_seal)| {
-                if let Some(seal) = maybe_seal {
-                    reused_seals.push(seal);
-                }
-                discharged
+    for (index, obligation, created_at, goal) in parallel_obligations {
+        let seal_mode = tables
+            .obligations
+            .get(obligation)
+            .map_or(SealHintMode::Retained, |row| {
+                seal_hint_mode(retention, tables, obligation, &row.kind)
             });
-            decided[index] = Some(verdict);
-        }
+        let verdict = decide_indexed_discharged(
+            &mut super::goals::DecisionContext {
+                context,
+                graph,
+                tables,
+                knowledge: &mut knowledge,
+                id,
+                activity,
+                proof_hints,
+                verified_goals: Some(&verified_goals),
+            },
+            super::goals::ObligationTarget {
+                obligation,
+                point: created_at,
+                goal,
+                unreached,
+            },
+            call_witnesses,
+            Some(&mut counterexamples),
+            seal_mode,
+        )
+        .map(|(discharged, maybe_seal)| {
+            if let Some(seal) = maybe_seal {
+                reused_seals.push(seal);
+            }
+            discharged
+        });
+        decided[index] = Some(verdict);
     }
     for (index, obligation, range) in deferred_target_ranges {
         if matches!(

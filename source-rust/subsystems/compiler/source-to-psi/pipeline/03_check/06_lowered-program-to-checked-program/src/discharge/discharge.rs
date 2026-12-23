@@ -413,40 +413,12 @@ impl PassOneMachineReuse {
         drop(changed_cfg_or_non_scalar);
         drop(changed_structure);
         drop(has_runtime_index);
-        if worker_budget::current_workers() > 1 && entries.len() >= 64 {
-            use worker_budget::prelude::*;
-            worker_budget::join(
-                || {
-                    worker_budget::join(
-                        || entries.into_par_iter().for_each(drop),
-                        || {
-                            worker_budget::join(
-                                || affine_entries.into_par_iter().for_each(drop),
-                                || structures.into_par_iter().for_each(drop),
-                            );
-                        },
-                    );
-                },
-                || {
-                    worker_budget::join(
-                        || machine_hints.into_par_iter().for_each(drop),
-                        || {
-                            worker_budget::join(
-                                || machine_seals.into_par_iter().for_each(drop),
-                                || body_storage.into_par_iter().for_each(drop),
-                            );
-                        },
-                    );
-                },
-            );
-        } else {
-            drop(entries);
-            drop(affine_entries);
-            drop(structures);
-            drop(machine_hints);
-            drop(machine_seals);
-            drop(body_storage);
-        }
+        drop(entries);
+        drop(affine_entries);
+        drop(structures);
+        drop(machine_hints);
+        drop(machine_seals);
+        drop(body_storage);
     }
 
     pub(crate) fn build(
@@ -594,43 +566,18 @@ impl PassOneMachineReuse {
             Some(slots) => slots.into_iter().map(Some).collect(),
             None => (0..count).map(|_| None).collect(),
         };
-        let entries = if worker_budget::current_workers() > 1 && count >= 64 {
-            use worker_budget::prelude::*;
-            let (entries, ()) = worker_budget::join(
-                || {
-                    snapshots
-                        .machines
-                        .into_par_iter()
-                        .zip(
-                            discharge_by_slot.into_par_iter().zip(
-                                seals_by_slot
-                                    .into_par_iter()
-                                    .zip(facts_iter.into_par_iter()),
-                            ),
-                        )
-                        .enumerate()
-                        .map(build_slot)
-                        .collect()
-                },
-                || {
-                    dropped_seals.into_par_iter().for_each(drop);
-                },
-            );
-            entries
-        } else {
-            drop(dropped_seals);
-            snapshots
-                .machines
-                .into_iter()
-                .zip(
-                    discharge_by_slot
-                        .into_iter()
-                        .zip(seals_by_slot.into_iter().zip(facts_iter)),
-                )
-                .enumerate()
-                .map(build_slot)
-                .collect()
-        };
+        drop(dropped_seals);
+        let entries = snapshots
+            .machines
+            .into_iter()
+            .zip(
+                discharge_by_slot
+                    .into_iter()
+                    .zip(seals_by_slot.into_iter().zip(facts_iter)),
+            )
+            .enumerate()
+            .map(build_slot)
+            .collect();
         Self {
             changed_machines,
             changed_cfg_or_non_scalar,
@@ -1294,15 +1241,7 @@ impl Discharge {
             })
         };
 
-        if worker_budget::current_workers() > 1 && work.len() >= 4 {
-            use worker_budget::prelude::*;
-            work.into_par_iter()
-                .with_max_len(1)
-                .map(build_seal)
-                .collect()
-        } else {
-            work.into_iter().map(build_seal).collect()
-        }
+        work.into_iter().map(build_seal).collect()
     }
 }
 
@@ -1483,21 +1422,10 @@ fn build_machine_seals(
         })
     };
 
-    const PARALLEL_SEAL_THRESHOLD: usize = 16;
-    let mut built: Vec<ObligationEvidenceSeal> =
-        if worker_budget::current_workers() > 1 && seal_items.len() >= PARALLEL_SEAL_THRESHOLD {
-            use worker_budget::prelude::*;
-            seal_items
-                .into_par_iter()
-                .with_max_len(1)
-                .map(build_seal)
-                .collect::<Checked<Vec<_>>>()?
-        } else {
-            seal_items
-                .into_iter()
-                .map(build_seal)
-                .collect::<Checked<Vec<_>>>()?
-        };
+    let mut built: Vec<ObligationEvidenceSeal> = seal_items
+        .into_iter()
+        .map(build_seal)
+        .collect::<Checked<Vec<_>>>()?;
     if !result.reused_seals.is_empty() {
         built.append(&mut result.reused_seals);
         if built.len() > 1 && !built.is_sorted_by_key(|seal| seal.obligation) {

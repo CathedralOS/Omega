@@ -241,52 +241,7 @@ impl<'machine> Analysis<'machine> {
             self.points.dedup_by_key(|query| query.point);
         }
         let pool = KnowledgeIndexPool::new(self.graph, self.tables).ok();
-        if worker_budget::current_workers() > 1 && branches.len() >= 2 {
-            let mut entry_queries: Vec<(usize, BlockId)> = branches
-                .iter()
-                .filter_map(|branch| Some((self.query(branch.block, false)?, branch.block)))
-                .collect();
-            if entry_queries.len() > 1 {
-                if !entry_queries.is_sorted_by_key(|(idx, _)| *idx) {
-                    entry_queries.sort_unstable_by_key(|(idx, _)| *idx);
-                }
-                entry_queries.dedup_by_key(|(idx, _)| *idx);
-            }
-            if entry_queries.len() >= 2 {
-                use worker_budget::prelude::*;
-                let context = self.context;
-                let graph = self.graph;
-                let tables = self.tables;
-                let machine = self.machine;
-                let points = &self.points;
-                let pool_ref = pool.as_ref();
-                let results: Vec<(usize, Option<Vec<KnowledgeId>>, bool)> = entry_queries
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map_init(
-                        || pool_ref.map(KnowledgeIndexPool::checkout),
-                        |guard, (idx, block)| {
-                            let mut local_activity = ProofSearchActivity::default();
-                            let (res, is_full) = refutation_entry(
-                                context,
-                                graph,
-                                tables,
-                                machine,
-                                block,
-                                points[idx].point,
-                                guard.as_deref_mut(),
-                                &mut local_activity,
-                            );
-                            (idx, res, is_full)
-                        },
-                    )
-                    .collect();
-                for (idx, res, is_full) in results {
-                    self.points[idx].rows = Some(res);
-                    self.points[idx].full_checked = is_full;
-                }
-            }
-        }
+        let _ = branches;
         let mut local_index = pool.as_ref().map(KnowledgeIndexPool::checkout);
         let mut impossible = Vec::new();
         let tables = self.tables;

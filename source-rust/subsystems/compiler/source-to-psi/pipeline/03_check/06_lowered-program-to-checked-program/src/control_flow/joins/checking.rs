@@ -3,10 +3,6 @@
 use semantic_vocabulary::{BlockId, ObligationId, Proposition};
 use terminal_check_tables::values::Justification;
 use terminal_check_tables::{Checked, Construct, MachineTables, ProgramPoint, RefusalReason};
-use worker_budget::prelude::*;
-
-const PARALLEL_JOIN_THRESHOLD: usize = 4;
-const NESTED_PARALLEL_JOIN_THRESHOLD: usize = 32;
 
 use super::inference::{admit_authored, install_settled_inferred, prepare};
 use super::scope::block_position;
@@ -174,7 +170,6 @@ pub(crate) fn check<'a>(
     let mut slot_proved = InlineBitset::new();
     let mut failed_targets = InlineBitset::new();
     let mut will_weaken = InlineBitset::new();
-    let mut group_by_target = Vec::new();
     let mut weakened = Vec::new();
     let mut changed_since = 0;
     let mut prior_pool: Option<crate::KnowledgeIndexPool> = None;
@@ -387,198 +382,8 @@ pub(crate) fn check<'a>(
         };
 
         let mut shared_pool: Option<crate::KnowledgeIndexPool> = None;
-        let reusing_hints = release_proofs
-            && matches!(
-                machine.proof_hints,
-                Some(crate::discharge::MachineProofHints::Reuse { .. })
-            );
-        let parallel_threshold =
-            if machine.allow_nested_parallel || (!reusing_hints && tables.knowledge.len() >= 512) {
-                PARALLEL_JOIN_THRESHOLD
-            } else {
-                NESTED_PARALLEL_JOIN_THRESHOLD
-            };
-        if worker_budget::current_workers() > 1 && parallel_items.len() >= parallel_threshold {
-            enum JoinWorkUnit<T> {
-                Single(T),
-                Group(Vec<T>),
-            }
-            enum JoinUnitOutcomes<T> {
-                Single(T),
-                Group(Vec<T>),
-            }
-            // Group weakenable arrivals by join target so each target's
-            // early-exit on weakening is deterministic regardless of thread
-            // scheduling; non-weakenable items stay 1-per-unit without
-            // allocating an inner Vec.
-            let mut work_units: Vec<JoinWorkUnit<_>> = Vec::with_capacity(parallel_items.len());
-            if any_weakenable {
-                group_by_target.resize(block_count, usize::MAX);
-                group_by_target.fill(usize::MAX);
-            }
-            for item in parallel_items {
-                if item.target_can_weaken {
-                    // can_weaken requires a row in the dense block table.
-                    let group = &mut group_by_target[block_position(item.target)];
-                    let unit_idx = *group;
-                    if unit_idx != usize::MAX {
-                        match &mut work_units[unit_idx] {
-                            JoinWorkUnit::Group(group) => group.push(item),
-                            slot @ JoinWorkUnit::Single(_) => {
-                                let JoinWorkUnit::Single(first) =
-                                    std::mem::replace(slot, JoinWorkUnit::Group(Vec::new()))
-                                else {
-                                    unreachable!();
-                                };
-                                *slot = JoinWorkUnit::Group(vec![first, item]);
-                            }
-                        }
-                    } else {
-                        *group = work_units.len();
-                        work_units.push(JoinWorkUnit::Single(item));
-                    }
-                } else {
-                    work_units.push(JoinWorkUnit::Single(item));
-                }
-            }
-            let want_counterexamples = counterexamples.is_some();
-            let context = machine.context;
-            let graph = machine.graph;
-            let machine_id = machine.id;
-            let unreached = machine.unreached;
-            let proof_hints = machine.proof_hints;
-            let verified_goals = machine.verified_goals;
-            let verified_arrivals = &machine.plan.verified_arrivals;
-            let pool = shared_pool.insert(crate::KnowledgeIndexPool::new_reusing(
-                prior_pool.take(),
-                graph,
-                tables,
-            )?);
-            type ItemOutcome = (
-                usize,
-                usize,
-                ObligationId,
-                BlockId,
-                bool,
-                Checked<JoinVerdict>,
-                crate::ProofSearchActivity,
-                Vec<(ObligationId, crate::prove::OrderCounterexample)>,
-            );
-            // Later arrivals in a chain carry the predicates of the earlier
-            // joins. Start those units first so a long suffix does not leave
-            // most workers idle. Keep each target in arrival order and apply
-            // the outcomes in the original order below.
-            work_units.reverse();
-            let unit_results: Vec<JoinUnitOutcomes<ItemOutcome>> = work_units
-                .into_par_iter()
-                .with_max_len(1)
-                .map_init(
-                    || pool.checkout(),
-                    |knowledge, unit| {
-                        let run_one = |item: PendingArrival, knowledge: &mut _| -> ItemOutcome {
-                            let mut local_activity = activity.continuation();
-                            let mut local_counterexamples = Vec::new();
-                            let verdict = item.formed.and_then(|goal| {
-                                crate::decide_indexed_with_arrivals(
-                                    &mut crate::discharge::DecisionContext {
-                                        context,
-                                        graph,
-                                        tables,
-                                        knowledge,
-                                        id: machine_id,
-                                        activity: &mut local_activity,
-                                        proof_hints,
-                                        verified_goals,
-                                    },
-                                    crate::discharge::ObligationTarget {
-                                        obligation: item.obligation,
-                                        point: item.point,
-                                        goal,
-                                        unreached,
-                                    },
-                                    crate::discharge::ArrivalSlot {
-                                        verified_arrivals,
-                                        slot: item.slot,
-                                        disposition: scalar_disposition,
-                                        diagnose: want_diagnose && !item.target_can_weaken,
-                                    },
-                                    want_counterexamples.then_some(&mut local_counterexamples),
-                                )
-                                .map(from_outcome)
-                            });
-                            (
-                                item.slot,
-                                item.index,
-                                item.obligation,
-                                item.target,
-                                item.target_can_weaken,
-                                verdict,
-                                local_activity,
-                                local_counterexamples,
-                            )
-                        };
-                        match unit {
-                            JoinWorkUnit::Single(item) => {
-                                JoinUnitOutcomes::Single(run_one(item, knowledge))
-                            }
-                            JoinWorkUnit::Group(group) => {
-                                let mut outcomes = Vec::with_capacity(group.len());
-                                for item in group {
-                                    let outcome = run_one(item, knowledge);
-                                    let weakened = outcome.5.is_err() && outcome.4;
-                                    outcomes.push(outcome);
-                                    if weakened {
-                                        break;
-                                    }
-                                }
-                                JoinUnitOutcomes::Group(outcomes)
-                            }
-                        }
-                    },
-                )
-                .collect();
-            let mut apply_outcome = |(
-                slot,
-                index,
-                obligation,
-                target,
-                target_can_weaken,
-                verdict,
-                mut local_activity,
-                local_counterexamples,
-            ): ItemOutcome|
-             -> Checked<()> {
-                if verdict.is_err() && target_can_weaken {
-                    activity.record_continuation_work(&mut local_activity);
-                } else {
-                    activity.merge(local_activity);
-                }
-                if let Some(ce) = counterexamples.as_deref_mut() {
-                    ce.extend(local_counterexamples);
-                }
-                record_outcome(
-                    slot,
-                    index,
-                    obligation,
-                    target,
-                    target_can_weaken,
-                    verdict,
-                    &mut will_weaken,
-                )
-            };
-            for unit in unit_results.into_iter().rev() {
-                match unit {
-                    JoinUnitOutcomes::Single(outcome) => apply_outcome(outcome)?,
-                    JoinUnitOutcomes::Group(outcomes) => {
-                        for outcome in outcomes {
-                            apply_outcome(outcome)?;
-                        }
-                    }
-                }
-            }
-        } else {
-            sequential_items.extend(parallel_items);
-        }
+        let _ = (release_proofs, any_weakenable, block_count, &mut prior_pool);
+        sequential_items.extend(parallel_items);
 
         let mut sequential_knowledge: Option<crate::KnowledgeIndex> = None;
         if !sequential_items.is_empty() {
