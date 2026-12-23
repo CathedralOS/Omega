@@ -602,6 +602,7 @@ pub enum CoreObservation {
     TrailingZeros(u16),
     LeadingZeros(u16),
     SwapBytes(u16),
+    CountOnes(u16),
 }
 
 /// Sealed compiler-owned boundary execution identity classified at declaration admission.

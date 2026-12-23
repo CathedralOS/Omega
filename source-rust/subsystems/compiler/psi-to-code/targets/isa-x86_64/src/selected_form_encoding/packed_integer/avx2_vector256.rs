@@ -165,6 +165,8 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedAbsI16x16Reg
             | Kind::PackedAbsI32x8Reg
             | Kind::PackedSllI16x16Reg { .. }
+            | Kind::PackedSrlI16x16Reg { .. }
+            | Kind::PackedMovemaskU8x32Reg
             | Kind::PackedCmpGtI16x16Reg
             | Kind::PackedCmpF32x8Reg { .. }
             | Kind::PackedAndNotU8x32Reg
@@ -1710,8 +1712,27 @@ fn spec(
                 vec![1],
             ))
         }
+        Kind::PackedMovemaskU8x32Reg => {
+            check_alt(physical, alternative, Family::PackedMovemaskU8x32Reg)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source_ymm = resolve_ymm(physical, src_id)?;
+            let destination_gpr = resolve_gpr(physical, dst_id)?;
+            Ok(pure(
+                vec![Insn::VpmovmskbYmm {
+                    destination_gpr,
+                    source_ymm,
+                }],
+                vec![src_id],
+                vec![dst_id],
+                vec![0],
+                vec![1],
+            ))
+        }
         Kind::PackedSraI16x16Reg { count }
         | Kind::PackedSllI16x16Reg { count }
+        | Kind::PackedSrlI16x16Reg { count }
         | Kind::PackedSraI32x8Reg { count }
         | Kind::PackedSllI32x8Reg { count }
         | Kind::PackedSrlI32x8Reg { count } => {
@@ -1720,6 +1741,7 @@ fn spec(
             let family = match kind {
                 Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
                 Kind::PackedSllI16x16Reg { .. } => Family::PackedSllI16x16Reg,
+                Kind::PackedSrlI16x16Reg { .. } => Family::PackedSrlI16x16Reg,
                 Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
                 Kind::PackedSllI32x8Reg { .. } => Family::PackedSllI32x8Reg,
                 Kind::PackedSrlI32x8Reg { .. } => Family::PackedSrlI32x8Reg,
@@ -1740,6 +1762,11 @@ fn spec(
                     count,
                 },
                 Kind::PackedSllI16x16Reg { .. } => Insn::VpsllwImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                Kind::PackedSrlI16x16Reg { .. } => Insn::VpsrlwImmYmm {
                     destination_ymm,
                     source_ymm,
                     count,

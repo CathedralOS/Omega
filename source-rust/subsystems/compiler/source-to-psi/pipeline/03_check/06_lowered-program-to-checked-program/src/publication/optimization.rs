@@ -603,6 +603,8 @@ fn eval_integer_bit_op(
         (Some(32), ScalarBitOperation::LeadingZeros) => u64::from((bits as u32).leading_zeros()),
         (Some(64), ScalarBitOperation::SwapBytes) => bits.swap_bytes(),
         (Some(32), ScalarBitOperation::SwapBytes) => u64::from((bits as u32).swap_bytes()),
+        (Some(64), ScalarBitOperation::CountOnes) => u64::from(bits.count_ones()),
+        (Some(32), ScalarBitOperation::CountOnes) => u64::from((bits as u32).count_ones()),
         _ => return None,
     };
     Some(IntegerValue::Unsigned(u128::from(result)))

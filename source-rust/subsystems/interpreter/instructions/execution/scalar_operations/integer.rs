@@ -1724,7 +1724,7 @@ fn integer_bit_op(
     scalar_type: IntegerType,
     operand: &TerminalScalarValue,
 ) -> Result<TerminalScalarValue, TerminalInterpretError> {
-    use ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+    use ScalarBitOperation::{CountOnes, LeadingZeros, SwapBytes, TrailingZeros};
 
     let bits = match operand {
         TerminalScalarValue::HostAddress { .. } => return Err(host_address_mixed()),
@@ -1753,6 +1753,7 @@ fn integer_bit_op(
                 TrailingZeros => word.trailing_zeros(),
                 LeadingZeros => word.leading_zeros(),
                 SwapBytes => word.swap_bytes(),
+                CountOnes => word.count_ones(),
             })
         }
         Some(64) => {
@@ -1761,6 +1762,7 @@ fn integer_bit_op(
                 TrailingZeros => u64::from(word.trailing_zeros()),
                 LeadingZeros => u64::from(word.leading_zeros()),
                 SwapBytes => word.swap_bytes(),
+                CountOnes => u64::from(word.count_ones()),
             }
         }
         _ => return Err(malformed()),
@@ -2248,7 +2250,9 @@ mod tests {
     #[test]
     fn bit_operations_enforce_word_widths() {
         use semantic_vocabulary::IntegerSign::Unsigned;
-        use semantic_vocabulary::ScalarBitOperation::{LeadingZeros, SwapBytes, TrailingZeros};
+        use semantic_vocabulary::ScalarBitOperation::{
+            CountOnes, LeadingZeros, SwapBytes, TrailingZeros,
+        };
 
         let word = IntegerType::new(Unsigned, 32).unwrap();
         let double_word = IntegerType::new(Unsigned, 64).unwrap();
@@ -2257,7 +2261,7 @@ mod tests {
             value: IntegerValue::Unsigned(bits),
         };
         let oversized = integer(word, 1 << 32);
-        for operation in [TrailingZeros, LeadingZeros, SwapBytes] {
+        for operation in [TrailingZeros, LeadingZeros, SwapBytes, CountOnes] {
             assert!(matches!(
                 integer_bit_op(operation, word, &oversized),
                 Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
@@ -2275,6 +2279,18 @@ mod tests {
         assert_eq!(
             integer_bit_op(SwapBytes, double_word, &high_bit),
             Ok(integer(double_word, 0x80))
+        );
+        assert_eq!(
+            integer_bit_op(CountOnes, word, &integer(word, 0x0f0f_55aa)),
+            Ok(integer(word, 16))
+        );
+        assert_eq!(
+            integer_bit_op(
+                CountOnes,
+                double_word,
+                &integer(double_word, u128::from(u64::MAX))
+            ),
+            Ok(integer(double_word, 64))
         );
         assert!(integer_bit_op(SwapBytes, word, &high_bit).is_err());
         let wide = TerminalScalarValue::WideInteger {

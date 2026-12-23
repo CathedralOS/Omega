@@ -172,6 +172,9 @@ fn integer_unary_selectors() {
             (82, AbsI8x32),
             (83, BitcastI8x32ToU8x32),
             (84, BitcastU8x32ToI8x32),
+            (85, MovemaskU8x32),
+            (86, ShiftRightLogicalI16x16 { count: 4 }),
+            (87, BitcastU8x32ToI16x16),
         ],
         |operation| OperationKind::PackedIntegerUnary {
             operation,

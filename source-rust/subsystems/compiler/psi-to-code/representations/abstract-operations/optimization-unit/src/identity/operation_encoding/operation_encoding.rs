@@ -339,6 +339,12 @@ field!(
         semantic_vocabulary::PackedIntegerUnaryOperation::AbsI8x32 => bytes.u8(82),
         semantic_vocabulary::PackedIntegerUnaryOperation::BitcastI8x32ToU8x32 => bytes.u8(83),
         semantic_vocabulary::PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => bytes.u8(84),
+        semantic_vocabulary::PackedIntegerUnaryOperation::MovemaskU8x32 => bytes.u8(85),
+        semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { count } => {
+            bytes.u8(86);
+            bytes.u8(*count);
+        }
+        semantic_vocabulary::PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => bytes.u8(87),
     }
     }
 );
@@ -646,6 +652,7 @@ field!(
         semantic_vocabulary::ScalarBitOperation::TrailingZeros => bytes.u8(0),
         semantic_vocabulary::ScalarBitOperation::LeadingZeros => bytes.u8(1),
         semantic_vocabulary::ScalarBitOperation::SwapBytes => bytes.u8(2),
+        semantic_vocabulary::ScalarBitOperation::CountOnes => bytes.u8(3),
     }
 );
 field!(

@@ -466,6 +466,10 @@ impl SelectedInstructionKind {
             | Self::BitwiseXorI64Immediate { .. }
             | Self::Bmi1TrailingZerosU64
             | Self::Bmi1TrailingZerosU32
+            | Self::CountOnesU64
+            | Self::CountOnesU32
+            | Self::Sse42CountOnesU64
+            | Self::Sse42CountOnesU32
             | Self::TrailingZerosU64
             | Self::TrailingZerosU32
             | Self::LeadingZerosU64
@@ -761,6 +765,7 @@ impl SelectedInstructionKind {
             | Self::PackedSllI32x8Reg { .. }
             | Self::PackedSrlI32x8Reg { .. }
             | Self::PackedSllI16x16Reg { .. }
+            | Self::PackedSrlI16x16Reg { .. }
             | Self::PackedShiftLanesI16x8Reg
             | Self::PackedShiftLanesU16x8Reg
             | Self::PackedShiftLeftUniformI16x8Reg
@@ -1004,6 +1009,7 @@ impl SelectedInstructionKind {
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
             | Self::PackedMovemaskU8x16Reg
+            | Self::PackedMovemaskU8x32Reg
             | Self::PackedMovemaskU32x4Reg
             | Self::PackedMovemaskU64x2Reg
             | Self::PackedFromGpr64Pair

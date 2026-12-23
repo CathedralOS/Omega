@@ -453,6 +453,8 @@ fn vec256_classifies_sad_absolute_and_unsigned_extrema() {
         Kind::PackedMaxU16x16Reg,
         Kind::PackedMinU32x8Reg,
         Kind::PackedMaxU32x8Reg,
+        Kind::PackedMovemaskU8x32Reg,
+        Kind::PackedSrlI16x16Reg { count: 4 },
     ] {
         assert!(vec256_promotion::is_vec256_instruction(&kind), "{kind:?}");
     }
@@ -579,6 +581,127 @@ fn guarded_evex_budget_stops_at_the_join() {
         assert_eq!(
             machine.vector_bank_capacity(block, LoopVectorBank::Baseline),
             16
+        );
+    }
+}
+
+#[test]
+fn sse42_promotes_count_ones_u64_and_u32_under_sse42_or_avx2_and_dominating_probe() {
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let probe = VirtualRegisterId(0);
+    let row = |id, kind, key, operands: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(key).unwrap(),
+            operands,
+        )
+    };
+    let successor = |index| SelectedSuccessor {
+        block: SelectedBlockId(index),
+        source_target: BlockId::new(u64::from(index) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        role: SelectedSuccessorRole::Semantic,
+        bindings: vec![],
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
+    };
+    let mut function = base_function(
+        vec![],
+        vec![make_vreg(probe, general, SelectedInstructionId(0), 0)],
+        vec![
+            row(
+                0,
+                Kind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
+                        Feature::Sse4_2,
+                    )),
+                },
+                keys.cpu_feature_probe.unwrap(),
+                &[probe],
+            ),
+            row(1, Kind::CompareI64Zero, keys.compare_i64_zero, &[probe]),
+        ],
+        SelectedInstructionId(8),
+        keys.return_unit,
+    );
+    let exit = std::mem::replace(
+        &mut function.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranch {
+            instruction: row(
+                2,
+                Kind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+            ),
+            when_nonzero: successor(1),
+            when_zero: successor(2),
+        },
+    );
+    for (index, terminator) in [
+        (
+            1,
+            SelectedTerminator::Jump {
+                instruction: row(5, Kind::Jump, keys.jump, &[]),
+                successor: successor(2),
+            },
+        ),
+        (2, exit),
+    ] {
+        let mut instructions = Vec::new();
+        for (kind, key) in [
+            (Kind::CountOnesU32, keys.count_ones_u32.unwrap()),
+            (Kind::CountOnesU64, keys.count_ones_u64.unwrap()),
+        ] {
+            let register = VirtualRegisterId(function.virtual_registers.len() as u32);
+            let id = index * 3 + instructions.len() as u32;
+            function.virtual_registers.push(make_vreg(
+                register,
+                general,
+                SelectedInstructionId(id),
+                1,
+            ));
+            instructions.push(row(id, kind, key, &[probe, register]));
+        }
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(index),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(index) + 1).unwrap()),
+            instructions,
+            terminator,
+        });
+    }
+    for feature in [Feature::Sse2, Feature::Sse4_2, Feature::Avx2] {
+        let mut plan = selected_instructions::test_support::placeholder_plan(1);
+        let input = Arc::make_mut(&mut plan);
+        input.target = target;
+        input.contracts = Arc::new(native_contracts(target, input.entry));
+        input.functions = vec![function.clone()].into();
+        input.contracts = Arc::new(
+            (*input.contracts)
+                .clone()
+                .with_x86_deployment_features(X86FeatureSet::from_feature(feature)),
+        );
+        select_x86_forms(&mut plan, &environment).unwrap();
+        let kinds = |index: usize| {
+            plan.functions[0].blocks[index]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>()
+        };
+        let fast = [Kind::Sse42CountOnesU32, Kind::Sse42CountOnesU64];
+        assert_eq!(kinds(1), fast);
+        assert_eq!(
+            kinds(2),
+            if matches!(feature, Feature::Sse4_2 | Feature::Avx2) {
+                fast
+            } else {
+                [Kind::CountOnesU32, Kind::CountOnesU64]
+            }
         );
     }
 }

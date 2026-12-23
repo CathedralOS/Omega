@@ -196,6 +196,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedToGpr64
             | Kind::PackedHighToGpr64
             | Kind::PackedMovemaskU8x16Reg
+            | Kind::CountOnesU64
+            | Kind::CountOnesU32
             | Kind::PackedMovemaskU32x4Reg
             | Kind::PackedMovemaskU64x2Reg
             | Kind::Float64ToVector128

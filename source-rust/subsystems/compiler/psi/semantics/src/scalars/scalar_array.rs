@@ -452,10 +452,10 @@ pub fn packed_integer_unary_array_type<'types>(
         (MovemaskU64x2 | CastU64x2ToU8x16, PackedArrayRole::Input)
         | (CastU8x16ToU64x2, PackedArrayRole::Result) => (IntegerSign::Unsigned, 64, 2),
         (
-            MovemaskU8x16 | MovemaskU32x4 | MovemaskU64x2 | ReduceAddU8x16 | ReduceMinU8x16
-            | ReduceMaxU8x16 | ReduceAddI16x8 | ReduceMinI16x8 | ReduceMaxI16x8 | ReduceMinU16x8
-            | ReduceMaxU16x8 | ReduceAddI32x4 | ReduceMinI32x4 | ReduceMaxI32x4 | ReduceMinU32x4
-            | ReduceMaxU32x4,
+            MovemaskU8x16 | MovemaskU8x32 | MovemaskU32x4 | MovemaskU64x2 | ReduceAddU8x16
+            | ReduceMinU8x16 | ReduceMaxU8x16 | ReduceAddI16x8 | ReduceMinI16x8 | ReduceMaxI16x8
+            | ReduceMinU16x8 | ReduceMaxU16x8 | ReduceAddI32x4 | ReduceMinI32x4 | ReduceMaxI32x4
+            | ReduceMinU32x4 | ReduceMaxU32x4,
             PackedArrayRole::Result,
         ) => (IntegerSign::Unsigned, 32, 1),
         (LoadLeU32x4 | CastI32x4ToU32x4, PackedArrayRole::Result) => (IntegerSign::Unsigned, 32, 4),
@@ -482,11 +482,16 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Signed, 32, 4),
         (
-            ShiftRightArithmeticI16x16 { count: 0..=15 } | ShiftLeftI16x16 { count: 0..=15 },
+            ShiftRightArithmeticI16x16 { count: 0..=15 }
+            | ShiftLeftI16x16 { count: 0..=15 }
+            | ShiftRightLogicalI16x16 { count: 0..=15 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
         | (
-            WidenU8x16ToI16x16 | WidenLowInLanesU8x32ToI16x16 | WidenHighInLanesU8x32ToI16x16,
+            WidenU8x16ToI16x16
+            | WidenLowInLanesU8x32ToI16x16
+            | WidenHighInLanesU8x32ToI16x16
+            | BitcastU8x32ToI16x16,
             PackedArrayRole::Result,
         )
         | (BitcastI16x16ToU8x32 | LowHalfI16x16 | HighHalfI16x16, PackedArrayRole::Input) => {
@@ -495,6 +500,8 @@ pub fn packed_integer_unary_array_type<'types>(
         (
             WidenLowInLanesU8x32ToI16x16
             | WidenHighInLanesU8x32ToI16x16
+            | BitcastU8x32ToI16x16
+            | MovemaskU8x32
             | LowHalfU8x32
             | HighHalfU8x32,
             PackedArrayRole::Input,
@@ -541,6 +548,7 @@ pub fn packed_integer_unary_array_type<'types>(
             | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
             | ShiftRightArithmeticI16x16 { .. }
             | ShiftLeftI16x16 { .. }
+            | ShiftRightLogicalI16x16 { .. }
             | ShiftRightArithmeticI32x8 { .. }
             | ShiftRightLogicalI32x8 { .. },
             _,

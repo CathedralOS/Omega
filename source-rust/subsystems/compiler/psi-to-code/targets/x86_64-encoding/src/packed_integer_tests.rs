@@ -2817,3 +2817,32 @@ fn zmm_compare_to_mask_and_mask_to_zmm_encode_exact_evex_bytes() {
         .is_none()
     );
 }
+
+#[test]
+fn vpmovmskb_ymm_round_trips_low_and_extended_registers() {
+    let mut exact = Vec::new();
+    Instruction::VpmovmskbYmm {
+        destination_gpr: 8,
+        source_ymm: 6,
+    }
+    .encode(&mut exact)
+    .unwrap();
+    assert_eq!(exact, [0xc5, 0x7d, 0xd7, 0xc6]);
+    for destination_gpr in [0_u8, 2, 7, 8, 12, 15] {
+        for source_ymm in [0_u8, 3, 6, 8, 11, 15] {
+            let instruction = Instruction::VpmovmskbYmm {
+                destination_gpr,
+                source_ymm,
+            };
+            let mut bytes = Vec::new();
+            instruction.encode(&mut bytes).unwrap();
+            assert!((4..=5).contains(&bytes.len()));
+            bytes.push(0xcc);
+            assert_eq!(
+                Instruction::decode(&bytes),
+                Some((instruction, &[0xcc][..])),
+                "{instruction:?}"
+            );
+        }
+    }
+}

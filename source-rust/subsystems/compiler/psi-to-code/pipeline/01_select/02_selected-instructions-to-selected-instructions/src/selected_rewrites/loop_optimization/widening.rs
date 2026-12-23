@@ -328,6 +328,14 @@ pub(crate) fn widen_lane_equivalent_instruction(
                 is_shuffle: false,
             },
         ),
+        SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { count } => (
+            SelectedInstructionKind::PackedSrlI16x16Reg { count },
+            keys.packed_copy_256_reg,
+            WidenedOpRole::Arithmetic {
+                cycles_per_issue_quarter_cycles: 2,
+                is_shuffle: false,
+            },
+        ),
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count } => (
             SelectedInstructionKind::PackedSraI16x16Reg { count },
             keys.packed_copy_256_reg,
@@ -824,6 +832,7 @@ pub(super) fn widen_lane_equivalent_256_to_512(
         Kind::PackedAbsI16x16Reg => return unary(Unary::AbsWord),
         Kind::PackedAbsI32x8Reg => return unary(Unary::AbsDword),
         Kind::PackedSllI16x16Reg { count } => return unary(Unary::LeftWord(count)),
+        Kind::PackedSrlI16x16Reg { count } => return unary(Unary::RightWord(count)),
         Kind::PackedSraI16x16Reg { count } => return unary(Unary::RightArithmeticWord(count)),
         Kind::PackedSllI32x8Reg { count } => return unary(Unary::LeftDword(count)),
         Kind::PackedSraI32x8Reg { count } => return unary(Unary::RightArithmeticDword(count)),

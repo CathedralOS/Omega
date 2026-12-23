@@ -488,6 +488,13 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (1, 1, false, 0xd7) if vvvv == 0 => (
+                        Self::VpmovmskbYmm {
+                            destination_gpr: reg,
+                            source_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xd5) => (
                         Self::VpmullwYmm {
                             destination_ymm: reg,

@@ -1375,7 +1375,7 @@ addition requires both operands and the result to share an integer carrier.
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
 | 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask, 8 AbsF32x4, 9 AbsF64x2, 10 NegF64x2, 11 HsumF32x4, 12 HminF32x4, 13 HmaxF32x4, 14 HsumF64x2, 15 HminF64x2, 16 HmaxF64x2, 17 LoadLeF32x4, 18 StoreLeF32x4, 19 LoadLeF64x2, 20 StoreLeF64x2, 21 ConvertF16x4ToF32x4, 22 ConvertF32x4ToF16x4, 23 ConvertF16x8ToF32x8, 24 ConvertF32x8ToF16x8, 25 ConvertF32x8ToI32x8Saturating, 26 ConvertI32x8ToF32x8, 27 LowHalfF32x8, 28 HighHalfF32x8, 29 NegF32x8), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
-| 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
+| 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes, 3 CountOnes) + operand value id |
 | 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8, 9 UsdotAddU8I8x64ToI32x16), a, b, and c structural arguments |
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
@@ -1550,8 +1550,10 @@ Selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed
 versa. Selectors 78 and 79 extract the low and high halves of `i16x16`,
 and 80 and 81 do the same for `i32x8`. Selector 82 takes signed wrapping
 absolute values over 32 raw bytes. Selectors 83 and 84 reinterpret `i8x32`
-as `u8x32` and vice versa. Selectors 72 and 74 through 84
-have no immediate operand.
+as `u8x32` and vice versa. Selector 85 computes the 32-byte sign-bit movemask of
+`u8x32` into `[u32; 1]`. Selector 86 shifts `i16x16` logically right by a count
+byte from 0 through 15. Selector 87 reinterprets `u8x32` as `i16x16`. Selectors
+72, 74 through 85, and 87 have no immediate operand.
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

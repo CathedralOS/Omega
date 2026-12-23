@@ -561,6 +561,46 @@ asm machine vpsllw_i16x16<const Count: u64>(
     ret;
 }
 
+// Lane-wise logical right shift by a constant count in 0..16.
+public machine shift_right_logical<const Count: u64>(
+    input: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16>
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i16; 16];
+    vpsrlw_i16x16::<Count>(@write values, input);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpsrlw_i16x16<const Count: u64>(
+    destination: @write [i16; 16],
+    left: @|simd|::Lanes<i16, 16>
+)
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpsrlw_i16x16 $destination, left.values, Count;
+    ret;
+}
+
+// Little-endian 32-byte bitcast from thirty-two u8 bytes to sixteen i16 lanes.
+public machine from_u8x32(
+    input: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<i16, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i16; 16];
+    bitcast_u8x32_to_i16x16(@write values, input);
+    |simd|::Lanes { values: values }
+}
+
+asm machine bitcast_u8x32_to_i16x16(
+    destination: @write [i16; 16],
+    source: @|simd|::Lanes<u8, 32>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    bitcast_u8x32_to_i16x16 $destination, source.values;
+    ret;
+}
+
 // Little-endian 32-byte bitcast from sixteen i16 lanes to thirty-two u8 bytes.
 public machine to_u8x32(
     input: @|simd|::Lanes<i16, 16>

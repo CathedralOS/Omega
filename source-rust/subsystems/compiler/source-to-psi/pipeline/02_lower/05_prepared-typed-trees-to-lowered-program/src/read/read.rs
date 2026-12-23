@@ -346,11 +346,26 @@ impl Program {
                     count: shift_count("packed shift")?,
                 },
             ),
+            PackedIntegerPrimitive::ShiftRightLogicalI16x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 {
+                        count: shift_count("packed shift")?,
+                    },
+                )
+            }
             PackedIntegerPrimitive::BitcastI16x16ToU8x32 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::BitcastI16x16ToU8x32,
                 )
             }
+            PackedIntegerPrimitive::BitcastU8x32ToI16x16 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::BitcastU8x32ToI16x16,
+                )
+            }
+            PackedIntegerPrimitive::MovemaskU8x32 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::MovemaskU8x32,
+            ),
             PackedIntegerPrimitive::WidenU8x16ToI16x16 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenU8x16ToI16x16,

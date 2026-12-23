@@ -2497,6 +2497,10 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     | SelectedInstructionKind::LeadingZerosU32
                     | SelectedInstructionKind::SwapBytesU64
                     | SelectedInstructionKind::SwapBytesU32
+                    | SelectedInstructionKind::CountOnesU64
+                    | SelectedInstructionKind::CountOnesU32
+                    | SelectedInstructionKind::Sse42CountOnesU64
+                    | SelectedInstructionKind::Sse42CountOnesU32
                     | SelectedInstructionKind::WrappingShiftLeftI64
                     | SelectedInstructionKind::WrappingShiftRightI64
                     | SelectedInstructionKind::WrappingShiftRightU64

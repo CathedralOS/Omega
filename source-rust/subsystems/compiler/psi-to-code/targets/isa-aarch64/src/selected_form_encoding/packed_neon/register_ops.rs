@@ -524,6 +524,40 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::CountOnesU64 | Kind::CountOnesU32 => {
+            let is_64 = matches!(kind, Kind::CountOnesU64);
+            let family = if is_64 {
+                Fam::CountOnesU64
+            } else {
+                Fam::CountOnesU32
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let s = resolve_gpr(physical, src_id)?;
+            let d = resolve_gpr(physical, dst_id)?;
+            let fmov_to_v31 = if is_64 {
+                0x9e67_0000_u32 | (u32::from(s) << 5) | 31 // fmov d31, xs
+            } else {
+                0x1e27_0000_u32 | (u32::from(s) << 5) | 31 // fmov s31, ws (zeros upper 96 bits of v31)
+            };
+            let words = [
+                fmov_to_v31,
+                0x0e20_5bff_u32,                // cnt v31.8b, v31.8b
+                0x0e31_bbff_u32,                // addv b31, v31.8b
+                0x0e01_3fe0_u32 | u32::from(d), // umov wd, v31.b[0]
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                ScratchRegisters::vectors(31, 1),
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedMovemaskU8x16Reg => {
             check_alt(physical, alternative, Fam::PackedMovemaskU8x16Reg)?;
             let &[src_id, dst_id] = operands else {

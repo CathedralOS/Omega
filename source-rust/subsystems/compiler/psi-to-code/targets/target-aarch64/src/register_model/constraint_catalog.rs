@@ -450,6 +450,22 @@ pub fn aarch64_register_constraint_catalog(
             crate::AARCH64_EXTEND_INTEGER_WORD,
             use_def(),
         ),
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::AARCH64_COUNT_ONES_U64,
+            operands: use_def(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(&["q31"]),
+        },
+        RegisterInstructionConstraint {
+            id: RegisterConstraintId(0),
+            key: crate::AARCH64_COUNT_ONES_U32,
+            operands: use_def(),
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: units(&["q31"]),
+        },
         nzcv_defining_row(
             RegisterConstraintId(8),
             AARCH64_COMPARE_I64_ZERO,

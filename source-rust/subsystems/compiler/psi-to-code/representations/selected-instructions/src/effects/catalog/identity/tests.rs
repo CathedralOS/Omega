@@ -124,6 +124,9 @@ fn keys() -> SelectedConstraintKeys {
             packed_to_gpr64: Some(instruction(1057)),
             packed_high_to_gpr64: Some(instruction(1120)),
             packed_movemask_u8x16_reg: Some(instruction(1255)),
+            packed_movemask_u8x32_reg: Some(instruction(2619)),
+            count_ones_u64: Some(instruction(2620)),
+            count_ones_u32: Some(instruction(2621)),
             packed_movemask_u32x4_reg: Some(instruction(1258)),
             packed_movemask_u64x2_reg: Some(instruction(1259)),
             float64_to_vector128: Some(instruction(1058)),
@@ -1160,7 +1163,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 701] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 707] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -2061,6 +2064,12 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 701] = [
     (MachineAlternativeFamily::BitwiseNotI64, 94),
     (MachineAlternativeFamily::Bmi1TrailingZerosU64, 1991),
     (MachineAlternativeFamily::Bmi1TrailingZerosU32, 1992),
+    (MachineAlternativeFamily::PackedMovemaskU8x32Reg, 2025),
+    (MachineAlternativeFamily::PackedSrlI16x16Reg, 2026),
+    (MachineAlternativeFamily::CountOnesU64, 2027),
+    (MachineAlternativeFamily::CountOnesU32, 2028),
+    (MachineAlternativeFamily::Sse42CountOnesU64, 2029),
+    (MachineAlternativeFamily::Sse42CountOnesU32, 2030),
     (MachineAlternativeFamily::TrailingZerosU64, 469),
     (MachineAlternativeFamily::TrailingZerosU32, 470),
     (MachineAlternativeFamily::LeadingZerosU64, 471),

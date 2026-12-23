@@ -932,6 +932,26 @@ impl Selector<'_> {
                 self.simple(Operation::Label(done));
                 self.copy(destination, SECOND);
             }
+            ScalarBitOperation::CountOnes => {
+                let loop_head = self.label();
+                let done = self.label();
+                if bits < 64 {
+                    let shift = (64 - bits) as u8;
+                    self.unary(Operation::ShiftLeft(shift), TEMP, operand);
+                    self.unary(Operation::ShiftRight(shift, false), TEMP, TEMP);
+                } else {
+                    self.copy(TEMP, operand);
+                }
+                self.emit(Operation::Constant(0), SECOND, NONE, NONE);
+                self.simple(Operation::Label(loop_head));
+                self.emit(Operation::Branch(Condition::Equal, done), NONE, TEMP, NONE);
+                self.unary(Operation::AddImmediate(-1), THIRD, TEMP);
+                self.emit(Operation::Binary(Alu::And), TEMP, TEMP, THIRD);
+                self.unary(Operation::AddImmediate(1), SECOND, SECOND);
+                self.simple(Operation::Jump(loop_head));
+                self.simple(Operation::Label(done));
+                self.copy(destination, SECOND);
+            }
             ScalarBitOperation::SwapBytes => {
                 if !matches!(bits, 8 | 16 | 32 | 64) {
                     return Err("RISC-V SwapBytes requires 8/16/32/64-bit carrier".into());

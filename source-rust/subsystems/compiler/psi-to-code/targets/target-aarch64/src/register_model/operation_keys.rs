@@ -90,6 +90,8 @@ pub const AARCH64_MATERIALIZE_I64: RegisterConstraintKey = RegisterConstraintKey
 pub const AARCH64_COPY_I64: RegisterConstraintKey = RegisterConstraintKey::instruction(1);
 pub const AARCH64_EXTEND_INTEGER_WORD: RegisterConstraintKey =
     RegisterConstraintKey::instruction(848);
+pub const AARCH64_COUNT_ONES_U64: RegisterConstraintKey = RegisterConstraintKey::instruction(1999);
+pub const AARCH64_COUNT_ONES_U32: RegisterConstraintKey = RegisterConstraintKey::instruction(2000);
 
 pub const AARCH64_COMPARE_I64_ZERO: RegisterConstraintKey = RegisterConstraintKey::instruction(2);
 
@@ -767,7 +769,7 @@ pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
 
 // Static base roster of required AArch64 constraints; `constraint_catalog`
 // appends dynamic call-family and Linux syscall keys to `catalog.required`.
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 393] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 395] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_RETURN,
@@ -1161,6 +1163,8 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 393] = 
     AARCH64_PREFETCH_READ,
     AARCH64_STREAMING_COPY,
     AARCH64_ATOMIC_COMPARE_EXCHANGE_WIDE,
+    AARCH64_COUNT_ONES_U64,
+    AARCH64_COUNT_ONES_U32,
 ];
 
 pub const AARCH64_CPU_FEATURE_PROBE: RegisterConstraintKey =

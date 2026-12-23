@@ -1054,6 +1054,10 @@ pub enum Instruction {
         destination_gpr: u8,
         source_xmm: u8,
     },
+    VpmovmskbYmm {
+        destination_gpr: u8,
+        source_ymm: u8,
+    },
     Vmovmskps {
         destination_gpr: u8,
         source_xmm: u8,

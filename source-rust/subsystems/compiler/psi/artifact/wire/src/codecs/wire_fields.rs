@@ -206,6 +206,7 @@ impl Field<semantic_vocabulary::ScalarBitOperation> for ScalarBitOp {
             TrailingZeros => writer.u8(0),
             LeadingZeros => writer.u8(1),
             SwapBytes => writer.u8(2),
+            CountOnes => writer.u8(3),
         }
         Ok(())
     }
@@ -217,6 +218,7 @@ impl Field<semantic_vocabulary::ScalarBitOperation> for ScalarBitOp {
             0 => TrailingZeros,
             1 => LeadingZeros,
             2 => SwapBytes,
+            3 => CountOnes,
             tag => return Err(CodecError::InvalidTag("ScalarBitOperation", tag)),
         })
     }
@@ -858,6 +860,12 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             AbsI8x32 => writer.u8(82),
             BitcastI8x32ToU8x32 => writer.u8(83),
             BitcastU8x32ToI8x32 => writer.u8(84),
+            MovemaskU8x32 => writer.u8(85),
+            ShiftRightLogicalI16x16 { count } => {
+                writer.u8(86);
+                writer.u8(*count);
+            }
+            BitcastU8x32ToI16x16 => writer.u8(87),
         }
         Ok(())
     }
@@ -1105,6 +1113,17 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             82 => AbsI8x32,
             83 => BitcastI8x32ToU8x32,
             84 => BitcastU8x32ToI8x32,
+            85 => MovemaskU8x32,
+            86 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightLogicalI16x16 { count }
+            }
+            87 => BitcastU8x32ToI16x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }
@@ -1598,8 +1617,10 @@ mod packed_operation_tests {
                 (82, AbsI8x32),
                 (83, BitcastI8x32ToU8x32),
                 (84, BitcastU8x32ToI8x32),
+                (85, MovemaskU8x32),
+                (87, BitcastU8x32ToI16x16),
             ],
-            &[85],
+            &[88],
         );
         check_selectors::<PackedIntegerTernary, _>(
             &[(9, PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16)],

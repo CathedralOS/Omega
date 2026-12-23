@@ -1967,7 +1967,8 @@ pub(super) fn form_body_facts<'a>(
                 terminal_psi::OperationKind::IntegerBitOp {
                     operation:
                         semantic_vocabulary::ScalarBitOperation::TrailingZeros
-                        | semantic_vocabulary::ScalarBitOperation::LeadingZeros,
+                        | semantic_vocabulary::ScalarBitOperation::LeadingZeros
+                        | semantic_vocabulary::ScalarBitOperation::CountOnes,
                     ..
                 } => {
                     if let Some(result) = operation.result.scalar_ref()

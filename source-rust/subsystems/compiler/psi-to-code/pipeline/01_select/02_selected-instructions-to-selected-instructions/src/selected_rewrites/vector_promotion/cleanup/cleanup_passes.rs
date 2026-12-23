@@ -3210,6 +3210,8 @@ pub(super) fn fold_known_widths(
             }
             SelectedInstructionKind::TrailingZerosU64
             | SelectedInstructionKind::LeadingZerosU64
+            | SelectedInstructionKind::CountOnesU64
+            | SelectedInstructionKind::Sse42CountOnesU64
                 if inst.operands.len() == 2 =>
             {
                 Some((inst.operands[1].virtual_register, Some(7), Some(8)))

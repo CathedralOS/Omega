@@ -262,6 +262,10 @@ fn declaration(
         | Semantic::BitwiseNotI64
         | Semantic::Bmi1TrailingZerosU64
         | Semantic::Bmi1TrailingZerosU32
+        | Semantic::CountOnesU64
+        | Semantic::CountOnesU32
+        | Semantic::Sse42CountOnesU64
+        | Semantic::Sse42CountOnesU32
         | Semantic::TrailingZerosU64
         | Semantic::TrailingZerosU32
         | Semantic::LeadingZerosU64
@@ -587,9 +591,22 @@ fn encoded_effects(
             effects.implicit_unit_uses = cached.condition_flags.clone();
             effects
         }
+        Semantic::CountOnesU64 | Semantic::CountOnesU32 => {
+            let mut effects = plain(vec![0], vec![1]);
+            let mut clobbers = units("rax");
+            clobbers.extend(units("rcx"));
+            clobbers.extend(units("rdx"));
+            clobbers.extend(cached.condition_flags.iter().copied());
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
         Semantic::ExtendIntegerWord
         | Semantic::Bmi1TrailingZerosU64
         | Semantic::Bmi1TrailingZerosU32
+        | Semantic::Sse42CountOnesU64
+        | Semantic::Sse42CountOnesU32
         | Semantic::TrailingZerosU64
         | Semantic::TrailingZerosU32
         | Semantic::LeadingZerosU64
@@ -628,6 +645,7 @@ fn encoded_effects(
         | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg
+        | Semantic::PackedSrlI16x16Reg
         | Semantic::PackedSseUnary128Reg
         | Semantic::PackedAbsI8x32Reg
         | Semantic::PackedAbsI16x16Reg
@@ -646,6 +664,7 @@ fn encoded_effects(
         | Semantic::PackedToGpr64
         | Semantic::PackedHighToGpr64
         | Semantic::PackedMovemaskU8x16Reg
+        | Semantic::PackedMovemaskU8x32Reg
         | Semantic::PackedMovemaskU32x4Reg
         | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedShiftRightArithmeticI16x8Reg
@@ -1344,6 +1363,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedSubI32x4Reg => crate::encoder_resolved(4, Some(6)),
         Semantic::PackedMovemaskU8x16Reg
+        | Semantic::PackedMovemaskU8x32Reg
         | Semantic::PackedMovemaskU32x4Reg
         | Semantic::PackedMovemaskU64x2Reg
         | Semantic::PackedPackI32x4PairToI16x8SaturatingReg
@@ -1427,6 +1447,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSllI32x8Reg
         | Semantic::PackedSrlI32x8Reg
         | Semantic::PackedSllI16x16Reg
+        | Semantic::PackedSrlI16x16Reg
         | Semantic::PackedAbsI8x32Reg
         | Semantic::PackedAbsI16x16Reg
         | Semantic::PackedAbsI32x8Reg => crate::encoder_resolved(5, Some(6)),
@@ -1499,8 +1520,12 @@ fn size(semantic: Semantic) -> Size {
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
         // Baseline BSF/BSR + JNZ + MOV r32,imm32 (+ XOR r32,imm8 for leading zeros); the maxima add REX.B
         // on an extended destination (encode_trailing_zeros/ppend_baseline_bit_scan).
-        Semantic::Bmi1TrailingZerosU64 => Size::ExactBytes(5),
-        Semantic::Bmi1TrailingZerosU32 => crate::encoder_resolved(4, Some(5)),
+        Semantic::Bmi1TrailingZerosU64 | Semantic::Sse42CountOnesU64 => Size::ExactBytes(5),
+        Semantic::Bmi1TrailingZerosU32 | Semantic::Sse42CountOnesU32 => {
+            crate::encoder_resolved(4, Some(5))
+        }
+        Semantic::CountOnesU64 => crate::encoder_resolved(80, Some(104)),
+        Semantic::CountOnesU32 => crate::encoder_resolved(40, Some(60)),
         Semantic::TrailingZerosU64 => crate::encoder_resolved(11, Some(12)),
         Semantic::TrailingZerosU32 => crate::encoder_resolved(10, Some(12)),
         Semantic::LeadingZerosU64 => crate::encoder_resolved(14, Some(16)),

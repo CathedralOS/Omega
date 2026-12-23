@@ -704,7 +704,9 @@ impl TerminalExecution<'_> {
                 operation:
                     op @ (Un::ShiftRightArithmeticI16x16 { .. }
                     | Un::ShiftLeftI16x16 { .. }
+                    | Un::ShiftRightLogicalI16x16 { .. }
                     | Un::BitcastI16x16ToU8x32
+                    | Un::BitcastU8x32ToI16x16
                     | Un::AbsI8x32
                     | Un::BitcastI8x32ToU8x32
                     | Un::BitcastU8x32ToI8x32
@@ -1722,6 +1724,20 @@ impl TerminalExecution<'_> {
                     })
                     .collect()
             }
+            ShiftRightLogicalI16x16 { count } => {
+                if count >= 16 {
+                    return Err(malformed());
+                }
+                let src: [i64; 16] = self.packed_input_i64_lanes(source, input_check)?;
+                src.into_iter()
+                    .map(|raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i16 as u16) >> count) as i16,
+                        )),
+                    })
+                    .collect()
+            }
             AbsI8x32 | BitcastU8x32ToI8x32 => {
                 let bytes: [u64; 32] = self.packed_input_u64_lanes(source, input_check)?;
                 bytes
@@ -1753,6 +1769,19 @@ impl TerminalExecution<'_> {
                     .map(|byte| TerminalScalarValue::Integer {
                         scalar_type: result_int,
                         value: IntegerValue::Unsigned(u128::from(byte)),
+                    })
+                    .collect()
+            }
+            BitcastU8x32ToI16x16 => {
+                let src: [u64; 32] = self.packed_input_u64_lanes(source, input_check)?;
+                (0..16)
+                    .map(|lane| {
+                        let lo = src[lane * 2] as u8;
+                        let hi = src[lane * 2 + 1] as u8;
+                        TerminalScalarValue::Integer {
+                            scalar_type: result_int,
+                            value: IntegerValue::Signed(i128::from(i16::from_le_bytes([lo, hi]))),
+                        }
                     })
                     .collect()
             }
@@ -1917,6 +1946,7 @@ impl TerminalExecution<'_> {
             | WidenLowI16x8ToI32x4
             | WidenHighI16x8ToI32x4
             | MovemaskU8x16
+            | MovemaskU8x32
             | MovemaskU32x4
             | MovemaskU64x2
             | ShiftLeftU32x4 { .. }
@@ -3033,6 +3063,7 @@ impl TerminalExecution<'_> {
                     | WidenLowI16x8ToI32x4
                     | WidenHighI16x8ToI32x4
                     | MovemaskU8x16
+                    | MovemaskU8x32
                     | MovemaskU32x4
                     | MovemaskU64x2
                     | ShiftLeftU32x4 { .. }
@@ -3088,7 +3119,9 @@ impl TerminalExecution<'_> {
                     | ShiftRightLogicalI32x8 { .. }
                     | BitcastI32x8ToU8x32
                     | ShiftLeftI16x16 { .. }
+                    | ShiftRightLogicalI16x16 { .. }
                     | BitcastI16x16ToU8x32
+                    | BitcastU8x32ToI16x16
                     | AbsI8x32
                     | BitcastI8x32ToU8x32
                     | BitcastU8x32ToI8x32
@@ -3124,6 +3157,7 @@ impl TerminalExecution<'_> {
                     | WidenLowI16x8ToI32x4
                     | WidenHighI16x8ToI32x4
                     | MovemaskU8x16
+                    | MovemaskU8x32
                     | MovemaskU32x4
                     | MovemaskU64x2
                     | ShiftLeftU32x4 { .. }
@@ -3179,7 +3213,9 @@ impl TerminalExecution<'_> {
                     | ShiftRightLogicalI32x8 { .. }
                     | BitcastI32x8ToU8x32
                     | ShiftLeftI16x16 { .. }
+                    | ShiftRightLogicalI16x16 { .. }
                     | BitcastI16x16ToU8x32
+                    | BitcastU8x32ToI16x16
                     | AbsI8x32
                     | BitcastI8x32ToU8x32
                     | BitcastU8x32ToI8x32
@@ -3214,6 +3250,7 @@ impl TerminalExecution<'_> {
                     | WidenLowI16x8ToI32x4
                     | WidenHighI16x8ToI32x4
                     | MovemaskU8x16
+                    | MovemaskU8x32
                     | MovemaskU32x4
                     | MovemaskU64x2
                     | ShiftLeftU32x4 { .. }
@@ -3270,7 +3307,9 @@ impl TerminalExecution<'_> {
                     | ShiftRightLogicalI32x8 { .. }
                     | BitcastI32x8ToU8x32
                     | ShiftLeftI16x16 { .. }
+                    | ShiftRightLogicalI16x16 { .. }
                     | BitcastI16x16ToU8x32
+                    | BitcastU8x32ToI16x16
                     | AbsI8x32
                     | BitcastI8x32ToU8x32
                     | BitcastU8x32ToI8x32
@@ -3306,6 +3345,7 @@ impl TerminalExecution<'_> {
                     | WidenLowI16x8ToI32x4
                     | WidenHighI16x8ToI32x4
                     | MovemaskU8x16
+                    | MovemaskU8x32
                     | MovemaskU32x4
                     | MovemaskU64x2
                     | ShiftLeftU32x4 { .. }
@@ -3361,7 +3401,9 @@ impl TerminalExecution<'_> {
                     | ShiftRightLogicalI32x8 { .. }
                     | BitcastI32x8ToU8x32
                     | ShiftLeftI16x16 { .. }
+                    | ShiftRightLogicalI16x16 { .. }
                     | BitcastI16x16ToU8x32
+                    | BitcastU8x32ToI16x16
                     | AbsI8x32
                     | BitcastI8x32ToU8x32
                     | BitcastU8x32ToI8x32
@@ -3396,6 +3438,7 @@ impl TerminalExecution<'_> {
                     | WidenLowI16x8ToI32x4
                     | WidenHighI16x8ToI32x4
                     | MovemaskU8x16
+                    | MovemaskU8x32
                     | MovemaskU32x4
                     | MovemaskU64x2
                     | ShiftLeftU32x4 { .. }
@@ -3452,7 +3495,9 @@ impl TerminalExecution<'_> {
                     | ShiftRightLogicalI32x8 { .. }
                     | BitcastI32x8ToU8x32
                     | ShiftLeftI16x16 { .. }
+                    | ShiftRightLogicalI16x16 { .. }
                     | BitcastI16x16ToU8x32
+                    | BitcastU8x32ToI16x16
                     | AbsI8x32
                     | BitcastI8x32ToU8x32
                     | BitcastU8x32ToI8x32
@@ -3594,6 +3639,7 @@ impl TerminalExecution<'_> {
             | WidenLowI16x8ToI32x4
             | WidenHighI16x8ToI32x4
             | MovemaskU8x16
+            | MovemaskU8x32
             | MovemaskU32x4
             | MovemaskU64x2
             | ShiftLeftU32x4 { .. }
@@ -3627,7 +3673,9 @@ impl TerminalExecution<'_> {
             | ShiftRightLogicalI32x8 { .. }
             | BitcastI32x8ToU8x32
             | ShiftLeftI16x16 { .. }
+            | ShiftRightLogicalI16x16 { .. }
             | BitcastI16x16ToU8x32
+            | BitcastU8x32ToI16x16
             | AbsI8x32
             | BitcastI8x32ToU8x32
             | BitcastU8x32ToI8x32

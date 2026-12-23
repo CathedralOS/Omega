@@ -589,6 +589,55 @@ asm machine vpsraw_i16x16<const Count: u64>(
     ret;
 }
 
+public machine mm256_srli_epi16<const Count: u64>(
+    source: @|reg|::M256i
+) -> |reg|::M256i
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64 {
+    mutable lanes: [i16; 16];
+    bitcast_u8x32_to_i16x16(@write lanes, source);
+    mutable output_lanes: [i16; 16];
+    vpsrlw_i16x16::<Count>(@write output_lanes, @lanes);
+    mutable bytes: [u8; 32];
+    mm256_slli_epi16_bitcast_i16x16_to_u8x32::<Count>(@write bytes, @output_lanes);
+    |reg|::M256i { bytes: bytes }
+}
+
+asm machine bitcast_u8x32_to_i16x16(
+    destination: @write [i16; 16],
+    source: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
+    bitcast_u8x32_to_i16x16 $destination, source.bytes;
+    ret;
+}
+
+asm machine vpsrlw_i16x16<const Count: u64>(
+    destination: @write [i16; 16],
+    left: @[i16; 16]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && Count < 16u64 {
+    vpsrlw_i16x16 $destination, left, Count;
+    ret;
+}
+
+public machine mm256_movemask_epi8(
+    source: @|reg|::M256i
+) -> u32
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
+    mutable bits: [u32; 1];
+    vpmovmskb_u8x32(@write bits, source);
+    bits[0]
+}
+
+asm machine vpmovmskb_u8x32(
+    destination: @write [u32; 1],
+    source: @|reg|::M256i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
+    vpmovmskb_u8x32 $destination, source.bytes;
+    ret;
+}
+
 public machine mm256_unpacklo_epi16(
     left: @|reg|::M256i,
     right: @|reg|::M256i

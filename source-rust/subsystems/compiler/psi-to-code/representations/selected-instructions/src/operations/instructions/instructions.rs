@@ -825,6 +825,7 @@ pub enum SelectedInstructionKind {
     PackedToGpr64,
     PackedHighToGpr64,
     PackedMovemaskU8x16Reg,
+    PackedMovemaskU8x32Reg,
     PackedMovemaskU32x4Reg,
     PackedMovemaskU64x2Reg,
     Float64ToVector128,
@@ -1065,6 +1066,9 @@ pub enum SelectedInstructionKind {
     PackedMinI16x16Reg,
     PackedMaxI16x16Reg,
     PackedSllI16x16Reg {
+        count: u8,
+    },
+    PackedSrlI16x16Reg {
         count: u8,
     },
     PackedMinF32x8Reg,
@@ -1457,6 +1461,10 @@ pub enum SelectedInstructionKind {
     LeadingZerosU32,
     SwapBytesU64,
     SwapBytesU32,
+    CountOnesU64,
+    CountOnesU32,
+    Sse42CountOnesU64,
+    Sse42CountOnesU32,
     WrappingShiftLeftI64,
     WrappingShiftRightI64,
     WrappingShiftRightU64,
@@ -1960,6 +1968,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedToGpr64
             | $crate::SelectedInstructionKind::PackedHighToGpr64
             | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMovemaskU8x32Reg
             | $crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
             | $crate::SelectedInstructionKind::PackedMovemaskU64x2Reg
             | $crate::SelectedInstructionKind::PackedFromGpr64Pair
@@ -2150,6 +2159,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMinI16x16Reg
             | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
             | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedSrlI16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedMinF32x8Reg
             | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg

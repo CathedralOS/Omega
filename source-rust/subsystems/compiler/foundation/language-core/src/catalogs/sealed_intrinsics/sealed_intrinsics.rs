@@ -159,6 +159,8 @@ pub enum ScalarBitPrimitive {
     LeadingZerosU32,
     SwapBytesU64,
     SwapBytesU32,
+    CountOnesU64,
+    CountOnesU32,
 }
 
 /// Creates a typed reference at an explicit native trust boundary.
@@ -788,6 +790,22 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreInteger,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
             ScalarBitPrimitive::SwapBytesU32,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "count_ones_u64",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::CountOnesU64,
+        )),
+    ),
+    row(
+        "numeric/integer.omg",
+        "count_ones_u32",
+        BundledFile::CoreInteger,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ScalarBit(
+            ScalarBitPrimitive::CountOnesU32,
         )),
     ),
     row(

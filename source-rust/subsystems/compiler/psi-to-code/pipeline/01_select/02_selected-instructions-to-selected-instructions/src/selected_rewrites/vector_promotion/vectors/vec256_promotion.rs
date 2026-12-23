@@ -974,6 +974,7 @@ struct SavedVectorState<const WORDS: usize> {
     )>,
     slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)>,
     gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))>,
+    vec128_half: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))>,
     pending_flush: Vec<(LocalStorageSlotId, u32)>,
     ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))>,
 }
@@ -1359,6 +1360,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
         )> = Vec::new();
         let mut slot_splats: Vec<((LocalStorageSlotId, u32), SlotSplatRun)> = Vec::new();
         let mut gpr_qword: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
+        let mut vec128_half: Vec<(VirtualRegisterId, (VirtualRegisterId, u8))> = Vec::new();
         let mut pending_flush: Vec<(LocalStorageSlotId, u32)> = Vec::new();
         let mut external_vectors: Vec<((VirtualRegisterId, u32), VirtualRegisterId)> = Vec::new();
         let mut ptr_origin: Vec<(VirtualRegisterId, (LocalStorageSlotId, u32))> = Vec::new();
@@ -1369,6 +1371,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
             slot_qwords = saved.slot_qwords;
             slot_splats = saved.slot_splats;
             gpr_qword = saved.gpr_qword;
+            vec128_half = saved.vec128_half;
             pending_flush = saved.pending_flush;
             ptr_origin = saved.ptr_origin;
         } else {
@@ -1968,6 +1971,304 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         out.push(inst);
                         continue;
                     }
+                    SelectedInstructionKind::PackedCopy128Reg if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        sorted_map_remove(&mut vec128_half, dst);
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(&half) = sorted_map_get(&vec128_half, src)
+                        {
+                            sorted_map_insert(&mut vec128_half, dst, half);
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::PackedLoad128 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let ptr = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        sorted_map_remove(&mut vec128_half, dst);
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                if !multi_def_vregs.contains(&dst) {
+                                    let min_chunk_offset =
+                                        total_off.saturating_sub(vector_bytes.saturating_sub(1));
+                                    let start_index =
+                                        slot_vectors.partition_point(|&((s, c_off), _)| {
+                                            (s, c_off) < (slot, min_chunk_offset)
+                                        });
+                                    let matched = slot_vectors[start_index..]
+                                        .iter()
+                                        .take_while(|&&((s, c_off), _)| {
+                                            s == slot && c_off <= total_off
+                                        })
+                                        .find_map(|&((_, c_off), vector_register)| {
+                                            let delta = total_off - c_off;
+                                            (delta.saturating_add(16) <= vector_bytes
+                                                && delta.is_multiple_of(8))
+                                            .then_some((vector_register, (delta / 8) as u8))
+                                        });
+                                    if let Some(half) = matched {
+                                        sorted_map_insert(&mut vec128_half, dst, half);
+                                    }
+                                }
+                                flush_overlapping(
+                                    slot,
+                                    total_off,
+                                    16,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                            }
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::PackedLoad128Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    } if inst.operands.len() == 1 => {
+                        let dst = inst.operands[0].virtual_register;
+                        sorted_map_remove(&mut vec128_half, dst);
+                        if sorted_set_contains(&analysis.non_escaping_slots, slot) {
+                            if !multi_def_vregs.contains(&dst) {
+                                let min_chunk_offset =
+                                    byte_offset.saturating_sub(vector_bytes.saturating_sub(1));
+                                let start_index =
+                                    slot_vectors.partition_point(|&((s, c_off), _)| {
+                                        (s, c_off) < (slot, min_chunk_offset)
+                                    });
+                                let matched = slot_vectors[start_index..]
+                                    .iter()
+                                    .take_while(|&&((s, c_off), _)| {
+                                        s == slot && c_off <= byte_offset
+                                    })
+                                    .find_map(|&((_, c_off), vector_register)| {
+                                        let delta = byte_offset - c_off;
+                                        (delta.saturating_add(16) <= vector_bytes
+                                            && delta.is_multiple_of(8))
+                                        .then_some((vector_register, (delta / 8) as u8))
+                                    });
+                                if let Some(half) = matched {
+                                    sorted_map_insert(&mut vec128_half, dst, half);
+                                }
+                            }
+                            flush_overlapping(
+                                slot,
+                                byte_offset,
+                                16,
+                                flags_live_here,
+                                &mut out,
+                                &slot_vectors,
+                                &mut pending_flush,
+                                &mut local_addr,
+                                next_inst_id,
+                                next_vreg_id,
+                                &mut added_vregs,
+                            );
+                        }
+                        out.push(inst);
+                        continue;
+                    }
+                    SelectedInstructionKind::PackedStore128 { byte_offset }
+                        if inst.operands.len() == 2 =>
+                    {
+                        let ptr = inst.operands[0].virtual_register;
+                        let val = inst.operands[1].virtual_register;
+                        if let Some(&(slot, base_off)) = sorted_map_get(&ptr_origin, ptr) {
+                            if let Some(total_off) = base_off.checked_add(byte_offset) {
+                                flush_overlapping(
+                                    slot,
+                                    total_off,
+                                    16,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                                out.push(inst);
+                                if let Some(&(vector_register, q0)) =
+                                    sorted_map_get(&vec128_half, val)
+                                    && (q0 as usize) + 1 < WORDS
+                                    && let Some(chunk_off) =
+                                        total_off.checked_sub(u32::from(q0) * 8)
+                                    && (chunk_off as usize) + vector_bytes as usize
+                                        <= slot_sizes.get(&slot).copied().unwrap_or(0)
+                                {
+                                    let end = total_off.saturating_add(16);
+                                    slot_vectors.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    slot_splats.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    slot_qwords.retain(|&((s, off), _)| {
+                                        !(s == slot
+                                            && off != chunk_off
+                                            && off < end
+                                            && total_off < off.saturating_add(vector_bytes))
+                                    });
+                                    let entry = sorted_map_get_or_insert(
+                                        &mut slot_qwords,
+                                        (slot, chunk_off),
+                                        [None; WORDS],
+                                    );
+                                    entry[q0 as usize] = Some(vector_register);
+                                    entry[q0 as usize + 1] = Some(vector_register);
+                                    if *entry == [Some(vector_register); WORDS] {
+                                        sorted_map_insert(
+                                            &mut slot_vectors,
+                                            (slot, chunk_off),
+                                            vector_register,
+                                        );
+                                    }
+                                } else {
+                                    invalidate_overlapping(
+                                        slot,
+                                        total_off,
+                                        16,
+                                        &mut slot_vectors,
+                                        &mut slot_qwords,
+                                        &mut slot_splats,
+                                        &mut pending_flush,
+                                    );
+                                }
+                            } else {
+                                let sz = slot_sizes.get(&slot).copied().unwrap_or(0) as u32;
+                                flush_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    flags_live_here,
+                                    &mut out,
+                                    &slot_vectors,
+                                    &mut pending_flush,
+                                    &mut local_addr,
+                                    next_inst_id,
+                                    next_vreg_id,
+                                    &mut added_vregs,
+                                );
+                                invalidate_overlapping(
+                                    slot,
+                                    0,
+                                    sz,
+                                    &mut slot_vectors,
+                                    &mut slot_qwords,
+                                    &mut slot_splats,
+                                    &mut pending_flush,
+                                );
+                                out.push(inst);
+                            }
+                        } else {
+                            external_vectors.clear();
+                            out.push(inst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::PackedStore128Frame {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset,
+                    } if inst.operands.len() == 1 => {
+                        let val = inst.operands[0].virtual_register;
+                        if sorted_set_contains(&analysis.non_escaping_slots, slot) {
+                            flush_overlapping(
+                                slot,
+                                byte_offset,
+                                16,
+                                flags_live_here,
+                                &mut out,
+                                &slot_vectors,
+                                &mut pending_flush,
+                                &mut local_addr,
+                                next_inst_id,
+                                next_vreg_id,
+                                &mut added_vregs,
+                            );
+                            out.push(inst);
+                            if let Some(&(vector_register, q0)) = sorted_map_get(&vec128_half, val)
+                                && (q0 as usize) + 1 < WORDS
+                                && let Some(chunk_off) = byte_offset.checked_sub(u32::from(q0) * 8)
+                                && (chunk_off as usize) + vector_bytes as usize
+                                    <= slot_sizes.get(&slot).copied().unwrap_or(0)
+                            {
+                                let end = byte_offset.saturating_add(16);
+                                slot_vectors.retain(|&((s, off), _)| {
+                                    !(s == slot
+                                        && off < end
+                                        && byte_offset < off.saturating_add(vector_bytes))
+                                });
+                                slot_splats.retain(|&((s, off), _)| {
+                                    !(s == slot
+                                        && off < end
+                                        && byte_offset < off.saturating_add(vector_bytes))
+                                });
+                                slot_qwords.retain(|&((s, off), _)| {
+                                    !(s == slot
+                                        && off != chunk_off
+                                        && off < end
+                                        && byte_offset < off.saturating_add(vector_bytes))
+                                });
+                                let entry = sorted_map_get_or_insert(
+                                    &mut slot_qwords,
+                                    (slot, chunk_off),
+                                    [None; WORDS],
+                                );
+                                entry[q0 as usize] = Some(vector_register);
+                                entry[q0 as usize + 1] = Some(vector_register);
+                                if *entry == [Some(vector_register); WORDS] {
+                                    sorted_map_insert(
+                                        &mut slot_vectors,
+                                        (slot, chunk_off),
+                                        vector_register,
+                                    );
+                                }
+                            } else {
+                                invalidate_overlapping(
+                                    slot,
+                                    byte_offset,
+                                    16,
+                                    &mut slot_vectors,
+                                    &mut slot_qwords,
+                                    &mut slot_splats,
+                                    &mut pending_flush,
+                                );
+                            }
+                        } else {
+                            external_vectors.clear();
+                            out.push(inst);
+                        }
+                        continue;
+                    }
                     SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
                         let ptr = inst.operands[0].virtual_register;
                         let dst = inst.operands[1].virtual_register;
@@ -2367,6 +2668,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 slot_qwords.clear();
                 slot_splats.clear();
                 gpr_qword.clear();
+                vec128_half.clear();
                 external_vectors.clear();
             } else if inst.kind.machine_callee().is_some() {
                 // analyze_wide_slots rejects every local whose address reaches a call.
@@ -2414,6 +2716,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     sorted_map_remove(&mut gpr_qword, op.virtual_register);
+                    sorted_map_remove(&mut vec128_half, op.virtual_register);
                     external_vectors.retain(|&((base, _), v)| {
                         base != op.virtual_register && v != op.virtual_register
                     });
@@ -2436,6 +2739,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 slot_qwords,
                 slot_splats,
                 gpr_qword,
+                vec128_half,
                 pending_flush,
                 ptr_origin,
             };
@@ -2737,6 +3041,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     slot_qwords,
                     slot_splats,
                     gpr_qword,
+                    vec128_half,
                     pending_flush,
                     ptr_origin,
                 };

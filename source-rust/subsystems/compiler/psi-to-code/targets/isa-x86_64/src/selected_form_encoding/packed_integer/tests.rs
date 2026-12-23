@@ -2919,3 +2919,76 @@ fn every_ternary_table_survives_xmm_destination_aliases() {
         }
     }
 }
+
+#[test]
+fn avx2_movemask_u8x32_srl_i16x16_and_popcnt_encode_and_validate() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+
+    let exact_cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedMovemaskU8x32Reg,
+            Family::PackedMovemaskU8x32Reg,
+            &["ymm6", "r8"],
+            &[0xc5, 0x7d, 0xd7, 0xc6],
+        ),
+        (
+            Kind::PackedMovemaskU8x32Reg,
+            Family::PackedMovemaskU8x32Reg,
+            &["ymm0", "rax"],
+            &[0xc5, 0xfd, 0xd7, 0xc0],
+        ),
+        (
+            Kind::PackedSrlI16x16Reg { count: 4 },
+            Family::PackedSrlI16x16Reg,
+            &["ymm6", "ymm6"],
+            &[0xc5, 0xcd, 0x71, 0xd6, 0x04],
+        ),
+        (
+            Kind::Sse42CountOnesU64,
+            Family::Sse42CountOnesU64,
+            &["rdx", "rdx"],
+            &[0xf3, 0x48, 0x0f, 0xb8, 0xd2],
+        ),
+        (
+            Kind::Sse42CountOnesU32,
+            Family::Sse42CountOnesU32,
+            &["rdi", "rax"],
+            &[0xf3, 0x0f, 0xb8, 0xc7],
+        ),
+    ];
+
+    for &(kind, family, reg_names, expected_bytes) in exact_cases {
+        let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected_bytes, "{kind:?} {reg_names:?}");
+        assert_eq!(
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                .unwrap(),
+            encoded
+        );
+    }
+
+    // Baseline SSE2 SWAR CountOnesU64 / CountOnesU32 across aliasing and high registers
+    for (kind, family) in [
+        (Kind::CountOnesU64, Family::CountOnesU64),
+        (Kind::CountOnesU32, Family::CountOnesU32),
+    ] {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        for reg_names in [
+            ["rax", "rax"],
+            ["rdi", "rsi"],
+            ["r8", "r15"],
+            ["rcx", "rdx"],
+        ] {
+            let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
+            let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+            assert_eq!(
+                validate_x86_64_selected_form_encoding(physical, kind, key, &ops, encoded.bytes())
+                    .unwrap(),
+                encoded
+            );
+        }
+    }
+}

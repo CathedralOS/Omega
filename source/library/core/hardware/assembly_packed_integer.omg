@@ -1940,10 +1940,29 @@ public machine vpsllw_i16x16<'input, const Count: u64>(
     reaches none
     requires Count < 16u64;
 
+// Lane-wise logical right shift on sixteen 16-bit lanes by a constant count in 0..16 (256-bit).
+public machine vpsrlw_i16x16<'input, const Count: u64>(
+    source: @'input [i16; 16]
+) -> [i16; 16]
+    reaches none
+    requires Count < 16u64;
+
 // Little-endian 32-byte bitcast from sixteen i16 lanes to thirty-two u8 bytes.
 public machine bitcast_i16x16_to_u8x32<'input>(
     source: @'input [i16; 16]
 ) -> [u8; 32]
+    reaches none;
+
+// Little-endian 32-byte bitcast from thirty-two u8 bytes to sixteen i16 lanes.
+public machine bitcast_u8x32_to_i16x16<'input>(
+    source: @'input [u8; 32]
+) -> [i16; 16]
+    reaches none;
+
+// Extract the sign bit (bit 7) of each of the 32 byte lanes into bits 0..31 of a u32.
+public machine vpmovmskb_u8x32<'input>(
+    source: @'input [u8; 32]
+) -> [u32; 1]
     reaches none;
 
 // Eight IEEE binary16 encodings widen to binary32, quieting signaling NaNs.

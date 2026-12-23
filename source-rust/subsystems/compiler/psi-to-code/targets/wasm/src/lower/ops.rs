@@ -87,11 +87,13 @@ pub(super) fn lower_operation(
             match (bits, *operation) {
                 (32, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I32Ctz),
                 (32, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I32Clz),
+                (32, ScalarBitOperation::CountOnes) => out.push(Instruction::I32Popcnt),
                 (32, ScalarBitOperation::SwapBytes) => {
                     emit_bswap32(ctx.tmp_i32_a, out);
                 }
                 (64, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I64Ctz),
                 (64, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I64Clz),
+                (64, ScalarBitOperation::CountOnes) => out.push(Instruction::I64Popcnt),
                 (64, ScalarBitOperation::SwapBytes) => {
                     emit_bswap64(ctx.tmp_i64_a, out);
                 }

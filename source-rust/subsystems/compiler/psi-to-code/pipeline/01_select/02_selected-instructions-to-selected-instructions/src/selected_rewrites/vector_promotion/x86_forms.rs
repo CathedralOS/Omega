@@ -29,7 +29,11 @@ pub(crate) fn select_x86_forms(
     let entries = FunctionMachineContext::entry_features(
         &plan.functions.iter().collect::<Vec<_>>(),
         Some(&plan.contracts),
-        &[X86TargetFeature::Avx, X86TargetFeature::Bmi1],
+        &[
+            X86TargetFeature::Avx,
+            X86TargetFeature::Bmi1,
+            X86TargetFeature::Sse4_2,
+        ],
     );
     let contracts = Arc::clone(&plan.contracts);
     let mut machines = super::MachineContexts::new(&contracts, environment);
@@ -87,7 +91,11 @@ pub(crate) fn select_x86_forms_in_place(
     let entries = FunctionMachineContext::entry_features(
         functions,
         Some(contracts),
-        &[X86TargetFeature::Avx, X86TargetFeature::Bmi1],
+        &[
+            X86TargetFeature::Avx,
+            X86TargetFeature::Bmi1,
+            X86TargetFeature::Sse4_2,
+        ],
     );
     let contracts_ref = Arc::clone(contracts);
     let run = |machines: &mut super::MachineContexts<'_>,
@@ -142,6 +150,8 @@ fn has_x86_form_candidate(function: &SelectedFunction) -> bool {
             instruction.kind,
             Kind::TrailingZerosU64
                 | Kind::TrailingZerosU32
+                | Kind::CountOnesU64
+                | Kind::CountOnesU32
                 | Kind::PackedFromGpr64Pair
                 | Kind::PackedShiftLeftUniformI16x8Reg
                 | Kind::PackedShiftLeftU32x4Reg { .. }
@@ -161,6 +171,11 @@ fn block_needs_x86_form_rewrite(
                 Kind::TrailingZerosU64 | Kind::TrailingZerosU32
             )
         });
+    let use_popcnt = features.contains(X86TargetFeature::Sse4_2)
+        && block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.kind, Kind::CountOnesU64 | Kind::CountOnesU32));
     let use_sse2 = !features.contains(X86TargetFeature::Avx)
         && block
             .instructions
@@ -175,7 +190,7 @@ fn block_needs_x86_form_rewrite(
                     | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
             )
         });
-    use_tzcnt || use_sse2 || use_vex_shift
+    use_tzcnt || use_popcnt || use_sse2 || use_vex_shift
 }
 
 fn apply_x86_forms_to_function(
@@ -195,6 +210,10 @@ fn apply_x86_forms_to_function(
                     Kind::TrailingZerosU64 | Kind::TrailingZerosU32
                 )
             });
+        let use_popcnt = features.contains(X86TargetFeature::Sse4_2)
+            && block.instructions.iter().any(|instruction| {
+                matches!(instruction.kind, Kind::CountOnesU64 | Kind::CountOnesU32)
+            });
         let use_sse2 = !features.contains(X86TargetFeature::Avx)
             && block
                 .instructions
@@ -209,7 +228,7 @@ fn apply_x86_forms_to_function(
                         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
                 )
             });
-        if !use_tzcnt && !use_sse2 && !use_vex_shift {
+        if !use_tzcnt && !use_popcnt && !use_sse2 && !use_vex_shift {
             continue;
         }
         changed = true;
@@ -248,6 +267,31 @@ fn apply_x86_forms_to_function(
                     instruction.kind = Kind::Bmi1TrailingZerosU64;
                 } else if instruction.kind == Kind::TrailingZerosU32 {
                     instruction.kind = Kind::Bmi1TrailingZerosU32;
+                }
+            }
+        }
+        if use_popcnt {
+            let key = environment.selected_keys().extend_integer_word;
+            let row_constraint = constraint_row(environment, key)?;
+            for instruction in &mut function.blocks[block_index].instructions {
+                let target_kind = if instruction.kind == Kind::CountOnesU64 {
+                    Some(Kind::Sse42CountOnesU64)
+                } else if instruction.kind == Kind::CountOnesU32 {
+                    Some(Kind::Sse42CountOnesU32)
+                } else {
+                    None
+                };
+                if let Some(new_kind) = target_kind {
+                    let [source, destination] = instruction.operands.as_slice() else {
+                        return Err(StructuralRewriteError::custody());
+                    };
+                    *instruction = instruction_from_row(
+                        instruction.id,
+                        new_kind,
+                        &[source.virtual_register, destination.virtual_register],
+                        instruction.provenance.clone(),
+                        row_constraint,
+                    )?;
                 }
             }
         }

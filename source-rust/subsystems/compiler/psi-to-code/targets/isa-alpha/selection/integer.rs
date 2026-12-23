@@ -911,6 +911,9 @@ impl Selector<'_> {
                 self.code.push(Instruction::Imm(TEMP5, u64::from(bits)));
                 self.call_helper(AlphaRuntimeHelper::Ctz64);
             }
+            ScalarBitOperation::CountOnes => {
+                self.call_helper(AlphaRuntimeHelper::Popcnt64);
+            }
             ScalarBitOperation::SwapBytes => {
                 if !matches!(bits, 8 | 16 | 32 | 64) {
                     return Err(format!(

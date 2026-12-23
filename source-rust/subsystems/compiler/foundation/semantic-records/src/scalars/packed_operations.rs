@@ -298,7 +298,10 @@ pub enum PackedIntegerUnaryOperation {
     ShiftRightLogicalI32x8 { count: u8 },
     BitcastI32x8ToU8x32,
     ShiftLeftI16x16 { count: u8 },
+    ShiftRightLogicalI16x16 { count: u8 },
     BitcastI16x16ToU8x32,
+    BitcastU8x32ToI16x16,
+    MovemaskU8x32,
     AbsI8x32,
     BitcastI8x32ToU8x32,
     BitcastU8x32ToI8x32,
@@ -409,4 +412,5 @@ pub enum ScalarBitOperation {
     TrailingZeros,
     LeadingZeros,
     SwapBytes,
+    CountOnes,
 }

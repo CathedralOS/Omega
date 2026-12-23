@@ -411,7 +411,12 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::LoadLeI32x8 => P::LoadLeI32x8,
                 PackedIntegerUnaryOperation::BitcastI32x8ToU8x32 => P::BitcastI32x8ToU8x32,
                 PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. } => P::ShiftLeftI16x16,
+                PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { .. } => {
+                    P::ShiftRightLogicalI16x16
+                }
                 PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => P::BitcastI16x16ToU8x32,
+                PackedIntegerUnaryOperation::BitcastU8x32ToI16x16 => P::BitcastU8x32ToI16x16,
+                PackedIntegerUnaryOperation::MovemaskU8x32 => P::MovemaskU8x32,
                 PackedIntegerUnaryOperation::AbsI8x32 => P::AbsI8x32,
                 PackedIntegerUnaryOperation::BitcastI8x32ToU8x32 => P::BitcastI8x32ToU8x32,
                 PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => P::BitcastU8x32ToI8x32,
@@ -1493,6 +1498,9 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::Interleave4U8x16
                 | PackedIntegerUnaryOperation::Interleave4U8x8
                 | PackedIntegerUnaryOperation::MovemaskU8x16
+                | PackedIntegerUnaryOperation::MovemaskU8x32
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { .. }
+                | PackedIntegerUnaryOperation::BitcastU8x32ToI16x16
                 | PackedIntegerUnaryOperation::MovemaskU32x4
                 | PackedIntegerUnaryOperation::MovemaskU64x2
                 | PackedIntegerUnaryOperation::ShiftRightArithmeticI16x16 { .. }

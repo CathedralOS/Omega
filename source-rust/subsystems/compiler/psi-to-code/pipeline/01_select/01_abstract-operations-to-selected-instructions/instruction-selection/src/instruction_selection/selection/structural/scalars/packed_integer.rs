@@ -1256,7 +1256,10 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
                 | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI16x16 { .. }
                 | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32
+                | PackedIntegerUnaryOperation::BitcastU8x32ToI16x16
+                | PackedIntegerUnaryOperation::MovemaskU8x32
                 | PackedIntegerUnaryOperation::AbsI8x32
                 | PackedIntegerUnaryOperation::BitcastI8x32ToU8x32
                 | PackedIntegerUnaryOperation::BitcastU8x32ToI8x32 => {
