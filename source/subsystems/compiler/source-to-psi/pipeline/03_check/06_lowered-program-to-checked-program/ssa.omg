@@ -4,6 +4,473 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
 
+const CORRELATED_VALUE_LIMIT: i128 = 1000000000000000000000000i128;
+
+data ScalarBranchFact [copy] {
+    valid: bool8;
+    local: u32;
+    op: u8;
+    value: i128;
+}
+
+data CorrelatedFacts [copy] {
+    ok: bool8;
+    pruned: bool8;
+    has_live: bool8;
+    positive: |branch_bounds|::BlockSet;
+    negative: |branch_bounds|::BlockSet;
+}
+
+machine flip_scalar_cmp(
+    op: u8
+) -> u8 {
+    match {
+        op == |lpir|::OP_EQ -> |lpir|::OP_NE,
+        op == |lpir|::OP_NE -> |lpir|::OP_EQ,
+        op == |lpir|::OP_LT -> |lpir|::OP_GE,
+        op == |lpir|::OP_LE -> |lpir|::OP_GT,
+        op == |lpir|::OP_GT -> |lpir|::OP_LE,
+        op == |lpir|::OP_GE -> |lpir|::OP_LT,
+        _ -> |lpir|::OP_NONE
+    }
+}
+
+machine swap_scalar_cmp(
+    op: u8
+) -> u8 {
+    match {
+        op == |lpir|::OP_EQ -> |lpir|::OP_EQ,
+        op == |lpir|::OP_NE -> |lpir|::OP_NE,
+        op == |lpir|::OP_LT -> |lpir|::OP_GT,
+        op == |lpir|::OP_LE -> |lpir|::OP_GE,
+        op == |lpir|::OP_GT -> |lpir|::OP_LT,
+        op == |lpir|::OP_GE -> |lpir|::OP_LE,
+        _ -> |lpir|::OP_NONE
+    }
+}
+
+machine extract_scalar_branch_fact(
+    branch: |branch_bounds|::Branch,
+    positive: bool8
+) -> ScalarBranchFact {
+    let is_cmp: bool8 = branch.op == |lpir|::OP_EQ || branch.op == |lpir|::OP_NE || branch.op == |lpir|::OP_LT || branch.op == |lpir|::OP_LE || branch.op == |lpir|::OP_GT
+        || branch.op == |lpir|::OP_GE;
+    transition !is_cmp || branch.left.float_kind != 0u8 || branch.right.float_kind != 0u8 {
+        true -> ScalarBranchFact { .. },
+        false -> {
+            let op: u8 = match positive {
+                true -> branch.op,
+                false -> flip_scalar_cmp(branch.op)
+            };
+            let left_const: bool8 = branch.left.local == 0u32 && branch.left.range.known && branch.left.range.minimum == branch.left.range.maximum;
+            let right_const: bool8 = branch.right.local == 0u32 && branch.right.range.known && branch.right.range.minimum == branch.right.range.maximum;
+            match {
+                branch.left.local != 0u32 && branch.left.delta == 0i128 && right_const ->
+                    ScalarBranchFact {
+                        valid: true,
+                        local: branch.left.local,
+                        op: op,
+                        value: branch.right.range.minimum
+                    },
+                branch.right.local != 0u32 && branch.right.delta == 0i128 && left_const ->
+                    ScalarBranchFact {
+                        valid: true,
+                        local: branch.right.local,
+                        op: swap_scalar_cmp(op),
+                        value: branch.left.range.minimum
+                    },
+                _ -> ScalarBranchFact { .. }
+            }
+        }
+    }
+}
+
+machine eq_contradicts_fact(
+    value: i128,
+    other: ScalarBranchFact
+) -> bool8 {
+    match {
+        other.op == |lpir|::OP_EQ -> value != other.value,
+        other.op == |lpir|::OP_NE -> value == other.value,
+        other.op == |lpir|::OP_LT -> value >= other.value,
+        other.op == |lpir|::OP_LE -> value > other.value,
+        other.op == |lpir|::OP_GT -> value <= other.value,
+        other.op == |lpir|::OP_GE -> value < other.value,
+        _ -> false
+    }
+}
+
+machine upper_contradicts_lower(
+    upper: ScalarBranchFact,
+    lower: ScalarBranchFact
+) -> bool8 {
+    match {
+        upper.op == |lpir|::OP_LE && lower.op == |lpir|::OP_GE -> upper.value < lower.value,
+        upper.op == |lpir|::OP_LT && lower.op == |lpir|::OP_GE -> upper.value <= lower.value,
+        upper.op == |lpir|::OP_LE && lower.op == |lpir|::OP_GT -> upper.value <= lower.value,
+        upper.op == |lpir|::OP_LT && lower.op == |lpir|::OP_GT ->
+            upper.value <= lower.value || (upper.value <= CORRELATED_VALUE_LIMIT && lower.value >= -CORRELATED_VALUE_LIMIT && upper.value - lower.value <= 1i128),
+        _ -> false
+    }
+}
+
+machine branches_contradict(
+    first: |branch_bounds|::Branch,
+    first_pos: bool8,
+    second: |branch_bounds|::Branch,
+    second_pos: bool8
+) -> bool8 {
+    transition {
+        first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.case_subject != 0u32 && first.case_subject == second.case_subject ->
+            (first.variant == second.variant && first_pos != second_pos) || (first_pos && second_pos && first.variant != second.variant),
+        _ -> {
+            let fa: ScalarBranchFact = extract_scalar_branch_fact(first, first_pos);
+            let fb: ScalarBranchFact = extract_scalar_branch_fact(second, second_pos);
+            match {
+                !fa.valid || !fb.valid || fa.local == 0u32 || fa.local != fb.local -> false,
+                fa.op == |lpir|::OP_EQ -> eq_contradicts_fact(fa.value, fb),
+                fb.op == |lpir|::OP_EQ -> eq_contradicts_fact(fb.value, fa),
+                fa.op == |lpir|::OP_NE || fb.op == |lpir|::OP_NE -> false,
+                _ -> upper_contradicts_lower(fa, fb) || upper_contradicts_lower(fb, fa)
+            }
+        }
+    }
+}
+
+machine edge_contradicts_branch(
+    pred_pos: @|branch_bounds|::BlockSet,
+    pred_neg: @|branch_bounds|::BlockSet,
+    target: |branch_bounds|::Branch,
+    target_pos: bool8,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    slot: u64,
+    limit: u64
+) -> bool8
+    requires limit <= workspace.branches.length
+    terminates by limit -| slot {
+    transition slot >= limit {
+        true -> false,
+        false -> {
+            let branch: |branch_bounds|::Branch = workspace.branches[slot];
+            let conflict: bool8 = (|branch_bounds|::has_block(pred_pos, slot) && branches_contradict(branch, true, target, target_pos)) || (|branch_bounds|::has_block(
+                pred_neg,
+                slot
+            ) && branches_contradict(branch, false, target, target_pos));
+            transition conflict {
+                true -> true,
+                false -> edge_contradicts_branch(pred_pos, pred_neg, target, target_pos, workspace, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine find_correlated_join(
+    slot: u64,
+    entry_local_slot: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    steps: u64
+) -> u64
+    requires slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    terminates by steps {
+    let begin: u64 = workspace.pred_offsets[slot];
+    let end: u64 = workspace.pred_offsets[slot + 1u64];
+    transition {
+        slot == entry_local_slot || begin > end || end > |check_workspace|::MAX_MACHINE_EDGES -> |check_workspace|::MAX_MACHINE_BLOCKS,
+        end - begin >= 2u64 -> slot,
+        steps == 0u64 || end - begin != 1u64 || begin >= workspace.pred_sources.length -> |check_workspace|::MAX_MACHINE_BLOCKS,
+        _ -> {
+            let parent: u64 = workspace.pred_sources[begin];
+            transition parent < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[parent] {
+                true -> find_correlated_join(parent, entry_local_slot, workspace, steps - 1u64),
+                false -> |check_workspace|::MAX_MACHINE_BLOCKS
+            }
+        }
+    }
+}
+
+machine intersect_feasible_grandparents(
+    edge_index: u64,
+    pred_end: u64,
+    join_dest: u64,
+    target: |branch_bounds|::Branch,
+    target_pos: bool8,
+    state: CorrelatedFacts,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> CorrelatedFacts
+    requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
+    requires join_dest > 0u64 && join_dest <= |check_workspace|::MAX_MACHINE_BLOCKS
+    terminates by pred_end - edge_index {
+    transition edge_index >= pred_end {
+        true -> state,
+        false -> {
+            let gp: u64 = workspace.pred_sources[edge_index];
+            transition gp >= |check_workspace|::MAX_MACHINE_BLOCKS || !workspace.block_checked[gp] {
+                true -> CorrelatedFacts { ok: false, .. },
+                false -> {
+                    let parent: |check_workspace|::Dominators = workspace.dominators[gp];
+                    let branch: |branch_bounds|::Branch = workspace.branches[gp];
+                    let gp_pos: |branch_bounds|::BlockSet = match branch.positive == join_dest {
+                        true -> |branch_bounds|::include(parent.positive, gp),
+                        false -> parent.positive
+                    };
+                    let gp_neg: |branch_bounds|::BlockSet = match branch.negative == join_dest {
+                        true -> |branch_bounds|::include(parent.negative, gp),
+                        false -> parent.negative
+                    };
+                    let raw_limit: u64 = match gp_pos.limit > gp_neg.limit {
+                        true -> gp_pos.limit,
+                        false -> gp_neg.limit
+                    };
+                    let limit: u64 = match raw_limit < workspace.branches.length {
+                        true -> raw_limit,
+                        false -> workspace.branches.length
+                    };
+                    let infeasible: bool8 = edge_contradicts_branch(@gp_pos, @gp_neg, target, target_pos, workspace, 0u64, limit);
+                    let next_state: CorrelatedFacts = match infeasible {
+                        true -> CorrelatedFacts {
+                                ok: state.ok,
+                                pruned: true,
+                                has_live: state.has_live,
+                                positive: state.positive,
+                                negative: state.negative
+                            },
+                        false ->
+                            match state.has_live {
+                                true ->
+                                    CorrelatedFacts {
+                                        ok: state.ok,
+                                        pruned: state.pruned,
+                                        has_live: true,
+                                        positive: |branch_bounds|::intersect(state.positive, gp_pos),
+                                        negative: |branch_bounds|::intersect(state.negative, gp_neg)
+                                    },
+                                false -> CorrelatedFacts {
+                                        ok: state.ok,
+                                        pruned: state.pruned,
+                                        has_live: true,
+                                        positive: gp_pos,
+                                        negative: gp_neg
+                                    }
+                            }
+                    };
+                    intersect_feasible_grandparents(edge_index + 1u64, pred_end, join_dest, target, target_pos, next_state, workspace)
+                }
+            }
+        }
+    }
+}
+
+machine include_branch_chain(
+    slot: u64,
+    stop_slot: u64,
+    pos_set: |branch_bounds|::BlockSet,
+    neg_set: |branch_bounds|::BlockSet,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    steps: u64
+) -> CorrelatedFacts
+    requires slot < |check_workspace|::MAX_MACHINE_BLOCKS
+    terminates by steps {
+    let begin: u64 = workspace.pred_offsets[slot];
+    let end: u64 = workspace.pred_offsets[slot + 1u64];
+    transition slot == stop_slot || steps == 0u64 || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
+        true -> CorrelatedFacts {
+                ok: true,
+                pruned: true,
+                has_live: true,
+                positive: pos_set,
+                negative: neg_set
+            },
+        false -> {
+            let parent: u64 = workspace.pred_sources[begin];
+            transition parent >= |check_workspace|::MAX_MACHINE_BLOCKS {
+                true -> CorrelatedFacts { ok: false, .. },
+                false -> {
+                    let branch: |branch_bounds|::Branch = workspace.branches[parent];
+                    let dest: u64 = slot + 1u64;
+                    let next_pos: |branch_bounds|::BlockSet = match branch.positive == dest {
+                        true -> |branch_bounds|::include(pos_set, parent),
+                        false -> pos_set
+                    };
+                    let next_neg: |branch_bounds|::BlockSet = match branch.negative == dest {
+                        true -> |branch_bounds|::include(neg_set, parent),
+                        false -> neg_set
+                    };
+                    include_branch_chain(parent, stop_slot, next_pos, next_neg, workspace, steps - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine apply_correlated_join(
+    block_local_slot: u64,
+    join_slot: u64,
+    mid_branch: |branch_bounds|::Branch,
+    is_pos: bool8,
+    common: |check_workspace|::Dominators,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> |check_workspace|::Dominators
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && join_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    let j_begin: u64 = workspace.pred_offsets[join_slot];
+    let j_end: u64 = workspace.pred_offsets[join_slot + 1u64];
+    transition j_begin >= j_end || j_end > |check_workspace|::MAX_MACHINE_EDGES {
+        true -> common,
+        false -> {
+            let seed: CorrelatedFacts = CorrelatedFacts { ok: true, .. };
+            let reduced: CorrelatedFacts = intersect_feasible_grandparents(j_begin, j_end, join_slot + 1u64, mid_branch, is_pos, seed, workspace);
+            transition !reduced.ok || !reduced.pruned || !reduced.has_live {
+                true -> common,
+                false -> {
+                    let chained: CorrelatedFacts = include_branch_chain(block_local_slot, join_slot, reduced.positive, reduced.negative, workspace, 5u64);
+                    match chained.ok {
+                        true ->
+                            |check_workspace|::Dominators {
+                                blocks: common.blocks,
+                                positive: chained.positive,
+                                negative: chained.negative,
+                                effect: common.effect,
+                                correlated: true
+                            },
+                        false -> common
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refine_correlated_dominators(
+    block_local_slot: u64,
+    entry_local_slot: u64,
+    begin: u64,
+    end: u64,
+    common: |check_workspace|::Dominators,
+    workspace: @|check_workspace|::MachineCheckWorkspace
+) -> |check_workspace|::Dominators
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition block_local_slot == entry_local_slot || begin >= end || end - begin != 1u64 || begin >= workspace.pred_sources.length || end > |check_workspace|::MAX_MACHINE_EDGES {
+        true -> common,
+        false -> {
+            let mid: u64 = workspace.pred_sources[begin];
+            transition mid == entry_local_slot || mid >= |check_workspace|::MAX_MACHINE_BLOCKS || !workspace.block_checked[mid] {
+                true -> common,
+                false -> {
+                    let mid_branch: |branch_bounds|::Branch = workspace.branches[mid];
+                    let destination: u64 = block_local_slot + 1u64;
+                    let is_pos: bool8 = mid_branch.positive == destination;
+                    let is_neg: bool8 = mid_branch.negative == destination;
+                    let usable: bool8 = is_pos != is_neg && (mid_branch.op == |lpir|::OP_CASE_TEST || extract_scalar_branch_fact(mid_branch, is_pos).valid);
+                    transition !usable {
+                        true -> common,
+                        false -> {
+                            let join_slot: u64 = find_correlated_join(mid, entry_local_slot, workspace, 4u64);
+                            transition join_slot >= |check_workspace|::MAX_MACHINE_BLOCKS {
+                                true -> common,
+                                false -> apply_correlated_join(block_local_slot, join_slot, mid_branch, is_pos, common, workspace)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine narrow_local_by_branch(
+    program: @|lpir|::LoweredProgram,
+    local_start: u64,
+    local_end: u64,
+    branch: |branch_bounds|::Branch,
+    target: u64,
+    local_id: u32,
+    states: @mutable |check_workspace|::LocalStateTable
+) {
+    let slot: u64 = (local_id as u64) -| 1u64;
+    match local_id != 0u32 && slot >= local_start && slot < local_end && slot < program.locals.length && slot < states.initialized.length && states.initialized[slot]
+            && !program.locals[slot].is_mutable {
+        true -> {
+            states.ranges[slot] = |branch_bounds|::narrow(branch, target, local_id as u64, states.ranges[slot]);
+        },
+        false -> {}
+    };
+}
+
+machine narrow_locals_from_branch(
+    program: @|lpir|::LoweredProgram,
+    local_start: u64,
+    local_end: u64,
+    branch: |branch_bounds|::Branch,
+    target: u64,
+    states: @mutable |check_workspace|::LocalStateTable
+) {
+    narrow_local_by_branch(program, local_start, local_end, branch, target, branch.left.local, states);
+    narrow_local_by_branch(program, local_start, local_end, branch, target, branch.right.local, states);
+    match branch.alt_valid {
+        true -> {
+            narrow_local_by_branch(program, local_start, local_end, branch, target, branch.alt_left.local, states);
+            narrow_local_by_branch(program, local_start, local_end, branch, target, branch.alt_right.local, states);
+        },
+        false -> {}
+    };
+}
+
+machine narrow_correlated_locals_step(
+    program: @|lpir|::LoweredProgram,
+    local_start: u64,
+    local_end: u64,
+    pos_set: @|branch_bounds|::BlockSet,
+    neg_set: @|branch_bounds|::BlockSet,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable,
+    slot: u64,
+    limit: u64
+)
+    requires limit <= workspace.branches.length
+    terminates by limit -| slot {
+    transition slot >= limit {
+        true -> {},
+        false -> {
+            let branch: |branch_bounds|::Branch = workspace.branches[slot];
+            match |branch_bounds|::has_block(pos_set, slot) {
+                true -> narrow_locals_from_branch(program, local_start, local_end, branch, branch.positive, states),
+                false -> {}
+            };
+            match |branch_bounds|::has_block(neg_set, slot) {
+                true -> narrow_locals_from_branch(program, local_start, local_end, branch, branch.negative, states),
+                false -> {}
+            };
+            narrow_correlated_locals_step(program, local_start, local_end, pos_set, neg_set, workspace, states, slot + 1u64, limit)
+        }
+    }
+}
+
+machine narrow_correlated_locals(
+    program: @|lpir|::LoweredProgram,
+    local_start: u64,
+    local_count: u64,
+    block_local_slot: u64,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    states: @mutable |check_workspace|::LocalStateTable
+)
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    transition !workspace.dominators[block_local_slot].correlated {
+        true -> {},
+        false -> {
+            let dom: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
+            let raw_limit: u64 = match dom.positive.limit > dom.negative.limit {
+                true -> dom.positive.limit,
+                false -> dom.negative.limit
+            };
+            let limit: u64 = match raw_limit < workspace.branches.length {
+                true -> raw_limit,
+                false -> workspace.branches.length
+            };
+            let local_end: u64 = local_start +| local_count;
+            narrow_correlated_locals_step(program, local_start, local_end, @dom.positive, @dom.negative, workspace, states, 0u64, limit)
+        }
+    }
+}
+
 machine compute_block_dominators(
     block_local_slot: u64,
     entry_local_slot: u64,
@@ -12,15 +479,17 @@ machine compute_block_dominators(
     requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS && entry_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
     let begin: u64 = workspace.pred_offsets[block_local_slot];
     let end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
-    let common: |check_workspace|::Dominators = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+    let base: |check_workspace|::Dominators = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
         true -> intersect_predecessors(begin, end, block_local_slot + 1u64, false, |check_workspace|::Dominators { .. }, workspace),
         false -> |check_workspace|::Dominators { .. }
     };
+    let common: |check_workspace|::Dominators = refine_correlated_dominators(block_local_slot, entry_local_slot, begin, end, base, workspace);
     |check_workspace|::Dominators {
         blocks: |branch_bounds|::include(common.blocks, block_local_slot),
         positive: common.positive,
         negative: common.negative,
-        effect: common.effect
+        effect: common.effect,
+        correlated: common.correlated
     }
 
     machine intersect_predecessors(
@@ -56,13 +525,16 @@ machine compute_block_dominators(
                                     blocks: |branch_bounds|::intersect(intersection.blocks, parent.blocks),
                                     positive: |branch_bounds|::intersect(intersection.positive, positive),
                                     negative: |branch_bounds|::intersect(intersection.negative, negative),
-                                    effect: |projection_bounds|::join(intersection.effect, parent.effect, destination)
+                                    effect: |projection_bounds|::join(intersection.effect, parent.effect, destination),
+                                    correlated: false
                                 },
-                            false -> |check_workspace|::Dominators {
+                            false ->
+                                |check_workspace|::Dominators {
                                     blocks: parent.blocks,
                                     positive: positive,
                                     negative: negative,
-                                    effect: parent.effect
+                                    effect: parent.effect,
+                                    correlated: false
                                 }
                         };
                         intersect_predecessors(edge_index + 1u64, pred_end, destination, true, common, workspace)
