@@ -45,141 +45,161 @@ pub(crate) struct AcceptedProgram<'a> {
 
 impl<'program> AcceptedProgram<'program> {
     pub(crate) fn advisories(&self) -> Vec<Diagnostic> {
-        let impossible_arms = self.impossible_arms();
-        let located = |diagnostic: Diagnostic, origin: SourceOrigin| match origin {
-            SourceOrigin::Authored(span) => diagnostic.with_source_span(span),
-            SourceOrigin::Unpositioned(_) => diagnostic,
-        };
-        let mut advisories = Vec::new();
-        for (machine, unreachable) in self.elaboration.unreachable_statements() {
-            let owner = describe::owner(self.elaboration.names.get(machine), unreachable.call);
-            advisories.push(located(
+        let impossible_arms = impossible_arms_for(self.elaboration, |machine| {
+            self.discharge
+                .machines
+                .get(machine)
+                .map(|discharge| &discharge.branch_warnings)
+        });
+        format_advisories(self.elaboration, impossible_arms)
+    }
+
+    pub(crate) fn advisories_from_warnings(
+        elaboration: &'program Elaboration,
+        warnings: &'program arena::IdTable<MachineId, crate::reports::branch_warnings::Deferred>,
+    ) -> Vec<Diagnostic> {
+        let impossible_arms = impossible_arms_for(elaboration, |machine| warnings.get(machine));
+        format_advisories(elaboration, impossible_arms)
+    }
+}
+
+fn format_advisories(
+    elaboration: &Elaboration,
+    impossible_arms: Vec<(MachineId, &[Branch], &[ImpossibleArm])>,
+) -> Vec<Diagnostic> {
+    let located = |diagnostic: Diagnostic, origin: SourceOrigin| match origin {
+        SourceOrigin::Authored(span) => diagnostic.with_source_span(span),
+        SourceOrigin::Unpositioned(_) => diagnostic,
+    };
+    let mut advisories = Vec::new();
+    for (machine, unreachable) in elaboration.unreachable_statements() {
+        let owner = describe::owner(elaboration.names.get(machine), unreachable.call);
+        advisories.push(located(
                 Diagnostic::warning(format!(
                     "unreachable statement in {owner}: the preceding expression never completes normally"
                 )),
                 unreachable.statement,
             ));
+        advisories.push(located(
+            Diagnostic::note("this expression cannot complete normally"),
+            unreachable.call,
+        ));
+    }
+    // Each authored arm no arrival can take is one warning at its
+    // condition, naming the arm and the premises the condition
+    // contradicts (state_contracts.md, "Unreachable branches": "The
+    // diagnostic identifies the branch condition and the conflicting
+    // premises").
+    for (machine, branches, impossible) in impossible_arms {
+        if impossible.is_empty() {
+            continue;
+        }
+        let names = elaboration.names.get(machine);
+        for (branch, impossible) in impossible_authored_arms(branches, impossible) {
+            let arm = match (names, branch.arm) {
+                (Some(names), SourceOrigin::Authored(span)) => names.arm(span).map(str::to_owned),
+                _ => None,
+            }
+            .unwrap_or_else(|| String::from("an arm"));
+            let owner = describe::owner(names, branch.condition);
+            let premises: Vec<String> = impossible
+                .premises
+                .iter()
+                .map(|premise| describe::premise(elaboration, machine, *premise))
+                .collect();
+            let reason = if premises.is_empty() {
+                String::from("its condition can never hold")
+            } else {
+                format!(
+                    "its condition contradicts the facts in force here: {}",
+                    premises.join(", ")
+                )
+            };
             advisories.push(located(
-                Diagnostic::note("this expression cannot complete normally"),
-                unreachable.call,
+                Diagnostic::warning(format!(
+                    "unreachable branch: {arm} in {owner} can never run; {reason}"
+                )),
+                branch.condition,
             ));
         }
-        // Each authored arm no arrival can take is one warning at its
-        // condition, naming the arm and the premises the condition
-        // contradicts (state_contracts.md, "Unreachable branches": "The
-        // diagnostic identifies the branch condition and the conflicting
-        // premises").
-        for (machine, branches, impossible) in impossible_arms {
-            if impossible.is_empty() {
-                continue;
-            }
-            let names = self.elaboration.names.get(machine);
-            for (branch, impossible) in impossible_authored_arms(branches, impossible) {
-                let arm = match (names, branch.arm) {
-                    (Some(names), SourceOrigin::Authored(span)) => {
-                        names.arm(span).map(str::to_owned)
-                    }
-                    _ => None,
-                }
-                .unwrap_or_else(|| String::from("an arm"));
-                let owner = describe::owner(names, branch.condition);
-                let premises: Vec<String> = impossible
-                    .premises
-                    .iter()
-                    .map(|premise| describe::premise(self.elaboration, machine, *premise))
-                    .collect();
-                let reason = if premises.is_empty() {
-                    String::from("its condition can never hold")
-                } else {
-                    format!(
-                        "its condition contradicts the facts in force here: {}",
-                        premises.join(", ")
-                    )
-                };
-                advisories.push(located(
-                    Diagnostic::warning(format!(
-                        "unreachable branch: {arm} in {owner} can never run; {reason}"
-                    )),
-                    branch.condition,
-                ));
-            }
-        }
-        // A `_` arm after arms naming every declared case of the subject is
-        // an authored branch no arrival takes: lowering left it out, and it
-        // is one warning at the arm (state_contracts.md, "Unreachable
-        // branches").
-        for (machine, arm) in self.elaboration.dead_wildcards() {
-            let owner = describe::owner(self.elaboration.names.get(machine), arm);
-            advisories.push(located(
+    }
+    // A `_` arm after arms naming every declared case of the subject is
+    // an authored branch no arrival takes: lowering left it out, and it
+    // is one warning at the arm (state_contracts.md, "Unreachable
+    // branches").
+    for (machine, arm) in elaboration.dead_wildcards() {
+        let owner = describe::owner(elaboration.names.get(machine), arm);
+        advisories.push(located(
                 Diagnostic::warning(format!(
                     "unreachable branch: the `_` arm in {owner} can never run; an earlier arm names every declared case"
                 )),
                 arm,
             ));
-        }
-        for (_, names) in self.elaboration.names.iter() {
-            for (arm, earlier) in &names.shadowed_patterns {
-                advisories.push(Diagnostic::warning(
-                    "unreachable branch: an earlier unconditional pattern already matches this arm"
-                ).with_source_span(*arm));
-                advisories.push(
-                    Diagnostic::note("this earlier pattern already matches these values")
-                        .with_source_span(*earlier),
-                );
-            }
-        }
-        advisories
     }
+    for (_, names) in elaboration.names.iter() {
+        for (arm, earlier) in &names.shadowed_patterns {
+            advisories.push(
+                Diagnostic::warning(
+                    "unreachable branch: an earlier unconditional pattern already matches this arm",
+                )
+                .with_source_span(*arm),
+            );
+            advisories.push(
+                Diagnostic::note("this earlier pattern already matches these values")
+                    .with_source_span(*earlier),
+            );
+        }
+    }
+    advisories
+}
 
-    /// The impossible arms of each authored machine with branches, in machine
-    /// order. Each machine runs its own refutation searches over its own
-    /// deferred inputs, and a large program has about a thousand of them, so
-    /// the searches run on the invocation's workers. Outside a budget they
-    /// stay on this thread: Rayon's global pool has small stacks.
-    fn impossible_arms(&self) -> Vec<(MachineId, &'program [Branch], &'program [ImpossibleArm])> {
-        let (elaboration, discharge): (&'program Elaboration, &'program Discharge) =
-            (self.elaboration, self.discharge);
-        let search = |(machine, branches): (MachineId, &'program [Branch])| {
-            let discharge = discharge.machines.get(machine)?;
-            let tables = elaboration.tables.machines.get(machine)?;
-            let lowered = elaboration.module.machine(machine)?;
-            // Advisory searches count toward no verdict, so their activity
-            // is not reported.
-            let mut activity = crate::ProofSearchActivity::default();
-            let impossible =
-                discharge
-                    .branch_warnings
-                    .materialize(lowered, tables, branches, &mut activity);
-            Some((machine, branches, impossible))
-        };
-        let machines: Vec<_> = self.elaboration.authored_branches().collect();
-        if worker_budget::current_workers() == 1 || machines.len() < 2 {
-            return machines.into_iter().filter_map(search).collect();
-        }
-        use worker_budget::prelude::*;
-        // Schedule machines with the most branches first so tail stragglers
-        // start immediately, then restore original machine order.
-        let mut order: Vec<usize> = (0..machines.len()).collect();
-        order.sort_unstable_by_key(|&idx| {
-            let (machine_id, branches) = machines[idx];
-            let blocks = elaboration
-                .module
-                .machine(machine_id)
-                .map_or(1, |lowered| lowered.blocks.len().max(1));
-            std::cmp::Reverse(branches.len().saturating_mul(blocks))
-        });
-        let searched: Vec<_> = order
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|idx| (idx, search(machines[idx])))
-            .collect();
-        let mut ordered: Vec<Option<(MachineId, &'program [Branch], &'program [ImpossibleArm])>> =
-            vec![None; machines.len()];
-        for (idx, result) in searched {
-            ordered[idx] = result;
-        }
-        ordered.into_iter().flatten().collect()
+/// The impossible arms of each authored machine with branches, in machine
+/// order. Each machine runs its own refutation searches over its own
+/// deferred inputs, and a large program has about a thousand of them, so
+/// the searches run on the invocation's workers. Outside a budget they
+/// stay on this thread: Rayon's global pool has small stacks.
+fn impossible_arms_for<'program>(
+    elaboration: &'program Elaboration,
+    warnings_for: impl Fn(MachineId) -> Option<&'program crate::reports::branch_warnings::Deferred>
+    + Sync,
+) -> Vec<(MachineId, &'program [Branch], &'program [ImpossibleArm])> {
+    let search = |(machine, branches): (MachineId, &'program [Branch])| {
+        let warnings = warnings_for(machine)?;
+        let tables = elaboration.tables.machines.get(machine)?;
+        let lowered = elaboration.module.machine(machine)?;
+        // Advisory searches count toward no verdict, so their activity
+        // is not reported.
+        let mut activity = crate::ProofSearchActivity::default();
+        let impossible = warnings.materialize(lowered, tables, branches, &mut activity);
+        Some((machine, branches, impossible))
+    };
+    let machines: Vec<_> = elaboration.authored_branches().collect();
+    if worker_budget::current_workers() == 1 || machines.len() < 2 {
+        return machines.into_iter().filter_map(search).collect();
     }
+    use worker_budget::prelude::*;
+    // Schedule machines with the most branches first so tail stragglers
+    // start immediately, then restore original machine order.
+    let mut order: Vec<usize> = (0..machines.len()).collect();
+    order.sort_unstable_by_key(|&idx| {
+        let (machine_id, branches) = machines[idx];
+        let blocks = elaboration
+            .module
+            .machine(machine_id)
+            .map_or(1, |lowered| lowered.blocks.len().max(1));
+        std::cmp::Reverse(branches.len().saturating_mul(blocks))
+    });
+    let searched: Vec<_> = order
+        .into_par_iter()
+        .with_max_len(1)
+        .map(|idx| (idx, search(machines[idx])))
+        .collect();
+    let mut ordered: Vec<Option<(MachineId, &'program [Branch], &'program [ImpossibleArm])>> =
+        vec![None; machines.len()];
+    for (idx, result) in searched {
+        ordered[idx] = result;
+    }
+    ordered.into_iter().flatten().collect()
 }
 
 /// A separate invocation entry and a loop head can lower the same source arm

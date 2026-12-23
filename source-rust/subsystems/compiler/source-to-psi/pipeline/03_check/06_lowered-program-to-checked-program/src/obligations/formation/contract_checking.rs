@@ -263,53 +263,72 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
                 )));
             }
         };
-        // A record formal, result or field in a domain is a contract of the
-        // lowered form, judged here before anything is inferred from it.
-        use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
-        let generic_shape_result = {
-            let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
-            #[cfg(feature = "publication-profile")]
-            let _sample = crate::reports::profile::QUALIFY.start(elaboration.module.machines.len());
-            // The static conformance questions bind exact lowered members.
-            // Only an inventory may check them as independent requirement roots.
-            let mut review_members = Vec::new();
-            if elaboration.purpose == terminal_check_tables::program::PublicationPurpose::PackageReview
-                && elaboration.module.entry.is_none()
-            {
-                for question in &elaboration.static_conformances {
-                    if let Some(provider) = &question.provider
-                        && let terminal_check_tables::contracts::StaticImplementation::Machine(body) =
-                            question.implementation
-                    {
-                        review_members.push((provider.boundary, body));
+        // Run the independent read-only write-frame check alongside generic
+        // shape validation and module contract formation. Exact refusal
+        // precedence is preserved below.
+        let run_shape_and_formation = || {
+            use terminal_semantics::structural_qualifications::validate_generic_shape_with_memberships_all;
+            let generic_shape_result = {
+                let _sub = monitor.phase("prepare_contract_checking/structural_qualifications");
+                #[cfg(feature = "publication-profile")]
+                let _sample =
+                    crate::reports::profile::QUALIFY.start(elaboration.module.machines.len());
+                // The static conformance questions bind exact lowered members.
+                // Only an inventory may check them as independent requirement roots.
+                let mut review_members = Vec::new();
+                if elaboration.purpose
+                    == terminal_check_tables::program::PublicationPurpose::PackageReview
+                    && elaboration.module.entry.is_none()
+                {
+                    for question in &elaboration.static_conformances {
+                        if let Some(provider) = &question.provider
+                            && let terminal_check_tables::contracts::StaticImplementation::Machine(
+                                body,
+                            ) = question.implementation
+                        {
+                            review_members.push((provider.boundary, body));
+                        }
                     }
                 }
+                validate_generic_shape_with_memberships_all(
+                    &memberships,
+                    &elaboration.static_reach_parameters,
+                    &elaboration.witness_boundary_conformances,
+                    &elaboration.private_helpers,
+                    &review_members,
+                )
+            };
+            drop(memberships);
+            match generic_shape_result {
+                Ok(()) => {
+                    let _sub = monitor.phase("prepare_contract_checking/formation_module");
+                    Ok(module(
+                        &elaboration.module,
+                        &elaboration.predicate_sources,
+                        activity,
+                    ))
+                }
+                Err(errors) => Err(Ok(errors)),
             }
-            validate_generic_shape_with_memberships_all(
-                &memberships,
-                &elaboration.static_reach_parameters,
-                &elaboration.witness_boundary_conformances,
-                &elaboration.private_helpers,
-                &review_members,
-            )
         };
-        drop(memberships);
-        match generic_shape_result {
-            Ok(()) => {
-                let _sub = monitor.phase("prepare_contract_checking/formation_module");
-                Ok(module(
-                    &elaboration.module,
-                    &elaboration.predicate_sources,
-                    activity,
-                ))
-            }
-            Err(errors) => Err(Ok(errors)),
+        let run_write_frames = || {
+            let _sub = monitor.phase("prepare_contract_checking/write_frames");
+            terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module)
+        };
+        let (formation_res, write_frames_res) = if worker_budget::current_workers() > 1 {
+            worker_budget::join(run_shape_and_formation, run_write_frames)
+        } else {
+            (run_shape_and_formation(), run_write_frames())
+        };
+        match formation_res {
+            Ok(formed) => Ok((formed, write_frames_res)),
+            Err(error) => Err(error),
         }
     });
-    let formation_result = match formation_result {
-        Ok(formed) => Ok(formed),
+    let (formation_result, write_frames_result) = match formation_result {
+        Ok((formed, write_frames_res)) => (Ok(formed), write_frames_res),
         Err(Err(refusal)) => return Err(refusal),
-        Err(Ok(errors)) => Err(errors),
+        Err(Ok(errors)) => (Err(errors), Ok(())),
     };
     formation_result.map_err(|errors| {
         let mut iter = errors
@@ -328,20 +347,15 @@ pub(crate) fn prepare_contract_checking_collecting<'source>(
     // writes. Check every published frame before summaries or knowledge can
     // use it. Low-level proof reconstruction still states a conditional
     // judgment; this whole-module route owns admission of those premises.
-    {
-        let _sub = monitor.phase("prepare_contract_checking/write_frames");
-        terminal_semantics::borrowed_storage::validate_write_frames(&elaboration.module).map_err(
-            |error| {
-                Refusal::at(
-                    RefusalReason::ForeignIdentity,
-                    error
-                        .machine
-                        .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
-                    error.detail,
-                )
-            },
-        )?;
-    }
+    write_frames_result.map_err(|error| {
+        Refusal::at(
+            RefusalReason::ForeignIdentity,
+            error
+                .machine
+                .map_or(terminal_check_tables::RefusalSite::Program, Into::into),
+            error.detail,
+        )
+    })?;
     // Every later stage can add logical requirements or guarantees. The
     // instructions, storage paths, descriptor signatures and write frames
     // used to locate a read or write are already fixed here.
