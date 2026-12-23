@@ -229,6 +229,31 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
     resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
 ) -> usize {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if !bytes.starts_with(b"\xEF\xBB\xBF") {
+        let _ = (
+            fast_kind_128,
+            wide_fast_kind_128,
+            first_prefix_mask_128,
+            second_prefix_mask_128,
+            fast_simd_kinds,
+        );
+        // SAFETY: NEON is mandatory on AArch64.
+        return unsafe {
+            crate::simd_neon_pass2::compact_and_fill_non_trivia_with_ends_neon(
+                bytes,
+                starts_masks,
+                non_trivia_masks,
+                non_trivia_count,
+                starts,
+                ends,
+                kinds,
+                resolve_fast,
+                resolve_special,
+            )
+        };
+    }
+
     #[cfg(target_arch = "x86_64")]
     if !bytes.starts_with(b"\xEF\xBB\xBF")
         && std::is_x86_feature_detected!("avx512vbmi2")
@@ -739,6 +764,35 @@ pub(crate) fn scan_fast_run_aarch64(
     // SAFETY: `full_chunks * 64 <= bytes.len()` and `starts_masks` has capacity for at least
     // `full_chunks` `u64`s.
     unsafe { aarch64_impl::scan_fast_run_aarch64(source, full_chunks, out_ptr, state) }
+}
+
+/// Runs the AArch64 Stage-1 loop emitting paired `starts_masks` and `non_trivia_masks`
+/// (with whitespace and `//` comment starts cleared in NEON registers) starting at `state.chunk_idx`.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+pub(crate) fn scan_fast_run_aarch64_with_non_trivia(
+    source: &str,
+    full_chunks: usize,
+    starts_masks: &mut Vec<u64>,
+    non_trivia_masks: &mut Vec<u64>,
+    state: &mut FastScanState,
+) -> bool {
+    assert!(full_chunks * 64 <= source.len());
+    assert!(full_chunks <= starts_masks.capacity());
+    assert!(full_chunks <= non_trivia_masks.capacity());
+    let out_ptr = starts_masks.as_mut_ptr();
+    let non_trivia_ptr = non_trivia_masks.as_mut_ptr();
+    // SAFETY: `full_chunks * 64 <= source.len()` and both mask buffers have capacity for at least
+    // `full_chunks` `u64`s.
+    unsafe {
+        aarch64_impl::scan_fast_run_aarch64_with_non_trivia(
+            source,
+            full_chunks,
+            out_ptr,
+            non_trivia_ptr,
+            state,
+        )
+    }
 }
 
 /// Runs the branchless `pmull` (`vmull_p64`) string & `//` line-comment AArch64 Stage-1 loop
@@ -1582,6 +1636,7 @@ mod aarch64_impl {
         CheckRadix {
             chunk_start: usize,
             starts: u64,
+            non_trivia: u64,
             next_previous_byte_class: u8,
             next_prev_in_string: u64,
             next_prev_escaped: u64,
@@ -1608,11 +1663,12 @@ mod aarch64_impl {
     ///   `//` line comments (including `// "quoted"` comments and a whitespace-only fast path),
     ///   and single `/` division/policy operators (`/`, `/=`, `/%`, `/!`, `/|`) in-register.
     #[inline(never)]
-    unsafe fn scan_run_neon_leaf(
+    unsafe fn scan_run_neon_leaf<const WITH_NON_TRIVIA: bool>(
         bytes_ptr: *const u8,
         source_len: usize,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> NeonLeafExit {
         unsafe {
@@ -1652,6 +1708,7 @@ mod aarch64_impl {
             let mut prev_f = vdupq_n_u8(init_prev_f);
             let mut chunk_idx = state.chunk_idx;
             let mut token_count = state.token_count;
+            let mut non_trivia_count = state.non_trivia_count;
 
             let mut prev_in_string = state.prev_in_string;
             let mut prev_escaped = state.prev_escaped;
@@ -1688,6 +1745,11 @@ mod aarch64_impl {
                         let p0 = vandq_u8(ext_f0, s0);
                         let nc0 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c0, ext_c0), v03), p0), zero);
                         let bm0 = vandq_u8(nc0, bit_mask);
+                        let ws_bm0 = if WITH_NON_TRIVIA {
+                            vandq_u8(vtstq_u8(c0, v01), bit_mask)
+                        } else {
+                            zero
+                        };
                         let mut ov_acc = vminq_u8(p0, vextq_u8::<15>(zero, p0));
                         let mut p_acc = p0;
                         let mut flt_acc = vorrq_u8(vandq_u8(f0, ext_c0), vandq_u8(ext_f0, c0));
@@ -1702,6 +1764,11 @@ mod aarch64_impl {
                         let p1 = vandq_u8(ext_f1, s1);
                         let nc1 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c1, ext_c1), v03), p1), zero);
                         let sum01 = vpaddq_u8(bm0, vandq_u8(nc1, bit_mask));
+                        let ws_sum01 = if WITH_NON_TRIVIA {
+                            vpaddq_u8(ws_bm0, vandq_u8(vtstq_u8(c1, v01), bit_mask))
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p1, vextq_u8::<15>(p0, p1)));
                         p_acc = vorrq_u8(p_acc, p1);
                         flt_acc = vorrq_u8(
@@ -1728,6 +1795,11 @@ mod aarch64_impl {
                         let p2 = vandq_u8(ext_f2, s2);
                         let nc2 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c2, ext_c2), v03), p2), zero);
                         let bm2 = vandq_u8(nc2, bit_mask);
+                        let ws_bm2 = if WITH_NON_TRIVIA {
+                            vandq_u8(vtstq_u8(c2, v01), bit_mask)
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p2, vextq_u8::<15>(p1, p2)));
                         p_acc = vorrq_u8(p_acc, p2);
                         flt_acc = vorrq_u8(
@@ -1745,6 +1817,11 @@ mod aarch64_impl {
                         let p3 = vandq_u8(ext_f3, s3);
                         let nc3 = vceqq_u8(vorrq_u8(vandq_u8(vandq_u8(c3, ext_c3), v03), p3), zero);
                         let sum23 = vpaddq_u8(bm2, vandq_u8(nc3, bit_mask));
+                        let ws_sum23 = if WITH_NON_TRIVIA {
+                            vpaddq_u8(ws_bm2, vandq_u8(vtstq_u8(c3, v01), bit_mask))
+                        } else {
+                            zero
+                        };
                         ov_acc = vorrq_u8(ov_acc, vminq_u8(p3, vextq_u8::<15>(p2, p3)));
                         p_acc = vorrq_u8(p_acc, p3);
                         flt_acc = vorrq_u8(
@@ -1756,6 +1833,12 @@ mod aarch64_impl {
                         let sum = vpaddq_u8(sum01, sum23);
                         let sv = vpaddq_u8(sum, sum);
                         let mut starts = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(sv));
+                        let ws_mask = if WITH_NON_TRIVIA {
+                            let ws_sum = vpaddq_u8(ws_sum01, ws_sum23);
+                            vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(ws_sum, ws_sum)))
+                        } else {
+                            0
+                        };
 
                         let mut next_prev_c = vbslq_u8(nc3, c3, vandq_u8(c3, veb));
                         let mut next_prev_f = vandq_u8(f3, nc3);
@@ -1885,6 +1968,11 @@ mod aarch64_impl {
                                     exit = NeonLeafExit::CheckRadix {
                                         chunk_start,
                                         starts,
+                                        non_trivia: if WITH_NON_TRIVIA {
+                                            starts & !ws_mask
+                                        } else {
+                                            0
+                                        },
                                         next_previous_byte_class,
                                         next_prev_in_string: 0,
                                         next_prev_escaped: 0,
@@ -1899,6 +1987,11 @@ mod aarch64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws_mask;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         prev_c = next_prev_c;
                         prev_f = next_prev_f;
                         chunk_idx += 1;
@@ -1929,6 +2022,9 @@ mod aarch64_impl {
                         );
                         if vmaxvq_u8(nl_any) == 0 {
                             *out_ptr.add(chunk_idx) = 0;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             prev_c = zero;
                             prev_f = zero;
                             chunk_idx += 1;
@@ -2058,6 +2154,10 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = string_starts;
                             token_count += string_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = string_starts;
+                                non_trivia_count += string_starts.count_ones() as usize;
+                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -2200,6 +2300,7 @@ mod aarch64_impl {
                             exit = NeonLeafExit::CheckRadix {
                                 chunk_start,
                                 starts,
+                                non_trivia: if WITH_NON_TRIVIA { starts & !ws } else { 0 },
                                 next_previous_byte_class,
                                 next_prev_in_string: next_in_str,
                                 next_prev_escaped,
@@ -2225,6 +2326,11 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         if prev_in_string == 0 {
                             continue 'outer;
@@ -2291,6 +2397,13 @@ mod aarch64_impl {
                                         rem_slash &= u64::MAX << end;
                                     }
                                 } else if slash_offset == 63 {
+                                    if WITH_NON_TRIVIA
+                                        && (chunk_start + 64 >= source_len
+                                            || *bytes_ptr.add(chunk_start + 64) != b'/')
+                                    {
+                                        bail = true;
+                                        break;
+                                    }
                                     comment_starts |= 1u64 << 63;
                                     in_comment |= 1u64 << 63;
                                     next_prev_slash = 1;
@@ -2331,6 +2444,9 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = comment_starts;
                             token_count += comment_starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             if (prev_in_line_comment | prev_slash) == 0 {
                                 continue 'outer;
@@ -2365,6 +2481,9 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = starts;
                             token_count += starts.count_ones() as usize;
+                            if WITH_NON_TRIVIA {
+                                *non_trivia_ptr.add(chunk_idx) = 0;
+                            }
                             chunk_idx += 1;
                             if (prev_in_line_comment | prev_slash) == 0 {
                                 continue 'outer;
@@ -2488,6 +2607,11 @@ mod aarch64_impl {
                             exit = NeonLeafExit::CheckRadix {
                                 chunk_start,
                                 starts,
+                                non_trivia: if WITH_NON_TRIVIA {
+                                    starts & !ws & !comment_starts
+                                } else {
+                                    0
+                                },
                                 next_previous_byte_class,
                                 next_prev_in_string: 0,
                                 next_prev_escaped: 0,
@@ -2512,6 +2636,11 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia = starts & !ws & !comment_starts;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia;
+                            non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         if (prev_in_line_comment | prev_slash) == 0 {
                             continue 'outer;
@@ -2545,6 +2674,7 @@ mod aarch64_impl {
 
             state.chunk_idx = chunk_idx;
             state.token_count = token_count;
+            state.non_trivia_count = non_trivia_count;
             state.previous_byte_class = canonical_prev_class(bytes_ptr, chunk_idx, prev_raw);
             state.prev_byte = if chunk_idx > 0 {
                 *bytes_ptr.add(chunk_idx * 64 - 1)
@@ -2561,10 +2691,11 @@ mod aarch64_impl {
     }
 
     #[inline(never)]
-    unsafe fn scan_run_neon_driver(
+    unsafe fn scan_run_neon_driver<const WITH_NON_TRIVIA: bool>(
         source: &str,
         full_chunks: usize,
         out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
         unsafe {
@@ -2572,7 +2703,14 @@ mod aarch64_impl {
             let bytes_ptr = bytes.as_ptr();
             let source_len = bytes.len();
             loop {
-                match scan_run_neon_leaf(bytes_ptr, source_len, full_chunks, out_ptr, state) {
+                match scan_run_neon_leaf::<WITH_NON_TRIVIA>(
+                    bytes_ptr,
+                    source_len,
+                    full_chunks,
+                    out_ptr,
+                    non_trivia_ptr,
+                    state,
+                ) {
                     NeonLeafExit::Done | NeonLeafExit::ColdBridge => return false,
                     NeonLeafExit::CheckRadixPrev {
                         prev_chunk_start,
@@ -2587,6 +2725,7 @@ mod aarch64_impl {
                     NeonLeafExit::CheckRadix {
                         chunk_start,
                         starts,
+                        non_trivia,
                         next_previous_byte_class,
                         next_prev_in_string,
                         next_prev_escaped,
@@ -2603,6 +2742,10 @@ mod aarch64_impl {
                         }
                         *out_ptr.add(state.chunk_idx) = starts;
                         state.token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            *non_trivia_ptr.add(state.chunk_idx) = non_trivia;
+                            state.non_trivia_count += non_trivia.count_ones() as usize;
+                        }
                         state.previous_byte_class = next_previous_byte_class;
                         state.prev_byte = *bytes_ptr.add(chunk_start + 63);
                         state.prev_in_string = next_prev_in_string;
@@ -2624,7 +2767,20 @@ mod aarch64_impl {
         out_ptr: *mut u64,
         state: &mut FastScanState,
     ) -> bool {
-        unsafe { scan_run_neon_driver(source, full_chunks, out_ptr, state) }
+        unsafe {
+            scan_run_neon_driver::<false>(source, full_chunks, out_ptr, std::ptr::null_mut(), state)
+        }
+    }
+
+    #[inline(never)]
+    pub(super) unsafe fn scan_fast_run_aarch64_with_non_trivia(
+        source: &str,
+        full_chunks: usize,
+        out_ptr: *mut u64,
+        non_trivia_ptr: *mut u64,
+        state: &mut FastScanState,
+    ) -> bool {
+        unsafe { scan_run_neon_driver::<true>(source, full_chunks, out_ptr, non_trivia_ptr, state) }
     }
 
     #[inline(always)]

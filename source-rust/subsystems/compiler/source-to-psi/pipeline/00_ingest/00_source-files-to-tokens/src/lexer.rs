@@ -1180,7 +1180,12 @@ mod tests {
                     );
                 }
             };
-        let mut tiers: Vec<(&str, Option<simd::X86SimdTier>)> = vec![("scalar", None)];
+        let mut tiers: Vec<(&str, bitmask_index::NonTriviaTestTier)> =
+            vec![("scalar", bitmask_index::NonTriviaTestTier::Scalar)];
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        {
+            tiers.push(("neon", bitmask_index::NonTriviaTestTier::Neon));
+        }
         #[cfg(target_arch = "x86_64")]
         {
             if std::is_x86_feature_detected!("avx2")
@@ -1189,7 +1194,10 @@ mod tests {
                 && std::is_x86_feature_detected!("bmi1")
                 && std::is_x86_feature_detected!("popcnt")
             {
-                tiers.push(("avx2", Some(simd::X86SimdTier::Avx2)));
+                tiers.push((
+                    "avx2",
+                    bitmask_index::NonTriviaTestTier::X86(simd::X86SimdTier::Avx2),
+                ));
             }
             if std::is_x86_feature_detected!("avx512bw")
                 && std::is_x86_feature_detected!("avx512vl")
@@ -1199,7 +1207,10 @@ mod tests {
                 && std::is_x86_feature_detected!("bmi1")
                 && std::is_x86_feature_detected!("popcnt")
             {
-                tiers.push(("avx512vbmi", Some(simd::X86SimdTier::Avx512Vbmi)));
+                tiers.push((
+                    "avx512vbmi",
+                    bitmask_index::NonTriviaTestTier::X86(simd::X86SimdTier::Avx512Vbmi),
+                ));
             }
         }
         for pad in 0usize..66 {

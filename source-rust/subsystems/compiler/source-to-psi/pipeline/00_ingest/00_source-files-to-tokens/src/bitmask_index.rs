@@ -356,11 +356,19 @@ pub(crate) fn scan_unit_bitmask_and_non_trivia_into(
     starts_masks.reserve(chunk_count);
     non_trivia_masks.reserve(chunk_count);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    ))]
     let fast_scan_result =
         scan_bitmask_and_non_trivia_into_buf_fast(source, starts_masks, non_trivia_masks);
-    #[cfg(not(target_arch = "x86_64"))]
-    let fast_scan_result: Result<Option<(usize, usize)>, LexError> = Ok(None);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    let fast_scan_result: Result<Option<(usize, usize)>, LexError> = compile_error!(
+        "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+    );
 
     let scan_result = match fast_scan_result {
         Ok(None) => {
@@ -411,9 +419,19 @@ pub fn index_unit_non_trivia_bitmask_reusing<'source>(
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum NonTriviaTestTier {
+    Scalar,
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    Neon,
+    #[cfg(target_arch = "x86_64")]
+    X86(simd::X86SimdTier),
+}
+
+#[cfg(test)]
 pub(crate) fn index_unit_non_trivia_bitmask_with_tier_for_test<'source>(
     source: &'source str,
-    tier: Option<simd::X86SimdTier>,
+    tier: NonTriviaTestTier,
     scratch: &mut NonTriviaBitmaskScratch,
 ) -> Result<NonTriviaBitmaskIndex<'source>, LexError> {
     let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
@@ -438,16 +456,20 @@ pub(crate) fn index_unit_non_trivia_bitmask_with_tier_for_test<'source>(
         simd::write_reserved_mask_slot(&mut non_trivia_masks, slot, u64::MAX);
     }
     let fast_scan_result = match tier {
+        NonTriviaTestTier::Scalar => Ok(None),
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        NonTriviaTestTier::Neon => scan_bitmask_and_non_trivia_into_buf_with_tier(
+            source,
+            &mut starts_masks,
+            &mut non_trivia_masks,
+        ),
         #[cfg(target_arch = "x86_64")]
-        Some(x86_tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
+        NonTriviaTestTier::X86(x86_tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
             source,
             x86_tier,
             &mut starts_masks,
             &mut non_trivia_masks,
         ),
-        #[cfg(not(target_arch = "x86_64"))]
-        Some(_) => Ok(None),
-        None => Ok(None),
     };
     let scan_result = match fast_scan_result {
         Ok(None) => {
@@ -1015,24 +1037,37 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 fn scan_bitmask_and_non_trivia_into_buf_fast(
     source: &str,
     starts_masks: &mut Vec<u64>,
     non_trivia_masks: &mut Vec<u64>,
 ) -> Result<Option<(usize, usize)>, LexError> {
-    scan_bitmask_and_non_trivia_into_buf_with_tier(
-        source,
-        simd::resolve_x86_simd_tier(),
-        starts_masks,
-        non_trivia_masks,
-    )
+    #[cfg(target_arch = "x86_64")]
+    {
+        scan_bitmask_and_non_trivia_into_buf_with_tier(
+            source,
+            simd::resolve_x86_simd_tier(),
+            starts_masks,
+            non_trivia_masks,
+        )
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        scan_bitmask_and_non_trivia_into_buf_with_tier(source, starts_masks, non_trivia_masks)
+    }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 pub(crate) fn scan_bitmask_and_non_trivia_into_buf_with_tier(
     source: &str,
-    x86_tier: simd::X86SimdTier,
+    #[cfg(target_arch = "x86_64")] x86_tier: simd::X86SimdTier,
     starts_masks: &mut Vec<u64>,
     non_trivia_masks: &mut Vec<u64>,
 ) -> Result<Option<(usize, usize)>, LexError> {
@@ -1062,6 +1097,15 @@ pub(crate) fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         }
 
         if pending_end <= state.chunk_idx * 64 {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            let split_radix = simd::scan_fast_run_aarch64_with_non_trivia(
+                source,
+                full_chunks,
+                starts_masks,
+                non_trivia_masks,
+                &mut state,
+            );
+            #[cfg(target_arch = "x86_64")]
             let split_radix = simd::scan_run_x86_64_with_non_trivia(
                 x86_tier,
                 source,
