@@ -1978,7 +1978,7 @@ machine fast_binary_frame_leaf(
             }
         },
         next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != FAST_GREATER || pos + 1u64 >= limit || stream.kinds[pos + 1u64] != FAST_GREATER) && !(stack.goal in Goal::ConstInteger) -> {
-            let next_infix: |operators|::Infix = |operators|::INFIX_BY_PUNCT[(code - |tokens|::PUNCT_BASE) as u64];
+            let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 (infix.precedence == 3u8 || infix.precedence == 4u8) && (next_infix.precedence == 3u8 || next_infix.precedence == 4u8) -> {
                     let after_op: u64 = fast_next_pos(stream, pos, limit);
@@ -2196,7 +2196,7 @@ machine fast_enclosed_frame_leaf(
     transition next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != FAST_GREATER || pos + 1u64 >= limit
             || stream.kinds[pos + 1u64] != FAST_GREATER) && !(top_frame in Frame::Binary) && !(top_frame in Frame::Prefix) && !(stack.goal in Goal::ConstInteger) {
         true -> {
-            let next_infix: |operators|::Infix = |operators|::INFIX_BY_PUNCT[(code - |tokens|::PUNCT_BASE) as u64];
+            let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
             transition {
                 next_infix.policy != |domain|::ARITH_EXACT && constant_position -> {
                     let op_start: u64 = stream.starts[pos] as u64;
@@ -3245,7 +3245,7 @@ machine fast_value(
                         },
                         // Hot shift at base depth for infix operators (including single `>`, excluding touching `>>`).
                         depth == stack.base && next_prec > 0u8 && pos < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != FAST_GREATER || pos + 1u64 >= limit || stream.kinds[pos + 1u64] != FAST_GREATER) && !(stack.goal in Goal::ConstInteger) -> {
-                            let next_infix: |operators|::Infix = |operators|::INFIX_BY_PUNCT[(code - |tokens|::PUNCT_BASE) as u64];
+                            let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
                             transition next_infix.policy != |domain|::ARITH_EXACT && constant_position {
                                 true -> {
                                     let op_start: u64 = stream.starts[pos] as u64;
