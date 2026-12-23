@@ -551,42 +551,6 @@ public machine validate_member_declarations_with_scratch(
     }
 }
 
-// Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks (legacy fixed-8 wrapper).
-public machine validate_member_declarations(
-    source_limits: LocalSourceLimits,
-    decl_limits: GitWorkspaceDeclarationLimits,
-    root_bytes: u64,
-    members: @[DeclarationEntry; 8],
-    member_count: u64
-) -> MemberBudgetOutcome {
-    let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
-    transition (limit_status != STATUS_OK) {
-        true ->
-            MemberBudgetOutcome {
-                status: limit_status,
-                effective_max_members: 0u64,
-                effective_max_decl_bytes: 0u64,
-                remaining_total_bytes: 0u64,
-                accepted_count: 0u64
-            },
-        false -> {
-            let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
-            let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
-            transition (member_count > 8u64) {
-                true ->
-                    MemberBudgetOutcome {
-                        status: ERR_TOO_MANY_FILES,
-                        effective_max_members: max_members,
-                        effective_max_decl_bytes: max_decl_bytes,
-                        remaining_total_bytes: 0u64,
-                        accepted_count: 0u64
-                    },
-                false -> validate_member_declarations_slice(source_limits, decl_limits, root_bytes, @members[0u64..member_count])
-            }
-        }
-    }
-}
-
 machine roster_contains_slice_loop(
     roster: @[u64],
     idx: u64,
@@ -661,18 +625,6 @@ public machine verify_selected_member_in_sorted_roster_slice(
     transition (sorted_roster_contains_slice_loop(roster, 0u64, roster.length, selected_member)) {
         true -> STATUS_OK,
         false -> ERR_MEMBER_ABSENT
-    }
-}
-
-// Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check (legacy fixed-8 wrapper).
-public machine verify_selected_member_in_roster(
-    roster: @[u64; 8],
-    count: u64,
-    selected_member: u64
-) -> u64 {
-    transition (count > 8u64) {
-        true -> ERR_MEMBER_ABSENT,
-        false -> verify_selected_member_in_roster_slice(@roster[0u64..count], selected_member)
     }
 }
 
@@ -774,18 +726,6 @@ public machine summarize_catalog_inventory_slice(
     entries: @[InventoryEntry]
 ) -> InventorySummary {
     summarize_inventory_slice_loop(entries, 0u64, 0u64, 0u64, 0u64, false)
-}
-
-// Mirrors `inventory.rs::GitWorkspaceSession::capture_inventory` filtering,
-// file/byte accounting, and symlink-presence tracking (legacy fixed-8 wrapper).
-public machine summarize_catalog_inventory(
-    entries: @[InventoryEntry; 8],
-    count: u64
-) -> InventorySummary {
-    transition (count > 8u64) {
-        true -> invalid_inventory_summary(),
-        false -> summarize_catalog_inventory_slice(@entries[0u64..count])
-    }
 }
 
 machine ascii_lowercase_byte(

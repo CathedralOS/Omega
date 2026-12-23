@@ -127,17 +127,6 @@ public machine parse_git_remote_object_format_slice(
     parse_remote_format_slice_loop(rows, 0u64, ALGO_NONE)
 }
 
-// Mirrors `creation.rs::parse_git_remote_object_format` (legacy fixed-8 wrapper).
-public machine parse_git_remote_object_format(
-    rows: @[LsRemoteRow; 8],
-    count: u64
-) -> FormatDiscoveryResult {
-    transition (count > 8u64) {
-        true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
-        false -> parse_git_remote_object_format_slice(@rows[0u64..count])
-    }
-}
-
 // Mirrors `creation.rs::create_git_cache_entry` stack-slice `git init` arity.
 public machine git_init_arg_count(
     algorithm: u64
@@ -210,20 +199,6 @@ public machine verify_git_repository_tree_policy_slice(
     transition (entry_limit < 1u64) {
         true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
         false -> verify_repo_tree_slice_loop(entries, 0u64, entry_limit, depth_limit, 1u64)
-    }
-}
-
-// Mirrors `custody.rs::verify_git_repository_tree_from_open_root` starting from
-// root observation count 1 (legacy fixed-8 wrapper).
-public machine verify_git_repository_tree_policy(
-    entries: @[RepoTreeEntry; 8],
-    count: u64,
-    entry_limit: u64,
-    depth_limit: u64
-) -> TreeCustodyOutcome {
-    transition (entry_limit < 1u64 || count > 8u64) {
-        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
-        false -> verify_git_repository_tree_policy_slice(@entries[0u64..count], entry_limit, depth_limit)
     }
 }
 
