@@ -1,18 +1,8 @@
-// 1:1 port of Rust Stage 01 `instruction-selection/src/instruction_selection/selection/
-// structural/access_lifecycles/resource_profile/{resource_profile.rs, compatibility.rs,
-// compatibility/run.rs}`.
-//
-// Validates binary resource profiles (disjointness, peer/stable safety, external and
-// atomic transfer rule invariants, reach service IDs) and assesses single-cell and
-// multi-cell run compatibility, coverage, and base-address alignment congruences.
+// Validate the supplied profile and check coverage and alignment of a borrowed view.
+use model/lifecycle_model.omg as al;
 
-public const VALIDATION_SCRATCH_BYTES: u32 = 48u32;
+// Includes the initial 48 bytes used while validating the profile.
 public const COMPATIBILITY_SCRATCH_BYTES: u32 = 200u32;
-public const RUN_SCRATCH_BYTES: u32 = 240u32;
-
-public const MAX_REGIONS: u64 = 32u64;
-public const MAX_TRANSFER_RULES: u64 = 16u64;
-public const MAX_REACH_SERVICES: u64 = 32u64;
 
 public const EXT_READ_NONE: u8 = 0u8;
 public const EXT_READ_READ: u8 = 1u8;
@@ -26,11 +16,6 @@ public const FIELD_ACCESS_ATOMIC: u8 = 4u8;
 
 public const OBSERVATION_STABLE: u8 = 0u8;
 public const OBSERVATION_REPEATED: u8 = 1u8;
-
-public const LIFECYCLE_VIEW: u8 = 2u8;
-
-public const SUPPLY_SOURCE: u8 = 0u8;
-public const SUPPLY_DESTINATION: u8 = 1u8;
 
 // 12-bit atomic permission masks matching `compatibility.rs::atomic_bits`.
 public const ATOMIC_LOAD: u16 = 1u16;
@@ -103,7 +88,6 @@ public data FieldRegionSpec [copy] {
 public data PlacementSpec [copy] {
     layout_size_bytes: u64;
     layout_align: u64;
-    has_fixed_size: bool8;
 }
 
 public data AlignmentAcc [copy] {
@@ -135,11 +119,6 @@ data FieldCheckAcc [copy] {
     ok: bool8;
     found: bool8;
     align: AlignmentAcc;
-}
-
-data RunCheckState [copy] {
-    ok: bool8;
-    compatible: bool8;
 }
 
 public machine is_power_of_two_u64(
@@ -225,7 +204,7 @@ public machine validate_transfer_rules(
     is_atomic: bool8
 ) -> bool8
     reaches none {
-    let range_ok: bool8 = count >= 1u64 && count <= MAX_TRANSFER_RULES && start <= rules.length && count <= rules.length - start;
+    let range_ok: bool8 = count >= 1u64 && count <= |al|::PROFILE_RULE_CAPACITY && start <= rules.length && count <= rules.length - start;
     match range_ok {
         false -> false,
         true -> transfer_rules_scan(rules, start, count, is_atomic, 0u64)
@@ -1111,7 +1090,6 @@ machine cell_scan_descriptors(
     reach_services: @[u64],
     required_services: @[u64],
     field_descriptors: @[FieldDescriptorSpec],
-    origin: u64,
     idx: u64,
     align: AlignmentAcc,
     ok: bool8
@@ -1129,60 +1107,24 @@ machine cell_scan_descriptors(
                 false -> FieldCheckAcc { ok: false, found: false, align: align },
                 true -> {
                     let local_end: u64 = d.container_byte_offset + width_bytes;
-                    let d_start_ok: bool8 = d.container_byte_offset <= U64_MAX - origin;
-                    let d_end_ok: bool8 = local_end <= U64_MAX - origin;
-                    match d_start_ok && d_end_ok {
-                        false ->
-                            cell_scan_descriptors(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                field_descriptors,
-                                origin,
-                                idx + 1u64,
-                                AlignmentAcc {
-                                    compatible: false,
-                                    modulus: align.modulus,
-                                    residue: align.residue
-                                },
-                                true
-                            ),
-                        true -> {
-                            let d_start: u64 = origin + d.container_byte_offset;
-                            let d_end: u64 = origin + local_end;
-                            let res: FieldCheckAcc = cell_check_desc_regions(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                d,
-                                d_start,
-                                d_end,
-                                0u64,
-                                FieldCheckAcc { ok: true, found: false, align: align }
-                            );
-                            let next_align: AlignmentAcc = AlignmentAcc {
-                                compatible: res.align.compatible && res.found,
-                                modulus: res.align.modulus,
-                                residue: res.align.residue
-                            };
-                            cell_scan_descriptors(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                field_descriptors,
-                                origin,
-                                idx + 1u64,
-                                next_align,
-                                res.ok
-                            )
-                        }
-                    }
+                    let res: FieldCheckAcc = cell_check_desc_regions(
+                        regions,
+                        ext_rules,
+                        atom_rules,
+                        reach_services,
+                        required_services,
+                        d,
+                        d.container_byte_offset,
+                        local_end,
+                        0u64,
+                        FieldCheckAcc { ok: true, found: false, align: align }
+                    );
+                    let next_align: AlignmentAcc = AlignmentAcc {
+                        compatible: res.align.compatible && res.found,
+                        modulus: res.align.modulus,
+                        residue: res.align.residue
+                    };
+                    cell_scan_descriptors(regions, ext_rules, atom_rules, reach_services, required_services, field_descriptors, idx + 1u64, next_align, res.ok)
                 }
             }
         }
@@ -1196,7 +1138,6 @@ machine cell_scan_field_regions(
     reach_services: @[u64],
     required_services: @[u64],
     field_regions: @[FieldRegionSpec],
-    origin: u64,
     idx: u64,
     align: AlignmentAcc,
     ok: bool8
@@ -1213,65 +1154,38 @@ machine cell_scan_field_regions(
                 false -> FieldCheckAcc { ok: false, found: false, align: align },
                 true -> {
                     let local_end: u64 = fr.byte_offset + fr.byte_length;
-                    let fr_start_ok: bool8 = fr.byte_offset <= U64_MAX - origin;
-                    let fr_end_ok: bool8 = local_end <= U64_MAX - origin;
-                    match fr_start_ok && fr_end_ok {
-                        false ->
-                            cell_scan_field_regions(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                field_regions,
-                                origin,
-                                idx + 1u64,
-                                AlignmentAcc {
-                                    compatible: false,
-                                    modulus: align.modulus,
-                                    residue: align.residue
-                                },
-                                true
-                            ),
+                    let cov_res: CoverageOutcome = match fr.observation == OBSERVATION_STABLE {
                         true -> {
-                            let fr_start: u64 = origin + fr.byte_offset;
-                            let fr_end: u64 = origin + local_end;
-                            let cov_res: CoverageOutcome = match fr.observation == OBSERVATION_STABLE {
-                                true -> {
-                                    let cov: u64 = extend_stable(regions, reach_services, required_services, fr.stable_read, fr.stable_write, fr_start, fr_end);
-                                    CoverageOutcome { ok: true, covered: cov, align: align }
-                                },
-                                false -> extend_repeated(regions, ext_rules, atom_rules, reach_services, required_services, fr, fr_start, fr_end, align)
-                            };
-                            let complete: bool8 = fr_end <= cov_res.covered;
-                            let after_cov: AlignmentAcc = AlignmentAcc {
-                                compatible: cov_res.align.compatible && complete,
-                                modulus: cov_res.align.modulus,
-                                residue: cov_res.align.residue
-                            };
-                            let after_align: AlignmentAcc = combine_alignment(after_cov, fr.byte_alignment, fr_start);
-                            cell_scan_field_regions(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                field_regions,
-                                origin,
-                                idx + 1u64,
-                                after_align,
-                                cov_res.ok
-                            )
-                        }
-                    }
+                            let cov: u64 = extend_stable(regions, reach_services, required_services, fr.stable_read, fr.stable_write, fr.byte_offset, local_end);
+                            CoverageOutcome { ok: true, covered: cov, align: align }
+                        },
+                        false -> extend_repeated(regions, ext_rules, atom_rules, reach_services, required_services, fr, fr.byte_offset, local_end, align)
+                    };
+                    let complete: bool8 = local_end <= cov_res.covered;
+                    let after_cov: AlignmentAcc = AlignmentAcc {
+                        compatible: cov_res.align.compatible && complete,
+                        modulus: cov_res.align.modulus,
+                        residue: cov_res.align.residue
+                    };
+                    let after_align: AlignmentAcc = combine_alignment(after_cov, fr.byte_alignment, fr.byte_offset);
+                    cell_scan_field_regions(
+                        regions,
+                        ext_rules,
+                        atom_rules,
+                        reach_services,
+                        required_services,
+                        field_regions,
+                        idx + 1u64,
+                        after_align,
+                        cov_res.ok
+                    )
                 }
             }
         }
     }
 }
 
-// Mirrors `compatibility.rs::assess_cell` (lines 597-764).
-public machine assess_cell(
+public machine assess_profile(
     regions: @[RegionSpec],
     ext_rules: @[TransferRule],
     atom_rules: @[TransferRule],
@@ -1280,12 +1194,10 @@ public machine assess_cell(
     field_descriptors: @[FieldDescriptorSpec],
     field_regions: @[FieldRegionSpec],
     placement: PlacementSpec,
-    operation: u8,
-    available: u64,
-    origin: u64,
-    well_formed: bool8
+    available: u64
 ) -> CompatibilityResult
     reaches none {
+    let well_formed: bool8 = validate_profile(regions, ext_rules, atom_rules, reach_services, available);
     match well_formed {
         false -> CompatibilityResult {
                 ok: true,
@@ -1295,18 +1207,12 @@ public machine assess_cell(
                 residue: 0u64
             },
         true -> {
-            let nonwrapping: bool8 = placement.layout_size_bytes <= U64_MAX - origin;
-            let cell_end: u64 = match nonwrapping {
-                true -> origin + placement.layout_size_bytes,
-                false -> 0u64
+            let initial: AlignmentAcc = AlignmentAcc {
+                compatible: placement.layout_size_bytes <= available,
+                modulus: 1u64,
+                residue: 0u64
             };
-            let contained: bool8 = nonwrapping && cell_end <= available;
-            let acc0: AlignmentAcc = combine_alignment(AlignmentAcc { compatible: contained, modulus: 1u64, residue: 0u64 }, placement.layout_align, origin);
-            let acc1: AlignmentAcc = AlignmentAcc {
-                compatible: acc0.compatible && operation == LIFECYCLE_VIEW,
-                modulus: acc0.modulus,
-                residue: acc0.residue
-            };
+            let placement_align: AlignmentAcc = combine_alignment(initial, placement.layout_align, 0u64);
             let desc_res: FieldCheckAcc = cell_scan_descriptors(
                 regions,
                 ext_rules,
@@ -1314,9 +1220,8 @@ public machine assess_cell(
                 reach_services,
                 required_services,
                 field_descriptors,
-                origin,
                 0u64,
-                acc1,
+                placement_align,
                 true
             );
             let reg_res: FieldCheckAcc = cell_scan_field_regions(
@@ -1326,7 +1231,6 @@ public machine assess_cell(
                 reach_services,
                 required_services,
                 field_regions,
-                origin,
                 0u64,
                 desc_res.align,
                 desc_res.ok
@@ -1339,81 +1243,6 @@ public machine assess_cell(
                 residue: reg_res.align.residue
             }
         }
-    }
-}
-
-// Mirrors `compatibility.rs::assess` (lines 564-595).
-public machine assess_profile(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    operation: u8,
-    available: u64
-) -> CompatibilityResult
-    reaches none {
-    let wf: bool8 = validate_profile(regions, ext_rules, atom_rules, reach_services, available);
-    assess_cell(regions, ext_rules, atom_rules, reach_services, required_services, field_descriptors, field_regions, placement, operation, available, 0u64, wf)
-}
-
-// Mirrors `compatibility/run.rs::boundary_cell` (lines 173-221).
-// Finds the largest cell index in [0, count] with `cell * stride <= boundary`,
-// computed directly as `min(boundary / stride, count)` in O(1).
-public machine boundary_cell(
-    count: u64,
-    stride: u64,
-    boundary: u64
-) -> u64
-    requires stride >= 1u64
-    reaches none {
-    let q: u64 = boundary / stride;
-    match q <= count {
-        true -> q,
-        false -> count
-    }
-}
-
-machine run_check_cell_at_origin(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    base: u64,
-    length: u64,
-    origin: u64,
-    state: RunCheckState
-) -> RunCheckState
-    reaches none {
-    let res: CompatibilityResult = assess_cell(
-        regions,
-        ext_rules,
-        atom_rules,
-        reach_services,
-        required_services,
-        field_descriptors,
-        field_regions,
-        placement,
-        LIFECYCLE_VIEW,
-        length,
-        origin,
-        true
-    );
-    let mod_ok: bool8 = res.modulus >= 1u64;
-    let aligned: bool8 = match mod_ok {
-        false -> false,
-        true -> (base & (res.modulus - 1u64)) == res.residue
-    };
-    RunCheckState {
-        ok: res.ok,
-        compatible: state.compatible && res.compatible && aligned
     }
 }
 
@@ -1465,373 +1294,5 @@ public machine checked_mul_u64(
     match a <= 4294967295u64 && b <= 4294967295u64 {
         true -> OptU64 { ok: true, value: a * b },
         false -> checked_mul_u64_loop(a, b, 0u64, 64u64)
-    }
-}
-
-machine run_check_one_cell(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    count: u64,
-    base: u64,
-    length: u64,
-    footprint: u64,
-    cell: u64,
-    state: RunCheckState
-) -> RunCheckState
-    reaches none {
-    match !state.ok || cell >= count {
-        true -> state,
-        false -> {
-            let prod: OptU64 = checked_mul_u64(cell, footprint);
-            match prod.ok {
-                false -> RunCheckState { ok: true, compatible: false },
-                true ->
-                    run_check_cell_at_origin(
-                        regions,
-                        ext_rules,
-                        atom_rules,
-                        reach_services,
-                        required_services,
-                        field_descriptors,
-                        field_regions,
-                        placement,
-                        base,
-                        length,
-                        prod.value,
-                        state
-                    )
-            }
-        }
-    }
-}
-
-machine run_check_boundary(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    count: u64,
-    base: u64,
-    length: u64,
-    footprint: u64,
-    boundary: u64,
-    state: RunCheckState
-) -> RunCheckState
-    requires footprint >= 1u64
-    reaches none {
-    let c: u64 = boundary_cell(count, footprint, boundary);
-    let s1: RunCheckState = match c >= 1u64 {
-        true ->
-            run_check_one_cell(
-                regions,
-                ext_rules,
-                atom_rules,
-                reach_services,
-                required_services,
-                field_descriptors,
-                field_regions,
-                placement,
-                count,
-                base,
-                length,
-                footprint,
-                c - 1u64,
-                state
-            ),
-        false -> state
-    };
-    let s2: RunCheckState = run_check_one_cell(
-        regions,
-        ext_rules,
-        atom_rules,
-        reach_services,
-        required_services,
-        field_descriptors,
-        field_regions,
-        placement,
-        count,
-        base,
-        length,
-        footprint,
-        c,
-        s1
-    );
-    let s3: RunCheckState = match c <= U64_MAX - 1u64 {
-        true ->
-            run_check_one_cell(
-                regions,
-                ext_rules,
-                atom_rules,
-                reach_services,
-                required_services,
-                field_descriptors,
-                field_regions,
-                placement,
-                count,
-                base,
-                length,
-                footprint,
-                c + 1u64,
-                s2
-            ),
-        false -> s2
-    };
-    match c <= U64_MAX - 2u64 {
-        true ->
-            run_check_one_cell(
-                regions,
-                ext_rules,
-                atom_rules,
-                reach_services,
-                required_services,
-                field_descriptors,
-                field_regions,
-                placement,
-                count,
-                base,
-                length,
-                footprint,
-                c + 2u64,
-                s3
-            ),
-        false -> s3
-    }
-}
-
-machine run_scan_region_boundaries(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    count: u64,
-    base: u64,
-    length: u64,
-    footprint: u64,
-    pos: u64,
-    state: RunCheckState
-) -> RunCheckState
-    requires footprint >= 1u64
-    requires pos <= regions.length
-    terminates by regions.length - pos
-    reaches none {
-    match !state.ok || pos == regions.length {
-        true -> state,
-        false -> {
-            let r: RegionSpec = regions[pos];
-            let s1: RunCheckState = run_check_boundary(
-                regions,
-                ext_rules,
-                atom_rules,
-                reach_services,
-                required_services,
-                field_descriptors,
-                field_regions,
-                placement,
-                count,
-                base,
-                length,
-                footprint,
-                r.start,
-                state
-            );
-            let s2: RunCheckState = match r.length <= U64_MAX - r.start {
-                true ->
-                    run_check_boundary(
-                        regions,
-                        ext_rules,
-                        atom_rules,
-                        reach_services,
-                        required_services,
-                        field_descriptors,
-                        field_regions,
-                        placement,
-                        count,
-                        base,
-                        length,
-                        footprint,
-                        r.start + r.length,
-                        s1
-                    ),
-                false -> s1
-            };
-            run_scan_region_boundaries(
-                regions,
-                ext_rules,
-                atom_rules,
-                reach_services,
-                required_services,
-                field_descriptors,
-                field_regions,
-                placement,
-                count,
-                base,
-                length,
-                footprint,
-                pos + 1u64,
-                s2
-            )
-        }
-    }
-}
-
-// Mirrors `compatibility/run.rs::assess` (lines 22-137).
-public machine assess_run(
-    regions: @[RegionSpec],
-    ext_rules: @[TransferRule],
-    atom_rules: @[TransferRule],
-    reach_services: @[u64],
-    required_services: @[u64],
-    field_descriptors: @[FieldDescriptorSpec],
-    field_regions: @[FieldRegionSpec],
-    placement: PlacementSpec,
-    count: u64,
-    base: u64,
-    length: u64,
-    role: u8
-) -> CompatibilityResult
-    reaches none {
-    match placement.has_fixed_size {
-        false -> CompatibilityResult {
-                ok: false,
-                well_formed: false,
-                compatible: false,
-                modulus: 1u64,
-                residue: 0u64
-            },
-        true -> {
-            let footprint: u64 = placement.layout_size_bytes;
-            let wf: bool8 = validate_profile(regions, ext_rules, atom_rules, reach_services, length);
-            match wf {
-                false -> CompatibilityResult {
-                        ok: true,
-                        well_formed: false,
-                        compatible: false,
-                        modulus: 1u64,
-                        residue: 0u64
-                    },
-                true -> {
-                    let count_fits: bool8 = match footprint == 0u64 {
-                        true -> length == 0u64,
-                        false -> length / footprint == count && length % footprint == 0u64
-                    };
-                    let base_fits: bool8 = length <= U64_MAX - base;
-                    let covered: u64 = extend_stable(
-                        regions,
-                        reach_services,
-                        required_services,
-                        role == SUPPLY_SOURCE,
-                        role == SUPPLY_DESTINATION,
-                        0u64,
-                        length
-                    );
-                    let base_compat: bool8 = count_fits && base_fits && length <= covered;
-                    match role == SUPPLY_SOURCE || !base_compat {
-                        true -> CompatibilityResult {
-                                ok: true,
-                                well_formed: true,
-                                compatible: base_compat,
-                                modulus: 1u64,
-                                residue: 0u64
-                            },
-                        false -> {
-                            let st0: RunCheckState = run_check_one_cell(
-                                regions,
-                                ext_rules,
-                                atom_rules,
-                                reach_services,
-                                required_services,
-                                field_descriptors,
-                                field_regions,
-                                placement,
-                                count,
-                                base,
-                                length,
-                                footprint,
-                                0u64,
-                                RunCheckState { ok: true, compatible: true }
-                            );
-                            let final_st: RunCheckState = match footprint == 0u64 {
-                                true -> st0,
-                                false -> {
-                                    let st1: RunCheckState = run_check_one_cell(
-                                        regions,
-                                        ext_rules,
-                                        atom_rules,
-                                        reach_services,
-                                        required_services,
-                                        field_descriptors,
-                                        field_regions,
-                                        placement,
-                                        count,
-                                        base,
-                                        length,
-                                        footprint,
-                                        1u64,
-                                        st0
-                                    );
-                                    let st2: RunCheckState = match count >= 1u64 {
-                                        true ->
-                                            run_check_one_cell(
-                                                regions,
-                                                ext_rules,
-                                                atom_rules,
-                                                reach_services,
-                                                required_services,
-                                                field_descriptors,
-                                                field_regions,
-                                                placement,
-                                                count,
-                                                base,
-                                                length,
-                                                footprint,
-                                                count - 1u64,
-                                                st1
-                                            ),
-                                        false -> st1
-                                    };
-                                    run_scan_region_boundaries(
-                                        regions,
-                                        ext_rules,
-                                        atom_rules,
-                                        reach_services,
-                                        required_services,
-                                        field_descriptors,
-                                        field_regions,
-                                        placement,
-                                        count,
-                                        base,
-                                        length,
-                                        footprint,
-                                        0u64,
-                                        st2
-                                    )
-                                }
-                            };
-                            CompatibilityResult {
-                                ok: final_st.ok,
-                                well_formed: true,
-                                compatible: final_st.compatible,
-                                modulus: 1u64,
-                                residue: 0u64
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

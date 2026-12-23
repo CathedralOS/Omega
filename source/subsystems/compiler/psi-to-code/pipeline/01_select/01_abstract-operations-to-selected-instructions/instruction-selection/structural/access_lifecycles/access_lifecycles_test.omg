@@ -1,8 +1,9 @@
+use {operation_operands}/access_lifecycles.omg as operands;
+use {operation_operands}/structural_stores.omg as stores;
 use model/lifecycle_model.omg as al;
 use lowering/image_transfer.omg as it;
 use model/resource_profile.omg as rp;
-use lowering/lifecycle_emit_lowering.omg as lce;
-use access_lifecycles.omg as ale;
+use access_lifecycles.omg as lce;
 
 public trait AccessLifecyclesTests {
     machine run()
@@ -33,15 +34,15 @@ public machine test_placement_outcome_decision_cases()
     crashes? Trap {
     // Ready: base=24 (24 & 15 == 8), available=64 >= 32, modulus=16 (pow2), residue=8, supply_compatible=true.
     let ok: |al|::PlacementDecision = |al|::decide_placement_outcome(24u64, 64u64, 32u64, 16u64, 8u64, true);
-    assert_true(ok.ready == 1u64 && ok.outcome_tag == |al|::OUTCOME_TAG_READY && ok.copy_length == 32u64);
+    assert_true(ok.ready == 1u64 && ok.outcome_tag == |al|::OUTCOME_TAG_READY);
 
-    // Range failure: available=16 < image_length=32 -> outcome Rejected, failure_tag Range (0), copy_length 0.
+    // Range failure: available=16 < image_length=32 -> outcome Rejected, failure_tag Range (0).
     let rng: |al|::PlacementDecision = |al|::decide_placement_outcome(24u64, 16u64, 32u64, 16u64, 8u64, true);
-    assert_true(rng.ready == 0u64 && rng.outcome_tag == |al|::OUTCOME_TAG_REJECTED && rng.failure_tag == |al|::FAILURE_TAG_RANGE && rng.copy_length == 0u64);
+    assert_true(rng.ready == 0u64 && rng.outcome_tag == |al|::OUTCOME_TAG_REJECTED && rng.failure_tag == |al|::FAILURE_TAG_RANGE);
 
     // Alignment failure: base=20 (20 & 15 == 4 != 8), range & supply ok -> failure_tag Alignment (1).
     let aln: |al|::PlacementDecision = |al|::decide_placement_outcome(20u64, 64u64, 32u64, 16u64, 8u64, true);
-    assert_true(aln.ready == 0u64 && aln.outcome_tag == |al|::OUTCOME_TAG_REJECTED && aln.failure_tag == |al|::FAILURE_TAG_ALIGNMENT && aln.copy_length == 0u64);
+    assert_true(aln.ready == 0u64 && aln.outcome_tag == |al|::OUTCOME_TAG_REJECTED && aln.failure_tag == |al|::FAILURE_TAG_ALIGNMENT);
 
     // IncompatibleSupply: non-power-of-two modulus (12), out-of-range residue (16 for modulus 16), or supply_compatible=false -> failure_tag 2.
     let bad_mod: |al|::PlacementDecision = |al|::decide_placement_outcome(24u64, 64u64, 32u64, 12u64, 0u64, true);
@@ -55,85 +56,26 @@ public machine test_placement_outcome_decision_cases()
 public machine test_result_layout_derivation_and_refusals()
     satisfies AccessLifecyclesTests::run
     crashes? Trap {
-    let u64_f0: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 };
-    let u64_f1: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 16u32 };
-
-    // View + Extent owner with Borrowed returned layout.
-    let view_spec: |al|::ResultLayoutSpec = |al|::ResultLayoutSpec {
-        operation: |al|::OP_VIEW,
-        owner_kind: |al|::OWNER_EXTENT,
-        outcome_is_two_case_sum: true,
-        ready_field_count: 1u64,
-        rejected_field_count: 2u64,
-        ready_owner_type: 100u64,
-        plan_owner_carrier: 100u64,
-        plan_storage_carrier: 200u64,
-        plan_schema: 300u64,
-        reloc_ready_is_two_field_record: false,
-        reloc_run_type: 0u64,
-        reloc_vacated_type: 0u64,
-        reloc_run_region_offset: 0u32,
-        reloc_run_shape_bytes: 0u32,
-        reloc_run_shape_align: 0u16,
-        reloc_vacated_region_offset: 0u32,
-        reloc_vacated_shape_bytes: 0u32,
-        reloc_vacated_shape_align: 0u16,
-        view_ready_is_reading_borrow_ref: true,
-        outcome_shape_bytes: 64u32,
-        outcome_shape_align: 8u16,
-        outcome_tag_offset: 0u32,
-        ready_owner_field: |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 },
-        rejected_returned_offset: 8u32,
-        rejected_reason_offset: 32u32,
-        returned_is_record: true,
-        returned_field_count: 0u64,
-        returned_first_type: 0u64,
-        returned_second_type: 0u64,
-        returned_first_region_offset: 0u32,
-        returned_first_shape_bytes: 0u32,
-        returned_first_shape_align: 0u16,
-        returned_second_region_offset: 0u32,
-        returned_second_shape_bytes: 0u32,
-        returned_second_shape_align: 0u16,
-        reason_case_count: 3u64,
-        reason_tag_offset: 0u32,
-        incompatible_field_count: 0u64,
-        range_field_count: 2u64,
-        range_left: u64_f0,
-        range_right: u64_f1,
-        alignment_field_count: 2u64,
-        alignment_left: u64_f0,
-        alignment_right: u64_f1,
-        run_carrier_is_record: false,
-        run_backing_found: false,
-        run_count_found: false,
-        run_backing_region_offset: 0u32,
-        run_backing_shape_bytes: 0u32,
-        run_backing_shape_align: 0u16,
-        run_count_region_offset: 0u32
-    };
+    mutable view_spec: |al|::ViewLayoutSpec = mk_lc_view_layout();
+    view_spec.rejected_reason_offset = 32u32;
     let r_view: |al|::ResultLayoutResult = |al|::derive_result_layout(view_spec);
-    assert_true(r_view.ok && r_view.returned_kind == |al|::RETURNED_BORROWED && !r_view.has_ready_count && !r_view.has_ready_vacated);
+    assert_true(r_view.ok && r_view.ready_owner.byte_offset == 8u32 && r_view.ready_owner.byte_size == 8u32);
+    mutable bad_result: |al|::ViewLayoutSpec = view_spec;
+    bad_result.view_ready_is_reading_borrow_ref = false;
+    assert_true(!|al|::derive_result_layout(bad_result).ok);
+    bad_result = view_spec;
+    bad_result.returned_is_record = false;
+    assert_true(!|al|::derive_result_layout(bad_result).ok);
+    bad_result = view_spec;
+    bad_result.returned_field_count = 1u64;
+    assert_true(!|al|::derive_result_layout(bad_result).ok);
     assert_true(r_view.failure_tag_offset == 32u32 && r_view.range_left_offset == 40u32 && r_view.range_right_offset == 48u32);
 
-    // Retired operations (0, 1, 3), retired Run owner (1), non-empty IncompatibleSupply, and u32 offset overflow fail closed.
-    mutable bad_op: |al|::ResultLayoutSpec = view_spec;
-    bad_op.operation = 0u8;
-    assert_true(!|al|::derive_result_layout(bad_op).ok);
-    bad_op.operation = 1u8;
-    assert_true(!|al|::derive_result_layout(bad_op).ok);
-    bad_op.operation = 3u8;
-    assert_true(!|al|::derive_result_layout(bad_op).ok);
-
-    mutable bad_owner: |al|::ResultLayoutSpec = view_spec;
-    bad_owner.owner_kind = 1u8;
-    assert_true(!|al|::derive_result_layout(bad_owner).ok);
-
-    mutable bad_incomp: |al|::ResultLayoutSpec = view_spec;
+    mutable bad_incomp: |al|::ViewLayoutSpec = view_spec;
     bad_incomp.incompatible_field_count = 1u64;
     assert_true(!|al|::derive_result_layout(bad_incomp).ok);
 
-    mutable bad_ovf: |al|::ResultLayoutSpec = view_spec;
+    mutable bad_ovf: |al|::ViewLayoutSpec = view_spec;
     bad_ovf.rejected_reason_offset = 4294967290u32;
     assert_true(!|al|::derive_result_layout(bad_ovf).ok);
 }
@@ -436,11 +378,7 @@ public machine test_resource_profile_compatibility_and_alignment()
         }
     ];
     let fregs: [|rp|::FieldRegionSpec; 1] = [|rp|::FieldRegionSpec { byte_offset: 20u64, byte_length: 8u64, byte_alignment: 4u64, observation: |rp|::OBSERVATION_REPEATED, transfer_width_bits: 32u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: false, atomic_ops_mask: 0u16 }];
-    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
-        layout_size_bytes: 32u64,
-        layout_align: 4u64,
-        has_fixed_size: true
-    };
+    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec { layout_size_bytes: 32u64, layout_align: 4u64 };
     let res: |rp|::CompatibilityResult = |rp|::assess_profile(
         @regions[..],
         @ext_rules[..],
@@ -450,7 +388,6 @@ public machine test_resource_profile_compatibility_and_alignment()
         @fds[..],
         @fregs[..],
         placement,
-        |rp|::LIFECYCLE_VIEW,
         32u64
     );
     assert_true(res.ok && res.well_formed && res.compatible && res.modulus == 16u64 && res.residue == 4u64);
@@ -466,155 +403,9 @@ public machine test_resource_profile_compatibility_and_alignment()
         @fds[..],
         @fregs[..],
         placement,
-        |rp|::LIFECYCLE_VIEW,
         32u64
     );
     assert_true(res_missing.ok && res_missing.well_formed && !res_missing.compatible);
-}
-
-public machine test_resource_profile_run_relocation_assessment()
-    satisfies AccessLifecyclesTests::run
-    crashes? Trap {
-    assert_true(|rp|::boundary_cell(10u64, 16u64, 0u64) == 0u64);
-    assert_true(|rp|::boundary_cell(10u64, 16u64, 15u64) == 0u64);
-    assert_true(|rp|::boundary_cell(10u64, 16u64, 16u64) == 1u64);
-    assert_true(|rp|::boundary_cell(10u64, 16u64, 85u64) == 5u64);
-    assert_true(|rp|::boundary_cell(10u64, 16u64, 500u64) == 10u64);
-
-    let ext_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
-    let empty_atom: [|rp|::TransferRule; 0] = [];
-    let reach: [u64; 1] = [5u64];
-    let req_svc: [u64; 1] = [5u64];
-
-    // Two adjacent regions covering [0, 32) and [32, 64), both stable RW + external 64-bit.
-    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
-        start: 0u64,
-        length: 32u64,
-        peer: 0u64,
-        stable: 3u64,
-        external: 1u64,
-        atomic: 0u64,
-        external_read: 1u64,
-        external_write: 1u64,
-        external_rules_start: 0u64,
-        external_rules_count: 1u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 0u64,
-        reach_start: 0u64,
-        reach_count: 1u64
-    };
-    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
-        start: 32u64,
-        length: 32u64,
-        peer: 0u64,
-        stable: 3u64,
-        external: 1u64,
-        atomic: 0u64,
-        external_read: 1u64,
-        external_write: 1u64,
-        external_rules_start: 0u64,
-        external_rules_count: 1u64,
-        atomic_rules_start: 0u64,
-        atomic_rules_count: 0u64,
-        reach_start: 0u64,
-        reach_count: 1u64
-    };
-    let regions: [|rp|::RegionSpec; 2] = [r0, r1];
-    let fds: [|rp|::FieldDescriptorSpec; 1] = [|rp|::FieldDescriptorSpec { container_byte_offset: 0u64, transfer_width_bits: 64u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: true, atomic_ops_mask: 0u16 }];
-    let empty_fregs: [|rp|::FieldRegionSpec; 0] = [];
-    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
-        layout_size_bytes: 16u64,
-        layout_align: 8u64,
-        has_fixed_size: true
-    };
-
-    // 4 cells * 16 bytes = 64 bytes, base 64 (8-byte aligned): compatible for both Source and Destination.
-    let dst_ok: |rp|::CompatibilityResult = |rp|::assess_run(
-        @regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach[..],
-        @req_svc[..],
-        @fds[..],
-        @empty_fregs[..],
-        placement,
-        4u64,
-        64u64,
-        64u64,
-        |rp|::SUPPLY_DESTINATION
-    );
-    assert_true(dst_ok.ok && dst_ok.well_formed && dst_ok.compatible);
-
-    let src_ok: |rp|::CompatibilityResult = |rp|::assess_run(
-        @regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach[..],
-        @req_svc[..],
-        @fds[..],
-        @empty_fregs[..],
-        placement,
-        4u64,
-        64u64,
-        64u64,
-        |rp|::SUPPLY_SOURCE
-    );
-    assert_true(src_ok.ok && src_ok.well_formed && src_ok.compatible);
-
-    // Misaligned base (68 % 8 == 4 != 0) rejected for Destination, accepted for Source (which checks stable read only).
-    let dst_misaligned: |rp|::CompatibilityResult = |rp|::assess_run(
-        @regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach[..],
-        @req_svc[..],
-        @fds[..],
-        @empty_fregs[..],
-        placement,
-        4u64,
-        68u64,
-        64u64,
-        |rp|::SUPPLY_DESTINATION
-    );
-    assert_true(dst_misaligned.ok && dst_misaligned.well_formed && !dst_misaligned.compatible);
-
-    // Non-exact length (count * footprint != length) rejected.
-    let bad_len: |rp|::CompatibilityResult = |rp|::assess_run(
-        @regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach[..],
-        @req_svc[..],
-        @fds[..],
-        @empty_fregs[..],
-        placement,
-        3u64,
-        64u64,
-        64u64,
-        |rp|::SUPPLY_DESTINATION
-    );
-    assert_true(bad_len.ok && bad_len.well_formed && !bad_len.compatible);
-
-    // Region 1 lacks external write -> boundary cell check catches cell 2 at offset 32!
-    mutable r1_no_write: |rp|::RegionSpec = r1;
-    r1_no_write.external_write = 0u64;
-    r1_no_write.stable = 2u64;
-    let mixed_regions: [|rp|::RegionSpec; 2] = [r0, r1_no_write];
-    let dst_mixed: |rp|::CompatibilityResult = |rp|::assess_run(
-        @mixed_regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach[..],
-        @req_svc[..],
-        @fds[..],
-        @empty_fregs[..],
-        placement,
-        4u64,
-        64u64,
-        64u64,
-        |rp|::SUPPLY_DESTINATION
-    );
-    assert_true(dst_mixed.ok && dst_mixed.well_formed && !dst_mixed.compatible);
 }
 
 public machine test_scalar_image_codec_placement_and_aggregate_chunks()
@@ -773,29 +564,6 @@ public machine test_scalar_image_codec_placement_and_aggregate_chunks()
     assert_true(!r_bad_cnt.ok);
 }
 
-public machine test_lifecycle_init_relocate_move_out_and_view_decisions()
-    satisfies AccessLifecyclesTests::run
-    crashes? Trap {
-    // Operand index partitioning & MoveOut result spec validation.
-    let mo_ok: |it|::MoveOutResultSpec = |it|::MoveOutResultSpec {
-        case_count: 1u64,
-        moved_field_count: 2u64,
-        owner_field_type: 10u64,
-        value_field_type: 20u64,
-        plan_storage_carrier: 10u64,
-        plan_schema: 20u64
-    };
-    assert_true(|it|::validate_move_out_result(mo_ok));
-    mutable mo_bad: |it|::MoveOutResultSpec = mo_ok;
-    mo_bad.value_field_type = 21u64;
-    assert_true(!|it|::validate_move_out_result(mo_bad));
-
-    let p1: |it|::OperandPartitionResult = |it|::partition_operand_indices(2u64, 5u64);
-    assert_true(p1.ok && p1.consumed == 2u64 && p1.remaining == 3u64);
-    let p_bad: |it|::OperandPartitionResult = |it|::partition_operand_indices(6u64, 5u64);
-    assert_true(!p_bad.ok);
-}
-
 machine mk_lc_state(
 ) -> |lce|::LifecycleEmitState {
     |lce|::LifecycleEmitState {
@@ -804,58 +572,30 @@ machine mk_lc_state(
             compare_i64: 11u32,
             materialize_boolean: 12u32,
             word_binary: 13u32,
-            address_offset: 14u32,
-            zero_bytes: 15u32,
-            copy_bytes: 16u32,
             write_word: 17u32
         },
         next_vreg: 500u32,
         inst_len: 0u64,
-        fp_len: 0u64,
         ptr_len: 0u64
     }
 }
 
 machine mk_lc_view_layout(
-) -> |al|::ResultLayoutSpec {
+) -> |al|::ViewLayoutSpec {
     let u64_f0: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 };
     let u64_f1: |al|::PackedField = |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 16u32 };
-    |al|::ResultLayoutSpec {
-        operation: |al|::OP_VIEW,
-        owner_kind: |al|::OWNER_EXTENT,
+    |al|::ViewLayoutSpec {
         outcome_is_two_case_sum: true,
         ready_field_count: 1u64,
         rejected_field_count: 2u64,
-        ready_owner_type: 100u64,
-        plan_owner_carrier: 100u64,
-        plan_storage_carrier: 200u64,
-        plan_schema: 300u64,
-        reloc_ready_is_two_field_record: false,
-        reloc_run_type: 0u64,
-        reloc_vacated_type: 0u64,
-        reloc_run_region_offset: 0u32,
-        reloc_run_shape_bytes: 0u32,
-        reloc_run_shape_align: 0u16,
-        reloc_vacated_region_offset: 0u32,
-        reloc_vacated_shape_bytes: 0u32,
-        reloc_vacated_shape_align: 0u16,
         view_ready_is_reading_borrow_ref: true,
         outcome_shape_bytes: 72u32,
         outcome_shape_align: 8u16,
         outcome_tag_offset: 0u32,
         ready_owner_field: |al|::PackedField { byte_size: 8u32, alignment: 8u16, byte_offset: 8u32 },
-        rejected_returned_offset: 8u32,
         rejected_reason_offset: 48u32,
         returned_is_record: true,
         returned_field_count: 0u64,
-        returned_first_type: 0u64,
-        returned_second_type: 0u64,
-        returned_first_region_offset: 0u32,
-        returned_first_shape_bytes: 0u32,
-        returned_first_shape_align: 0u16,
-        returned_second_region_offset: 0u32,
-        returned_second_shape_bytes: 0u32,
-        returned_second_shape_align: 0u16,
         reason_case_count: 3u64,
         reason_tag_offset: 0u32,
         incompatible_field_count: 0u64,
@@ -864,14 +604,7 @@ machine mk_lc_view_layout(
         range_right: u64_f1,
         alignment_field_count: 2u64,
         alignment_left: u64_f0,
-        alignment_right: u64_f1,
-        run_carrier_is_record: false,
-        run_backing_found: false,
-        run_count_found: false,
-        run_backing_region_offset: 0u32,
-        run_backing_shape_bytes: 0u32,
-        run_backing_shape_align: 0u16,
-        run_count_region_offset: 0u32
+        alignment_right: u64_f1
     }
 }
 
@@ -883,6 +616,20 @@ public machine test_lifecycle_emit_view_lowering()
 
     // View lifecycle: borrowed placement writing 8B base ref inside WhenNonzero(ready) + tag + ptr.
     mutable st: |lce|::LifecycleEmitState = mk_lc_state();
+    let arguments: [|operands|::StructuralArgRef; 2] = [
+        |operands|::StructuralArgRef {
+            place: 10u64,
+            access: |stores|::STRUCT_ACCESS_MUTABLE_BORROW,
+            path_start: 0u64,
+            path_len: 1u64
+        },
+        |operands|::StructuralArgRef {
+            place: 12u64,
+            access: |stores|::STRUCT_ACCESS_SHARED_BORROW,
+            path_start: 1u64,
+            path_len: 1u64
+        }
+    ];
     mutable vspec: |lce|::ViewLifecycleSpec = |lce|::ViewLifecycleSpec {
         has_structural: true,
         has_profile_type: true,
@@ -893,52 +640,68 @@ public machine test_lifecycle_emit_view_lowering()
         total_indices: 2u64,
         storage_indices: 1u64,
         profile_indices: 1u64,
-        storage_place: 10u64,
-        profile_place: 12u64,
+        inputs: |operands|::access_lifecycle_from_arguments(@arguments[..]),
         result_place: 21u64,
         layout_spec: mk_lc_view_layout()
     };
     let s_view: u8 = |lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec);
     assert_true(s_view == |lce|::LC_OK && st.ptr_len == 1u64 && ptrs[0u64].place == 21u64 && st.inst_len > 30u64);
 
-    // Negative twin: ready_owner != 8B refused.
+    assert_true(insts[0u64].place == 10u64 && insts[1u64].place == 10u64 && insts[4u64].place == 12u64);
+    assert_true(insts[3u64].byte_width == 200u32);
+
+    // Missing and surplus runtime selectors both fail before emission.
+    let written: u64 = st.inst_len;
+    vspec.inputs = |operands|::access_lifecycle_from_arguments(@arguments[0u64..1u64]);
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    vspec.inputs = |operands|::access_lifecycle_from_arguments(@arguments[..]);
+    vspec.storage_indices = 2u64;
+    vspec.profile_indices = 0u64;
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    vspec.storage_indices = 1u64;
+    vspec.profile_indices = 1u64;
+    vspec.total_indices = 0u64;
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    vspec.total_indices = 3u64;
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    vspec.total_indices = 2u64;
+    vspec.layout_spec.returned_field_count = 1u64;
+    assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    vspec.layout_spec.returned_field_count = 0u64;
     vspec.layout_spec.ready_owner_field.byte_size = 16u32;
     assert_true(|lce|::emit_view_lifecycle(@mutable st, @mutable insts[..], @mutable ptrs[..], vspec) == |lce|::LC_ERR_CUSTODY);
+    assert_true(st.inst_len == written && st.ptr_len == 1u64);
 }
 
-public machine test_wired_all_access_lifecycles_entrypoints()
+public machine test_layout_arithmetic_and_comparison_emission()
     satisfies AccessLifecyclesTests::run
     crashes? Trap {
-    // 1. access_lifecycles.omg (positive checked offset vs fail-closed u32 overflow)
-    let ok_off: |al|::OptU32 = |ale|::al_checked_offset_u32(16u32, 8u64);
+    let ok_off: |al|::OptU32 = |al|::checked_offset_u32(16u32, 8u64);
     assert_true(ok_off.ok && ok_off.value == 24u32);
-    let bad_off: |al|::OptU32 = |ale|::al_checked_offset_u32(4294967295u32, 1u64);
+    let bad_off: |al|::OptU32 = |al|::checked_offset_u32(4294967295u32, 1u64);
     assert_true(!bad_off.ok);
 
-    // 2. image_transfer.omg (positive align-up vs fail-closed zero alignment)
-    let ok_align: |al|::OptU32 = |ale|::al_checked_align_up_u32(13u32, 8u32);
+    let ok_align: |al|::OptU32 = |it|::checked_align_up_u32(13u32, 8u32);
     assert_true(ok_align.ok && ok_align.value == 16u32);
-    let bad_align: |al|::OptU32 = |ale|::al_checked_align_up_u32(13u32, 0u32);
+    let bad_align: |al|::OptU32 = |it|::checked_align_up_u32(13u32, 0u32);
     assert_true(!bad_align.ok);
 
-    // 3. lifecycle_emit_lowering.omg (fail-closed zero keys -> LC_ERR_CUSTODY, positive emit, fail-closed capacity)
     mutable st: |lce|::LifecycleEmitState;
     st.next_vreg = 10u32;
     mutable insts: [|lce|::LifecycleInst; 4];
-    let no_keys_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
+    let no_keys_cmp: |lce|::LcVregRes = |lce|::emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
     assert_true(no_keys_cmp.status == |lce|::LC_ERR_CUSTODY);
     st.keys.compare_i64 = 1u32;
     st.keys.materialize_boolean = 2u32;
-    let ok_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
+    let ok_cmp: |lce|::LcVregRes = |lce|::emit_compare(@mutable st, @mutable insts[..], 1u64, 1u32, 2u32, true);
     assert_true(ok_cmp.status == |lce|::LC_OK && st.inst_len == 2u64);
-    let bad_cmp: |lce|::LcVregRes = |ale|::al_emit_compare(@mutable st, @mutable insts[0u64..1u64], 1u64, 1u32, 2u32, true);
+    let bad_cmp: |lce|::LcVregRes = |lce|::emit_compare(@mutable st, @mutable insts[0u64..1u64], 1u64, 1u32, 2u32, true);
     assert_true(bad_cmp.status == |lce|::LC_ERR_CAPACITY);
 
-    // 4. resource_profile.omg (positive power of two & add vs fail-closed overflow)
-    assert_true(|ale|::al_is_power_of_two_u64(16u64));
-    assert_true(!|ale|::al_is_power_of_two_u64(0u64));
-    assert_true(|ale|::al_checked_add_u64_ok(10u64, 20u64));
-    assert_true(!|ale|::al_checked_add_u64_ok(18446744073709551615u64, 1u64));
+    assert_true(|rp|::is_power_of_two_u64(16u64));
+    assert_true(!|rp|::is_power_of_two_u64(0u64));
+    assert_true(|rp|::checked_add_u64_ok(10u64, 20u64));
+    assert_true(!|rp|::checked_add_u64_ok(18446744073709551615u64, 1u64));
 }
 
 machine fill_reach_services(
@@ -1006,15 +769,11 @@ public machine test_resource_profile_exceeds_32_regions_and_reach_services()
     // Positive: validate_profile accepts 40 disjoint regions with 40 reach services each.
     assert_true(|rp|::validate_profile(@regions[..], @ext_rules[..], @empty_atom[..], @reach_services[..], 640u64));
 
-    // Positive: assess_profile and assess_run both succeed across all 40 regions requiring the 40th service (139).
+    // Positive: assess the view using the 40th service (139).
     let req_last_service: [u64; 1] = [139u64];
     let field_descriptors: [|rp|::FieldDescriptorSpec; 1] = [|rp|::FieldDescriptorSpec { container_byte_offset: 0u64, transfer_width_bits: 64u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: true, atomic_ops_mask: 0u16 }];
     let empty_field_regions: [|rp|::FieldRegionSpec; 0] = [];
-    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
-        layout_size_bytes: 16u64,
-        layout_align: 8u64,
-        has_fixed_size: true
-    };
+    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec { layout_size_bytes: 16u64, layout_align: 8u64 };
     let single_res: |rp|::CompatibilityResult = |rp|::assess_profile(
         @regions[..],
         @ext_rules[..],
@@ -1024,26 +783,9 @@ public machine test_resource_profile_exceeds_32_regions_and_reach_services()
         @field_descriptors[..],
         @empty_field_regions[..],
         placement,
-        |rp|::LIFECYCLE_VIEW,
         640u64
     );
     assert_true(single_res.ok && single_res.well_formed && single_res.compatible && single_res.modulus == 8u64 && single_res.residue == 0u64);
-
-    let run_res: |rp|::CompatibilityResult = |rp|::assess_run(
-        @regions[..],
-        @ext_rules[..],
-        @empty_atom[..],
-        @reach_services[..],
-        @req_last_service[..],
-        @field_descriptors[..],
-        @empty_field_regions[..],
-        placement,
-        40u64,
-        64u64,
-        640u64,
-        |rp|::SUPPLY_DESTINATION
-    );
-    assert_true(run_res.ok && run_res.well_formed && run_res.compatible);
 
     // Negative twin 1: zero reach service at index 39 (>32) fails closed.
     reach_services[39u64] = 0u64;

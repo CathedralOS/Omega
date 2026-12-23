@@ -1,27 +1,11 @@
-// 1:1 port of instruction-selection `selection/structural/access_lifecycles/`:
-//   - `outcome.rs`: `decide_placement_outcome` (branchless range, congruence,
-//     alignment, supply compatibility, outcome/failure tag, copy length)
-//   - `result_layout.rs`: `derive_result_layout` (Ready/Rejected outcome sum,
-//     Initialize/Relocate/View custody & MoveOut refusal, 3-case failure reason,
-//     Extent vs Run owner backing/count offsets)
-//   - `resource_profile/geometry.rs`: `validate_counted_carrier`,
-//     `validate_profile_scalar`, and `validate_profile_layout` (32/16/12/32
-//     core resource profile carrier geometry)
-// Retired operation tags 0 (Initialize), 1 (Relocate), 3 (MoveOut) and owner tag 1 (Run).
-public const OP_VIEW: u8 = 2u8;
-
-public const OWNER_EXTENT: u8 = 0u8;
-
+// Structural layout for an Extent view. Ready carries a reading borrow.
+// Rejected carries an empty return record and the placement failure.
 public const OUTCOME_TAG_READY: u64 = 0u64;
 public const OUTCOME_TAG_REJECTED: u64 = 1u64;
 
 public const FAILURE_TAG_RANGE: u64 = 0u64;
 public const FAILURE_TAG_ALIGNMENT: u64 = 1u64;
 public const FAILURE_TAG_INCOMPATIBLE_SUPPLY: u64 = 2u64;
-
-public const RETURNED_NONE: u8 = 0u8;
-public const RETURNED_OWNED: u8 = 1u8;
-public const RETURNED_BORROWED: u8 = 2u8;
 
 public const PROFILE_REGION_CAPACITY: u64 = 32u64;
 public const PROFILE_RULE_CAPACITY: u64 = 16u64;
@@ -45,7 +29,6 @@ public data PlacementDecision [copy] {
     ready: u64;
     outcome_tag: u64;
     failure_tag: u64;
-    copy_length: u64;
 }
 
 public machine checked_offset_u32(
@@ -61,7 +44,7 @@ public machine checked_offset_u32(
 }
 
 // Mirrors `outcome.rs::decide`: computes Ready/Rejected tag, Range(0) /
-// Alignment(1) / IncompatibleSupply(2) failure tag, and guarded copy_length.
+// Alignment(1) / IncompatibleSupply(2) failure tag.
 public machine decide_placement_outcome(
     base: u64,
     available: u64,
@@ -102,57 +85,27 @@ public machine decide_placement_outcome(
         true -> supply_failure,
         false -> 0u64
     };
-    let copy_length: u64 = match ready_ok {
-        true -> image_length,
-        false -> 0u64
-    };
     PlacementDecision {
         ready: ready_bit,
         outcome_tag: outcome_tag,
-        failure_tag: failure_tag,
-        copy_length: copy_length
+        failure_tag: failure_tag
     }
 }
 
-public data ResultLayoutSpec [copy] {
-    operation: u8;
-    owner_kind: u8;
+public data ViewLayoutSpec [copy] {
     outcome_is_two_case_sum: bool8;
     ready_field_count: u64;
     rejected_field_count: u64;
-    // Operation-specific Ready custody checks
-    ready_owner_type: u64;
-    plan_owner_carrier: u64;
-    plan_storage_carrier: u64;
-    plan_schema: u64;
-    reloc_ready_is_two_field_record: bool8;
-    reloc_run_type: u64;
-    reloc_vacated_type: u64;
-    reloc_run_region_offset: u32;
-    reloc_run_shape_bytes: u32;
-    reloc_run_shape_align: u16;
-    reloc_vacated_region_offset: u32;
-    reloc_vacated_shape_bytes: u32;
-    reloc_vacated_shape_align: u16;
     view_ready_is_reading_borrow_ref: bool8;
     // Outcome layout
     outcome_shape_bytes: u32;
     outcome_shape_align: u16;
     outcome_tag_offset: u32;
     ready_owner_field: PackedField;
-    rejected_returned_offset: u32;
     rejected_reason_offset: u32;
     // Returned carrier
     returned_is_record: bool8;
     returned_field_count: u64;
-    returned_first_type: u64;
-    returned_second_type: u64;
-    returned_first_region_offset: u32;
-    returned_first_shape_bytes: u32;
-    returned_first_shape_align: u16;
-    returned_second_region_offset: u32;
-    returned_second_shape_bytes: u32;
-    returned_second_shape_align: u16;
     // Failure reason sum (3 cases: Range, Alignment, IncompatibleSupply)
     reason_case_count: u64;
     reason_tag_offset: u32;
@@ -163,14 +116,6 @@ public data ResultLayoutSpec [copy] {
     alignment_field_count: u64;
     alignment_left: PackedField;
     alignment_right: PackedField;
-    // Legacy run owner backing/count metadata fields (retained for record layout compatibility)
-    run_carrier_is_record: bool8;
-    run_backing_found: bool8;
-    run_count_found: bool8;
-    run_backing_region_offset: u32;
-    run_backing_shape_bytes: u32;
-    run_backing_shape_align: u16;
-    run_count_region_offset: u32;
 }
 
 public data ResultLayoutResult [copy] {
@@ -179,14 +124,6 @@ public data ResultLayoutResult [copy] {
     shape_align: u16;
     tag_offset: u32;
     ready_owner: PackedField;
-    ready_backing: PackedField;
-    has_ready_count: bool8;
-    ready_count_offset: u32;
-    has_ready_vacated: bool8;
-    ready_vacated: PackedField;
-    returned_kind: u8;
-    returned_owner: PackedField;
-    returned_value: PackedField;
     failure_tag_offset: u32;
     range_left_offset: u32;
     range_right_offset: u32;
@@ -194,9 +131,8 @@ public data ResultLayoutResult [copy] {
     alignment_right_offset: u32;
 }
 
-// Mirrors `result_layout.rs::ResultLayout::derive` (lines 61-274).
 public machine derive_result_layout(
-    spec: ResultLayoutSpec
+    spec: ViewLayoutSpec
 ) -> ResultLayoutResult
     reaches none {
     let empty_f: PackedField = PackedField { .. };
@@ -206,14 +142,6 @@ public machine derive_result_layout(
         shape_align: 0u16,
         tag_offset: 0u32,
         ready_owner: empty_f,
-        ready_backing: empty_f,
-        has_ready_count: false,
-        ready_count_offset: 0u32,
-        has_ready_vacated: false,
-        ready_vacated: empty_f,
-        returned_kind: RETURNED_NONE,
-        returned_owner: empty_f,
-        returned_value: empty_f,
         failure_tag_offset: 0u32,
         range_left_offset: 0u32,
         range_right_offset: 0u32,
@@ -223,22 +151,16 @@ public machine derive_result_layout(
     let head_ok: bool8 = spec.outcome_is_two_case_sum && spec.ready_field_count == 1u64 && spec.rejected_field_count == 2u64 && spec.returned_is_record
         && spec.reason_case_count == 3u64 && spec.incompatible_field_count == 0u64 && spec.range_field_count == 2u64 && spec.alignment_field_count == 2u64
         && spec.range_left.byte_size == 8u32 && spec.range_right.byte_size == 8u32 && spec.alignment_left.byte_size == 8u32 && spec.alignment_right.byte_size == 8u32;
-    let op_ready_ok: bool8 = match spec.operation == OP_VIEW {
-        true -> spec.view_ready_is_reading_borrow_ref,
-        false -> false
-    };
-    match !head_ok || !op_ready_ok {
+    let view_ok: bool8 = spec.view_ready_is_reading_borrow_ref && spec.returned_field_count == 0u64;
+    match !head_ok || !view_ok {
         true -> fail,
         false -> {
-            let ready_owner: PackedField = spec.ready_owner_field;
-            let ret_ok: bool8 = spec.returned_field_count == 0u64;
             let fail_tag: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.reason_tag_offset as u64);
             let rng_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_left.byte_offset as u64);
             let rng_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.range_right.byte_offset as u64);
             let aln_l: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_left.byte_offset as u64);
             let aln_r: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.alignment_right.byte_offset as u64);
-            let owner_ok: bool8 = spec.owner_kind == OWNER_EXTENT;
-            let all_ok: bool8 = ret_ok && owner_ok && fail_tag.ok && rng_l.ok && rng_r.ok && aln_l.ok && aln_r.ok;
+            let all_ok: bool8 = fail_tag.ok && rng_l.ok && rng_r.ok && aln_l.ok && aln_r.ok;
             match !all_ok {
                 true -> fail,
                 false ->
@@ -247,15 +169,7 @@ public machine derive_result_layout(
                         shape_bytes: spec.outcome_shape_bytes,
                         shape_align: spec.outcome_shape_align,
                         tag_offset: spec.outcome_tag_offset,
-                        ready_owner: ready_owner,
-                        ready_backing: ready_owner,
-                        has_ready_count: false,
-                        ready_count_offset: 0u32,
-                        has_ready_vacated: false,
-                        ready_vacated: empty_f,
-                        returned_kind: RETURNED_BORROWED,
-                        returned_owner: empty_f,
-                        returned_value: empty_f,
+                        ready_owner: spec.ready_owner_field,
                         failure_tag_offset: fail_tag.value,
                         range_left_offset: rng_l.value,
                         range_right_offset: rng_r.value,

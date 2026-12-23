@@ -1,59 +1,742 @@
-// Entry point for structural access lifecycles (`structural_access_lifecycles`).
-//
-// Directory map:
-// - `model/`: lifecycle offset/layout model (`lifecycle_model.omg`) and resource
-//   profile checks (`resource_profile.omg`).
-// - `lowering/`: image transfer lowering (`image_transfer.omg`) and lifecycle
-//   instruction emission (`lifecycle_emit_lowering.omg`).
-// - `access_lifecycles.omg`: unified package entrypoints.
-
-use lowering/image_transfer.omg as it;
-use lowering/lifecycle_emit_lowering.omg as lce;
+// Select a borrowed view with emit_view_lifecycle. Validate the retained
+// result layout before allocating any virtual registers or emitting writes.
+use {operation_operands}/access_lifecycles.omg as operands;
 use model/lifecycle_model.omg as al;
 use model/resource_profile.omg as rp;
 
-// 1. access_lifecycles.omg
-public machine al_checked_offset_u32(
-    base: u32,
-    delta: u64
-) -> |al|::OptU32
-    reaches none {
-    |al|::checked_offset_u32(base, delta)
+public const LC_OK: u8 = 0u8;
+public const LC_ERR_CUSTODY: u8 = 1u8;
+public const LC_ERR_CAPACITY: u8 = 2u8;
+
+public data LifecycleInstKind [copy] {
+    case InitializeResultStorage;
+    case AllocScratchSlot;
+    case LoadOwnerWord;
+    case AssessProfileCompatibility;
+    case RequireNonzero;
+    case WhenNonzeroBegin;
+    case WhenNonzeroEnd;
+    case MaterializeI64;
+    case CompareI64;
+    case MaterializeBooleanEqual;
+    case MaterializeBooleanU64LessOrEqual;
+    case WrappingSubtractI64;
+    case WrappingMultiplyI64;
+    case BitwiseAndI64;
+    case BitwiseXorI64;
+    case WriteWord;
 }
 
-// 2. image_transfer.omg
-public machine al_checked_align_up_u32(
-    size: u32,
-    alignment: u32
-) -> |al|::OptU32
-    reaches none {
-    |it|::checked_align_up_u32(size, alignment)
+public data LifecycleKeys [copy] {
+    materialize_i64: u32;
+    compare_i64: u32;
+    materialize_boolean: u32;
+    word_binary: u32;
+    write_word: u32;
 }
 
-// 3. lifecycle_emit_lowering.omg
-public machine al_emit_compare(
-    st: @mutable |lce|::LifecycleEmitState,
-    insts: @mutable [|lce|::LifecycleInst],
+public data LifecycleInst [copy] {
+    kind: LifecycleInstKind;
+    constraint_key: u32;
+    place: u64;
+    imm_u64: u64;
+    byte_offset: u32;
+    byte_width: u32;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op3: u32;
+    op4: u32;
+}
+
+public data LifecyclePtrEntry [copy] {
+    place: u64;
+    vreg: u32;
+}
+
+public data LifecycleEmitState [copy] {
+    keys: LifecycleKeys;
+    next_vreg: u32;
+    inst_len: u64;
+    ptr_len: u64;
+}
+
+public data EmittedPlacementDecision [copy] {
+    status: u8;
+    ready: u32;
+    outcome_tag: u32;
+    failure_tag: u32;
+}
+
+public data LcVregRes [copy] {
+    status: u8;
+    vreg: u32;
+}
+
+public data ViewLifecycleSpec [copy] {
+    has_structural: bool8;
+    has_profile_type: bool8;
+    storage_has_home: bool8;
+    profile_has_home: bool8;
+    has_fixed_view_size: bool8;
+    required_size: u64;
+    total_indices: u64;
+    storage_indices: u64;
+    profile_indices: u64;
+    inputs: |operands|::AccessLifecycleOperands;
+    result_place: u64;
+    layout_spec: |al|::ViewLayoutSpec;
+}
+
+machine lc_alloc(
+    st: @mutable LifecycleEmitState
+) -> u32 {
+    let id: u32 = st.next_vreg;
+    transition id < 4294967295u32 {
+        true -> {
+            st.next_vreg = id + 1u32;
+            id
+        },
+        false -> id
+    }
+}
+
+machine lc_push_inst(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    inst: LifecycleInst
+) -> u8 {
+    let idx: u64 = st.inst_len;
+    transition idx >= insts.length {
+        true -> LC_ERR_CAPACITY,
+        false -> {
+            insts[idx] = inst;
+            st.inst_len = idx + 1u64;
+            LC_OK
+        }
+    }
+}
+
+machine lc_push_ptr(
+    st: @mutable LifecycleEmitState,
+    ptrs: @mutable [LifecyclePtrEntry],
+    place: u64,
+    vreg: u32
+) -> u8 {
+    let idx: u64 = st.ptr_len;
+    transition idx >= ptrs.length {
+        true -> LC_ERR_CAPACITY,
+        false -> {
+            ptrs[idx] = LifecyclePtrEntry { place: place, vreg: vreg };
+            st.ptr_len = idx + 1u64;
+            LC_OK
+        }
+    }
+}
+
+machine lc_const(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    val: u64
+) -> LcVregRes {
+    let k: u32 = st.keys.materialize_i64;
+    transition k == 0u32 {
+        true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
+        false -> {
+            let r: u32 = lc_alloc(st);
+            let s: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::MaterializeI64,
+                    constraint_key: k,
+                    place: place,
+                    imm_u64: val,
+                    byte_offset: 0u32,
+                    byte_width: 0u32,
+                    op0: r,
+                    op1: 0u32,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            LcVregRes { status: s, vreg: r }
+        }
+    }
+}
+
+machine lc_binary(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    kind: LifecycleInstKind,
+    lhs: u32,
+    rhs: u32
+) -> LcVregRes {
+    let k: u32 = st.keys.word_binary;
+    transition k == 0u32 {
+        true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
+        false -> {
+            let dst: u32 = lc_alloc(st);
+            let s: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: kind,
+                    constraint_key: k,
+                    place: place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 0u32,
+                    op0: lhs,
+                    op1: rhs,
+                    op2: dst,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            LcVregRes { status: s, vreg: dst }
+        }
+    }
+}
+
+// Mirrors `outcome::compare` (outcome.rs lines 99-127).
+public machine emit_compare(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
     place: u64,
     lhs: u32,
     rhs: u32,
     is_equal: bool8
-) -> |lce|::LcVregRes {
-    |lce|::emit_compare(st, insts, place, lhs, rhs, is_equal)
+) -> LcVregRes {
+    let k_cmp: u32 = st.keys.compare_i64;
+    let k_bool: u32 = st.keys.materialize_boolean;
+    transition k_cmp == 0u32 || k_bool == 0u32 {
+        true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
+        false -> {
+            let s0: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::CompareI64,
+                    constraint_key: k_cmp,
+                    place: place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 0u32,
+                    op0: lhs,
+                    op1: rhs,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            transition s0 != LC_OK {
+                true -> LcVregRes { status: s0, vreg: 0u32 },
+                false -> {
+                    let out: u32 = lc_alloc(st);
+                    let bk: LifecycleInstKind = match is_equal {
+                        true -> LifecycleInstKind::MaterializeBooleanEqual,
+                        false -> LifecycleInstKind::MaterializeBooleanU64LessOrEqual
+                    };
+                    let s1: u8 = lc_push_inst(
+                        st,
+                        insts,
+                        LifecycleInst {
+                            kind: bk,
+                            constraint_key: k_bool,
+                            place: place,
+                            imm_u64: 0u64,
+                            byte_offset: 0u32,
+                            byte_width: 0u32,
+                            op0: out,
+                            op1: 0u32,
+                            op2: 0u32,
+                            op3: 0u32,
+                            op4: 0u32
+                        }
+                    );
+                    LcVregRes { status: s1, vreg: out }
+                }
+            }
+        }
+    }
 }
 
-// 4. resource_profile.omg
-public machine al_is_power_of_two_u64(
-    value: u64
-) -> bool8
-    reaches none {
-    |rp|::is_power_of_two_u64(value)
+machine lc_write_word(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    home_ptr: u32,
+    byte_offset: u32,
+    width: u32,
+    value: u32
+) -> u8 {
+    let k: u32 = st.keys.write_word;
+    transition k == 0u32 {
+        true -> LC_ERR_CUSTODY,
+        false ->
+            lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::WriteWord,
+                    constraint_key: k,
+                    place: place,
+                    imm_u64: 0u64,
+                    byte_offset: byte_offset,
+                    byte_width: width,
+                    op0: home_ptr,
+                    op1: value,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            )
+    }
 }
 
-public machine al_checked_add_u64_ok(
-    left: u64,
-    right: u64
-) -> bool8
-    reaches none {
-    |rp|::checked_add_u64_ok(left, right)
+machine lc_require_nonzero(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    cond_vreg: u32
+) -> u8 {
+    lc_push_inst(
+        st,
+        insts,
+        LifecycleInst {
+            kind: LifecycleInstKind::RequireNonzero,
+            constraint_key: 0u32,
+            place: place,
+            imm_u64: 0u64,
+            byte_offset: 0u32,
+            byte_width: 0u32,
+            op0: cond_vreg,
+            op1: 0u32,
+            op2: 0u32,
+            op3: 0u32,
+            op4: 0u32
+        }
+    )
+}
+
+machine lc_when_begin(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    cond_vreg: u32
+) -> u8 {
+    lc_push_inst(
+        st,
+        insts,
+        LifecycleInst {
+            kind: LifecycleInstKind::WhenNonzeroBegin,
+            constraint_key: 0u32,
+            place: place,
+            imm_u64: 0u64,
+            byte_offset: 0u32,
+            byte_width: 0u32,
+            op0: cond_vreg,
+            op1: 0u32,
+            op2: 0u32,
+            op3: 0u32,
+            op4: 0u32
+        }
+    )
+}
+
+machine lc_when_end(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64
+) -> u8 {
+    lc_push_inst(
+        st,
+        insts,
+        LifecycleInst {
+            kind: LifecycleInstKind::WhenNonzeroEnd,
+            constraint_key: 0u32,
+            place: place,
+            imm_u64: 0u64,
+            byte_offset: 0u32,
+            byte_width: 0u32,
+            op0: 0u32,
+            op1: 0u32,
+            op2: 0u32,
+            op3: 0u32,
+            op4: 0u32
+        }
+    )
+}
+
+// ============================================================================
+// outcome.rs: `decide` (lines 26-97) & `write_failure` (lines 129-171)
+// ============================================================================
+
+public machine emit_decide_placement_outcome(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    owner_place: u64,
+    base: u32,
+    available: u32,
+    image_length: u64,
+    modulus: u32,
+    residue: u32,
+    supply_compatible: u32
+) -> EmittedPlacementDecision {
+    let fail: EmittedPlacementDecision = EmittedPlacementDecision {
+        status: LC_ERR_CUSTODY,
+        ready: 0u32,
+        outcome_tag: 0u32,
+        failure_tag: 0u32
+    };
+    let req: LcVregRes = lc_const(st, insts, owner_place, image_length);
+    transition req.status != LC_OK {
+        true -> EmittedPlacementDecision {
+                status: req.status,
+                ready: 0u32,
+                outcome_tag: 0u32,
+                failure_tag: 0u32
+            },
+        false -> {
+            let range: LcVregRes = emit_compare(st, insts, owner_place, req.vreg, available, false);
+            transition range.status != LC_OK {
+                true -> EmittedPlacementDecision {
+                        status: range.status,
+                        ready: 0u32,
+                        outcome_tag: 0u32,
+                        failure_tag: 0u32
+                    },
+                false -> {
+                    let one: LcVregRes = lc_const(st, insts, owner_place, 1u64);
+                    let zero: LcVregRes = lc_const(st, insts, owner_place, 0u64);
+                    transition one.status != LC_OK || zero.status != LC_OK {
+                        true -> fail,
+                        false -> {
+                            let mask: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingSubtractI64, modulus, one.vreg);
+                            let pres: LcVregRes = emit_compare(st, insts, owner_place, one.vreg, modulus, false);
+                            let low: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, modulus, mask.vreg);
+                            let pow2: LcVregRes = emit_compare(st, insts, owner_place, low.vreg, zero.vreg, true);
+                            let bres: LcVregRes = emit_compare(st, insts, owner_place, residue, mask.vreg, false);
+                            transition mask.status != LC_OK || pres.status != LC_OK || low.status != LC_OK || pow2.status != LC_OK || bres.status != LC_OK {
+                                true -> fail,
+                                false ->
+                                    emit_decide_tail(
+                                        st,
+                                        insts,
+                                        owner_place,
+                                        base,
+                                        residue,
+                                        supply_compatible,
+                                        range.vreg,
+                                        one.vreg,
+                                        mask.vreg,
+                                        pres.vreg,
+                                        pow2.vreg,
+                                        bres.vreg
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_decide_tail(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    owner_place: u64,
+    base: u32,
+    residue: u32,
+    supply_compatible: u32,
+    range: u32,
+    one: u32,
+    mask: u32,
+    pres: u32,
+    pow2: u32,
+    bres: u32
+) -> EmittedPlacementDecision {
+    let fail: EmittedPlacementDecision = EmittedPlacementDecision {
+        status: LC_ERR_CUSTODY,
+        ready: 0u32,
+        outcome_tag: 0u32,
+        failure_tag: 0u32
+    };
+    let vm: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, pres, pow2);
+    let vc: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, vm.vreg, bres);
+    let ares: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, base, mask);
+    let aln: LcVregRes = emit_compare(st, insts, owner_place, ares.vreg, residue, true);
+    let sup0: LcVregRes = emit_compare(st, insts, owner_place, supply_compatible, one, true);
+    let sup: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, sup0.vreg, vc.vreg);
+    let rs: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, range, sup.vreg);
+    let rdy: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, rs.vreg, aln.vreg);
+    let otag: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseXorI64, one, rdy.vreg);
+    let two: LcVregRes = lc_const(st, insts, owner_place, 2u64);
+    let sf: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingSubtractI64, two.vreg, sup.vreg);
+    let ftag: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingMultiplyI64, range, sf.vreg);
+    let ok: bool8 = vm.status == LC_OK && vc.status == LC_OK && ares.status == LC_OK && aln.status == LC_OK && sup0.status == LC_OK && sup.status == LC_OK
+        && rs.status == LC_OK && rdy.status == LC_OK && otag.status == LC_OK && two.status == LC_OK && sf.status == LC_OK && ftag.status == LC_OK;
+    match ok {
+        true -> EmittedPlacementDecision {
+                status: LC_OK,
+                ready: rdy.vreg,
+                outcome_tag: otag.vreg,
+                failure_tag: ftag.vreg
+            },
+        false -> fail
+    }
+}
+
+machine emit_failure_case_words(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    home_ptr: u32,
+    failure_tag: u32,
+    ordinal_val: u64,
+    off0: u32,
+    off1: u32,
+    w0: u32,
+    w1: u32
+) -> u8 {
+    let ord: LcVregRes = lc_const(st, insts, place, ordinal_val);
+    transition ord.status != LC_OK {
+        true -> ord.status,
+        false -> {
+            let sel: LcVregRes = emit_compare(st, insts, place, failure_tag, ord.vreg, true);
+            transition sel.status != LC_OK {
+                true -> sel.status,
+                false -> {
+                    let s0: u8 = lc_when_begin(st, insts, place, sel.vreg);
+                    let s1: u8 = lc_write_word(st, insts, place, home_ptr, off0, 8u32, w0);
+                    let s2: u8 = lc_write_word(st, insts, place, home_ptr, off1, 8u32, w1);
+                    let s3: u8 = lc_when_end(st, insts, place);
+                    match s0 == LC_OK && s1 == LC_OK && s2 == LC_OK && s3 == LC_OK {
+                        true -> LC_OK,
+                        false -> LC_ERR_CAPACITY
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `outcome::write_failure` (outcome.rs lines 129-171).
+public machine emit_write_failure(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    place: u64,
+    home_ptr: u32,
+    layout: |al|::ResultLayoutResult,
+    decision: EmittedPlacementDecision,
+    range0: u32,
+    range1: u32,
+    align0: u32,
+    align1: u32
+) -> u8 {
+    let s0: u8 = lc_write_word(st, insts, place, home_ptr, layout.failure_tag_offset, 4u32, decision.failure_tag);
+    transition s0 != LC_OK {
+        true -> s0,
+        false -> {
+            let s1: u8 = emit_failure_case_words(
+                st,
+                insts,
+                place,
+                home_ptr,
+                decision.failure_tag,
+                0u64,
+                layout.range_left_offset,
+                layout.range_right_offset,
+                range0,
+                range1
+            );
+            transition s1 != LC_OK {
+                true -> s1,
+                false ->
+                    emit_failure_case_words(
+                        st,
+                        insts,
+                        place,
+                        home_ptr,
+                        decision.failure_tag,
+                        1u64,
+                        layout.alignment_left_offset,
+                        layout.alignment_right_offset,
+                        align0,
+                        align1
+                    )
+            }
+        }
+    }
+}
+
+// ============================================================================
+// view.rs: `emit` (lines 8-145)
+// ============================================================================
+
+public machine emit_view_lifecycle(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    ptrs: @mutable [LifecyclePtrEntry],
+    spec: ViewLifecycleSpec
+) -> u8 {
+    transition spec.inputs {
+        |operands|::AccessLifecycleOperands::Refused -> LC_ERR_CUSTODY,
+        |operands|::AccessLifecycleOperands::View { storage, profile } -> emit_view(st, insts, ptrs, spec, storage, profile)
+    }
+}
+
+machine emit_view(
+    st: @mutable LifecycleEmitState,
+    insts: @mutable [LifecycleInst],
+    ptrs: @mutable [LifecyclePtrEntry],
+    spec: ViewLifecycleSpec,
+    storage: |operands|::StructuralArgRef,
+    profile: |operands|::StructuralArgRef
+) -> u8 {
+    let layout: |al|::ResultLayoutResult = |al|::derive_result_layout(spec.layout_spec);
+    let idx_ok: bool8 = spec.storage_indices <= storage.path_len && spec.profile_indices <= profile.path_len && spec.storage_indices <= spec.total_indices
+        && spec.profile_indices == spec.total_indices - spec.storage_indices;
+    let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.storage_has_home && spec.profile_has_home && spec.has_fixed_view_size
+        && layout.ok && layout.ready_owner.byte_size == 8u32 && idx_ok;
+    transition !valid {
+        true -> LC_ERR_CUSTODY,
+        false -> {
+            let base: u32 = lc_alloc(st);
+            let avail: u32 = lc_alloc(st);
+            let rptr: u32 = lc_alloc(st);
+            let scr_ptr: u32 = lc_alloc(st);
+            let wf: u32 = lc_alloc(st);
+            let mod_r: u32 = lc_alloc(st);
+            let res_r: u32 = lc_alloc(st);
+            let cmp_r: u32 = lc_alloc(st);
+            let s0: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::LoadOwnerWord,
+                    constraint_key: 0u32,
+                    place: storage.place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 8u32,
+                    op0: 0u32,
+                    op1: base,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            let s1: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::LoadOwnerWord,
+                    constraint_key: 0u32,
+                    place: storage.place,
+                    imm_u64: 1u64,
+                    byte_offset: 0u32,
+                    byte_width: 8u32,
+                    op0: 0u32,
+                    op1: avail,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            let s2: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::InitializeResultStorage,
+                    constraint_key: 0u32,
+                    place: spec.result_place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: layout.shape_bytes,
+                    op0: rptr,
+                    op1: 0u32,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            let s3: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::AllocScratchSlot,
+                    constraint_key: 0u32,
+                    place: spec.result_place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: |rp|::COMPATIBILITY_SCRATCH_BYTES,
+                    op0: scr_ptr,
+                    op1: 0u32,
+                    op2: 0u32,
+                    op3: 0u32,
+                    op4: 0u32
+                }
+            );
+            let s4: u8 = lc_push_inst(
+                st,
+                insts,
+                LifecycleInst {
+                    kind: LifecycleInstKind::AssessProfileCompatibility,
+                    constraint_key: 0u32,
+                    place: profile.place,
+                    imm_u64: 0u64,
+                    byte_offset: 0u32,
+                    byte_width: 0u32,
+                    op0: scr_ptr,
+                    op1: avail,
+                    op2: wf,
+                    op3: mod_r,
+                    op4: cmp_r
+                }
+            );
+            let s5: u8 = lc_require_nonzero(st, insts, spec.result_place, wf);
+            transition s0 != LC_OK || s1 != LC_OK || s2 != LC_OK || s3 != LC_OK || s4 != LC_OK || s5 != LC_OK {
+                true -> LC_ERR_CAPACITY,
+                false -> {
+                    let dec: EmittedPlacementDecision = emit_decide_placement_outcome(
+                        st,
+                        insts,
+                        spec.result_place,
+                        base,
+                        avail,
+                        spec.required_size,
+                        mod_r,
+                        res_r,
+                        cmp_r
+                    );
+                    transition dec.status != LC_OK {
+                        true -> dec.status,
+                        false -> {
+                            let req_c: LcVregRes = lc_const(st, insts, spec.result_place, spec.required_size);
+                            transition req_c.status != LC_OK {
+                                true -> req_c.status,
+                                false -> {
+                                    let s_wf: u8 = emit_write_failure(st, insts, spec.result_place, rptr, layout, dec, req_c.vreg, avail, mod_r, res_r);
+                                    let s_wb: u8 = lc_when_begin(st, insts, spec.result_place, dec.ready);
+                                    let s_ro: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.ready_owner.byte_offset, 8u32, base);
+                                    let s_we: u8 = lc_when_end(st, insts, spec.result_place);
+                                    let s_tg: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.tag_offset, 4u32, dec.outcome_tag);
+                                    transition s_wf != LC_OK || s_wb != LC_OK || s_ro != LC_OK || s_we != LC_OK || s_tg != LC_OK {
+                                        true -> LC_ERR_CAPACITY,
+                                        false -> lc_push_ptr(st, ptrs, spec.result_place, rptr)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
