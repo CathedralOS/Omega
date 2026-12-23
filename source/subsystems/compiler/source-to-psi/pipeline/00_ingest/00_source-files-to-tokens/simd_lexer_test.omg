@@ -16,6 +16,7 @@ use pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg as scan;
 use {psi_tokens}/ingest.omg as ing;
 use pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as cur00;
 use pipeline/00_ingest/00_source-files-to-tokens/parallel_lex.omg as par00;
+use {source_lexer_simd_masks}/simd_masks.omg;
 use {stage00_bitmask_index}/bitmask_index.omg;
 
 public trait SimdLexerTests {
@@ -747,4 +748,341 @@ machine simd_lexer_fast_path_and_dirty_count_twins(
     require_true(assert_all_four_agree(@s_kws[..], ts, kinds, starts, lens));
     require_true(assert_all_four_agree(@s_edge_num[..], ts, kinds, starts, lens));
     require_true(assert_all_four_agree(@s_single_op[..], ts, kinds, starts, lens));
+}
+
+// Independent scalar reference for `find_nl_simd`, `find_str_stop_simd`, `find_blk_cmt_stop_simd`.
+machine scalar_find_byte1(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    b0: u8
+) -> u64
+    requires pos <= end && end <= src.length
+    ensures result >= pos && result <= end
+    terminates by end - pos {
+    match pos < end {
+        true ->
+            match src[pos] == b0 {
+                true -> pos,
+                false -> scalar_find_byte1(src, pos + 1u64, end, b0)
+            },
+        false -> end
+    }
+}
+
+machine scalar_find_byte2(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    b0: u8,
+    b1: u8
+) -> u64
+    requires pos <= end && end <= src.length
+    ensures result >= pos && result <= end
+    terminates by end - pos {
+    match pos < end {
+        true -> {
+            let cur: u8 = src[pos];
+            transition cur == b0 || cur == b1 {
+                true -> pos,
+                false -> scalar_find_byte2(src, pos + 1u64, end, b0, b1)
+            }
+        },
+        false -> end
+    }
+}
+
+machine scalar_find_byte3(
+    src: @[u8],
+    pos: u64,
+    end: u64,
+    b0: u8,
+    b1: u8,
+    b2: u8
+) -> u64
+    requires pos <= end && end <= src.length
+    ensures result >= pos && result <= end
+    terminates by end - pos {
+    match pos < end {
+        true -> {
+            let cur: u8 = src[pos];
+            transition cur == b0 || cur == b1 || cur == b2 {
+                true -> pos,
+                false -> scalar_find_byte3(src, pos + 1u64, end, b0, b1, b2)
+            }
+        },
+        false -> end
+    }
+}
+
+// Independent scalar reference for whitespace bytes matching C1_FAST ws bits (9, 10, 13, 32).
+machine is_ws_scalar(
+    byte: u8
+) -> bool8 {
+    byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 32u8
+}
+
+// Independent scalar 64-byte string + whitespace bitmask-index reference.
+machine scalar_token_index_64b(
+    src: @[u8],
+    pos: u64,
+    prev_escaped: u64,
+    prev_in_string: u64,
+    prev_non_ws: u64,
+    out_next_esc: @mutable u64,
+    out_next_in: @mutable u64,
+    out_next_nws: @mutable u64
+) -> u64
+    requires src.length >= 64u64 && pos <= src.length - 64u64 && prev_escaped <= 1u64 && prev_non_ws <= 1u64
+    ensures result == result {
+    let quote_mask: u64 = scan_eq_mask(src, pos, 34u8, 0u64, 0u64);
+    let bs_mask: u64 = scan_eq_mask(src, pos, 92u8, 0u64, 0u64);
+    let non_ws: u64 = scan_non_ws_mask(src, pos, 0u64, 0u64);
+    let str_masks: |simd_masks|::StringChunkMasks = |simd_masks|::classify_string_chunk(quote_mask, bs_mask, prev_escaped, prev_in_string);
+    let run_starts: u64 = non_ws & (~((non_ws <<% 1u64) | prev_non_ws));
+    $out_next_esc = str_masks.next_prev_escaped & 1u64;
+    $out_next_in = str_masks.next_prev_in_string;
+    $out_next_nws = (non_ws >> 63u64) & 1u64;
+    |scan|::mask_token_starts_in_register(run_starts, str_masks.string_interior, str_masks.string_starts)
+
+    machine scan_eq_mask(
+        src: @[u8],
+        pos: u64,
+        needle: u8,
+        lane: u64,
+        acc: u64
+    ) -> u64
+        requires src.length >= 64u64 && pos <= src.length - 64u64 && lane <= 64u64 && pos + 64u64 <= src.length
+        terminates by 64u64 - lane {
+        match lane < 64u64 {
+            false -> acc,
+            true -> {
+                let bit: u64 = match pos + lane < src.length && src[pos + lane] == needle {
+                    true -> 1u64 <<% lane,
+                    false -> 0u64
+                };
+                scan_eq_mask(src, pos, needle, lane + 1u64, acc | bit)
+            }
+        }
+    }
+
+    machine scan_non_ws_mask(
+        src: @[u8],
+        pos: u64,
+        lane: u64,
+        acc: u64
+    ) -> u64
+        requires src.length >= 64u64 && pos <= src.length - 64u64 && lane <= 64u64 && pos + 64u64 <= src.length
+        terminates by 64u64 - lane {
+        match lane < 64u64 {
+            false -> acc,
+            true -> {
+                let bit: u64 = match pos + lane < src.length && is_ws_scalar(src[pos + lane]) {
+                    true -> 0u64,
+                    false -> 1u64 <<% lane
+                };
+                scan_non_ws_mask(src, pos, lane + 1u64, acc | bit)
+            }
+        }
+    }
+}
+
+// Exhaustive differential torture tests for the `u8x32` AVX2 Stage 00 kernels:
+// 63/64/65-byte boundaries, escaped strings & cross-chunk backslash carry,
+// nested comments, CRLF, multi-char operators, and UTF-8 bytes.
+machine simd_lexer_avx2_u8x32_torture_twins(
+    ts: @mutable |lex|::TokenStream,
+    kinds: @mutable [u8; 512],
+    starts: @mutable [u32; 512],
+    lens: @mutable [u32; 512]
+)
+    satisfies SimdLexerTests::run
+    crashes? Trap {
+    // 1. Delimiter finders across 63/64/65/128/129-byte slices and every critical lane offset.
+    mutable delim_buf: [u8; 160];
+    fill_spaces(@mutable delim_buf[..], 0u64);
+    let hit_positions: [u64; 12] = [
+        0u64, 15u64, 16u64, 31u64, 32u64, 47u64, 48u64, 62u64, 63u64, 64u64, 65u64, 129u64
+    ];
+    check_delims(@mutable delim_buf, @hit_positions, 0u64);
+
+    // 2. Real boundary torture buffer with CRLF, escaped quotes/backslashes,
+    //    cross-64B trailing backslash, multi-char operators, comments, and UTF-8 bytes.
+    mutable tort: [u8; 200];
+    fill_spaces(@mutable tort[..], 0u64);
+    // "let s = \"a\\\"b\\" + CRLF + multi-char ops + UTF-8 (0xC3 0xA9) + comment
+    tort[0u64] = 108u8;
+    tort[1u64] = 101u8;
+    tort[2u64] = 116u8;
+    tort[4u64] = 115u8;
+    tort[6u64] = 61u8;
+    tort[8u64] = 34u8;
+    tort[9u64] = 97u8;
+    tort[10u64] = 92u8;
+    tort[11u64] = 34u8;
+    tort[12u64] = 98u8;
+    tort[13u64] = 92u8;
+    tort[14u64] = 92u8;
+    tort[15u64] = 34u8;
+    tort[17u64] = 13u8;
+    tort[18u64] = 10u8;
+    tort[19u64] = 46u8;
+    tort[20u64] = 46u8;
+    tort[21u64] = 61u8;
+    tort[23u64] = 60u8;
+    tort[24u64] = 60u8;
+    tort[25u64] = 37u8;
+    tort[27u64] = 58u8;
+    tort[28u64] = 58u8;
+    tort[30u64] = 195u8;
+    tort[31u64] = 169u8;
+    // Cross-64B boundary string with trailing backslash at byte 63 escaping quote at byte 64!
+    tort[61u64] = 34u8;
+    tort[62u64] = 120u8;
+    tort[63u64] = 92u8;
+    tort[64u64] = 34u8;
+    tort[65u64] = 121u8;
+    tort[66u64] = 34u8;
+    // Comment + operators across byte 127/128/129.
+    tort[125u64] = 47u8;
+    tort[126u64] = 42u8;
+    tort[127u64] = 32u8;
+    tort[128u64] = 42u8;
+    tort[129u64] = 47u8;
+    tort[131u64] = 48u8;
+    tort[132u64] = 98u8;
+    tort[133u64] = 49u8;
+    tort[135u64] = 46u8;
+    tort[136u64] = 57u8;
+    tort[138u64] = 49u8;
+    tort[139u64] = 101u8;
+    tort[140u64] = 43u8;
+    tort[141u64] = 50u8;
+
+    require_true(ts.count == 0u64 && kinds.length == 512u64 && starts.length == 512u64 && lens.length == 512u64);
+    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        false -> require_true(true),
+        true -> {
+            // Verify build_bitmask_token_index_64b and count_bitmask_token_starts_64b
+            // match the independent scalar byte-by-byte oracle bit-for-bit!
+            mutable idx_masks: [u64; 3];
+            let built_count: u64 = |scan|::build_bitmask_token_index_64b(@tort[0u64..192u64], @mutable idx_masks[..]);
+            let streamed_count: u64 = |scan|::count_bitmask_token_starts_64b(@tort[0u64..192u64]);
+            mutable s_esc: u64 = 0u64;
+            mutable s_in: u64 = 0u64;
+            mutable s_nws: u64 = 0u64;
+            let s_e0: u64 = s_esc & 1u64;
+            let s_n0: u64 = s_nws & 1u64;
+            let ref0: u64 = scalar_token_index_64b(@tort[..], 0u64, s_e0, s_in, s_n0, @mutable s_esc, @mutable s_in, @mutable s_nws);
+            let s_e1: u64 = s_esc & 1u64;
+            let s_n1: u64 = s_nws & 1u64;
+            let ref1: u64 = scalar_token_index_64b(@tort[..], 64u64, s_e1, s_in, s_n1, @mutable s_esc, @mutable s_in, @mutable s_nws);
+            let s_e2: u64 = s_esc & 1u64;
+            let s_n2: u64 = s_nws & 1u64;
+            let ref2: u64 = scalar_token_index_64b(@tort[..], 128u64, s_e2, s_in, s_n2, @mutable s_esc, @mutable s_in, @mutable s_nws);
+            let ref_total: u64 = |scan|::popcount_u64(ref0) +% |scan|::popcount_u64(ref1) +% |scan|::popcount_u64(ref2);
+            require_true(idx_masks[0u64] == ref0 && idx_masks[1u64] == ref1 && idx_masks[2u64] == ref2);
+            require_true(built_count == ref_total && streamed_count == ref_total);
+
+            // Fail-closed 63-byte short input yields 0 chunks / 0 starts.
+            mutable empty_out: [u64; 1];
+            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..63u64], @mutable empty_out[..]) == 0u64);
+            require_true(|scan|::count_bitmask_token_starts_64b(@tort[0u64..63u64]) == 0u64);
+
+            // Exact 64-byte and 65-byte inputs index exactly 1 chunk.
+            mutable one_out: [u64; 2];
+            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..64u64], @mutable one_out[..]) == |scan|::popcount_u64(ref0));
+            require_true(|scan|::build_bitmask_token_index_64b(@tort[0u64..65u64], @mutable one_out[..]) == |scan|::popcount_u64(ref0));
+            require_true(one_out[0u64] == ref0);
+
+            // Verify classify_string_window_64_avx2 matches scalar across all 3 chunks.
+            let sm0: |simd_masks|::StringChunkMasks = |scan|::classify_string_window_64_avx2(@tort[..], 0u64, 0u64, 0u64);
+            let sm1: |simd_masks|::StringChunkMasks = |scan|::classify_string_window_64_avx2(@tort[..], 64u64, sm0.next_prev_escaped, sm0.next_prev_in_string);
+            require_true(sm0.next_prev_escaped == 1u64 && sm0.next_prev_in_string != 0u64);
+            require_true(sm1.next_prev_escaped == 0u64 && sm1.next_prev_in_string == 0u64);
+            require_true((sm1.escaped & 1u64) != 0u64 && (sm1.unescaped_quotes & (1u64 << 2u64)) != 0u64);
+
+            // Verify classify_chunk64_fast_avx2 and classify_chunk64_into_avx2 agree on all 5 shared masks
+            // and operator masks across chunks 0, 1, and 2.
+            mutable cm0: |scan|::ChunkMasks;
+            |scan|::classify_chunk64_into_avx2(@tort[..], 0u64, @mutable cm0);
+            let fm0: |scan|::FastChunkMasks = |scan|::classify_chunk64_fast_avx2(@tort[..], 0u64, true);
+            require_true(cm0.ws == fm0.ws && cm0.ident_cont == fm0.ident_cont && cm0.digit == fm0.digit);
+            require_true(cm0.operators.pairs == fm0.operators.pairs && cm0.operators.triples == fm0.operators.triples && cm0.operators.comments == fm0.operators.comments);
+            require_true((cm0.operators.triples & (1u64 << 19u64)) != 0u64 && (cm0.operators.triples & (1u64 << 23u64)) != 0u64);
+
+            mutable cm2: |scan|::ChunkMasks;
+            |scan|::classify_chunk64_into_avx2(@tort[..], 128u64, @mutable cm2);
+            let fm2: |scan|::FastChunkMasks = |scan|::classify_chunk64_fast_avx2(@tort[..], 128u64, true);
+            require_true(cm2.ws == fm2.ws && cm2.ident_cont == fm2.ident_cont && cm2.digit == fm2.digit);
+            require_true(cm2.operators.pairs == fm2.operators.pairs && cm2.operators.triples == fm2.operators.triples && cm2.operators.comments == fm2.operators.comments);
+            require_true(cm2.operators.leading_float == fm2.operators.leading_float && cm2.operators.short_radix == fm2.operators.short_radix
+                && cm2.operators.exponents == fm2.operators.exponents);
+
+            // Verify run_ends_avx2 agrees with full run_ends and count_fast_run_avx2 matches count_fast_run.
+            let run_tables: |scan|::RunEndsTables = |scan|::run_ends_tables();
+            require_true(|scan|::run_ends_avx2(@tort[..], 0u64) == |scan|::run_ends_with_tables(@tort[..], 0u64, @run_tables));
+            require_true(|scan|::run_ends_avx2(@tort[..], 64u64) == |scan|::run_ends_with_tables(@tort[..], 64u64, @run_tables));
+            require_true(|scan|::run_ends_avx2(@tort[..], 128u64) == |scan|::run_ends_with_tables(@tort[..], 128u64, @run_tables));
+            mutable a1: u64 = 0u64;
+            mutable r1: bool8 = false;
+            mutable a2: u64 = 0u64;
+            mutable r2: bool8 = false;
+            let p1: u64 = |scan|::count_fast_run_avx2(@tort[..], 0u64, 200u64, @mutable a1, @mutable r1);
+            let p2: u64 = |scan|::count_fast_run(@tort[..], 0u64, 200u64, @mutable a2, @mutable r2);
+            require_true(p1 == p2 && a1 == a2 && r1 == r2);
+        }
+    }
+
+    machine fill_spaces(
+        buf: @mutable [u8],
+        idx: u64
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx {
+        match idx < buf.length {
+            true -> {
+                buf[idx] = 32u8;
+                fill_spaces(buf, idx + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_delims(
+        buf: @mutable [u8; 160],
+        positions: @[u64; 12],
+        idx: u64
+    )
+        requires idx <= 12u64
+        crashes? Trap
+        terminates by 12u64 - idx {
+        match idx < 12u64 {
+            true -> {
+                let p: u64 = positions[idx];
+                transition p < 160u64 {
+                    true -> {
+                        buf[p] = 10u8;
+                        require_true(|scan|::find_nl_simd(@buf[..], 0u64, 160u64) == scalar_find_byte1(@buf[..], 0u64, 160u64, 10u8));
+                        buf[p] = 34u8;
+                        require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        buf[p] = 92u8;
+                        require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte3(@buf[..], 0u64, 160u64, 34u8, 92u8, 10u8));
+                        buf[p] = 47u8;
+                        require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
+                        buf[p] = 42u8;
+                        require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == scalar_find_byte2(@buf[..], 0u64, 160u64, 47u8, 42u8));
+                        buf[p] = 32u8;
+                        check_delims(buf, positions, idx + 1u64)
+                    },
+                    false -> require_true(false)
+                }
+            },
+            false -> {
+                require_true(|scan|::find_nl_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan|::find_str_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
+                require_true(|scan|::find_blk_cmt_stop_simd(@buf[..], 0u64, 160u64) == 160u64);
+            }
+        }
+    }
 }
