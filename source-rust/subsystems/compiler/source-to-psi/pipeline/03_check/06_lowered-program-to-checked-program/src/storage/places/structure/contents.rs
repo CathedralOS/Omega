@@ -185,6 +185,7 @@ impl<'a> Storage<'a> {
     ) -> Checked<()> {
         let mut last_direct_call_root: Option<(OperationId, PlaceId)> = None;
         let mut last_call_captured: Option<(OperationId, Lineage)> = None;
+        let mut last_block_root_provider: Option<(BlockId, PlaceId, bool)> = None;
         for (value, row) in tables.values.iter() {
             if let ValueOrigin::StorageCase { place, case, after } = row.origin {
                 self.case_name_is_declared(tables, value, row.scalar_type, place, case, after)?;
@@ -262,11 +263,28 @@ impl<'a> Storage<'a> {
             if let Some(block) = block_entry {
                 // A scalar behind a provider reference is fresh on every read:
                 // its permission names no address a later read could observe.
-                if let Some(at) = self.descriptor_position((block, 0))
-                    && self
-                        .provider_referent(references, &leaf, at, concerns)?
-                        .is_some()
+                let has_referent = leaf
+                    .segments
+                    .contains(&terminal_check_tables::bindings::Segment::Referent);
+                let is_provider = if !has_referent
+                    && let Some((prev_block, prev_root, prev_provider)) = last_block_root_provider
+                    && prev_block == block
+                    && prev_root == leaf.root
                 {
+                    prev_provider
+                } else {
+                    let provider = if let Some(at) = self.descriptor_position((block, 0)) {
+                        self.provider_referent(references, &leaf, at, concerns)?
+                            .is_some()
+                    } else {
+                        false
+                    };
+                    if !has_referent {
+                        last_block_root_provider = Some((block, leaf.root, provider));
+                    }
+                    provider
+                };
+                if is_provider {
                     continue;
                 }
                 // A borrowed formal has the same backing as its incoming

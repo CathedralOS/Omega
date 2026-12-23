@@ -33,8 +33,10 @@ enum ElaboratedTermHit {
 struct ElaborationTermTable {
     scoped_entries: Vec<ScopedTermEntry>, // Exact `(scope_id, node_address)` memo hits.
     scoped_buckets: Vec<u32>, // Open-addressed index into `scoped_entries` (`EMPTY_TERM_BUCKET` = empty).
+    scoped_dirty_buckets: Vec<u32>, // Occupied bucket indices in `scoped_buckets` for O(entries) clear.
     ambient_entries: Vec<AmbientTermEntry>, // Scope-independent (`!uses_local`) hits reusable at any `depth >= entry.depth`.
     ambient_buckets: Vec<u32>,              // Open-addressed index into `ambient_entries`.
+    ambient_dirty_buckets: Vec<u32>, // Occupied bucket indices in `ambient_buckets` for O(entries) clear.
 }
 
 impl ElaborationTermTable {
@@ -43,10 +45,11 @@ impl ElaborationTermTable {
             if self.scoped_entries.capacity() > 256 || self.scoped_buckets.len() > 512 {
                 self.scoped_entries = Vec::new();
                 self.scoped_buckets = Vec::new();
+                self.scoped_dirty_buckets = Vec::new();
             } else {
                 self.scoped_entries.clear();
-                if !self.scoped_buckets.is_empty() {
-                    self.scoped_buckets.fill(EMPTY_TERM_BUCKET);
+                for bucket_index in self.scoped_dirty_buckets.drain(..) {
+                    self.scoped_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
                 }
             }
         }
@@ -54,10 +57,11 @@ impl ElaborationTermTable {
             if self.ambient_entries.capacity() > 256 || self.ambient_buckets.len() > 512 {
                 self.ambient_entries = Vec::new();
                 self.ambient_buckets = Vec::new();
+                self.ambient_dirty_buckets = Vec::new();
             } else {
                 self.ambient_entries.clear();
-                if !self.ambient_buckets.is_empty() {
-                    self.ambient_buckets.fill(EMPTY_TERM_BUCKET);
+                for bucket_index in self.ambient_dirty_buckets.drain(..) {
+                    self.ambient_buckets[bucket_index as usize] = EMPTY_TERM_BUCKET;
                 }
             }
         }
@@ -143,6 +147,7 @@ impl ElaborationTermTable {
                     uses_local,
                 });
                 self.scoped_buckets[bucket_index] = next_entry_slot;
+                self.scoped_dirty_buckets.push(bucket_index as u32);
                 return;
             }
             let entry = &mut self.scoped_entries[entry_slot as usize];
@@ -181,6 +186,7 @@ impl ElaborationTermTable {
                     term,
                 });
                 self.ambient_buckets[bucket_index] = next_entry_slot;
+                self.ambient_dirty_buckets.push(bucket_index as u32);
                 return;
             }
             let entry = &mut self.ambient_entries[entry_slot as usize];
@@ -206,6 +212,7 @@ impl ElaborationTermTable {
                 self.scoped_buckets.len() * 2
             };
             let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
+            let mut next_dirty = Vec::with_capacity(self.scoped_entries.len().max(16));
             let bucket_mask = next_capacity - 1;
             for (entry_index, entry) in self.scoped_entries.iter().enumerate() {
                 let mut bucket_index =
@@ -215,8 +222,10 @@ impl ElaborationTermTable {
                 }
                 next_buckets[bucket_index] =
                     u32::try_from(entry_index).expect("ElaborationTermTable scoped index overflow");
+                next_dirty.push(bucket_index as u32);
             }
             self.scoped_buckets = next_buckets;
+            self.scoped_dirty_buckets = next_dirty;
         }
     }
 
@@ -230,6 +239,7 @@ impl ElaborationTermTable {
                 self.ambient_buckets.len() * 2
             };
             let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
+            let mut next_dirty = Vec::with_capacity(self.ambient_entries.len().max(16));
             let bucket_mask = next_capacity - 1;
             for (entry_index, entry) in self.ambient_entries.iter().enumerate() {
                 let mut bucket_index = Self::hash_node_address(entry.node_address) & bucket_mask;
@@ -238,8 +248,10 @@ impl ElaborationTermTable {
                 }
                 next_buckets[bucket_index] = u32::try_from(entry_index)
                     .expect("ElaborationTermTable ambient index overflow");
+                next_dirty.push(bucket_index as u32);
             }
             self.ambient_buckets = next_buckets;
+            self.ambient_dirty_buckets = next_dirty;
         }
     }
 }

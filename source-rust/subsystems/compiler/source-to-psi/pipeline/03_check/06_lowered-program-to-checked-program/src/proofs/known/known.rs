@@ -1031,6 +1031,197 @@ pub(crate) fn is_branch_fact(proposition: &Proposition) -> bool {
     )
 }
 
+const EMPTY_FACT_INDEX: u32 = u32::MAX;
+const MAX_KNOWN_SCRATCH_CAPACITY: usize = 4096;
+
+#[derive(Clone, Copy)]
+struct FactHashSlot {
+    hash: u64,
+    index: u32,
+}
+
+const EMPTY_FACT_SLOT: FactHashSlot = FactHashSlot {
+    hash: 0,
+    index: EMPTY_FACT_INDEX,
+};
+const _: () = assert!(std::mem::size_of::<FactHashSlot>() == 16);
+
+#[derive(Default)]
+struct KnownScratch {
+    conjuncts: Vec<usize>,
+    pending_implications: Vec<usize>,
+    discharged_implications: Vec<bool>,
+    next_pending: Vec<usize>,
+    new_implications: Vec<usize>,
+    fact_hash_slots: Vec<FactHashSlot>,
+    fact_hash_dirty: Vec<u32>,
+    queued: Vec<bool>,
+    pending_queue: VecDeque<usize>,
+    user_nodes: Vec<(u32, u32)>,
+    user_drain: Vec<usize>,
+    undefined_ids: Vec<ValueId>,
+}
+
+impl KnownScratch {
+    fn acquire() -> Self {
+        KNOWN_SCRATCH.with(|cell| {
+            cell.try_borrow_mut()
+                .map(|mut slot| std::mem::take(&mut *slot))
+                .unwrap_or_default()
+        })
+    }
+
+    fn release(mut self) {
+        if self.conjuncts.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.conjuncts = Vec::new();
+        } else {
+            self.conjuncts.clear();
+        }
+        if self.pending_implications.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.pending_implications = Vec::new();
+        } else {
+            self.pending_implications.clear();
+        }
+        if self.discharged_implications.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.discharged_implications = Vec::new();
+        } else {
+            self.discharged_implications.clear();
+        }
+        if self.next_pending.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.next_pending = Vec::new();
+        } else {
+            self.next_pending.clear();
+        }
+        if self.new_implications.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.new_implications = Vec::new();
+        } else {
+            self.new_implications.clear();
+        }
+        if self.fact_hash_slots.len() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.fact_hash_slots = Vec::new();
+            self.fact_hash_dirty = Vec::new();
+        } else {
+            for bucket in self.fact_hash_dirty.drain(..) {
+                self.fact_hash_slots[bucket as usize] = EMPTY_FACT_SLOT;
+            }
+        }
+        if self.queued.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.queued = Vec::new();
+        } else {
+            self.queued.clear();
+        }
+        if self.pending_queue.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.pending_queue = VecDeque::new();
+        } else {
+            self.pending_queue.clear();
+        }
+        if self.user_nodes.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.user_nodes = Vec::new();
+        } else {
+            self.user_nodes.clear();
+        }
+        if self.user_drain.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.user_drain = Vec::new();
+        } else {
+            self.user_drain.clear();
+        }
+        if self.undefined_ids.capacity() > MAX_KNOWN_SCRATCH_CAPACITY {
+            self.undefined_ids = Vec::new();
+        } else {
+            self.undefined_ids.clear();
+        }
+        KNOWN_SCRATCH.with(|cell| {
+            if let Ok(mut slot) = cell.try_borrow_mut() {
+                *slot = self;
+            }
+        });
+    }
+}
+
+thread_local! {
+    static KNOWN_SCRATCH: std::cell::RefCell<KnownScratch> =
+        std::cell::RefCell::new(KnownScratch::default());
+}
+
+struct FactHashIndex<'scratch> {
+    slots: &'scratch mut Vec<FactHashSlot>,
+    dirty: &'scratch mut Vec<u32>,
+    len: usize,
+}
+
+impl<'scratch> FactHashIndex<'scratch> {
+    fn reset_for(
+        slots: &'scratch mut Vec<FactHashSlot>,
+        dirty: &'scratch mut Vec<u32>,
+        count: usize,
+    ) -> Self {
+        for bucket in dirty.drain(..) {
+            slots[bucket as usize] = EMPTY_FACT_SLOT;
+        }
+        let needed = count.saturating_mul(2).next_power_of_two().max(16);
+        if slots.len() < needed {
+            slots.resize(needed, EMPTY_FACT_SLOT);
+        }
+        Self {
+            slots,
+            dirty,
+            len: 0,
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let old = std::mem::replace(self.slots, vec![EMPTY_FACT_SLOT; new_cap]);
+        self.dirty.clear();
+        let mask = new_cap - 1;
+        for entry in old {
+            if entry.index == EMPTY_FACT_INDEX {
+                continue;
+            }
+            let mut slot = entry.hash as usize & mask;
+            while self.slots[slot].index != EMPTY_FACT_INDEX {
+                slot = (slot + 1) & mask;
+            }
+            self.slots[slot] = entry;
+            self.dirty.push(slot as u32);
+        }
+    }
+
+    fn insert_if_absent(&mut self, hash: u64, value: usize) {
+        let index = u32::try_from(value).expect("fact table exceeds u32::MAX entries");
+        assert_ne!(index, EMPTY_FACT_INDEX, "fact index collided with sentinel");
+        if (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = hash as usize & mask;
+        while self.slots[slot].index != EMPTY_FACT_INDEX {
+            if self.slots[slot].hash == hash {
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+        self.slots[slot] = FactHashSlot { hash, index };
+        self.dirty.push(slot as u32);
+        self.len += 1;
+    }
+
+    fn get(&self, hash: u64) -> Option<usize> {
+        let mask = self.slots.len() - 1;
+        let mut slot = hash as usize & mask;
+        loop {
+            let entry = self.slots[slot];
+            if entry.index == EMPTY_FACT_INDEX {
+                return None;
+            }
+            if entry.hash == hash {
+                return Some(entry.index as usize);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
 impl<'source> Known<'source> {
     #[cfg(test)]
     pub(crate) fn new(
@@ -1053,7 +1244,8 @@ impl<'source> Known<'source> {
             .as_ref()
             .map_or(0, |scope| scope.parent_fact_count().saturating_add(8));
         let mut facts = Vec::with_capacity(initial_capacity);
-        let mut conjuncts = Vec::new();
+        let mut scratch = KnownScratch::acquire();
+        scratch.conjuncts.clear();
         for (index, assumption) in assumptions.enumerate() {
             flatten(
                 assumption,
@@ -1061,7 +1253,7 @@ impl<'source> Known<'source> {
                 Origin::Assumption(index),
                 None,
                 &mut facts,
-                &mut conjuncts,
+                &mut scratch.conjuncts,
             );
         }
         let assumption_count = facts.len();
@@ -1072,31 +1264,42 @@ impl<'source> Known<'source> {
                 Origin::SemanticAxiom(index),
                 Some(index),
                 &mut facts,
-                &mut conjuncts,
+                &mut scratch.conjuncts,
             );
         }
-        Self::finish(context, facts, assumption_count, conjuncts, values, branch)
+        let built = Self::finish(
+            context,
+            facts,
+            assumption_count,
+            &mut scratch,
+            values,
+            branch,
+        );
+        scratch.release();
+        built
     }
 
     fn finish(
         context: &PropositionContext,
         mut facts: Vec<Fact<'source>>,
         assumption_count: usize,
-        mut conjuncts: Vec<usize>,
+        scratch: &mut KnownScratch,
         values: &dyn ProofValues,
         mut branch: Option<&mut BranchPreparation<'_>>,
     ) -> Self {
+        let conjuncts = &mut scratch.conjuncts;
         // Discharge implications whose premises are already directly known
         // (such as case-guarded postconditions after a sum dispatch) so their
         // conclusions flatten into equations, bounds, and order premises.
-        let mut pending_implications: Vec<usize> = facts
-            .iter()
-            .enumerate()
-            .filter_map(|(index, fact)| {
-                matches!(fact.proposition(), Proposition::Implication { .. }).then_some(index)
-            })
-            .collect();
-        let mut discharged_implications: Vec<bool> = Vec::new();
+        let pending_implications = &mut scratch.pending_implications;
+        pending_implications.clear();
+        for (index, fact) in facts.iter().enumerate() {
+            if matches!(fact.proposition(), Proposition::Implication { .. }) {
+                pending_implications.push(index);
+            }
+        }
+        let discharged_implications = &mut scratch.discharged_implications;
+        discharged_implications.clear();
         if !pending_implications.is_empty() {
             use std::hash::BuildHasher;
             let hash_builder = arena::BuildIndexHasher;
@@ -1114,77 +1317,11 @@ impl<'source> Known<'source> {
                         if matches!(premise.as_ref(), Proposition::Implication { .. })
                 )
             });
-            const EMPTY_FACT_INDEX: u32 = u32::MAX;
-            #[derive(Clone, Copy)]
-            struct FactHashSlot {
-                hash: u64,
-                index: u32,
-            }
-            const EMPTY_FACT_SLOT: FactHashSlot = FactHashSlot {
-                hash: 0,
-                index: EMPTY_FACT_INDEX,
-            };
-            const _: () = assert!(std::mem::size_of::<FactHashSlot>() == 16);
-            struct FactHashIndex {
-                slots: Vec<FactHashSlot>,
-                len: usize,
-            }
-            impl FactHashIndex {
-                fn with_capacity(count: usize) -> Self {
-                    let cap = (count.saturating_mul(2)).next_power_of_two().max(16);
-                    Self {
-                        slots: vec![EMPTY_FACT_SLOT; cap],
-                        len: 0,
-                    }
-                }
-                fn grow(&mut self) {
-                    let new_cap = (self.slots.len() * 2).max(16);
-                    let old = std::mem::replace(&mut self.slots, vec![EMPTY_FACT_SLOT; new_cap]);
-                    let mask = new_cap - 1;
-                    for entry in old {
-                        if entry.index == EMPTY_FACT_INDEX {
-                            continue;
-                        }
-                        let mut slot = entry.hash as usize & mask;
-                        while self.slots[slot].index != EMPTY_FACT_INDEX {
-                            slot = (slot + 1) & mask;
-                        }
-                        self.slots[slot] = entry;
-                    }
-                }
-                fn insert_if_absent(&mut self, hash: u64, value: usize) {
-                    let index = u32::try_from(value).expect("fact table exceeds u32::MAX entries");
-                    assert_ne!(index, EMPTY_FACT_INDEX, "fact index collided with sentinel");
-                    if (self.len + 1) * 10 >= self.slots.len() * 7 {
-                        self.grow();
-                    }
-                    let mask = self.slots.len() - 1;
-                    let mut slot = hash as usize & mask;
-                    while self.slots[slot].index != EMPTY_FACT_INDEX {
-                        if self.slots[slot].hash == hash {
-                            return;
-                        }
-                        slot = (slot + 1) & mask;
-                    }
-                    self.slots[slot] = FactHashSlot { hash, index };
-                    self.len += 1;
-                }
-                fn get(&self, hash: u64) -> Option<usize> {
-                    let mask = self.slots.len() - 1;
-                    let mut slot = hash as usize & mask;
-                    loop {
-                        let entry = self.slots[slot];
-                        if entry.index == EMPTY_FACT_INDEX {
-                            return None;
-                        }
-                        if entry.hash == hash {
-                            return Some(entry.index as usize);
-                        }
-                        slot = (slot + 1) & mask;
-                    }
-                }
-            }
-            let mut fact_hashes = FactHashIndex::with_capacity(facts.len());
+            let mut fact_hashes = FactHashIndex::reset_for(
+                &mut scratch.fact_hash_slots,
+                &mut scratch.fact_hash_dirty,
+                facts.len(),
+            );
             for (index, fact) in facts.iter().enumerate() {
                 if (!has_disjunction_premise
                     && matches!(fact.proposition(), Proposition::Disjunction(_)))
@@ -1195,12 +1332,13 @@ impl<'source> Known<'source> {
                 }
                 fact_hashes.insert_if_absent(hash_builder.hash_one(fact.proposition()), index);
             }
-            let mut next_pending = Vec::new();
+            let next_pending = &mut scratch.next_pending;
+            let new_implications = &mut scratch.new_implications;
             loop {
                 let mut added = false;
-                let mut new_implications = Vec::new();
+                new_implications.clear();
                 next_pending.clear();
-                for &implication in &pending_implications {
+                for &implication in pending_implications.iter() {
                     let Proposition::Implication { premise, .. } = facts[implication].proposition()
                     else {
                         continue;
@@ -1285,7 +1423,7 @@ impl<'source> Known<'source> {
                                 },
                                 None,
                                 &mut facts,
-                                &mut conjuncts,
+                                conjuncts,
                             );
                         }
                         FactProp::Shared(shared) => {
@@ -1297,7 +1435,7 @@ impl<'source> Known<'source> {
                                 },
                                 None,
                                 &mut facts,
-                                &mut conjuncts,
+                                conjuncts,
                             );
                         }
                     }
@@ -1346,8 +1484,8 @@ impl<'source> Known<'source> {
                     }
                     added = true;
                 }
-                next_pending.extend(new_implications);
-                std::mem::swap(&mut pending_implications, &mut next_pending);
+                next_pending.extend_from_slice(new_implications);
+                std::mem::swap(pending_implications, next_pending);
                 if !added || pending_implications.is_empty() {
                     break;
                 }
@@ -1717,7 +1855,7 @@ impl<'source> Known<'source> {
         result.transport = result.normalize(
             context,
             &mut defined,
-            &mut conjuncts,
+            scratch,
             values,
             branch,
             &inactive_implications,
@@ -2194,7 +2332,7 @@ impl<'source> Known<'source> {
         &mut self,
         context: &PropositionContext,
         defined: &mut ValueRows<Option<usize>>,
-        conjuncts: &mut Vec<usize>,
+        scratch: &mut KnownScratch,
         values: &dyn ProofValues,
         mut branch: Option<&mut BranchPreparation<'_>>,
         inactive_implications: &[bool],
@@ -2202,42 +2340,39 @@ impl<'source> Known<'source> {
         if self.equations.is_empty() {
             return TransportInputs::default();
         }
+        let conjuncts = &mut scratch.conjuncts;
+        let queued = &mut scratch.queued;
+        queued.clear();
+        queued.resize(self.facts.len(), false);
+        let pending = &mut scratch.pending_queue;
+        pending.clear();
         // Work items remain original premises. Derived facts retain evidence
         // but do not start a second traversal of the same predicate. Skip any
         // equation that is already the registered definition of its own left
         // side: under an acyclic definition table `v == rhs` can only denote
         // `Truth` or `t == t`.
-        let mut queued: Vec<bool> = self
-            .facts
-            .iter()
-            .enumerate()
-            .map(|(index, fact)| {
-                if fact.axiom.is_some()
-                    || inactive_implications.get(index).copied().unwrap_or(false)
-                {
-                    return false;
-                }
-                if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()
-                    && let Some(Some(eq_idx)) = defined.get(*id)
-                    && self.facts[self.equations[*eq_idx]].proposition() == fact.proposition()
-                {
-                    return false;
-                }
-                true
-            })
-            .collect();
-        let mut pending: VecDeque<_> = queued
-            .iter()
-            .enumerate()
-            .filter_map(|(index, queued)| queued.then_some(index))
-            .collect();
+        for (index, fact) in self.facts.iter().enumerate() {
+            if fact.axiom.is_some() || inactive_implications.get(index).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Proposition::Equal(ScalarTerm::Value { id, .. }, _) = fact.proposition()
+                && let Some(Some(eq_idx)) = defined.get(*id)
+                && self.facts[self.equations[*eq_idx]].proposition() == fact.proposition()
+            {
+                continue;
+            }
+            queued[index] = true;
+            pending.push_back(index);
+        }
         if pending.is_empty() {
             return TransportInputs::default();
         }
         const EMPTY_USER_NODE: u32 = u32::MAX;
         let mut user_heads = defined.like(EMPTY_USER_NODE);
-        let mut user_nodes: Vec<(u32, u32)> = Vec::new();
-        let mut user_drain_scratch: Vec<usize> = Vec::new();
+        let user_nodes = &mut scratch.user_nodes;
+        user_nodes.clear();
+        let user_drain_scratch = &mut scratch.user_drain;
+        user_drain_scratch.clear();
         let push_user = |user_heads: &mut ValueRows<u32>,
                          user_nodes: &mut Vec<(u32, u32)>,
                          value_id: ValueId,
@@ -2269,7 +2404,8 @@ impl<'source> Known<'source> {
             scope.build_fast_equation_map(&self.facts, &self.equations, defined, has_app_equations)
         });
         let mut transport = TransportInputs::new(self.equations.len());
-        let mut undefined_ids = Vec::new();
+        let undefined_ids = &mut scratch.undefined_ids;
+        undefined_ids.clear();
         while let Some(index) = pending.pop_front() {
             queued[index] = false;
             if let (Some(eq_map), Some(scope)) = (&fast_eq_map, branch.as_deref_mut())
@@ -2277,7 +2413,7 @@ impl<'source> Known<'source> {
                     scope.try_fast_inherit(index, &self.facts, &self.equations, defined, eq_map)
             {
                 for &id in fast.undefined {
-                    push_user(&mut user_heads, &mut user_nodes, id, index);
+                    push_user(&mut user_heads, user_nodes, id, index);
                 }
                 match fast.outcome {
                     normalization::Inherited::Unchanged => {
@@ -2424,7 +2560,7 @@ impl<'source> Known<'source> {
                 fact.proposition(),
                 defined,
                 &mut transport,
-                Some(&mut undefined_ids),
+                Some(undefined_ids),
             );
             if undefined_ids.len() > 1 {
                 if !undefined_ids.is_sorted() {
@@ -2439,8 +2575,8 @@ impl<'source> Known<'source> {
                 && !transport.matched
                 && !needs_closed_normalization(fact.proposition())
             {
-                for &id in &undefined_ids {
-                    push_user(&mut user_heads, &mut user_nodes, id, index);
+                for &id in &*undefined_ids {
+                    push_user(&mut user_heads, user_nodes, id, index);
                 }
                 if let Some(scope) = branch.as_deref_mut() {
                     scope.record(
@@ -2448,7 +2584,7 @@ impl<'source> Known<'source> {
                         index,
                         &self.equations,
                         &transport.selected,
-                        &undefined_ids,
+                        undefined_ids,
                     );
                 }
                 continue;
@@ -2469,8 +2605,8 @@ impl<'source> Known<'source> {
                 matches!(inherited, Some(normalization::Inherited::Derived { .. }));
             let (transported, shared_parent) = match inherited {
                 Some(normalization::Inherited::Unchanged) => {
-                    for &id in &undefined_ids {
-                        push_user(&mut user_heads, &mut user_nodes, id, index);
+                    for &id in &*undefined_ids {
+                        push_user(&mut user_heads, user_nodes, id, index);
                     }
                     if let Some(scope) = branch.as_deref_mut() {
                         scope.record(
@@ -2478,7 +2614,7 @@ impl<'source> Known<'source> {
                             index,
                             &self.equations,
                             &transport.selected,
-                            &undefined_ids,
+                            undefined_ids,
                         );
                     }
                     continue;
@@ -2509,7 +2645,7 @@ impl<'source> Known<'source> {
             // keep `undefined_ids` comprehensive for fast child inheritance.
             transported.as_ref().visit_value_ids(|id| {
                 if !matches!(defined.get(id), Some(Some(_))) {
-                    push_user(&mut user_heads, &mut user_nodes, id, index);
+                    push_user(&mut user_heads, user_nodes, id, index);
                     if !undefined_ids.contains(&id) {
                         undefined_ids.push(id);
                     }
@@ -2522,7 +2658,7 @@ impl<'source> Known<'source> {
                         index,
                         &self.equations,
                         &transport.selected,
-                        &undefined_ids,
+                        undefined_ids,
                     );
                 }
                 continue;
@@ -2567,7 +2703,7 @@ impl<'source> Known<'source> {
                     result,
                     &self.equations,
                     &transport.selected,
-                    &undefined_ids,
+                    undefined_ids,
                 );
             }
             self.integer_equalities(first, defined);
