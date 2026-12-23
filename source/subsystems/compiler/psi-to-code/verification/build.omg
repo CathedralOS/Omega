@@ -25,5 +25,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "runtime-publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "stage-validators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target-providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/interfaces/boundary-machines" }));
     _ = builder.tests.group::<|ver_tests|::PsiToNativeVerificationTests::run, |ver_tests|::with_verification_bufs>();
 }

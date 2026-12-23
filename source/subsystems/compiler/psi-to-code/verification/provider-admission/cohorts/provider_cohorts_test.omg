@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use model/cohort_model.omg as co;
 use checks/helpers.omg as hl;
 use checks/placements.omg as pl;
@@ -155,7 +156,7 @@ public machine test_prepared_helper_cohort_validation()
             machine_id: 10u64,
             callback_application: 9u32,
             operation_id: 3u64,
-            kind: |co|::INTERRUPT_OP_FINISH_COMPLETION
+            kind: |arch|::STATIC_INT_FINISH_COMPLETION
         },
         |co|::AdmittedInstalledInterruptHelper {
             installation_machine: 2u64,
@@ -163,7 +164,7 @@ public machine test_prepared_helper_cohort_validation()
             machine_id: 10u64,
             callback_application: 5u32,
             operation_id: 2u64,
-            kind: |co|::INTERRUPT_OP_BEGIN_COMPLETION
+            kind: |arch|::STATIC_INT_BEGIN_COMPLETION
         },
         |co|::AdmittedInstalledInterruptHelper {
             installation_machine: 2u64,
@@ -171,7 +172,7 @@ public machine test_prepared_helper_cohort_validation()
             machine_id: 10u64,
             callback_application: 5u32,
             operation_id: 2u64,
-            kind: |co|::INTERRUPT_OP_BEGIN_COMPLETION
+            kind: |arch|::STATIC_INT_BEGIN_COMPLETION
         },
         |co|::AdmittedInstalledInterruptHelper {
             installation_machine: 1u64,
@@ -179,7 +180,7 @@ public machine test_prepared_helper_cohort_validation()
             machine_id: 10u64,
             callback_application: 3u32,
             operation_id: 1u64,
-            kind: |co|::INTERRUPT_OP_CONTEXT
+            kind: |arch|::STATIC_INT_CONTEXT
         }
     ];
     |hl|::sort_helpers_by_site(@mutable helpers[..]);
@@ -194,12 +195,12 @@ public machine test_prepared_helper_cohort_validation()
     let site3: |co|::OperationSite = |co|::OperationSite { machine_id: 10u64, operation_id: 3u64 };
     let missing: |co|::OperationSite = |co|::OperationSite { machine_id: 99u64, operation_id: 99u64 };
 
-    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_OK);
-    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_ARRIVAL_FRAME) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
-    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |co|::INTERRUPT_OP_INSTALL) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
-    require_true(|hl|::require_answer(@answers[0u64..3u64], site2, |co|::INTERRUPT_OP_BEGIN_COMPLETION) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
-    require_true(|hl|::require_answer(@answers[0u64..3u64], site3, |co|::INTERRUPT_OP_FINISH_COMPLETION) == |hl|::HELPER_ERR_WRONG_ACK_APP);
-    require_true(|hl|::require_answer(@answers[0u64..3u64], missing, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |arch|::STATIC_INT_CONTEXT) == |hl|::HELPER_OK);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |arch|::STATIC_INT_ARRIVAL_FRAME) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site1, |arch|::STATIC_INT_INSTALL) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site2, |arch|::STATIC_INT_BEGIN_COMPLETION) == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], site3, |arch|::STATIC_INT_FINISH_COMPLETION) == |hl|::HELPER_ERR_WRONG_ACK_APP);
+    require_true(|hl|::require_answer(@answers[0u64..3u64], missing, |arch|::STATIC_INT_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 }
 
 public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
@@ -238,7 +239,7 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
         machine_id: 10u64,
         callback_application: 3u32,
         operation_id: 1u64,
-        kind: |co|::INTERRUPT_OP_CONTEXT
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     let h2: |co|::AdmittedInstalledInterruptHelper = |co|::AdmittedInstalledInterruptHelper {
         installation_machine: 2u64,
@@ -246,7 +247,7 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
         machine_id: 10u64,
         callback_application: 5u32,
         operation_id: 2u64,
-        kind: |co|::INTERRUPT_OP_CONTEXT
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     let single: [|co|::AdmittedInstalledInterruptHelper; 1] = [h1];
     let mixed_sites: [|co|::AdmittedInstalledInterruptHelper; 2] = [h1, h2];
@@ -256,7 +257,7 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     mutable answers: [|hl|::HelperAnswer; 2];
     mutable group: [|co|::AdmittedInstalledInterruptHelper; 2] = [h1, h2];
     group[1u64].operation_id = h1.operation_id;
-    group[1u64].kind = |co|::INTERRUPT_OP_BEGIN_COMPLETION;
+    group[1u64].kind = |arch|::STATIC_INT_BEGIN_COMPLETION;
     require_true(ready(|hl|::checked_helpers(@group[..], @sorted_scopes[..], @sorted_entries[..], @mutable scratch[..], @mutable answers[..]), 1u64));
     require_true(answers[0u64].status == |hl|::HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT);
     group[0u64].kind = 9u8;
@@ -286,17 +287,17 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     let unsorted_answers: [|hl|::HelperAnswer; 2] = [
         |hl|::HelperAnswer {
             site: s2,
-            kind: |co|::INTERRUPT_OP_CONTEXT,
+            kind: |arch|::STATIC_INT_CONTEXT,
             status: |hl|::HELPER_OK
         },
         |hl|::HelperAnswer {
             site: s1,
-            kind: |co|::INTERRUPT_OP_CONTEXT,
+            kind: |arch|::STATIC_INT_CONTEXT,
             status: |hl|::HELPER_OK
         }
     ];
     require_true(|hl|::require_answer(@unsorted_answers[..], s1, 9u8) == |hl|::HELPER_ERR_INSTALL_NOT_HELPER);
-    require_true(|hl|::require_answer(@unsorted_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+    require_true(|hl|::require_answer(@unsorted_answers[..], s1, |arch|::STATIC_INT_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 }
 
 machine ready(
@@ -321,7 +322,7 @@ public machine test_empty_cohort_has_no_answers()
     require_true(ready(|hl|::checked_helpers(@helpers[..], @scopes[..], @entries[..], @mutable scratch[..], @mutable out[..]), 0u64));
 
     let no_answers: [|hl|::HelperAnswer; 0] = [];
-    require_true(|hl|::require_answer(@no_answers[..], s1, |co|::INTERRUPT_OP_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
+    require_true(|hl|::require_answer(@no_answers[..], s1, |arch|::STATIC_INT_CONTEXT) == |hl|::HELPER_ERR_NO_ASSOCIATION);
 
     let dest: |pl|::PrivateCallbackDestinationApplication = |pl|::dest_app_direct(99u64);
     require_true(dest.kind == |pl|::DEST_APP_DIRECT && dest.application_hash == 99u64);
@@ -376,7 +377,7 @@ machine fill_48_site_helpers(
                 machine_id: 100u64,
                 callback_application: v as u32,
                 operation_id: v,
-                kind: |co|::INTERRUPT_OP_CONTEXT
+                kind: |arch|::STATIC_INT_CONTEXT
             };
             fill_48_site_helpers(helpers, i + 1u64)
         },
@@ -403,7 +404,7 @@ machine fill_48_single_site_helpers(
                 machine_id: 500u64,
                 callback_application: v as u32,
                 operation_id: 1u64,
-                kind: |co|::INTERRUPT_OP_CONTEXT
+                kind: |arch|::STATIC_INT_CONTEXT
             };
             fill_48_single_site_helpers(helpers, reversed, i + 1u64)
         },

@@ -1,3 +1,4 @@
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
 // Positive and negative-twin tests for the canonical native trust-boundary and
 // stage-validator driver spanning all 12 verification subpackages.
 
@@ -870,7 +871,7 @@ public machine test_installation_provider_and_binding_admission(
     let native_bind_boundaries: [u32; 1] = [1u32];
     // One reached installation and its checked private callback.
     let interrupt_reached: [|si|::OperationSite; 1] = [|si|::OperationSite { machine_id: 2, operation_id: 10 }];
-    let interrupt_boundaries: [|si|::BoundaryDecl; 1] = [|si|::BoundaryDecl { boundary_id: 1, static_interrupt_op: |si|::SI_OP_INSTALL, policy_allowed: true, in_catalog: true }];
+    let interrupt_boundaries: [|si|::BoundaryDecl; 1] = [|si|::BoundaryDecl { boundary_id: 1, execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall, policy_allowed: true, in_catalog: true }];
     let interrupt_operations: [|si|::ModuleOperation; 1] = [|si|::ModuleOperation { machine_id: 2, operation_id: 10, kind: |si|::OP_KIND_BOUNDARY_CALL, boundary_id: 1 }];
     let interrupt_registrations: [|si|::CheckedRegistration; 1] = [|si|::CheckedRegistration { machine_id: 2, operation_id: 10, installer_boundary: 1, registrar_boundary: 300, registrar_app_id: 500 }];
     let interrupt_callbacks: [|si|::CheckedCallback; 1] = [|si|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 0 }];
@@ -1694,4 +1695,103 @@ public machine test_installed_interrupt_identity(
     let scopes: [|cohorts|::AdmittedInstalledInterruptScopeView; 1] = [scope];
     require_true(|ver_ep|::verify_installed_interrupt(identity, scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_OK);
     require_true(|ver_ep|::verify_installed_interrupt(make_digest32(18), scope, entry, @entries[..], @scopes[..]) == |cohorts|::ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL);
+}
+
+public machine test_interrupt_settlement_reaches_builtin_admission(
+    bufs: @mutable VerificationTestBufs
+)
+    satisfies PsiToNativeVerificationTests::run
+    crashes? Trap {
+    let boundaries: [|si|::BoundaryDecl; 6] = [
+        |si|::BoundaryDecl {
+            boundary_id: 1,
+            execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
+            policy_allowed: true,
+            in_catalog: true
+        },
+        |si|::BoundaryDecl {
+            boundary_id: 2,
+            execution: |bm|::CheckedBoundaryExecution::StaticInterruptContext,
+            policy_allowed: true,
+            in_catalog: true
+        },
+        |si|::BoundaryDecl {
+            boundary_id: 3,
+            execution: |bm|::CheckedBoundaryExecution::StaticInterruptBeginCompletion,
+            policy_allowed: true,
+            in_catalog: true
+        },
+        |si|::BoundaryDecl {
+            boundary_id: 4,
+            execution: |bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion,
+            policy_allowed: true,
+            in_catalog: true
+        },
+        |si|::BoundaryDecl {
+            boundary_id: 5,
+            execution: |bm|::CheckedBoundaryExecution::StaticInterruptArrivalFrame,
+            policy_allowed: true,
+            in_catalog: true
+        },
+        |si|::BoundaryDecl {
+            boundary_id: 6,
+            execution: |bm|::CheckedBoundaryExecution::Provider,
+            policy_allowed: true,
+            in_catalog: true
+        }
+    ];
+    let scopes: [|si|::AdmittedScopeRow; 1] = [|si|::AdmittedScopeRow { machine_id: 1, operation_id: 1, boundary_id: 1 }];
+    let helpers: [|si|::AdmittedHelperRow; 4] = [
+        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 2, kind: 1u8 },
+        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 3, kind: 2u8 },
+        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 4, kind: 3u8 },
+        |si|::AdmittedHelperRow { machine_id: 1, operation_id: 5, kind: 4u8 }
+    ];
+    mutable plan: [|si|::PlanOperation; 6];
+    fill(@mutable plan[..], 0);
+    mutable scope_index: [|si|::SiSiteIndex; 0];
+    mutable helper_index: [|si|::AdmittedHelperRow; 0];
+    mutable boundary_index: [|si|::SiKeyIndex; 0];
+    mutable rows: [|si|::ExecutionPair; 5];
+    let result: |si|::SettleSummary = |si|::settle_static_interrupts(
+        101,
+        101,
+        @scopes[..],
+        @helpers[..],
+        @boundaries[..],
+        @plan[..],
+        @mutable scope_index[..],
+        @mutable helper_index[..],
+        @mutable boundary_index[..],
+        @mutable rows[..]
+    );
+    require_true(result.status == |si|::SI_OK && result.settlement_count == 5);
+    require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 1, 0u8));
+    require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 2, 1u8));
+    require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 3, 2u8));
+    require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 4, 3u8));
+    require_true(|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 5, 4u8));
+    require_true(!|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 3, 4u8));
+    require_true(!|prov_admission|::is_admitted_interrupt_mechanism(@rows[..], 6, 0u8));
+
+    machine fill(
+        ops: @mutable [|si|::PlanOperation],
+        i: u64
+    )
+        requires ops.length == 6 && i <= ops.length
+        terminates by ops.length - i {
+        transition i < ops.length {
+            false -> {},
+            true -> {
+                let key: u64 = ops.length - i;
+                ops[i] = |si|::PlanOperation {
+                    machine_id: 1,
+                    psi_operation: key,
+                    kind: |si|::OP_KIND_BOUNDARY_CALL,
+                    boundary_id: key
+                };
+                fill(ops, i + 1)
+            }
+        }
+    }
 }
