@@ -211,17 +211,19 @@ public machine unwrap_unconstrained_operand(
     unwrap_unconstrained_loop(type_nodes, bindings, operand.type_ref, operand.frame, max_steps)
 }
 
-machine clear_visited_flags(
+machine clear_visited_prefix(
     visited: @mutable [u8],
-    index: u64
+    index: u64,
+    limit: u64
 ) -> u64
-    requires index <= visited.length
-    terminates by visited.length - index {
-    match index < visited.length {
+    requires limit <= visited.length
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> index,
         true -> {
             visited[index] = 0u8;
-            clear_visited_flags(visited, index + 1u64)
+            clear_visited_prefix(visited, index + 1u64, limit)
         }
     }
 }
@@ -243,15 +245,93 @@ machine find_const_decl_index(
     }
 }
 
+machine decls_strictly_ascending_loop(
+    decls: @[ConstDeclChainNode],
+    index: u64
+) -> bool8
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
+        false -> true,
+        true ->
+            match index == 0u64 {
+                true -> decls_strictly_ascending_loop(decls, 1u64),
+                false ->
+                    match decls[index - 1u64].symbol < decls[index].symbol {
+                        false -> false,
+                        true -> decls_strictly_ascending_loop(decls, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine bsearch_const_decl_loop(
+    decls: @[ConstDeclChainNode],
+    symbol: u32,
+    low: u64,
+    span: u64
+) -> u64
+    requires low <= decls.length
+    requires span <= decls.length - low
+    terminates by span {
+    match span == 0u64 {
+        true -> decls.length,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= decls.length - low {
+                false -> decls.length,
+                true -> {
+                    let mid: u64 = low + half;
+                    let cur: u32 = decls[mid].symbol;
+                    match cur == symbol {
+                        true -> mid,
+                        false ->
+                            match cur < symbol {
+                                true -> bsearch_const_decl_loop(decls, symbol, mid + 1u64, (span - half) - 1u64),
+                                false -> bsearch_const_decl_loop(decls, symbol, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_const_decl_sorted(
+    decls: @[ConstDeclChainNode],
+    symbol: u32
+) -> u64 {
+    match decls.length > 0u64 {
+        false -> decls.length,
+        true -> {
+            let first: u32 = decls[0u64].symbol;
+            match symbol < first {
+                true -> decls.length,
+                false -> {
+                    let delta: u64 = (symbol - first) as u64;
+                    match delta < decls.length && decls[delta].symbol == symbol {
+                        true -> delta,
+                        false -> bsearch_const_decl_loop(decls, symbol, 0u64, decls.length)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine walk_declaration_integer_chain(
     decls: @[ConstDeclChainNode],
+    decls_sorted: bool8,
     current_symbol: u32,
     expected_atom: u8,
     visited: @mutable [u8],
     remaining: u64
 ) -> DeclarationIntResult
     terminates by remaining {
-    let idx: u64 = find_const_decl_index(decls, current_symbol, 0u64);
+    let idx: u64 = match decls_sorted {
+        true -> find_const_decl_sorted(decls, current_symbol),
+        false -> find_const_decl_index(decls, current_symbol, 0u64)
+    };
     match idx < decls.length {
         false -> DeclarationIntResult { status: DECL_INT_MISSING, value: 0u64 },
         true ->
@@ -277,6 +357,7 @@ machine walk_declaration_integer_chain(
                                                         false ->
                                                             walk_declaration_integer_chain(
                                                                 decls,
+                                                                decls_sorted,
                                                                 decl.init_target_symbol,
                                                                 expected_atom,
                                                                 visited,
@@ -298,8 +379,13 @@ public machine resolve_declaration_integer(
     expected_atom: u8,
     visited: @mutable [u8]
 ) -> DeclarationIntResult {
-    _ = clear_visited_flags(visited, 0u64);
-    walk_declaration_integer_chain(decls, start_symbol, expected_atom, visited, decls.length)
+    let clear_limit: u64 = match decls.length < visited.length {
+        true -> decls.length,
+        false -> visited.length
+    };
+    _ = clear_visited_prefix(visited, 0u64, clear_limit);
+    let decls_sorted: bool8 = decls_strictly_ascending_loop(decls, 0u64);
+    walk_declaration_integer_chain(decls, decls_sorted, start_symbol, expected_atom, visited, decls.length)
 }
 
 machine slice_contains_u64(
@@ -317,6 +403,96 @@ machine slice_contains_u64(
             match values[index] == needle {
                 true -> true,
                 false -> slice_contains_u64(values, limit, needle, index + 1u64)
+            }
+    }
+}
+
+machine is_nondecreasing_u64_loop(
+    values: @[u64],
+    index: u64
+) -> bool8
+    requires index <= values.length
+    terminates by values.length - index {
+    match index < values.length {
+        false -> true,
+        true ->
+            match index == 0u64 {
+                true -> is_nondecreasing_u64_loop(values, 1u64),
+                false ->
+                    match values[index - 1u64] <= values[index] {
+                        false -> false,
+                        true -> is_nondecreasing_u64_loop(values, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine has_adjacent_dup_u64_loop(
+    values: @[u64],
+    index: u64
+) -> bool8
+    requires index <= values.length
+    terminates by values.length - index {
+    match index < values.length {
+        false -> false,
+        true ->
+            match index == 0u64 {
+                true -> has_adjacent_dup_u64_loop(values, 1u64),
+                false ->
+                    match values[index - 1u64] == values[index] {
+                        true -> true,
+                        false -> has_adjacent_dup_u64_loop(values, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine bsearch_contains_u64_loop(
+    values: @[u64],
+    needle: u64,
+    low: u64,
+    span: u64
+) -> bool8
+    requires low <= values.length
+    requires span <= values.length - low
+    terminates by span {
+    match span == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = span / 2u64;
+            match half < span && half <= values.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let cur: u64 = values[mid];
+                    match cur == needle {
+                        true -> true,
+                        false ->
+                            match cur < needle {
+                                true -> bsearch_contains_u64_loop(values, needle, mid + 1u64, (span - half) - 1u64),
+                                false -> bsearch_contains_u64_loop(values, needle, low, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine slices_equal_u64_loop(
+    lhs: @[u64],
+    rhs: @[u64],
+    index: u64
+) -> bool8
+    requires lhs.length == rhs.length
+    requires index <= lhs.length
+    terminates by lhs.length - index {
+    match index < lhs.length {
+        false -> true,
+        true ->
+            match lhs[index] == rhs[index] {
+                false -> false,
+                true -> slices_equal_u64_loop(lhs, rhs, index + 1u64)
             }
     }
 }
@@ -340,23 +516,32 @@ machine has_duplicate_u64_loop(
 public machine has_duplicate_u64(
     values: @[u64]
 ) -> bool8 {
-    has_duplicate_u64_loop(values, 0u64)
+    match is_nondecreasing_u64_loop(values, 0u64) {
+        true -> has_adjacent_dup_u64_loop(values, 0u64),
+        false -> has_duplicate_u64_loop(values, 0u64)
+    }
 }
 
 machine all_contained_u64_loop(
     lhs: @[u64],
     rhs: @[u64],
+    rhs_sorted: bool8,
     index: u64
 ) -> bool8
     requires index <= lhs.length
     terminates by lhs.length - index {
     match index < lhs.length {
         false -> true,
-        true ->
-            match slice_contains_u64(rhs, rhs.length, lhs[index], 0u64) {
+        true -> {
+            let found: bool8 = match rhs_sorted {
+                true -> bsearch_contains_u64_loop(rhs, lhs[index], 0u64, rhs.length),
+                false -> slice_contains_u64(rhs, rhs.length, lhs[index], 0u64)
+            };
+            match found {
                 false -> false,
-                true -> all_contained_u64_loop(lhs, rhs, index + 1u64)
+                true -> all_contained_u64_loop(lhs, rhs, rhs_sorted, index + 1u64)
             }
+        }
     }
 }
 
@@ -366,13 +551,27 @@ public machine same_custody_u64_set(
 ) -> bool8 {
     match expected.length == actual.length {
         false -> false,
-        true -> all_contained_u64_loop(expected, actual, 0u64) && all_contained_u64_loop(actual, expected, 0u64)
+        true ->
+            match slices_equal_u64_loop(expected, actual, 0u64) {
+                true -> true,
+                false -> {
+                    let actual_sorted: bool8 = is_nondecreasing_u64_loop(actual, 0u64);
+                    match all_contained_u64_loop(expected, actual, actual_sorted, 0u64) {
+                        false -> false,
+                        true -> {
+                            let expected_sorted: bool8 = is_nondecreasing_u64_loop(expected, 0u64);
+                            all_contained_u64_loop(actual, expected, expected_sorted, 0u64)
+                        }
+                    }
+                }
+            }
     }
 }
 
 machine missing_prefix_loop(
     required: @[u64],
     available: @[u64],
+    available_sorted: bool8,
     out_prefix: @mutable [u64],
     index: u64,
     total_missing: u32,
@@ -384,8 +583,12 @@ machine missing_prefix_loop(
         false -> MissingPrefixSummary { total_missing: total_missing, prefix_written: written },
         true -> {
             let item: u64 = required[index];
-            match slice_contains_u64(available, available.length, item, 0u64) {
-                true -> missing_prefix_loop(required, available, out_prefix, index + 1u64, total_missing, written),
+            let present: bool8 = match available_sorted {
+                true -> bsearch_contains_u64_loop(available, item, 0u64, available.length),
+                false -> slice_contains_u64(available, available.length, item, 0u64)
+            };
+            match present {
+                true -> missing_prefix_loop(required, available, available_sorted, out_prefix, index + 1u64, total_missing, written),
                 false -> {
                     let next_total: u32 = match total_missing < 4294967295u32 {
                         true -> total_missing + 1u32,
@@ -400,7 +603,7 @@ machine missing_prefix_loop(
                         },
                         false -> written
                     };
-                    missing_prefix_loop(required, available, out_prefix, index + 1u64, next_total, next_written)
+                    missing_prefix_loop(required, available, available_sorted, out_prefix, index + 1u64, next_total, next_written)
                 }
             }
         }
@@ -412,7 +615,8 @@ public machine collect_missing_dependency_prefix(
     available: @[u64],
     out_prefix: @mutable [u64]
 ) -> MissingPrefixSummary {
-    missing_prefix_loop(required, available, out_prefix, 0u64, 0u32, 0u32)
+    let available_sorted: bool8 = is_nondecreasing_u64_loop(available, 0u64);
+    missing_prefix_loop(required, available, available_sorted, out_prefix, 0u64, 0u32, 0u32)
 }
 
 public machine is_initializer_custody_lane(

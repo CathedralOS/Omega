@@ -431,6 +431,22 @@ public machine test_declaration_integer_chain_validation()
         @mutable visited[..]
     );
     assert_equal_u32(cycle.status as u32, |custody_reconciliation_and_payload|::DECL_INT_CYCLE as u32);
+
+    // Unsorted declarations with an oversized visited buffer keep exact fallback behavior and only clear active prefix.
+    mutable unsorted_decls: [|custody_reconciliation_and_payload|::ConstDeclChainNode; 2];
+    unsorted_decls[0u64] = decls[1u64];
+    unsorted_decls[1u64] = decls[0u64];
+    mutable oversized_visited: [u8; 6];
+    oversized_visited[4u64] = 9u8;
+    let unsorted_ok: |custody_reconciliation_and_payload|::DeclarationIntResult = |custody_reconciliation_and_payload|::resolve_declaration_integer(
+        @unsorted_decls[..],
+        1u32,
+        7u8,
+        @mutable oversized_visited[..]
+    );
+    assert_equal_u32(unsorted_ok.status as u32, |custody_reconciliation_and_payload|::DECL_INT_OK as u32);
+    assert_equal_u64(unsorted_ok.value, 4096u64);
+    assert_equal_u32(oversized_visited[4u64] as u32, 9u32);
 }
 
 // 7. Custody set equality, duplicate checks, capped missing prefixes, and initializer lane replacement.
@@ -452,8 +468,16 @@ public machine test_custody_reconciliation_and_lane_replacement()
     with_dup[1u64] = 200u64;
     with_dup[2u64] = 100u64;
 
+    mutable sorted_dup: [u64; 3];
+    sorted_dup[0u64] = 100u64;
+    sorted_dup[1u64] = 200u64;
+    sorted_dup[2u64] = 200u64;
+
+    assert_equal_bool(|custody_reconciliation_and_payload|::same_custody_u64_set(@expected[..], @expected[..]), true);
     assert_equal_bool(|custody_reconciliation_and_payload|::same_custody_u64_set(@expected[..], @reordered[..]), true);
     assert_equal_bool(|custody_reconciliation_and_payload|::same_custody_u64_set(@expected[..], @with_dup[..]), false);
+    assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@expected[..]), false);
+    assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@sorted_dup[..]), true);
     assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@reordered[..]), false);
     assert_equal_bool(|custody_reconciliation_and_payload|::has_duplicate_u64(@with_dup[..]), true);
 
@@ -466,8 +490,9 @@ public machine test_custody_reconciliation_and_lane_replacement()
     required[4u64] = 50u64;
     required[5u64] = 60u64;
 
-    mutable available: [u64; 1];
+    mutable available: [u64; 2];
     available[0u64] = 20u64;
+    available[1u64] = 70u64;
 
     mutable prefix: [u64; 4];
     let summary: |custody_reconciliation_and_payload|::MissingPrefixSummary = |custody_reconciliation_and_payload|::collect_missing_dependency_prefix(
@@ -477,6 +502,22 @@ public machine test_custody_reconciliation_and_lane_replacement()
     );
     assert_equal_u32(summary.total_missing, 5u32);
     assert_equal_u32(summary.prefix_written, 4u32);
+    assert_equal_u64(prefix[0u64], 10u64);
+    assert_equal_u64(prefix[1u64], 30u64);
+    assert_equal_u64(prefix[2u64], 40u64);
+    assert_equal_u64(prefix[3u64], 50u64);
+
+    // Unsorted available slice preserves identical results via linear fallback.
+    mutable unsorted_available: [u64; 2];
+    unsorted_available[0u64] = 70u64;
+    unsorted_available[1u64] = 20u64;
+    let unsorted_summary: |custody_reconciliation_and_payload|::MissingPrefixSummary = |custody_reconciliation_and_payload|::collect_missing_dependency_prefix(
+        @required[..],
+        @unsorted_available[..],
+        @mutable prefix[..]
+    );
+    assert_equal_u32(unsorted_summary.total_missing, 5u32);
+    assert_equal_u32(unsorted_summary.prefix_written, 4u32);
     assert_equal_u64(prefix[0u64], 10u64);
     assert_equal_u64(prefix[1u64], 30u64);
     assert_equal_u64(prefix[2u64], 40u64);
