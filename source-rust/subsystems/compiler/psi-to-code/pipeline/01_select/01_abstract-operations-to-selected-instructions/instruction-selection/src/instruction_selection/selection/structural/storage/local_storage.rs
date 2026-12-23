@@ -3,7 +3,7 @@
 use super::super::{Builder, PlaceId, SelectedMemoryAccessRole, VirtualRegisterId, memory};
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
+use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance_for;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::transport_register;
 use selected_instructions::{FrameStorageSlotId, LocalStorageSlotId};
 
@@ -158,10 +158,11 @@ pub(crate) fn fixed_array_argument(
     // pointer-only descriptors spill into a call-argument slot and pass its address.
     if descriptor_byte_size == 16 {
         let count = transport_register(builder, place, 8)?;
+        let count_prov = provenance_for(builder, row);
         builder.emit_materialize_i64(
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(length)),
             count,
-            provenance(row),
+            count_prov,
         )?;
         return Ok(PresentedDescriptor::Words([backing, count]));
     }
@@ -233,12 +234,8 @@ pub(crate) fn store(
         8,
         SelectedMemoryAccessRole::WriteLocal { slot },
     )?;
-    builder.emit_store64(
-        FrameStorageSlotId::Local(slot),
-        offset,
-        value,
-        provenance(row),
-    )
+    let store_prov = provenance_for(builder, row);
+    builder.emit_store64(FrameStorageSlotId::Local(slot), offset, value, store_prov)
 }
 
 pub(crate) fn address(
@@ -259,7 +256,7 @@ pub(crate) fn address(
         byte_count,
         SelectedMemoryAccessRole::AddressLocal { slot },
     )?;
-    let mut provenance = provenance(row);
+    let mut provenance = provenance_for(builder, row);
     if settles_work {
         provenance.work = row.invocation_work().to_vec();
     }

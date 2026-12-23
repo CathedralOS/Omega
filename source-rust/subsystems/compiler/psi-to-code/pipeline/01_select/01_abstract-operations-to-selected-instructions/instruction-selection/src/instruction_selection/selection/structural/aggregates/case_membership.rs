@@ -83,13 +83,12 @@ pub(crate) fn observe(
                 &[tag, expected],
                 Default::default(),
             )?;
+            let prov = builder.value_provenance(result.value);
             builder.emit(
                 SelectedInstructionKind::MaterializeBooleanEqual,
                 builder.constraints.materialize_boolean,
                 &[output],
-                crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
-                    result.value,
-                ),
+                prov,
             )?;
         }
         // Zero-sentinel sums encode case 0 as all-zero bits and case 1 as any

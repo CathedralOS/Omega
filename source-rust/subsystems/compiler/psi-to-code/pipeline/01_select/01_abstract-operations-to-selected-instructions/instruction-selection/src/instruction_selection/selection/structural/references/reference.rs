@@ -4,7 +4,7 @@
 use super::super::runtime_address::{cross_references, footprint, projection_origin, scale};
 use super::super::{
     Builder, LegalizedScalarInstruction, LegalizedScalarInstructionKind, SelectedMemoryAccessRole,
-    invalid, memory, place_pointer, provenance, transport_at_byte_offset, transport_register,
+    invalid, memory, place_pointer, provenance_for, transport_at_byte_offset, transport_register,
 };
 use crate::instruction_selection::SelectedInstructionError;
 
@@ -84,9 +84,15 @@ pub(crate) fn establish(
         input,
         &address.indices[leaf_index..],
     )?;
+    let row_provenance = provenance_for(builder, row);
     if address.byte_offset != 0 {
         let projected = transport_register(builder, result.place, address.byte_offset)?;
-        builder.emit_address_offset(address.byte_offset, input, projected, provenance(row))?;
+        builder.emit_address_offset(
+            address.byte_offset,
+            input,
+            projected,
+            row_provenance.clone(),
+        )?;
         input = projected;
     }
     if let Some(storage) = address.storage {
@@ -96,7 +102,7 @@ pub(crate) fn establish(
             return Err(invalid());
         }
         let projected = transport_register(builder, result.place, 0)?;
-        builder.emit_byte_view_address(input, offset, projected, provenance(row))?;
+        builder.emit_byte_view_address(input, offset, projected, row_provenance.clone())?;
         input = projected;
     }
     let value = if address.load_pointer {
@@ -109,7 +115,7 @@ pub(crate) fn establish(
             8,
             SelectedMemoryAccessRole::ReadPlace,
         )?;
-        builder.emit_load64(0, input, value, provenance(row))?;
+        builder.emit_load64(0, input, value, row_provenance.clone())?;
         value
     } else {
         input
@@ -124,7 +130,7 @@ pub(crate) fn establish(
             8,
             SelectedMemoryAccessRole::ReadPlace,
         )?;
-        builder.emit_load64(8, input, codec, provenance(row))?;
+        builder.emit_load64(8, input, codec, row_provenance.clone())?;
         Some(codec)
     } else if let Some(codec) = address.codec {
         let register = transport_register(builder, result.place, 8)?;
@@ -133,7 +139,7 @@ pub(crate) fn establish(
                 codec.encode().ok_or(invalid())?,
             )),
             register,
-            provenance(row),
+            row_provenance,
         )?;
         Some(register)
     } else {
@@ -171,10 +177,11 @@ pub(crate) fn borrow_at(
         .map(|codec| {
             let bits = codec.encode().ok_or_else(invalid)?;
             let register = transport_register(builder, result.place, 8)?;
+            let mat_prov = provenance_for(builder, row);
             builder.emit_materialize_i64(
                 semantic_vocabulary::IntegerValue::Unsigned(u128::from(bits)),
                 register,
-                provenance(row),
+                mat_prov,
             )?;
             Ok(register)
         })
@@ -195,6 +202,7 @@ pub(in super::super) fn write_descriptor(
             .transport
             .push_structural_local_slot(row.operation, result.place, byte_size, 8);
     let home = super::super::local_storage::address(builder, row, slot, 0, byte_size, true)?;
+    let row_provenance = provenance_for(builder, row);
     if let Some(second_word) = second_word {
         memory(
             builder,
@@ -204,7 +212,7 @@ pub(in super::super) fn write_descriptor(
             8,
             SelectedMemoryAccessRole::WritePlace,
         )?;
-        builder.emit_store(8, 8, home, second_word, provenance(row))?;
+        builder.emit_store(8, 8, home, second_word, row_provenance.clone())?;
     }
     memory(
         builder,
@@ -214,7 +222,7 @@ pub(in super::super) fn write_descriptor(
         8,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit_store(0, 8, home, value, provenance(row))?;
+    builder.emit_store(0, 8, home, value, row_provenance)?;
     builder.transport.pointers.push((result.place, home));
     Ok(())
 }
@@ -265,7 +273,8 @@ pub(crate) fn establish_view_window(
     let address = match parent {
         Some((backing, byte_offset)) => {
             let address = transport_register(builder, result.place, 0)?;
-            builder.emit_byte_view_address(backing, byte_offset, address, provenance(row))?;
+            let addr_prov = provenance_for(builder, row);
+            builder.emit_byte_view_address(backing, byte_offset, address, addr_prov)?;
             address
         }
         None => super::super::descriptor_operands::backing(source, builder, row, view, indices)?,
@@ -282,7 +291,8 @@ pub(crate) fn establish_view_window(
         8,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit_store(0, 8, home, address, provenance(row))?;
+    let store_prov = provenance_for(builder, row);
+    builder.emit_store(0, 8, home, address, store_prov)?;
     builder.transport.pointers.push((result.place, home));
     Ok(())
 }
@@ -293,6 +303,7 @@ pub(crate) fn load(
     place: semantic_vocabulary::PlaceId,
     home: selected_instructions::VirtualRegisterId,
 ) -> Result<selected_instructions::VirtualRegisterId, SelectedInstructionError> {
+    let load_prov = provenance_for(builder, row);
     load_pointer_word(
         builder,
         place,
@@ -301,7 +312,7 @@ pub(crate) fn load(
         crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(
             row,
         ),
-        provenance(row),
+        load_prov,
     )
 }
 
@@ -370,7 +381,8 @@ pub(crate) fn load_scalar_referent(
         indices,
         super::super::runtime_address::Written::None,
     )?;
-    builder.emit_load64(0, descriptor, pointer, provenance(row))?;
+    let load_prov = provenance_for(builder, row);
+    builder.emit_load64(0, descriptor, pointer, load_prov)?;
     Ok(pointer)
 }
 
@@ -418,7 +430,8 @@ pub(crate) fn borrowed_argument(
         )
     };
     let output = transport_register(builder, place, offset)?;
-    transport_at_byte_offset(builder, pointer, output, offset, provenance(row))?;
+    let offset_prov = provenance_for(builder, row);
+    transport_at_byte_offset(builder, pointer, output, offset, offset_prov)?;
     if address.opened_package {
         let slot = descriptor_slot.ok_or_else(invalid)?;
         return opened_argument(
@@ -450,6 +463,7 @@ fn opened_argument(
     // The ordinary scalar callee receives the descriptor's address. A record
     // callee receives the backing address stored in its first word.
     let layout = runtime_abi::ScalarReferenceLayout::NATIVE;
+    let row_provenance = provenance_for(builder, row);
     let mut word = |displacement: u32| {
         let byte_offset = offset.checked_add(displacement).ok_or_else(invalid)?;
         footprint(
@@ -462,7 +476,7 @@ fn opened_argument(
             super::super::runtime_address::Written::None,
         )?;
         let value = transport_register(builder, place, byte_offset)?;
-        builder.emit_load64(displacement, descriptor, value, provenance(row))?;
+        builder.emit_load64(displacement, descriptor, value, row_provenance.clone())?;
         Ok::<_, SelectedInstructionError>(value)
     };
     let backing = word(layout.address_byte_offset)?;
@@ -473,13 +487,13 @@ fn opened_argument(
         I::CompareI64Zero,
         builder.constraints.compare_i64_zero,
         &[codec],
-        provenance(row),
+        row_provenance.clone(),
     )?;
     builder.emit(
         I::MaterializeBooleanEqual,
         builder.constraints.materialize_boolean,
         &[direct],
-        provenance(row),
+        row_provenance,
     )?;
     // Branchless select: `direct` is 1 when `codec == 0` (record callee needing `backing`) and 0
     // otherwise (scalar callee needing `descriptor`), so `0 - direct` yields `!0` or `0`.

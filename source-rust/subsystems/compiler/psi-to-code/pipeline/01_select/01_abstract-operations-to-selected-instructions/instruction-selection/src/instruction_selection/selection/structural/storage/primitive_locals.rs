@@ -559,11 +559,12 @@ fn read_from_fragments(
             place,
             fragment.byte_offset + (rel_bytes & !7),
         )?;
+        let extract_prov = super::super::provenance_for(builder, row);
         builder.emit(
             extract_kind,
             extract_key,
             &[fragment.register, half],
-            super::super::provenance(row),
+            extract_prov,
         )?;
         half
     } else {
@@ -776,7 +777,8 @@ pub(crate) fn address(
         }
     };
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
-    builder.emit_copy_i64(observed, output, super::super::provenance(row))?;
+    let copy_prov = super::super::provenance_for(builder, row);
+    builder.emit_copy_i64(observed, output, copy_prov)?;
     Ok(output)
 }
 
@@ -933,11 +935,12 @@ pub(crate) fn global_descriptor_table(
     let address = projected_address(source, builder, row)?;
     let (_, offset, _) = read_geometry(source, row).ok_or_else(invalid)?;
     memory(builder, row, place, offset, byte_count, role)?;
+    let access_prov = super::super::provenance_for(builder, row);
     builder.emit(
         selected_instructions::SelectedInstructionKind::RegisterAccess { operation },
         key,
         &[address],
-        super::super::provenance(row),
+        access_prov,
     )?;
     Ok(true)
 }

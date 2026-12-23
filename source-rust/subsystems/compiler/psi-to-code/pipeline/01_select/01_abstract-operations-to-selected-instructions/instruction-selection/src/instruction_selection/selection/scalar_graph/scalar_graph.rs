@@ -372,6 +372,7 @@ pub(crate) fn select_function(
         pending_provenance: SelectedInstructionProvenance::default(),
         current_invocation_provenance: None,
         current_value_provenance: None,
+        current_source_block: None,
         current_inlined_machine: None,
         required_values,
         class,
@@ -786,6 +787,14 @@ pub(crate) fn select_function(
             });
             let open = builder.open_block.ok_or_else(invalid)?;
             *current_operation = Some(operation.operation);
+            builder.current_source_block = match open.origin {
+                selected_instructions::SelectedBlockOrigin::Source(source_block_id) => {
+                    Some((operation.operation, source_block_id))
+                }
+                selected_instructions::SelectedBlockOrigin::Operation { .. }
+                | selected_instructions::SelectedBlockOrigin::CaseDispatch { .. }
+                | selected_instructions::SelectedBlockOrigin::EdgeTransfer { .. } => None,
+            };
             if ieee_float_arithmetic::is_float_vec_barrier(operation)
                 && !matches!(operation.kind, LegalizedScalarInstructionKind::Call(_))
             {
@@ -1229,6 +1238,7 @@ pub(crate) fn select_function(
             (origin_machine != source.machine).then_some(origin_machine)
         });
         *current_operation = None;
+        builder.current_source_block = None;
         let open = builder.open_block.ok_or_else(invalid)?;
         let terminator = if let Some(exited) = process_exit::build(
             function,
@@ -1733,6 +1743,10 @@ pub(crate) struct Builder<'a> {
         SelectedInstructionProvenance,
     )>, // Reuses one immutable Arc across all instructions emitted for the active invocation site.
     pub(crate) current_value_provenance: Option<(ValueId, SelectedInstructionProvenance)>, // Reuses one immutable Arc across all instructions emitted for the active scalar value.
+    pub(crate) current_source_block: Option<(
+        semantic_vocabulary::OperationId,
+        semantic_vocabulary::BlockId,
+    )>, // Tracks the owning source block for the active operation so `retain_result` resolves in O(1).
     pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
     pub(crate) transport: structural::Transport,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.

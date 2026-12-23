@@ -286,18 +286,24 @@ pub(crate) fn retain_result(
         if placement.locations.len() != result_registers.len() {
             return Err(SelectedInstructionError::custody());
         }
-        let block = match builder.open_block.as_ref().map(|open| open.origin) {
-            Some(selected_instructions::SelectedBlockOrigin::Source(open_block_id))
-                if source.block(open_block_id).is_some_and(|block| {
-                    block
-                        .instructions
-                        .iter()
-                        .any(|row| row.operation == operation.operation)
-                }) =>
-            {
-                open_block_id
+        let block = if let Some((active_op, active_block)) = builder.current_source_block
+            && active_op == operation.operation
+        {
+            active_block
+        } else {
+            match builder.open_block.as_ref().map(|open| open.origin) {
+                Some(selected_instructions::SelectedBlockOrigin::Source(open_block_id))
+                    if source.block(open_block_id).is_some_and(|block| {
+                        block
+                            .instructions
+                            .iter()
+                            .any(|row| row.operation == operation.operation)
+                    }) =>
+                {
+                    open_block_id
+                }
+                _ => super::super::block_containing_operation(source, operation.operation)?,
             }
-            _ => super::super::block_containing_operation(source, operation.operation)?,
         };
         let storage = reference.map_or(placement.shape, |(shape, _)| shape);
         let slot = builder.transport.push_structural_local_slot(
