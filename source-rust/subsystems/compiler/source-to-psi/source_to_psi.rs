@@ -24,10 +24,6 @@ pub use driver::compile_build::{
     ProductDeclarationSource, ResolvedBuildProviderBacking, SideTableBuildInterval,
     SideTableBuildInvocation, SideTableBuildJudgment,
 };
-pub use driver::core_store::{
-    CoreArtifactBackend, backend as core_artifact_backend, compiler_binary_identity,
-    core_artifact_digest, register_core_artifact_backend,
-};
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
@@ -36,8 +32,9 @@ pub use driver::frontend_stats::{
 pub use driver::interface_summary_store::{
     InterfaceStoreMissReason, RetainedUpstreamInterface, UpstreamInterfaceLoadOutcome,
     UpstreamSourceUnit, admit_section6_interface_bytes, clear_in_process_interface_summaries,
-    load_or_compile_upstream_interface, load_retained_upstream_interface,
-    package_interface_source_key, store_retained_upstream_interface,
+    compiler_binary_identity, core_artifact_digest, load_or_compile_upstream_interface,
+    load_retained_upstream_interface, package_interface_source_key,
+    store_retained_upstream_interface,
 };
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{

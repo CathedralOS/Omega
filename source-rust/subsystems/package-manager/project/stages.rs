@@ -356,10 +356,11 @@ impl SourceHost<'_, '_> {
                             }
                             bundled_seen.push(name.as_str().to_owned());
                             let empty_backing = Default::default();
-                            let store_key = if super::bundled_store::is_eligible_bundled_child(
-                                &child,
-                                &empty_backing,
-                            ) {
+                            let store_key = if super::bundled_store::has_retained_records()
+                                && super::bundled_store::is_eligible_bundled_child(
+                                    &child,
+                                    &empty_backing,
+                                ) {
                                 let Ok((toolchain_identity, toolchain_root)) =
                                     host.toolchain_identity()
                                 else {
@@ -408,10 +409,11 @@ impl SourceHost<'_, '_> {
                         };
                         bundled_seen.push(name.as_str().to_owned());
                         let empty_backing = Default::default();
-                        let store_key = if super::bundled_store::is_eligible_bundled_child(
-                            &child,
-                            &empty_backing,
-                        ) {
+                        let store_key = if super::bundled_store::has_retained_records()
+                            && super::bundled_store::is_eligible_bundled_child(
+                                &child,
+                                &empty_backing,
+                            ) {
                             let Ok((toolchain_identity, toolchain_root)) =
                                 host.toolchain_identity()
                             else {
@@ -867,20 +869,29 @@ impl SourceHost<'_, '_> {
                             preparations: Vec::new(),
                             pre_executed: true,
                         };
-                        match super::search_sorted_by(&self.pre_executed, |(existing, _)| {
-                            existing.cmp_source(&child)
-                        }) {
-                            Ok(slot) => self.pre_executed[slot] = (child, Some(executed)),
-                            Err(slot) => {
-                                if slot == self.pre_executed.len() {
-                                    self.pre_executed.push((child, Some(executed)));
-                                } else {
-                                    self.pre_executed.insert(slot, (child, Some(executed)));
-                                }
-                            }
-                        }
+                        self.pre_executed.push((child, Some(executed)));
                     }
                 }
+            }
+            if self.pre_executed.len() > 1 {
+                self.pre_executed
+                    .sort_by(|left, right| left.0.cmp_source(&right.0));
+                let mut write_index = 0usize;
+                for read_index in 0..self.pre_executed.len() {
+                    if write_index > 0
+                        && self.pre_executed[write_index - 1]
+                            .0
+                            .same_source(&self.pre_executed[read_index].0)
+                    {
+                        self.pre_executed.swap(write_index - 1, read_index);
+                    } else {
+                        if write_index != read_index {
+                            self.pre_executed.swap(write_index, read_index);
+                        }
+                        write_index += 1;
+                    }
+                }
+                self.pre_executed.truncate(write_index);
             }
             return;
         }
