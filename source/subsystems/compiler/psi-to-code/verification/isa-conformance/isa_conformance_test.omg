@@ -139,80 +139,70 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
     //    signed_opcode: (2, [0x80, 0x80]),
     //    invalid_views: [sp(31), w1(101), d0(200)],
     //    invalid_offsets: [(2, 1), (2, 8192), (1, 4096)]
-    mutable arm64_roster: |narrow|::NarrowLoadRoster;
-    arm64_roster.base_count = 4u64;
-    arm64_roster.bases[0u64] = 0u16;
-    arm64_roster.bases[1u64] = 1u16;
-    arm64_roster.bases[2u64] = 15u16;
-    arm64_roster.bases[3u64] = 28u16;
-    arm64_roster.destination = 2u16;
-    arm64_roster.offsets_width1_count = 3u64;
-    arm64_roster.offsets_width1[0u64] = 0u32;
-    arm64_roster.offsets_width1[1u64] = 1u32;
-    arm64_roster.offsets_width1[2u64] = 4095u32;
-    arm64_roster.offsets_width2_count = 3u64;
-    arm64_roster.offsets_width2[0u64] = 0u32;
-    arm64_roster.offsets_width2[1u64] = 2u32;
-    arm64_roster.offsets_width2[2u64] = 8190u32;
-
+    let arm64_bases: [u16; 4] = [0u16, 1u16, 15u16, 28u16];
+    let arm64_o1: [u32; 3] = [0u32, 1u32, 4095u32];
+    let arm64_o2: [u32; 3] = [0u32, 2u32, 8190u32];
     let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8]; // [0x22, 0x00, 0x40, 0x39]
     let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8]; // [0x22, 0x00, 0x40, 0x79]
-    mutable arm64_exact: |narrow|::NarrowLoadExact;
-    arm64_exact.base_operand = 1u16;
-    arm64_exact.destination_operand = 2u16;
-    arm64_exact.expected_width1 = |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]);
-    arm64_exact.expected_width2 = |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]);
-    arm64_exact.signed_opcode_index = 2u64;
-    arm64_exact.signed_opcode_width1 = 128u8; // 0x80
-    arm64_exact.signed_opcode_width2 = 128u8; // 0x80
-    arm64_exact.invalid_view_count = 3u64;
-    arm64_exact.invalid_views[0u64] = 31u16; // sp
-    arm64_exact.invalid_views[1u64] = 101u16; // w1
-    arm64_exact.invalid_views[2u64] = 200u16; // d0
-    arm64_exact.invalid_offset_count = 3u64;
-    arm64_exact.invalid_offsets[0u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 1u32 };
-    arm64_exact.invalid_offsets[1u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 8192u32 };
-    arm64_exact.invalid_offsets[2u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 4096u32 };
+    let arm64_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+        base_operand: 1u16,
+        destination_operand: 2u16,
+        expected_width1: |harness|::byte_stream_from_slice(arm64_pinned_w1[0u64..4u64]),
+        expected_width2: |harness|::byte_stream_from_slice(arm64_pinned_w2[0u64..4u64]),
+        signed_opcode_index: 2u64,
+        signed_opcode_width1: 128u8, // 0x80
+        signed_opcode_width2: 128u8 // 0x80
+    };
+    let arm64_invalid_views: [u16; 3] = [31u16, 101u16, 200u16];
+    let arm64_invalid_offsets: [|narrow|::InvalidOffsetSpec; 3] = [
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 1u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 8192u32 },
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 4096u32 }
+    ];
 
-    let arm64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_AARCH64, arm64_roster, arm64_exact);
+    let arm64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_AARCH64,
+        @arm64_bases[..],
+        2u16,
+        @arm64_o1[..],
+        @arm64_o2[..],
+        arm64_hdr,
+        @arm64_invalid_views[..],
+        @arm64_invalid_offsets[..]
+    );
     require_true(arm64_verdict.passed && arm64_verdict.checked_cases == 26u64 && arm64_verdict.checked_mutations > 1000u64);
 
     // 2. x86_64 narrow-load conformance (bases: rcx(1), rdx(2), rbp(5), r12(12); dest: rax(0))
-    mutable x64_roster: |narrow|::NarrowLoadRoster;
-    x64_roster.base_count = 4u64;
-    x64_roster.bases[0u64] = 1u16; // rcx
-    x64_roster.bases[1u64] = 2u16; // rdx
-    x64_roster.bases[2u64] = 5u16; // rbp (requires disp32 even for offset 0)
-    x64_roster.bases[3u64] = 12u16; // r12 (requires REX.B)
-    x64_roster.destination = 0u16; // rax
-    x64_roster.offsets_width1_count = 3u64;
-    x64_roster.offsets_width1[0u64] = 0u32;
-    x64_roster.offsets_width1[1u64] = 1u32;
-    x64_roster.offsets_width1[2u64] = 256u32;
-    x64_roster.offsets_width2_count = 3u64;
-    x64_roster.offsets_width2[0u64] = 0u32;
-    x64_roster.offsets_width2[1u64] = 2u32;
-    x64_roster.offsets_width2[2u64] = 512u32;
-
+    let x64_bases: [u16; 4] = [1u16, 2u16, 5u16, 12u16];
+    let x64_o1: [u32; 3] = [0u32, 1u32, 256u32];
+    let x64_o2: [u32; 3] = [0u32, 2u32, 512u32];
     let x64_pinned_w1: [u8; 3] = [15u8, 182u8, 1u8]; // [0x0f, 0xb6, 0x01] movzx eax, byte ptr [rcx]
     let x64_pinned_w2: [u8; 3] = [15u8, 183u8, 1u8]; // [0x0f, 0xb7, 0x01] movzx eax, word ptr [rcx]
-    mutable x64_exact: |narrow|::NarrowLoadExact;
-    x64_exact.base_operand = 1u16;
-    x64_exact.destination_operand = 0u16;
-    x64_exact.expected_width1 = |harness|::byte_stream_from_slice(x64_pinned_w1[0u64..3u64]);
-    x64_exact.expected_width2 = |harness|::byte_stream_from_slice(x64_pinned_w2[0u64..3u64]);
-    x64_exact.signed_opcode_index = 1u64;
-    x64_exact.signed_opcode_width1 = 190u8; // 0xbe movsx r32, r/m8
-    x64_exact.signed_opcode_width2 = 191u8; // 0xbf movsx r32, r/m16
-    x64_exact.invalid_view_count = 3u64;
-    x64_exact.invalid_views[0u64] = 4u16; // rsp
-    x64_exact.invalid_views[1u64] = 100u16; // eax
-    x64_exact.invalid_views[2u64] = 200u16; // xmm0
-    x64_exact.invalid_offset_count = 2u64;
-    x64_exact.invalid_offsets[0u64] = |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 2147483648u32 };
-    x64_exact.invalid_offsets[1u64] = |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 2147483648u32 };
+    let x64_hdr: |narrow|::NarrowLoadExactHeader = |narrow|::NarrowLoadExactHeader {
+        base_operand: 1u16,
+        destination_operand: 0u16,
+        expected_width1: |harness|::byte_stream_from_slice(x64_pinned_w1[0u64..3u64]),
+        expected_width2: |harness|::byte_stream_from_slice(x64_pinned_w2[0u64..3u64]),
+        signed_opcode_index: 1u64,
+        signed_opcode_width1: 190u8, // 0xbe movsx r32, r/m8
+        signed_opcode_width2: 191u8 // 0xbf movsx r32, r/m16
+    };
+    let x64_invalid_views: [u16; 3] = [4u16, 100u16, 200u16];
+    let x64_invalid_offsets: [|narrow|::InvalidOffsetSpec; 2] = [
+        |narrow|::InvalidOffsetSpec { width: 1u16, byte_offset: 2147483648u32 },
+        |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 2147483648u32 }
+    ];
 
-    let x64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_X86_64, x64_roster, x64_exact);
+    let x64_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance_slice(
+        |harness|::ARCH_X86_64,
+        @x64_bases[..],
+        0u16,
+        @x64_o1[..],
+        @x64_o2[..],
+        x64_hdr,
+        @x64_invalid_views[..],
+        @x64_invalid_offsets[..]
+    );
     require_true(x64_verdict.passed && x64_verdict.checked_cases == 26u64 && x64_verdict.checked_mutations > 1000u64);
 }
 
@@ -324,7 +314,7 @@ public machine test_system_call_and_effect_catalog_conformance()
     require_true(r12_fp.stream.bytes[0u64] == 65u8 && r12_fp.stream.bytes[1u64] == 15u8 && r12_fp.stream.bytes[2u64] == 182u8 && r12_fp.stream.bytes[3u64] == 4u8
         && r12_fp.stream.bytes[4u64] == 36u8);
 
-    // 6. Unknown architecture, target profile, bit index, over-capacity roster, and over-arity syscall fail closed.
+    // 6. Unknown architecture, target profile, bit index, and over-arity syscall fail closed.
     let bad_arch_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
         99u8,
         |narrow|::load_kind_for_width(1u16, 0u32),
@@ -338,12 +328,6 @@ public machine test_system_call_and_effect_catalog_conformance()
     require_true(|harness|::single_bit_mask_u8(8u8) == 0u8);
     require_true(|syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 7u64).operand_count == 0u64);
     require_true(|syscall|::build_linux_syscall_row(99u8, 0u64).operand_count == 0u64);
-
-    mutable over_roster: |narrow|::NarrowLoadRoster;
-    over_roster.base_count = 9u64;
-    mutable dummy_exact: |narrow|::NarrowLoadExact;
-    let over_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_X86_64, over_roster, dummy_exact);
-    require_true(!over_verdict.passed && over_verdict.failure_code == |narrow|::NARROW_LOAD_ERR_ROSTER_CAPACITY);
 }
 
 public machine test_wired_all_isa_conformance_entrypoints()
@@ -369,42 +353,13 @@ public machine test_narrow_load_unbounded_slices()
     // 12 AArch64 base registers (> MAX_NARROW_BASES = 8), 10 width-1 offsets,
     // 10 width-2 offsets, 10 invalid views, and 10 invalid offsets (> 8 each).
     mutable bases: [u16; 12] = [
-        0u16,
-        1u16,
-        10u16,
-        3u16,
-        4u16,
-        5u16,
-        6u16,
-        7u16,
-        8u16,
-        9u16,
-        15u16,
-        28u16
+        0u16, 1u16, 10u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16, 9u16, 15u16, 28u16
     ];
     let offsets_w1: [u32; 10] = [
-        0u32,
-        1u32,
-        2u32,
-        3u32,
-        4u32,
-        7u32,
-        16u32,
-        64u32,
-        1024u32,
-        4095u32
+        0u32, 1u32, 2u32, 3u32, 4u32, 7u32, 16u32, 64u32, 1024u32, 4095u32
     ];
     let offsets_w2: [u32; 10] = [
-        0u32,
-        2u32,
-        4u32,
-        6u32,
-        8u32,
-        16u32,
-        32u32,
-        128u32,
-        2048u32,
-        8190u32
+        0u32, 2u32, 4u32, 6u32, 8u32, 16u32, 32u32, 128u32, 2048u32, 8190u32
     ];
     let arm64_pinned_w1: [u8; 4] = [34u8, 0u8, 64u8, 57u8];
     let arm64_pinned_w2: [u8; 4] = [34u8, 0u8, 64u8, 121u8];
@@ -418,16 +373,7 @@ public machine test_narrow_load_unbounded_slices()
         signed_opcode_width2: 128u8
     };
     mutable invalid_views: [u16; 10] = [
-        31u16,
-        100u16,
-        101u16,
-        102u16,
-        103u16,
-        104u16,
-        200u16,
-        201u16,
-        202u16,
-        203u16
+        31u16, 100u16, 101u16, 102u16, 103u16, 104u16, 200u16, 201u16, 202u16, 203u16
     ];
     mutable invalid_offsets: [|narrow|::InvalidOffsetSpec; 10] = [
         |narrow|::InvalidOffsetSpec { width: 2u16, byte_offset: 1u32 },

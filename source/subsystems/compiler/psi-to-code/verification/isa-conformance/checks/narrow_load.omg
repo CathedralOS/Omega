@@ -7,11 +7,6 @@ use harness/conformance_harness.omg as harness;
 public const SELECTED_KIND_LOAD8: u8 = 1u8;
 public const SELECTED_KIND_LOAD16: u8 = 2u8;
 
-public const MAX_NARROW_BASES: u64 = 8u64;
-public const MAX_NARROW_OFFSETS: u64 = 8u64;
-public const MAX_INVALID_VIEWS: u64 = 8u64;
-public const MAX_INVALID_OFFSETS: u64 = 8u64;
-
 public const NARROW_LOAD_ERR_ENCODE_FAILED: u32 = 2001u32;
 public const NARROW_LOAD_ERR_FOOTPRINT_MISMATCH: u32 = 2002u32;
 public const NARROW_LOAD_ERR_REPLAY_MISMATCH: u32 = 2003u32;
@@ -28,7 +23,6 @@ public const NARROW_LOAD_ERR_EXACT_STREAM_MISMATCH: u32 = 2013u32;
 public const NARROW_LOAD_ERR_SIGNED_OPCODE_ACCEPTED: u32 = 2014u32;
 public const NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED: u32 = 2015u32;
 public const NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED: u32 = 2016u32;
-public const NARROW_LOAD_ERR_ROSTER_CAPACITY: u32 = 2017u32;
 
 public data SelectedLoadKind [copy] {
     kind: u8;
@@ -46,16 +40,6 @@ public data NarrowLoadFootprint [copy] {
     flags_untouched: bool8;
 }
 
-public data NarrowLoadRoster [copy] {
-    base_count: u64;
-    bases: [u16; 8];
-    destination: u16;
-    offsets_width1_count: u64;
-    offsets_width1: [u32; 8];
-    offsets_width2_count: u64;
-    offsets_width2: [u32; 8];
-}
-
 public data InvalidOffsetSpec [copy] {
     width: u16;
     byte_offset: u32;
@@ -69,20 +53,6 @@ public data NarrowLoadExactHeader [copy] {
     signed_opcode_index: u64;
     signed_opcode_width1: u8;
     signed_opcode_width2: u8;
-}
-
-public data NarrowLoadExact [copy] {
-    base_operand: u16;
-    destination_operand: u16;
-    expected_width1: |harness|::ByteStream;
-    expected_width2: |harness|::ByteStream;
-    signed_opcode_index: u64;
-    signed_opcode_width1: u8;
-    signed_opcode_width2: u8;
-    invalid_view_count: u64;
-    invalid_views: [u16; 8];
-    invalid_offset_count: u64;
-    invalid_offsets: [InvalidOffsetSpec; 8];
 }
 
 public machine family_for_width(
@@ -1029,49 +999,6 @@ public machine run_narrow_load_conformance_slice(
                             checked_cases,
                             |harness|::saturating_add_u64(checked_mutations, 1u64)
                         )
-                }
-            }
-        }
-    }
-}
-
-// Legacy fixed-capacity wrapper (delegates to `run_narrow_load_conformance_slice`).
-public machine run_narrow_load_conformance(
-    architecture: u8,
-    roster: NarrowLoadRoster,
-    exact: NarrowLoadExact
-) -> |harness|::ConformanceVerdict
-    reaches none {
-    match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
-        true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
-        false -> {
-            let bc: u64 = roster.base_count;
-            let o1c: u64 = roster.offsets_width1_count;
-            let o2c: u64 = roster.offsets_width2_count;
-            let ivc: u64 = exact.invalid_view_count;
-            let ioc: u64 = exact.invalid_offset_count;
-            match bc <= MAX_NARROW_BASES && o1c <= MAX_NARROW_OFFSETS && o2c <= MAX_NARROW_OFFSETS && ivc <= MAX_INVALID_VIEWS && ioc <= MAX_INVALID_OFFSETS {
-                false -> |harness|::verdict_fail(NARROW_LOAD_ERR_ROSTER_CAPACITY, 0u64, 0u64, 0u8, 0u64, 0u64),
-                true -> {
-                    let hdr: NarrowLoadExactHeader = NarrowLoadExactHeader {
-                        base_operand: exact.base_operand,
-                        destination_operand: exact.destination_operand,
-                        expected_width1: exact.expected_width1,
-                        expected_width2: exact.expected_width2,
-                        signed_opcode_index: exact.signed_opcode_index,
-                        signed_opcode_width1: exact.signed_opcode_width1,
-                        signed_opcode_width2: exact.signed_opcode_width2
-                    };
-                    run_narrow_load_conformance_slice(
-                        architecture,
-                        @roster.bases[0u64..bc],
-                        roster.destination,
-                        @roster.offsets_width1[0u64..o1c],
-                        @roster.offsets_width2[0u64..o2c],
-                        hdr,
-                        @exact.invalid_views[0u64..ivc],
-                        @exact.invalid_offsets[0u64..ioc]
-                    )
                 }
             }
         }
