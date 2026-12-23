@@ -383,52 +383,39 @@ machine parse_nominal_body(
     let is_tc_src: bool8 = token_eq(text, pos, tok_end, "toolchain-source-owner");
     let is_tc: bool8 = token_eq(text, pos, tok_end, "toolchain-owner");
     let is_unres: bool8 = token_eq(text, pos, tok_end, "unresolved-owner");
-    match is_unres {
-        true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
-        false ->
-            match is_pkg {
-                true -> {
-                    let dig: U32Result = validate_digest_atom(text, tok_end);
-                    match dig.status != ERR_OK || dig.value == 1u32 {
-                        true -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
-                        false -> parse_comma_path(text, dig.pos)
-                    }
-                },
-                false ->
-                    match is_tc_src {
-                        true -> {
-                            let dig: U32Result = validate_digest_atom(text, tok_end);
-                            match dig.status != ERR_OK {
-                                true -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
-                                false -> {
-                                    match purpose == PROJECT_OWNERS {
-                                        true -> {
-                                            let ec: u64 = projection.edits;
-                                            match ec < edits.length {
-                                                true -> {
-                                                    edits[ec] = EditRec { from: owner_start, to: dig.pos, kind: EDIT_TOOLCHAIN };
-                                                    projection.edits = ec + 1u64;
-                                                    parse_comma_path(text, dig.pos)
-                                                },
-                                                false -> ParseResult { status: ERR_RESOURCE_LIMIT, position: dig.pos }
-                                            }
-                                        },
-                                        false -> parse_comma_path(text, dig.pos)
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            match is_tc {
-                                true ->
-                                    match purpose == CHECK_EXACT || purpose == PROJECT_OWNERS {
-                                        true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                                        false -> parse_comma_path(text, tok_end)
-                                    },
-                                false -> ParseResult { status: ERR_MALFORMED, position: pos }
-                            }
-                    }
+    match {
+        is_unres -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
+        is_pkg -> {
+            let dig: U32Result = validate_digest_atom(text, tok_end);
+            match dig.status != ERR_OK || dig.value == 1u32 {
+                true -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
+                false -> parse_comma_path(text, dig.pos)
             }
+        },
+        is_tc_src -> {
+            let dig: U32Result = validate_digest_atom(text, tok_end);
+            match {
+                dig.status != ERR_OK -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
+                purpose != PROJECT_OWNERS -> parse_comma_path(text, dig.pos),
+                _ -> {
+                    let ec: u64 = projection.edits;
+                    match ec < edits.length {
+                        true -> {
+                            edits[ec] = EditRec { from: owner_start, to: dig.pos, kind: EDIT_TOOLCHAIN };
+                            projection.edits = ec + 1u64;
+                            parse_comma_path(text, dig.pos)
+                        },
+                        false -> ParseResult { status: ERR_RESOURCE_LIMIT, position: dig.pos }
+                    }
+                }
+            }
+        },
+        is_tc ->
+            match purpose == CHECK_EXACT || purpose == PROJECT_OWNERS {
+                true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                false -> parse_comma_path(text, tok_end)
+            },
+        _ -> ParseResult { status: ERR_MALFORMED, position: pos }
     }
 
     machine parse_comma_path(
@@ -437,19 +424,15 @@ machine parse_nominal_body(
     ) -> ParseResult
         requires p <= text.length
         ensures result.position <= text.length {
-        match p >= text.length {
+        match p >= text.length || text[p] != 44u8 {
             true -> ParseResult { status: ERR_MALFORMED, position: p },
-            false ->
-                match text[p] != 44u8 {
-                    true -> ParseResult { status: ERR_MALFORMED, position: p },
-                    false -> {
-                        let path_raw: RawValueResult = expect_tagged_atom(text, p + 1u64, "path");
-                        match path_raw.status != ERR_OK {
-                            true -> ParseResult { status: ERR_MALFORMED, position: path_raw.next_pos },
-                            false -> ParseResult { status: ERR_OK, position: path_raw.next_pos }
-                        }
-                    }
+            false -> {
+                let path_raw: RawValueResult = expect_tagged_atom(text, p + 1u64, "path");
+                match path_raw.status != ERR_OK {
+                    true -> ParseResult { status: ERR_MALFORMED, position: path_raw.next_pos },
+                    false -> ParseResult { status: ERR_OK, position: path_raw.next_pos }
                 }
+            }
         }
     }
 }
@@ -470,113 +453,49 @@ machine parse_declared_region(
     let is_region: bool8 = token_eq(text, pos, tok_end, "region");
     let is_elided: bool8 = token_eq(text, pos, tok_end, "elided-region");
     let is_unresolved: bool8 = token_eq(text, pos, tok_end, "unresolved-region");
-    match is_elided || is_unresolved {
-        true -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: pos },
-        false ->
-            match !is_region {
-                true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                false ->
-                    match tok_end >= text.length {
-                        true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                        false ->
-                            match text[tok_end] != 40u8 {
-                                true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                                false -> {
-                                    let own: RawValueResult = expect_tagged_atom(text, tok_end + 1u64, "owner");
-                                    match own.status != ERR_OK {
-                                        true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
-                                        false ->
-                                            match !token_eq(text, own.start, own.end, "schema") {
-                                                true -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: own.next_pos },
-                                                false ->
-                                                    match own.next_pos >= text.length {
-                                                        true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
-                                                        false ->
-                                                            match text[own.next_pos] != 44u8 {
-                                                                true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
-                                                                false -> {
-                                                                    let ord_raw: RawValueResult = expect_tagged_atom(text, own.next_pos + 1u64, "ordinal");
-                                                                    match ord_raw.status != ERR_OK {
-                                                                        true -> ParseResult { status: ERR_MALFORMED, position: ord_raw.next_pos },
-                                                                        false -> {
-                                                                            let ord: U32Result = parse_u32_decimal(text, ord_raw.start, ord_raw.end);
-                                                                            match ord.status != ERR_OK {
-                                                                                true -> ParseResult { status: ERR_MALFORMED, position: ord.pos },
-                                                                                false ->
-                                                                                    match purpose != ERASE_SCHEMA {
-                                                                                        true ->
-                                                                                            ParseResult {
-                                                                                                status: ERR_UNADMITTED_SCOPE,
-                                                                                                position: ord_raw.next_pos
-                                                                                            },
-                                                                                        false ->
-                                                                                            match ord_raw.next_pos >= text.length {
-                                                                                                true ->
-                                                                                                    ParseResult {
-                                                                                                        status: ERR_MALFORMED,
-                                                                                                        position: ord_raw.next_pos
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match text[ord_raw.next_pos] != 41u8 {
-                                                                                                        true ->
-                                                                                                            ParseResult {
-                                                                                                                status: ERR_MALFORMED,
-                                                                                                                position: ord_raw.next_pos
-                                                                                                            },
-                                                                                                        false -> {
-                                                                                                            let end_pos: u64 = ord_raw.next_pos + 1u64;
-                                                                                                            match purpose == ERASE_SCHEMA && pos > 0u64 {
-                                                                                                                true -> {
-                                                                                                                    let rc: u64 = projection.regions;
-                                                                                                                    let ec: u64 = projection.edits;
-                                                                                                                    match rc < regions.length
-                                                                                                                            && ec < edits.length {
-                                                                                                                        true -> {
-                                                                                                                            regions[rc] = RegionRec {
-                                                                                                                                owner_start: owner_start,
-                                                                                                                                ordinal: ord.value
-                                                                                                                            };
-                                                                                                                            projection.regions = rc + 1u64;
-                                                                                                                            edits[ec] = EditRec {
-                                                                                                                                from: pos - 1u64,
-                                                                                                                                to: end_pos,
-                                                                                                                                kind: EDIT_DELETE
-                                                                                                                            };
-                                                                                                                            projection.edits = ec + 1u64;
-                                                                                                                            ParseResult {
-                                                                                                                                status: ERR_OK,
-                                                                                                                                position: end_pos
-                                                                                                                            }
-                                                                                                                        },
-                                                                                                                        false ->
-                                                                                                                            ParseResult {
-                                                                                                                                status: ERR_RESOURCE_LIMIT,
-                                                                                                                                position: end_pos
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                                },
-                                                                                                                false ->
-                                                                                                                    ParseResult {
-                                                                                                                        status: ERR_OK,
-                                                                                                                        position: end_pos
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
+    match {
+        is_elided || is_unresolved -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: pos },
+        !is_region -> ParseResult { status: ERR_MALFORMED, position: pos },
+        tok_end >= text.length || text[tok_end] != 40u8 -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+        _ -> {
+            let own: RawValueResult = expect_tagged_atom(text, tok_end + 1u64, "owner");
+            match {
+                own.status != ERR_OK -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
+                !token_eq(text, own.start, own.end, "schema") -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: own.next_pos },
+                own.next_pos >= text.length || text[own.next_pos] != 44u8 -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
+                _ -> {
+                    let ord_raw: RawValueResult = expect_tagged_atom(text, own.next_pos + 1u64, "ordinal");
+                    match ord_raw.status != ERR_OK {
+                        true -> ParseResult { status: ERR_MALFORMED, position: ord_raw.next_pos },
+                        false -> {
+                            let ord: U32Result = parse_u32_decimal(text, ord_raw.start, ord_raw.end);
+                            match {
+                                ord.status != ERR_OK -> ParseResult { status: ERR_MALFORMED, position: ord.pos },
+                                purpose != ERASE_SCHEMA -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: ord_raw.next_pos },
+                                ord_raw.next_pos >= text.length || text[ord_raw.next_pos] != 41u8 ->
+                                    ParseResult { status: ERR_MALFORMED, position: ord_raw.next_pos },
+                                _ -> {
+                                    let end_pos: u64 = ord_raw.next_pos + 1u64;
+                                    let rc: u64 = projection.regions;
+                                    let ec: u64 = projection.edits;
+                                    match {
+                                        pos == 0u64 -> ParseResult { status: ERR_OK, position: end_pos },
+                                        rc >= regions.length || ec >= edits.length -> ParseResult { status: ERR_RESOURCE_LIMIT, position: end_pos },
+                                        _ -> {
+                                            regions[rc] = RegionRec { owner_start: owner_start, ordinal: ord.value };
+                                            projection.regions = rc + 1u64;
+                                            edits[ec] = EditRec { from: pos - 1u64, to: end_pos, kind: EDIT_DELETE };
+                                            projection.edits = ec + 1u64;
+                                            ParseResult { status: ERR_OK, position: end_pos }
+                                        }
                                     }
                                 }
                             }
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -621,6 +540,425 @@ machine grammar_parser_rank(
 
 // Core iterative/tail-recursive canonical type-identity parser with explicit frame stack.
 // Mode: 0 = parse a `type_identity`, 1 = unwind top frame on stack, 2 = parse a `constraint`.
+data ParserStep [copy] {
+    done: bool8;
+    status: u32;
+    pos: u64;
+    next_mode: u32;
+    next_sp: u64;
+}
+
+machine parser_step_done(
+    status: u32,
+    pos: u64
+) -> ParserStep
+    ensures result.done == true
+    ensures result.pos == pos
+    ensures result.next_sp == 0u64 {
+    ParserStep {
+        done: true,
+        status: status,
+        pos: pos,
+        next_mode: 0u32,
+        next_sp: 0u64
+    }
+}
+
+machine parser_step_next(
+    pos: u64,
+    next_mode: u32,
+    next_sp: u64
+) -> ParserStep
+    ensures result.done == false
+    ensures result.pos == pos
+    ensures result.next_sp == next_sp {
+    ParserStep {
+        done: false,
+        status: ERR_OK,
+        pos: pos,
+        next_mode: next_mode,
+        next_sp: next_sp
+    }
+}
+
+machine step_type_form(
+    text: @[u8],
+    pos: u64,
+    purpose: u8,
+    frames: @mutable [Frame],
+    sp: u64,
+    edits: @mutable [EditRec],
+    projection: @mutable Projection
+) -> ParserStep
+    requires pos <= text.length
+    requires frames.length == MAX_DEPTH
+    requires sp <= frames.length
+    ensures result.pos <= text.length
+    ensures result.next_sp <= frames.length {
+    let type_start: u64 = pos;
+    let tok_end: u64 = peek_token_end(text, pos);
+    let is_constrained: bool8 = token_eq(text, pos, tok_end, "constrained");
+    match sp >= frames.length {
+        true -> parser_step_done(ERR_RESOURCE_LIMIT, pos),
+        false -> {
+            // Record the depth of the first type beneath the constrained prefix.
+            match purpose == CAPTURE_CARRIER && projection.carrier_depth == MAX_DEPTH && !is_constrained {
+                true -> {
+                    projection.carrier_start = type_start;
+                    projection.carrier_depth = sp;
+                },
+                false -> {}
+            };
+            match {
+                token_eq(text, pos, tok_end, "unit") -> parser_step_next(tok_end, 1u32, sp),
+                tok_end >= text.length || text[tok_end] != 40u8 -> parser_step_done(ERR_MALFORMED, tok_end),
+                _ -> {
+                    let body_pos: u64 = tok_end + 1u64;
+                    match {
+                        token_eq(text, pos, tok_end, "nominal") -> {
+                            let nom: ParseResult = parse_nominal_body(text, body_pos, purpose, edits, projection);
+                            match {
+                                nom.status != ERR_OK -> parser_step_done(nom.status, nom.position),
+                                nom.position >= text.length || text[nom.position] != 41u8 -> parser_step_done(ERR_MALFORMED, nom.position),
+                                _ -> parser_step_next(nom.position + 1u64, 1u32, sp)
+                            }
+                        },
+                        token_eq(text, pos, tok_end, "compiler-type") -> {
+                            let atom_raw: RawValueResult = expect_tagged_atom(text, body_pos, "atom");
+                            match atom_raw.status != ERR_OK || atom_raw.next_pos >= text.length || text[atom_raw.next_pos] != 41u8 {
+                                true -> parser_step_done(ERR_MALFORMED, atom_raw.next_pos),
+                                false -> parser_step_next(atom_raw.next_pos + 1u64, 1u32, sp)
+                            }
+                        },
+                        token_eq(text, pos, tok_end, "named") -> {
+                            let inner_tok_end: u64 = peek_token_end(text, body_pos);
+                            match token_eq(text, body_pos, inner_tok_end, "integer-const") {
+                                true -> {
+                                    let raw: RawValueResult = scan_raw_value(text, inner_tok_end);
+                                    match raw.status != ERR_OK || raw.next_pos >= text.length || text[raw.next_pos] != 41u8 {
+                                        true -> parser_step_done(ERR_MALFORMED, raw.next_pos),
+                                        false -> parser_step_next(raw.next_pos + 1u64, 1u32, sp)
+                                    }
+                                },
+                                false -> {
+                                    let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                                    match name_raw.status != ERR_OK || name_raw.start == name_raw.end || name_raw.next_pos >= text.length || text[name_raw.next_pos] != 41u8 {
+                                        true -> parser_step_done(ERR_MALFORMED, name_raw.next_pos),
+                                        false -> parser_step_next(name_raw.next_pos + 1u64, 1u32, sp)
+                                    }
+                                }
+                            }
+                        },
+                        token_eq(text, pos, tok_end, "slice") -> {
+                            frames[sp] = Frame {
+                                kind: FRAME_EXPECT_CLOSE,
+                                start: type_start,
+                                flag_a: false,
+                                flag_b: false
+                            };
+                            parser_step_next(body_pos, 0u32, sp + 1u64)
+                        },
+                        token_eq(text, pos, tok_end, "ref") || token_eq(text, pos, tok_end, "ref-mut") || token_eq(text, pos, tok_end, "ref-write") -> {
+                            frames[sp] = Frame {
+                                kind: FRAME_REF_TAIL,
+                                start: type_start,
+                                flag_a: false,
+                                flag_b: false
+                            };
+                            parser_step_next(body_pos, 0u32, sp + 1u64)
+                        },
+                        token_eq(text, pos, tok_end, "array") -> {
+                            frames[sp] = Frame {
+                                kind: FRAME_ARRAY_TAIL,
+                                start: type_start,
+                                flag_a: false,
+                                flag_b: false
+                            };
+                            parser_step_next(body_pos, 0u32, sp + 1u64)
+                        },
+                        is_constrained -> {
+                            frames[sp] = Frame {
+                                kind: FRAME_CONSTRAINED_TAIL,
+                                start: type_start,
+                                flag_a: false,
+                                flag_b: false
+                            };
+                            parser_step_next(body_pos, 0u32, sp + 1u64)
+                        },
+                        token_eq(text, pos, tok_end, "generic") -> {
+                            let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                            match name_raw.status != ERR_OK || name_raw.start == name_raw.end {
+                                true -> parser_step_done(ERR_MALFORMED, name_raw.next_pos),
+                                false -> {
+                                    frames[sp] = Frame {
+                                        kind: FRAME_GENERIC_TAIL,
+                                        start: type_start,
+                                        flag_a: false,
+                                        flag_b: false
+                                    };
+                                    parser_step_next(name_raw.next_pos, 1u32, sp + 1u64)
+                                }
+                            }
+                        },
+                        _ -> parser_step_done(ERR_MALFORMED, pos)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_constraint_form(
+    text: @[u8],
+    pos: u64,
+    frames: @mutable [Frame],
+    sp: u64
+) -> ParserStep
+    requires pos <= text.length
+    requires frames.length == MAX_DEPTH
+    requires sp <= frames.length
+    ensures result.pos <= text.length
+    ensures result.next_sp <= frames.length {
+    let tok_end: u64 = peek_token_end(text, pos);
+    match tok_end >= text.length || text[tok_end] != 40u8 {
+        true -> parser_step_done(ERR_MALFORMED, tok_end),
+        false -> {
+            let body_pos: u64 = tok_end + 1u64;
+            match {
+                token_eq(text, pos, tok_end, "arithmetic-domain") -> {
+                    let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                    match name_raw.status != ERR_OK || name_raw.next_pos >= text.length || text[name_raw.next_pos] != 41u8 {
+                        true -> parser_step_done(ERR_MALFORMED, name_raw.next_pos),
+                        false -> parser_step_next(name_raw.next_pos + 1u64, 1u32, sp)
+                    }
+                },
+                token_eq(text, pos, tok_end, "declared-domain") -> {
+                    let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                    match name_raw.status != ERR_OK || name_raw.start == name_raw.end || sp >= frames.length {
+                        true -> parser_step_done(ERR_MALFORMED, name_raw.next_pos),
+                        false -> {
+                            frames[sp] = Frame {
+                                kind: FRAME_DECLARED_DOMAIN_TAIL,
+                                start: pos,
+                                flag_a: false,
+                                flag_b: false
+                            };
+                            parser_step_next(name_raw.next_pos, 1u32, sp + 1u64)
+                        }
+                    }
+                },
+                token_eq(text, pos, tok_end, "compiler-domain") -> {
+                    let fam_raw: RawValueResult = expect_tagged_atom(text, body_pos, "family");
+                    match fam_raw.status != ERR_OK || fam_raw.next_pos >= text.length || text[fam_raw.next_pos] != 44u8 {
+                        true -> parser_step_done(ERR_MALFORMED, fam_raw.next_pos),
+                        false -> {
+                            let after_comma: u64 = fam_raw.next_pos + 1u64;
+                            match {
+                                token_eq(text, fam_raw.start, fam_raw.end, "value") -> {
+                                    let dom_raw: RawValueResult = expect_tagged_atom(text, after_comma, "domain");
+                                    match dom_raw.status != ERR_OK || dom_raw.next_pos >= text.length || text[dom_raw.next_pos] != 41u8 {
+                                        true -> parser_step_done(ERR_MALFORMED, dom_raw.next_pos),
+                                        false -> parser_step_next(dom_raw.next_pos + 1u64, 1u32, sp)
+                                    }
+                                },
+                                token_eq(text, fam_raw.start, fam_raw.end, "omega-layout") -> {
+                                    let gram_raw: RawValueResult = expect_tagged_atom(text, after_comma, "grammar");
+                                    match gram_raw.status != ERR_OK || sp >= frames.length {
+                                        true -> parser_step_done(ERR_MALFORMED, gram_raw.next_pos),
+                                        false -> {
+                                            frames[sp] = Frame {
+                                                kind: FRAME_OMEGA_LAYOUT_TAIL,
+                                                start: pos,
+                                                flag_a: false,
+                                                flag_b: false
+                                            };
+                                            parser_step_next(gram_raw.next_pos, 1u32, sp + 1u64)
+                                        }
+                                    }
+                                },
+                                _ -> parser_step_done(ERR_MALFORMED, fam_raw.start)
+                            }
+                        }
+                    }
+                },
+                _ -> parser_step_done(ERR_MALFORMED, pos)
+            }
+        }
+    }
+}
+
+machine step_unwind_generic_tail(
+    text: @[u8],
+    pos: u64,
+    purpose: u8,
+    frames: @mutable [Frame],
+    sp: u64,
+    top: Frame,
+    regions: @mutable [RegionRec],
+    edits: @mutable [EditRec],
+    projection: @mutable Projection
+) -> ParserStep
+    requires pos < text.length
+    requires frames.length == MAX_DEPTH
+    requires sp > 0u64 && sp <= frames.length
+    ensures result.pos <= text.length
+    ensures result.next_sp <= frames.length {
+    match {
+        text[pos] == 44u8 -> {
+            let arg_pos: u64 = pos + 1u64;
+            let arg_tok_end: u64 = peek_token_end(text, arg_pos);
+            match token_eq(text, arg_pos, arg_tok_end, "region") {
+                true -> {
+                    let reg: ParseResult = parse_declared_region(text, arg_pos, arg_pos, purpose, regions, edits, projection);
+                    match reg.status != ERR_OK {
+                        true -> parser_step_done(reg.status, reg.position),
+                        false -> {
+                            frames[sp - 1u64] = Frame {
+                                kind: FRAME_GENERIC_TAIL,
+                                start: top.start,
+                                flag_a: true,
+                                flag_b: top.flag_b
+                            };
+                            parser_step_next(reg.position, 1u32, sp)
+                        }
+                    }
+                },
+                false -> {
+                    frames[sp - 1u64] = Frame {
+                        kind: FRAME_GENERIC_TAIL,
+                        start: top.start,
+                        flag_a: top.flag_a,
+                        flag_b: true
+                    };
+                    parser_step_next(arg_pos, 0u32, sp)
+                }
+            }
+        },
+        text[pos] != 41u8 -> parser_step_done(ERR_MALFORMED, pos),
+        _ -> {
+            let need_named_edit: bool8 = top.flag_a && !top.flag_b && purpose == ERASE_SCHEMA;
+            let ec: u64 = projection.edits;
+            match {
+                need_named_edit && !(top.start <= text.length && text.length - top.start >= 7u64) -> parser_step_done(ERR_MALFORMED, pos),
+                need_named_edit && ec >= edits.length -> parser_step_done(ERR_RESOURCE_LIMIT, pos),
+                _ -> {
+                    match need_named_edit && ec < edits.length && top.start <= text.length && text.length - top.start >= 7u64 {
+                        true -> {
+                            edits[ec] = EditRec { from: top.start, to: top.start + 7u64, kind: EDIT_NAMED };
+                            projection.edits = ec + 1u64;
+                        },
+                        false -> {}
+                    };
+                    parser_step_next(pos + 1u64, 1u32, sp - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine step_unwind_frame(
+    text: @[u8],
+    pos: u64,
+    purpose: u8,
+    frames: @mutable [Frame],
+    sp: u64,
+    regions: @mutable [RegionRec],
+    edits: @mutable [EditRec],
+    projection: @mutable Projection
+) -> ParserStep
+    requires pos <= text.length
+    requires frames.length == MAX_DEPTH
+    requires sp <= frames.length
+    ensures result.pos <= text.length
+    ensures result.next_sp <= frames.length {
+    match projection.carrier_depth < MAX_DEPTH && sp == projection.carrier_depth && projection.carrier_end == 0u64 {
+        true -> {
+            projection.carrier_end = pos;
+        },
+        false -> {}
+    };
+    match {
+        sp == 0u64 ->
+            match pos == text.length {
+                true -> parser_step_done(ERR_OK, pos),
+                false -> parser_step_done(ERR_MALFORMED, pos)
+            },
+        pos >= text.length -> parser_step_done(ERR_MALFORMED, pos),
+        _ -> {
+            let top: Frame = frames[sp - 1u64];
+            match {
+                top.kind == FRAME_EXPECT_CLOSE ->
+                    match text[pos] != 41u8 {
+                        true -> parser_step_done(ERR_MALFORMED, pos),
+                        false -> parser_step_next(pos + 1u64, 1u32, sp - 1u64)
+                    },
+                top.kind == FRAME_REF_TAIL ->
+                    match {
+                        text[pos] == 44u8 -> {
+                            let reg: ParseResult = parse_declared_region(text, pos + 1u64, top.start, purpose, regions, edits, projection);
+                            match {
+                                reg.status != ERR_OK || reg.position >= text.length -> parser_step_done(reg.status, reg.position),
+                                text[reg.position] != 41u8 -> parser_step_done(ERR_MALFORMED, reg.position),
+                                _ -> parser_step_next(reg.position + 1u64, 1u32, sp - 1u64)
+                            }
+                        },
+                        text[pos] == 41u8 -> parser_step_next(pos + 1u64, 1u32, sp - 1u64),
+                        _ -> parser_step_done(ERR_MALFORMED, pos)
+                    },
+                top.kind == FRAME_ARRAY_TAIL ->
+                    match text[pos] != 44u8 {
+                        true -> parser_step_done(ERR_MALFORMED, pos),
+                        false -> {
+                            let alen: ParseResult = parse_array_length_leaf(text, pos + 1u64);
+                            match {
+                                alen.status != ERR_OK || alen.position >= text.length -> parser_step_done(alen.status, alen.position),
+                                text[alen.position] != 41u8 -> parser_step_done(ERR_MALFORMED, alen.position),
+                                _ -> parser_step_next(alen.position + 1u64, 1u32, sp - 1u64)
+                            }
+                        }
+                    },
+                top.kind == FRAME_CONSTRAINED_TAIL ->
+                    match {
+                        text[pos] == 44u8 -> parser_step_next(pos + 1u64, 2u32, sp),
+                        text[pos] == 41u8 -> parser_step_next(pos + 1u64, 1u32, sp - 1u64),
+                        _ -> parser_step_done(ERR_MALFORMED, pos)
+                    },
+                top.kind == FRAME_GENERIC_TAIL -> step_unwind_generic_tail(text, pos, purpose, frames, sp, top, regions, edits, projection),
+                top.kind == FRAME_DECLARED_DOMAIN_TAIL ->
+                    match {
+                        text[pos] == 44u8 -> parser_step_next(pos + 1u64, 0u32, sp),
+                        text[pos] == 41u8 -> parser_step_next(pos + 1u64, 1u32, sp - 1u64),
+                        _ -> parser_step_done(ERR_MALFORMED, pos)
+                    },
+                _ ->
+                    // FRAME_OMEGA_LAYOUT_TAIL
+                    match {
+                        text[pos] == 44u8 -> {
+                            let s_pos: u64 = pos + 1u64;
+                            let s_tok_end: u64 = peek_token_end(text, s_pos);
+                            match {
+                                !token_eq(text, s_pos, s_tok_end, "schema") || s_tok_end >= text.length -> parser_step_done(ERR_MALFORMED, s_pos),
+                                sp >= frames.length -> parser_step_done(ERR_RESOURCE_LIMIT, s_pos),
+                                text[s_tok_end] != 40u8 -> parser_step_done(ERR_MALFORMED, s_tok_end),
+                                _ -> {
+                                    frames[sp] = Frame {
+                                        kind: FRAME_EXPECT_CLOSE,
+                                        start: s_pos,
+                                        flag_a: false,
+                                        flag_b: false
+                                    };
+                                    parser_step_next(s_tok_end + 1u64, 0u32, sp + 1u64)
+                                }
+                            }
+                        },
+                        text[pos] == 41u8 -> parser_step_next(pos + 1u64, 1u32, sp - 1u64),
+                        _ -> parser_step_done(ERR_MALFORMED, pos)
+                    }
+            }
+        }
+    }
+}
+
 machine run_type_parser(
     text: @[u8],
     purpose: u8,
@@ -658,1113 +996,20 @@ machine run_type_parser(
         requires frames.length == MAX_DEPTH
         requires sp <= frames.length
         terminates by cur_rank {
-        match mode == 0u32 {
-            true -> {
-                // Parse a TypeForm at `pos`.
-                let type_start: u64 = pos;
-                let tok_end: u64 = peek_token_end(text, pos);
-                let is_constrained: bool8 = token_eq(text, pos, tok_end, "constrained");
-                match sp >= frames.length {
-                    true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
-                    false -> {
-                        // Record the depth of the first type beneath the constrained prefix.
-                        match purpose == CAPTURE_CARRIER && projection.carrier_depth == MAX_DEPTH && !is_constrained {
-                            true -> {
-                                projection.carrier_start = type_start;
-                                projection.carrier_depth = sp;
-                            },
-                            false -> {}
-                        };
-                        match token_eq(text, pos, tok_end, "unit") {
-                            true -> {
-                                let rk_p: u64 = tok_end;
-                                let rk_s: u64 = sp;
-                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                match rk_r < cur_rank {
-                                    true -> step_loop(text, rk_p, 1u32, purpose, frames, rk_s, regions, edits, projection, rk_r),
-                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                }
-                            },
-                            false ->
-                                match tok_end >= text.length {
-                                    true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                                    false ->
-                                        match text[tok_end] != 40u8 {
-                                            true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                                            false -> {
-                                                let body_pos: u64 = tok_end + 1u64;
-                                                match token_eq(text, pos, tok_end, "nominal") {
-                                                    true -> {
-                                                        let nom: ParseResult = parse_nominal_body(text, body_pos, purpose, edits, projection);
-                                                        match nom.status != ERR_OK {
-                                                            true -> nom,
-                                                            false ->
-                                                                match nom.position >= text.length {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: nom.position },
-                                                                    false ->
-                                                                        match text[nom.position] != 41u8 {
-                                                                            true -> ParseResult { status: ERR_MALFORMED, position: nom.position },
-                                                                            false -> {
-                                                                                let rk_p: u64 = nom.position + 1u64;
-                                                                                let rk_s: u64 = sp;
-                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                match rk_r < cur_rank {
-                                                                                    true ->
-                                                                                        step_loop(
-                                                                                            text,
-                                                                                            rk_p,
-                                                                                            1u32,
-                                                                                            purpose,
-                                                                                            frames,
-                                                                                            rk_s,
-                                                                                            regions,
-                                                                                            edits,
-                                                                                            projection,
-                                                                                            rk_r
-                                                                                        ),
-                                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                        }
-                                                    },
-                                                    false ->
-                                                        match token_eq(text, pos, tok_end, "compiler-type") {
-                                                            true -> {
-                                                                let atom_raw: RawValueResult = expect_tagged_atom(text, body_pos, "atom");
-                                                                match atom_raw.status != ERR_OK {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: atom_raw.next_pos },
-                                                                    false ->
-                                                                        match atom_raw.next_pos >= text.length {
-                                                                            true -> ParseResult { status: ERR_MALFORMED, position: atom_raw.next_pos },
-                                                                            false ->
-                                                                                match text[atom_raw.next_pos] != 41u8 {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: atom_raw.next_pos },
-                                                                                    false -> {
-                                                                                        let rk_p: u64 = atom_raw.next_pos + 1u64;
-                                                                                        let rk_s: u64 = sp;
-                                                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                        match rk_r < cur_rank {
-                                                                                            true ->
-                                                                                                step_loop(
-                                                                                                    text,
-                                                                                                    rk_p,
-                                                                                                    1u32,
-                                                                                                    purpose,
-                                                                                                    frames,
-                                                                                                    rk_s,
-                                                                                                    regions,
-                                                                                                    edits,
-                                                                                                    projection,
-                                                                                                    rk_r
-                                                                                                ),
-                                                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                }
-                                                            },
-                                                            false ->
-                                                                match token_eq(text, pos, tok_end, "named") {
-                                                                    true -> {
-                                                                        let inner_tok_end: u64 = peek_token_end(text, body_pos);
-                                                                        match token_eq(text, body_pos, inner_tok_end, "integer-const") {
-                                                                            true -> {
-                                                                                let raw: RawValueResult = scan_raw_value(text, inner_tok_end);
-                                                                                match raw.status != ERR_OK || raw.next_pos >= text.length {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: raw.next_pos },
-                                                                                    false ->
-                                                                                        match text[raw.next_pos] != 41u8 {
-                                                                                            true ->
-                                                                                                ParseResult { status: ERR_MALFORMED, position: raw.next_pos },
-                                                                                            false -> {
-                                                                                                let rk_p: u64 = raw.next_pos + 1u64;
-                                                                                                let rk_s: u64 = sp;
-                                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                                match rk_r < cur_rank {
-                                                                                                    true ->
-                                                                                                        step_loop(
-                                                                                                            text,
-                                                                                                            rk_p,
-                                                                                                            1u32,
-                                                                                                            purpose,
-                                                                                                            frames,
-                                                                                                            rk_s,
-                                                                                                            regions,
-                                                                                                            edits,
-                                                                                                            projection,
-                                                                                                            rk_r
-                                                                                                        ),
-                                                                                                    false ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                }
-                                                                            },
-                                                                            false -> {
-                                                                                let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
-                                                                                match name_raw.status != ERR_OK || name_raw.start == name_raw.end
-                                                                                        || name_raw.next_pos >= text.length {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
-                                                                                    false ->
-                                                                                        match text[name_raw.next_pos] != 41u8 {
-                                                                                            true ->
-                                                                                                ParseResult {
-                                                                                                    status: ERR_MALFORMED,
-                                                                                                    position: name_raw.next_pos
-                                                                                                },
-                                                                                            false -> {
-                                                                                                let rk_p: u64 = name_raw.next_pos + 1u64;
-                                                                                                let rk_s: u64 = sp;
-                                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                                match rk_r < cur_rank {
-                                                                                                    true ->
-                                                                                                        step_loop(
-                                                                                                            text,
-                                                                                                            rk_p,
-                                                                                                            1u32,
-                                                                                                            purpose,
-                                                                                                            frames,
-                                                                                                            rk_s,
-                                                                                                            regions,
-                                                                                                            edits,
-                                                                                                            projection,
-                                                                                                            rk_r
-                                                                                                        ),
-                                                                                                    false ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    },
-                                                                    false ->
-                                                                        match token_eq(text, pos, tok_end, "slice") {
-                                                                            true -> {
-                                                                                frames[sp] = Frame {
-                                                                                    kind: FRAME_EXPECT_CLOSE,
-                                                                                    start: type_start,
-                                                                                    flag_a: false,
-                                                                                    flag_b: false
-                                                                                };
-                                                                                let rk_p: u64 = body_pos;
-                                                                                let rk_s: u64 = sp + 1u64;
-                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                match rk_r < cur_rank {
-                                                                                    true ->
-                                                                                        step_loop(
-                                                                                            text,
-                                                                                            rk_p,
-                                                                                            0u32,
-                                                                                            purpose,
-                                                                                            frames,
-                                                                                            rk_s,
-                                                                                            regions,
-                                                                                            edits,
-                                                                                            projection,
-                                                                                            rk_r
-                                                                                        ),
-                                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                }
-                                                                            },
-                                                                            false ->
-                                                                                match token_eq(text, pos, tok_end, "ref") || token_eq(
-                                                                                        text,
-                                                                                        pos,
-                                                                                        tok_end,
-                                                                                        "ref-mut"
-                                                                                    ) || token_eq(text, pos, tok_end, "ref-write") {
-                                                                                    true -> {
-                                                                                        frames[sp] = Frame {
-                                                                                            kind: FRAME_REF_TAIL,
-                                                                                            start: type_start,
-                                                                                            flag_a: false,
-                                                                                            flag_b: false
-                                                                                        };
-                                                                                        let rk_p: u64 = body_pos;
-                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                        match rk_r < cur_rank {
-                                                                                            true ->
-                                                                                                step_loop(
-                                                                                                    text,
-                                                                                                    rk_p,
-                                                                                                    0u32,
-                                                                                                    purpose,
-                                                                                                    frames,
-                                                                                                    rk_s,
-                                                                                                    regions,
-                                                                                                    edits,
-                                                                                                    projection,
-                                                                                                    rk_r
-                                                                                                ),
-                                                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                        }
-                                                                                    },
-                                                                                    false ->
-                                                                                        match token_eq(text, pos, tok_end, "array") {
-                                                                                            true -> {
-                                                                                                frames[sp] = Frame {
-                                                                                                    kind: FRAME_ARRAY_TAIL,
-                                                                                                    start: type_start,
-                                                                                                    flag_a: false,
-                                                                                                    flag_b: false
-                                                                                                };
-                                                                                                let rk_p: u64 = body_pos;
-                                                                                                let rk_s: u64 = sp + 1u64;
-                                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                                match rk_r < cur_rank {
-                                                                                                    true ->
-                                                                                                        step_loop(
-                                                                                                            text,
-                                                                                                            rk_p,
-                                                                                                            0u32,
-                                                                                                            purpose,
-                                                                                                            frames,
-                                                                                                            rk_s,
-                                                                                                            regions,
-                                                                                                            edits,
-                                                                                                            projection,
-                                                                                                            rk_r
-                                                                                                        ),
-                                                                                                    false ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                                }
-                                                                                            },
-                                                                                            false ->
-                                                                                                match is_constrained {
-                                                                                                    true -> {
-                                                                                                        frames[sp] = Frame {
-                                                                                                            kind: FRAME_CONSTRAINED_TAIL,
-                                                                                                            start: type_start,
-                                                                                                            flag_a: false,
-                                                                                                            flag_b: false
-                                                                                                        };
-                                                                                                        let rk_p: u64 = body_pos;
-                                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    0u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    },
-                                                                                                    false ->
-                                                                                                        match token_eq(text, pos, tok_end, "generic") {
-                                                                                                            true -> {
-                                                                                                                let name_raw: RawValueResult = expect_tagged_atom(
-                                                                                                                    text,
-                                                                                                                    body_pos,
-                                                                                                                    "name"
-                                                                                                                );
-                                                                                                                match name_raw.status != ERR_OK
-                                                                                                                        || name_raw.start == name_raw.end {
-                                                                                                                    true ->
-                                                                                                                        ParseResult {
-                                                                                                                            status: ERR_MALFORMED,
-                                                                                                                            position: name_raw.next_pos
-                                                                                                                        },
-                                                                                                                    false -> {
-                                                                                                                        frames[sp] = Frame {
-                                                                                                                            kind: FRAME_GENERIC_TAIL,
-                                                                                                                            start: type_start,
-                                                                                                                            flag_a: false,
-                                                                                                                            flag_b: false
-                                                                                                                        };
-                                                                                                                        let rk_p: u64 = name_raw.next_pos;
-                                                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                                            text.length,
-                                                                                                                            rk_p,
-                                                                                                                            rk_s
-                                                                                                                        );
-                                                                                                                        match rk_r < cur_rank {
-                                                                                                                            true ->
-                                                                                                                                step_loop(
-                                                                                                                                    text,
-                                                                                                                                    rk_p,
-                                                                                                                                    1u32,
-                                                                                                                                    purpose,
-                                                                                                                                    frames,
-                                                                                                                                    rk_s,
-                                                                                                                                    regions,
-                                                                                                                                    edits,
-                                                                                                                                    projection,
-                                                                                                                                    rk_r
-                                                                                                                                ),
-                                                                                                                            false ->
-                                                                                                                                ParseResult {
-                                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                                    position: rk_p
-                                                                                                                                }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            },
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: pos
-                                                                                                                }
-                                                                                                        }
-                                                                                                }
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                    }
+        let step: ParserStep = match {
+            mode == 0u32 -> step_type_form(text, pos, purpose, frames, sp, edits, projection),
+            mode == 2u32 -> step_constraint_form(text, pos, frames, sp),
+            _ -> step_unwind_frame(text, pos, purpose, frames, sp, regions, edits, projection)
+        };
+        match step.done {
+            true -> ParseResult { status: step.status, position: step.pos },
+            false -> {
+                let rk_r: u64 = grammar_parser_rank(text.length, step.pos, step.next_sp);
+                match rk_r < cur_rank {
+                    true -> step_loop(text, step.pos, step.next_mode, purpose, frames, step.next_sp, regions, edits, projection, rk_r),
+                    false -> ParseResult { status: ERR_MALFORMED, position: step.pos }
                 }
-            },
-            false ->
-                match mode == 2u32 {
-                    true -> {
-                        // Parse a ConstraintForm at `pos`.
-                        let tok_end: u64 = peek_token_end(text, pos);
-                        match tok_end >= text.length {
-                            true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                            false ->
-                                match text[tok_end] != 40u8 {
-                                    true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
-                                    false -> {
-                                        let body_pos: u64 = tok_end + 1u64;
-                                        match token_eq(text, pos, tok_end, "arithmetic-domain") {
-                                            true -> {
-                                                let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
-                                                match name_raw.status != ERR_OK || name_raw.next_pos >= text.length {
-                                                    true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
-                                                    false ->
-                                                        match text[name_raw.next_pos] != 41u8 {
-                                                            true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
-                                                            false -> {
-                                                                let rk_p: u64 = name_raw.next_pos + 1u64;
-                                                                let rk_s: u64 = sp;
-                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                match rk_r < cur_rank {
-                                                                    true -> step_loop(text, rk_p, 1u32, purpose, frames, rk_s, regions, edits, projection, rk_r),
-                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            },
-                                            false ->
-                                                match token_eq(text, pos, tok_end, "declared-domain") {
-                                                    true -> {
-                                                        let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
-                                                        match name_raw.status != ERR_OK || name_raw.start == name_raw.end || sp >= frames.length {
-                                                            true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
-                                                            false -> {
-                                                                frames[sp] = Frame {
-                                                                    kind: FRAME_DECLARED_DOMAIN_TAIL,
-                                                                    start: pos,
-                                                                    flag_a: false,
-                                                                    flag_b: false
-                                                                };
-                                                                let rk_p: u64 = name_raw.next_pos;
-                                                                let rk_s: u64 = sp + 1u64;
-                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                match rk_r < cur_rank {
-                                                                    true -> step_loop(text, rk_p, 1u32, purpose, frames, rk_s, regions, edits, projection, rk_r),
-                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                    false ->
-                                                        match token_eq(text, pos, tok_end, "compiler-domain") {
-                                                            true -> {
-                                                                let fam_raw: RawValueResult = expect_tagged_atom(text, body_pos, "family");
-                                                                match fam_raw.status != ERR_OK || fam_raw.next_pos >= text.length {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: fam_raw.next_pos },
-                                                                    false ->
-                                                                        match text[fam_raw.next_pos] != 44u8 {
-                                                                            true -> ParseResult { status: ERR_MALFORMED, position: fam_raw.next_pos },
-                                                                            false -> {
-                                                                                let after_comma: u64 = fam_raw.next_pos + 1u64;
-                                                                                match token_eq(text, fam_raw.start, fam_raw.end, "value") {
-                                                                                    true -> {
-                                                                                        let dom_raw: RawValueResult = expect_tagged_atom(
-                                                                                            text,
-                                                                                            after_comma,
-                                                                                            "domain"
-                                                                                        );
-                                                                                        match dom_raw.status != ERR_OK || dom_raw.next_pos >= text.length {
-                                                                                            true ->
-                                                                                                ParseResult {
-                                                                                                    status: ERR_MALFORMED,
-                                                                                                    position: dom_raw.next_pos
-                                                                                                },
-                                                                                            false ->
-                                                                                                match text[dom_raw.next_pos] != 41u8 {
-                                                                                                    true ->
-                                                                                                        ParseResult {
-                                                                                                            status: ERR_MALFORMED,
-                                                                                                            position: dom_raw.next_pos
-                                                                                                        },
-                                                                                                    false -> {
-                                                                                                        let rk_p: u64 = dom_raw.next_pos + 1u64;
-                                                                                                        let rk_s: u64 = sp;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                    },
-                                                                                    false ->
-                                                                                        match token_eq(text, fam_raw.start, fam_raw.end, "omega-layout") {
-                                                                                            true -> {
-                                                                                                let gram_raw: RawValueResult = expect_tagged_atom(
-                                                                                                    text,
-                                                                                                    after_comma,
-                                                                                                    "grammar"
-                                                                                                );
-                                                                                                match gram_raw.status != ERR_OK || sp >= frames.length {
-                                                                                                    true ->
-                                                                                                        ParseResult {
-                                                                                                            status: ERR_MALFORMED,
-                                                                                                            position: gram_raw.next_pos
-                                                                                                        },
-                                                                                                    false -> {
-                                                                                                        frames[sp] = Frame {
-                                                                                                            kind: FRAME_OMEGA_LAYOUT_TAIL,
-                                                                                                            start: pos,
-                                                                                                            flag_a: false,
-                                                                                                            flag_b: false
-                                                                                                        };
-                                                                                                        let rk_p: u64 = gram_raw.next_pos;
-                                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            },
-                                                                                            false ->
-                                                                                                ParseResult { status: ERR_MALFORMED, position: fam_raw.start }
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                            },
-                                                            false -> ParseResult { status: ERR_MALFORMED, position: pos }
-                                                        }
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                    },
-                    false -> {
-                        // Mode 1: unwind top frame.
-                        match projection.carrier_depth < MAX_DEPTH && sp == projection.carrier_depth && projection.carrier_end == 0u64 {
-                            true -> {
-                                projection.carrier_end = pos;
-                            },
-                            false -> {}
-                        };
-                        match sp == 0u64 {
-                            true ->
-                                match pos == text.length {
-                                    true -> ParseResult { status: ERR_OK, position: pos },
-                                    false -> ParseResult { status: ERR_MALFORMED, position: pos }
-                                },
-                            false -> {
-                                let top: Frame = frames[sp - 1u64];
-                                match top.kind == FRAME_EXPECT_CLOSE {
-                                    true ->
-                                        match pos >= text.length {
-                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                            false ->
-                                                match text[pos] != 41u8 {
-                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                    false -> {
-                                                        let rk_p: u64 = pos + 1u64;
-                                                        let rk_s: u64 = sp - 1u64;
-                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                        match rk_r < cur_rank {
-                                                            true -> step_loop(text, rk_p, 1u32, purpose, frames, rk_s, regions, edits, projection, rk_r),
-                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                        }
-                                                    }
-                                                }
-                                        },
-                                    false ->
-                                        match top.kind == FRAME_REF_TAIL {
-                                            true ->
-                                                match pos >= text.length {
-                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                    false ->
-                                                        match text[pos] == 44u8 {
-                                                            true -> {
-                                                                let reg: ParseResult = parse_declared_region(
-                                                                    text,
-                                                                    pos + 1u64,
-                                                                    top.start,
-                                                                    purpose,
-                                                                    regions,
-                                                                    edits,
-                                                                    projection
-                                                                );
-                                                                match reg.status != ERR_OK || reg.position >= text.length {
-                                                                    true -> reg,
-                                                                    false ->
-                                                                        match text[reg.position] != 41u8 {
-                                                                            true -> ParseResult { status: ERR_MALFORMED, position: reg.position },
-                                                                            false -> {
-                                                                                let rk_p: u64 = reg.position + 1u64;
-                                                                                let rk_s: u64 = sp - 1u64;
-                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                match rk_r < cur_rank {
-                                                                                    true ->
-                                                                                        step_loop(
-                                                                                            text,
-                                                                                            rk_p,
-                                                                                            1u32,
-                                                                                            purpose,
-                                                                                            frames,
-                                                                                            rk_s,
-                                                                                            regions,
-                                                                                            edits,
-                                                                                            projection,
-                                                                                            rk_r
-                                                                                        ),
-                                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                            },
-                                                            false ->
-                                                                match text[pos] != 41u8 {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                    false -> {
-                                                                        let rk_p: u64 = pos + 1u64;
-                                                                        let rk_s: u64 = sp - 1u64;
-                                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                        match rk_r < cur_rank {
-                                                                            true ->
-                                                                                step_loop(
-                                                                                    text,
-                                                                                    rk_p,
-                                                                                    1u32,
-                                                                                    purpose,
-                                                                                    frames,
-                                                                                    rk_s,
-                                                                                    regions,
-                                                                                    edits,
-                                                                                    projection,
-                                                                                    rk_r
-                                                                                ),
-                                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                },
-                                            false ->
-                                                match top.kind == FRAME_ARRAY_TAIL {
-                                                    true ->
-                                                        match pos >= text.length {
-                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                            false ->
-                                                                match text[pos] != 44u8 {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                    false -> {
-                                                                        let alen: ParseResult = parse_array_length_leaf(text, pos + 1u64);
-                                                                        match alen.status != ERR_OK || alen.position >= text.length {
-                                                                            true -> alen,
-                                                                            false ->
-                                                                                match text[alen.position] != 41u8 {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: alen.position },
-                                                                                    false -> {
-                                                                                        let rk_p: u64 = alen.position + 1u64;
-                                                                                        let rk_s: u64 = sp - 1u64;
-                                                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                        match rk_r < cur_rank {
-                                                                                            true ->
-                                                                                                step_loop(
-                                                                                                    text,
-                                                                                                    rk_p,
-                                                                                                    1u32,
-                                                                                                    purpose,
-                                                                                                    frames,
-                                                                                                    rk_s,
-                                                                                                    regions,
-                                                                                                    edits,
-                                                                                                    projection,
-                                                                                                    rk_r
-                                                                                                ),
-                                                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        },
-                                                    false ->
-                                                        match top.kind == FRAME_CONSTRAINED_TAIL {
-                                                            true ->
-                                                                match pos >= text.length {
-                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                    false ->
-                                                                        match text[pos] == 44u8 {
-                                                                            true -> {
-                                                                                let rk_p: u64 = pos + 1u64;
-                                                                                let rk_s: u64 = sp;
-                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                match rk_r < cur_rank {
-                                                                                    true ->
-                                                                                        step_loop(
-                                                                                            text,
-                                                                                            rk_p,
-                                                                                            2u32,
-                                                                                            purpose,
-                                                                                            frames,
-                                                                                            rk_s,
-                                                                                            regions,
-                                                                                            edits,
-                                                                                            projection,
-                                                                                            rk_r
-                                                                                        ),
-                                                                                    false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                }
-                                                                            },
-                                                                            false ->
-                                                                                match text[pos] != 41u8 {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                    false -> {
-                                                                                        let rk_p: u64 = pos + 1u64;
-                                                                                        let rk_s: u64 = sp - 1u64;
-                                                                                        let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                        match rk_r < cur_rank {
-                                                                                            true ->
-                                                                                                step_loop(
-                                                                                                    text,
-                                                                                                    rk_p,
-                                                                                                    1u32,
-                                                                                                    purpose,
-                                                                                                    frames,
-                                                                                                    rk_s,
-                                                                                                    regions,
-                                                                                                    edits,
-                                                                                                    projection,
-                                                                                                    rk_r
-                                                                                                ),
-                                                                                            false -> ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                },
-                                                            false ->
-                                                                match top.kind == FRAME_GENERIC_TAIL {
-                                                                    true ->
-                                                                        match pos >= text.length {
-                                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                            false ->
-                                                                                match text[pos] == 44u8 {
-                                                                                    true -> {
-                                                                                        let arg_pos: u64 = pos + 1u64;
-                                                                                        let arg_tok_end: u64 = peek_token_end(text, arg_pos);
-                                                                                        match token_eq(text, arg_pos, arg_tok_end, "region") {
-                                                                                            true -> {
-                                                                                                let reg: ParseResult = parse_declared_region(
-                                                                                                    text,
-                                                                                                    arg_pos,
-                                                                                                    arg_pos,
-                                                                                                    purpose,
-                                                                                                    regions,
-                                                                                                    edits,
-                                                                                                    projection
-                                                                                                );
-                                                                                                match reg.status != ERR_OK {
-                                                                                                    true -> reg,
-                                                                                                    false -> {
-                                                                                                        frames[sp - 1u64] = Frame {
-                                                                                                            kind: FRAME_GENERIC_TAIL,
-                                                                                                            start: top.start,
-                                                                                                            flag_a: true,
-                                                                                                            flag_b: top.flag_b
-                                                                                                        };
-                                                                                                        let rk_p: u64 = reg.position;
-                                                                                                        let rk_s: u64 = sp;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            },
-                                                                                            false -> {
-                                                                                                frames[sp - 1u64] = Frame {
-                                                                                                    kind: FRAME_GENERIC_TAIL,
-                                                                                                    start: top.start,
-                                                                                                    flag_a: top.flag_a,
-                                                                                                    flag_b: true
-                                                                                                };
-                                                                                                let rk_p: u64 = arg_pos;
-                                                                                                let rk_s: u64 = sp;
-                                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                                match rk_r < cur_rank {
-                                                                                                    true ->
-                                                                                                        step_loop(
-                                                                                                            text,
-                                                                                                            rk_p,
-                                                                                                            0u32,
-                                                                                                            purpose,
-                                                                                                            frames,
-                                                                                                            rk_s,
-                                                                                                            regions,
-                                                                                                            edits,
-                                                                                                            projection,
-                                                                                                            rk_r
-                                                                                                        ),
-                                                                                                    false ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    },
-                                                                                    false ->
-                                                                                        match text[pos] != 41u8 {
-                                                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                            false -> {
-                                                                                                let need_named_edit: bool8 = top.flag_a && !top.flag_b
-                                                                                                    && purpose == ERASE_SCHEMA;
-                                                                                                let ec: u64 = projection.edits;
-                                                                                                let span_ok: bool8 = !need_named_edit || (top.start <= text.length
-                                                                                                    && text.length - top.start >= 7u64);
-                                                                                                match !span_ok {
-                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                                    false ->
-                                                                                                        match need_named_edit && ec >= edits.length {
-                                                                                                            true ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_RESOURCE_LIMIT,
-                                                                                                                    position: pos
-                                                                                                                },
-                                                                                                            false -> {
-                                                                                                                match need_named_edit && ec < edits.length
-                                                                                                                        && top.start <= text.length
-                                                                                                                        && text.length - top.start >= 7u64 {
-                                                                                                                    true -> {
-                                                                                                                        edits[ec] = EditRec {
-                                                                                                                            from: top.start,
-                                                                                                                            to: top.start + 7u64,
-                                                                                                                            kind: EDIT_NAMED
-                                                                                                                        };
-                                                                                                                        projection.edits = ec + 1u64;
-                                                                                                                    },
-                                                                                                                    false -> {}
-                                                                                                                };
-                                                                                                                let rk_p: u64 = pos + 1u64;
-                                                                                                                let rk_s: u64 = sp - 1u64;
-                                                                                                                let rk_r: u64 = grammar_parser_rank(
-                                                                                                                    text.length,
-                                                                                                                    rk_p,
-                                                                                                                    rk_s
-                                                                                                                );
-                                                                                                                match rk_r < cur_rank {
-                                                                                                                    true ->
-                                                                                                                        step_loop(
-                                                                                                                            text,
-                                                                                                                            rk_p,
-                                                                                                                            1u32,
-                                                                                                                            purpose,
-                                                                                                                            frames,
-                                                                                                                            rk_s,
-                                                                                                                            regions,
-                                                                                                                            edits,
-                                                                                                                            projection,
-                                                                                                                            rk_r
-                                                                                                                        ),
-                                                                                                                    false ->
-                                                                                                                        ParseResult {
-                                                                                                                            status: ERR_MALFORMED,
-                                                                                                                            position: rk_p
-                                                                                                                        }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                }
-                                                                        },
-                                                                    false ->
-                                                                        match top.kind == FRAME_DECLARED_DOMAIN_TAIL {
-                                                                            true ->
-                                                                                match pos >= text.length {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                    false ->
-                                                                                        match text[pos] == 44u8 {
-                                                                                            true -> {
-                                                                                                let rk_p: u64 = pos + 1u64;
-                                                                                                let rk_s: u64 = sp;
-                                                                                                let rk_r: u64 = grammar_parser_rank(text.length, rk_p, rk_s);
-                                                                                                match rk_r < cur_rank {
-                                                                                                    true ->
-                                                                                                        step_loop(
-                                                                                                            text,
-                                                                                                            rk_p,
-                                                                                                            0u32,
-                                                                                                            purpose,
-                                                                                                            frames,
-                                                                                                            rk_s,
-                                                                                                            regions,
-                                                                                                            edits,
-                                                                                                            projection,
-                                                                                                            rk_r
-                                                                                                        ),
-                                                                                                    false ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: rk_p }
-                                                                                                }
-                                                                                            },
-                                                                                            false ->
-                                                                                                match text[pos] != 41u8 {
-                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                                    false -> {
-                                                                                                        let rk_p: u64 = pos + 1u64;
-                                                                                                        let rk_s: u64 = sp - 1u64;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                },
-                                                                            false -> {
-                                                                                // FRAME_OMEGA_LAYOUT_TAIL
-                                                                                match pos >= text.length {
-                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                    false ->
-                                                                                        match text[pos] == 44u8 {
-                                                                                            true -> {
-                                                                                                let s_pos: u64 = pos + 1u64;
-                                                                                                let s_tok_end: u64 = peek_token_end(text, s_pos);
-                                                                                                match !token_eq(text, s_pos, s_tok_end, "schema")
-                                                                                                        || s_tok_end >= text.length {
-                                                                                                    true ->
-                                                                                                        ParseResult { status: ERR_MALFORMED, position: s_pos },
-                                                                                                    false ->
-                                                                                                        match sp >= frames.length {
-                                                                                                            true ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_RESOURCE_LIMIT,
-                                                                                                                    position: s_pos
-                                                                                                                },
-                                                                                                            false ->
-                                                                                                                match text[s_tok_end] != 40u8 {
-                                                                                                                    true ->
-                                                                                                                        ParseResult {
-                                                                                                                            status: ERR_MALFORMED,
-                                                                                                                            position: s_tok_end
-                                                                                                                        },
-                                                                                                                    false -> {
-                                                                                                                        frames[sp] = Frame {
-                                                                                                                            kind: FRAME_EXPECT_CLOSE,
-                                                                                                                            start: s_pos,
-                                                                                                                            flag_a: false,
-                                                                                                                            flag_b: false
-                                                                                                                        };
-                                                                                                                        let rk_p: u64 = s_tok_end + 1u64;
-                                                                                                                        let rk_s: u64 = sp + 1u64;
-                                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                                            text.length,
-                                                                                                                            rk_p,
-                                                                                                                            rk_s
-                                                                                                                        );
-                                                                                                                        match rk_r < cur_rank {
-                                                                                                                            true ->
-                                                                                                                                step_loop(
-                                                                                                                                    text,
-                                                                                                                                    rk_p,
-                                                                                                                                    0u32,
-                                                                                                                                    purpose,
-                                                                                                                                    frames,
-                                                                                                                                    rk_s,
-                                                                                                                                    regions,
-                                                                                                                                    edits,
-                                                                                                                                    projection,
-                                                                                                                                    rk_r
-                                                                                                                                ),
-                                                                                                                            false ->
-                                                                                                                                ParseResult {
-                                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                                    position: rk_p
-                                                                                                                                }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                        }
-                                                                                                }
-                                                                                            },
-                                                                                            false ->
-                                                                                                match text[pos] != 41u8 {
-                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
-                                                                                                    false -> {
-                                                                                                        let rk_p: u64 = pos + 1u64;
-                                                                                                        let rk_s: u64 = sp - 1u64;
-                                                                                                        let rk_r: u64 = grammar_parser_rank(
-                                                                                                            text.length,
-                                                                                                            rk_p,
-                                                                                                            rk_s
-                                                                                                        );
-                                                                                                        match rk_r < cur_rank {
-                                                                                                            true ->
-                                                                                                                step_loop(
-                                                                                                                    text,
-                                                                                                                    rk_p,
-                                                                                                                    1u32,
-                                                                                                                    purpose,
-                                                                                                                    frames,
-                                                                                                                    rk_s,
-                                                                                                                    regions,
-                                                                                                                    edits,
-                                                                                                                    projection,
-                                                                                                                    rk_r
-                                                                                                                ),
-                                                                                                            false ->
-                                                                                                                ParseResult {
-                                                                                                                    status: ERR_MALFORMED,
-                                                                                                                    position: rk_p
-                                                                                                                }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
+            }
         }
     }
 }
@@ -2015,9 +1260,9 @@ machine matches_with_edits(
         requires src_pos <= source.length
         requires tgt_pos <= target.length
         terminates by edit_count - idx {
-        match idx >= edit_count {
-            true -> slice_eq(source, src_pos, source.length, target, tgt_pos, target.length),
-            false -> {
+        match {
+            idx >= edit_count -> slice_eq(source, src_pos, source.length, target, tgt_pos, target.length),
+            _ -> {
                 let ed: EditRec = edits[idx];
                 match ed.from < src_pos || ed.to < ed.from || ed.to > source.length {
                     true -> false,
@@ -2025,88 +1270,49 @@ machine matches_with_edits(
                         let prefix_len: u64 = ed.from - src_pos;
                         match target.length - tgt_pos < prefix_len {
                             true -> false,
-                            false ->
-                                match !slice_eq(source, src_pos, ed.from, target, tgt_pos, tgt_pos + prefix_len) {
-                                    true -> false,
-                                    false -> {
-                                        let after_prefix: u64 = tgt_pos + prefix_len;
-                                        match ed.kind == EDIT_DELETE {
-                                            true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, after_prefix),
-                                            false ->
-                                                match ed.kind == EDIT_NAMED {
-                                                    true -> {
-                                                        let tlen: u64 = target.length;
-                                                        match tlen < 5u64 {
-                                                            true -> false,
-                                                            false -> {
-                                                                let max_ap: u64 = tlen - 5u64;
-                                                                match after_prefix > max_ap {
-                                                                    true -> false,
-                                                                    false -> {
-                                                                        let next_tgt: u64 = after_prefix +% 5u64;
-                                                                        match next_tgt <= target.length && next_tgt >= after_prefix {
-                                                                            false -> false,
-                                                                            true ->
-                                                                                match slice_eq(target, after_prefix, next_tgt, "named", 0u64, 5u64) {
-                                                                                    true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
-                                                                                    false -> false
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                    false ->
-                                                        match ed.kind == EDIT_TOOLCHAIN {
-                                                            false -> false,
-                                                            true -> {
-                                                                // EDIT_TOOLCHAIN: "toolchain-owner" (15 bytes)
-                                                                let tlen: u64 = target.length;
-                                                                match tlen < 15u64 {
-                                                                    true -> false,
-                                                                    false -> {
-                                                                        let max_ap: u64 = tlen - 15u64;
-                                                                        match after_prefix > max_ap {
-                                                                            true -> false,
-                                                                            false -> {
-                                                                                let next_tgt: u64 = after_prefix +% 15u64;
-                                                                                match next_tgt <= target.length && next_tgt >= after_prefix {
-                                                                                    false -> false,
-                                                                                    true ->
-                                                                                        match slice_eq(
-                                                                                                target,
-                                                                                                after_prefix,
-                                                                                                next_tgt,
-                                                                                                "toolchain-owner",
-                                                                                                0u64,
-                                                                                                15u64
-                                                                                            ) {
-                                                                                            true ->
-                                                                                                walk(
-                                                                                                    source,
-                                                                                                    target,
-                                                                                                    edits,
-                                                                                                    edit_count,
-                                                                                                    idx + 1u64,
-                                                                                                    ed.to,
-                                                                                                    next_tgt
-                                                                                                ),
-                                                                                            false -> false
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
+                            false -> {
+                                let after_prefix: u64 = tgt_pos + prefix_len;
+                                match {
+                                    !slice_eq(source, src_pos, ed.from, target, tgt_pos, after_prefix) -> false,
+                                    ed.kind == EDIT_DELETE -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, after_prefix),
+                                    ed.kind == EDIT_NAMED && match_edit_literal(target, after_prefix, "named") -> {
+                                        let next_tgt: u64 = after_prefix +% 5u64;
+                                        match next_tgt <= target.length {
+                                            true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
+                                            false -> false
                                         }
-                                    }
+                                    },
+                                    ed.kind == EDIT_TOOLCHAIN && match_edit_literal(target, after_prefix, "toolchain-owner") -> {
+                                        let next_tgt: u64 = after_prefix +% 15u64;
+                                        match next_tgt <= target.length {
+                                            true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
+                                            false -> false
+                                        }
+                                    },
+                                    _ -> false
                                 }
+                            }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    machine match_edit_literal(
+        target: @[u8],
+        after_prefix: u64,
+        lit: @[u8]
+    ) -> bool8
+        requires after_prefix <= target.length {
+        let lit_len: u64 = lit.length;
+        match target.length < lit_len || after_prefix > target.length - lit_len {
+            true -> false,
+            false -> {
+                let next_tgt: u64 = after_prefix +% lit_len;
+                match next_tgt <= target.length && next_tgt >= after_prefix {
+                    false -> false,
+                    true -> slice_eq(target, after_prefix, next_tgt, lit, 0u64, lit_len)
                 }
             }
         }
