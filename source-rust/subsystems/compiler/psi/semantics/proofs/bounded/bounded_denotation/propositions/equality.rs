@@ -909,18 +909,20 @@ impl Denotation {
             IntegerRelation::LessOrEqual { left, right } => (false, left, right),
             IntegerRelation::Equality { .. } => return Ok(None),
         };
-        if let (Some(lv), Some(rv)) = (self.closed_math_value(l), self.closed_math_value(r)) {
+        if let (Some(lv), Some(rv)) = (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
+        {
             if !strict && lv == rv {
                 return self.le_refl(l).map(Some);
             }
-            if lv < rv
-                && let Some(strict_order) = self.big_lt_numeral(&lv, &rv)?
-            {
-                return Ok(Some(if strict {
-                    strict_order
-                } else {
-                    self.le_of_lt(l, r, strict_order)?
-                }));
+            if lv < rv {
+                let (lv, rv) = (lv.clone(), rv.clone());
+                if let Some(strict_order) = self.big_lt_numeral(&lv, &rv)? {
+                    return Ok(Some(if strict {
+                        strict_order
+                    } else {
+                        self.le_of_lt(l, r, strict_order)?
+                    }));
+                }
             }
             return Ok(None);
         }
@@ -945,7 +947,23 @@ impl Denotation {
                 Some(inh)
             } else if self.identity_parts(cur).is_some() || self.integer_relation(cur).is_some() {
                 let mut rem = MAX_ELABORATION_NODES;
-                if let Some((norm, reps)) = self.normalize_transport_term(cur, &mut rem)?
+                let mut scratch_seen = std::mem::take(&mut self.transport_seen);
+                let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
+                let mut scratch_replacements = std::mem::take(&mut self.transport_replacements);
+                scratch_seen.reset_for_arena(&self.arena);
+                scratch_no_redex.reset_for_arena(&self.arena);
+                scratch_replacements.clear();
+                let normalized = self.normalize_transport_term_with_scratch(
+                    cur,
+                    &mut rem,
+                    &mut scratch_seen,
+                    &mut scratch_no_redex,
+                    &mut scratch_replacements,
+                );
+                self.transport_seen = scratch_seen;
+                self.transport_no_redex = scratch_no_redex;
+                self.transport_replacements = scratch_replacements;
+                if let Some((norm, reps)) = normalized?
                     && !reps.is_empty()
                     && let Some(mut inh) = self.closed_atomic_inhabitant(norm)?
                 {
@@ -1137,13 +1155,15 @@ impl Denotation {
                     self.two_identity_discriminant(l, r, goal, left_lit, ev),
                 ));
             }
-            let (Some(lv), Some(rv)) = (self.closed_math_value(l), self.closed_math_value(r))
+            let (Some(lv), Some(rv)) =
+                (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
             else {
                 return Ok(None);
             };
             if lv == rv {
                 return Ok(None);
             }
+            let (lv, rv) = (lv.clone(), rv.clone());
             let (lo, hi, lov, hiv, eq) = if lv < rv {
                 (l, r, lv, rv, ev)
             } else {
@@ -1165,7 +1185,8 @@ impl Denotation {
             let absurd = self.irreflexive(l, ev)?;
             return Ok(Some(self.empty_elim(goal, absurd)));
         }
-        let (Some(lv), Some(rv)) = (self.closed_math_value(l), self.closed_math_value(r)) else {
+        let (Some(lv), Some(rv)) = (self.closed_math_value_ref(l), self.closed_math_value_ref(r))
+        else {
             return Ok(None);
         };
         if (strict && lv < rv) || (!strict && lv <= rv) {
@@ -1174,6 +1195,7 @@ impl Denotation {
         let absurd = if strict && lv == rv {
             self.irreflexive(l, ev)?
         } else {
+            let (lv, rv) = (lv.clone(), rv.clone());
             let Some(absurd) = self.order_contradiction_big(strict, l, r, &lv, &rv, ev)? else {
                 return Ok(None);
             };
