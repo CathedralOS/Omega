@@ -53,6 +53,7 @@ pub(super) fn machine(
     retention: DischargeRetention,
     allow_nested_parallel: bool,
     proof_hints: Option<super::MachineProofHints<'_>>,
+    body_storage: Option<super::PassOneBodyStorageFlow<'_>>,
     activity: &mut ProofSearchActivity,
     monitor: &mut crate::reports::slow_check::MachineGuard,
 ) -> Checked<MachineDischarge> {
@@ -71,6 +72,7 @@ pub(super) fn machine(
         formed,
         owned_formed,
         None,
+        body_storage,
         id,
         tables,
         inhabitation,
@@ -1846,7 +1848,22 @@ pub(super) fn form_body_facts<'a>(
         &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
     ),
 ) -> Checked<()> {
-    let edge_entries = owned_cleanup::edge_entry_points(lowered, tables)?;
+    form_storage_facts(id, lowered, tables, (storage, references))?;
+    form_scalar_op_facts(module, id, lowered, tables, types)
+}
+
+/// Populates knowledge rows that depend only on storage, non-scalar ops, CFG
+/// edges, and type declarations (independent of pure scalar operation kinds).
+pub(super) fn form_storage_facts<'a>(
+    id: MachineId,
+    lowered: &TerminalMachine,
+    tables: &mut MachineTables,
+    (storage, references): (
+        &places::Storage<'a>,
+        &mut terminal_semantics::descriptor_results::DescriptorAnalysis<'a>,
+    ),
+) -> Checked<()> {
+    let _ = id;
     // A sum holds exactly one case at each point where its case is named.
     for (point, after, premise) in storage.case_name_premises(tables)? {
         push_knowledge(
@@ -1868,6 +1885,74 @@ pub(super) fn form_body_facts<'a>(
             Justification::FormalType,
         );
     }
+    for block in &lowered.blocks {
+        for operation in &block.operations {
+            // Field reads produce fresh values whose equations come from the write log.
+            if let Some(equation) = storage.read_equation(references, tables, operation)? {
+                push_knowledge(
+                    tables,
+                    equation,
+                    ProgramPoint::AfterOperation(operation.id),
+                    Justification::OperationSemantics(operation.id),
+                );
+            }
+            // Record storage constraints established on the versions observed or produced.
+            for premise in storage
+                .read_premises(references, tables, operation)?
+                .into_iter()
+                .chain(storage.returned_type_premises(references, tables, operation)?)
+                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
+            {
+                push_knowledge(
+                    tables,
+                    premise,
+                    ProgramPoint::AfterOperation(operation.id),
+                    Justification::OperationSemantics(operation.id),
+                );
+            }
+        }
+    }
+    // Record excluded cases, payload equations, and payload type clauses on each dispatch edge.
+    for block in &lowered.blocks {
+        for (edge, selected) in storage.excluded_dispatch_cases(references, tables, block)? {
+            push_knowledge(
+                tables,
+                Proposition::Falsehood,
+                ProgramPoint::Edge(edge),
+                Justification::ExcludedDispatchCase { edge, selected },
+            );
+        }
+        let equations = storage
+            .payload_equations(references, tables, block)?
+            .into_iter()
+            .chain(storage.dispatch_case_names(references, tables, block)?);
+        let premises = storage.payload_premises(references, tables, block)?;
+        for (edge, proposition) in equations.chain(
+            premises
+                .into_iter()
+                .map(|(edge, _, premise)| (edge, premise)),
+        ) {
+            push_knowledge(
+                tables,
+                proposition,
+                ProgramPoint::Edge(edge),
+                Justification::DispatchBinding { edge },
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Populates knowledge rows derived directly from individual operation kinds
+/// (scalar equations, trapping bounds, feature/port/register facts).
+pub(super) fn form_scalar_op_facts(
+    module: &TerminalModule,
+    id: MachineId,
+    lowered: &TerminalMachine,
+    tables: &mut MachineTables,
+    types: &IdTable<ValueId, ScalarType>,
+) -> Checked<()> {
+    let edge_entries = owned_cleanup::edge_entry_points(lowered, tables)?;
     for block in &lowered.blocks {
         for operation in &block.operations {
             if let Some(equation) = result_equation(module, lowered, operation, types)? {
@@ -2183,31 +2268,9 @@ pub(super) fn form_body_facts<'a>(
                     Justification::OperationSemantics(operation.id),
                 );
             }
-            // Field reads produce fresh values whose equations come from the write log.
-            if let Some(equation) = storage.read_equation(references, tables, operation)? {
-                push_knowledge(
-                    tables,
-                    equation,
-                    ProgramPoint::AfterOperation(operation.id),
-                    Justification::OperationSemantics(operation.id),
-                );
-            }
-            // Record storage constraints established on the versions observed or produced.
-            for premise in storage
-                .read_premises(references, tables, operation)?
-                .into_iter()
-                .chain(storage.returned_type_premises(references, tables, operation)?)
-                .chain(storage.subslice_predicate_premises(references, tables, operation)?)
-            {
-                push_knowledge(
-                    tables,
-                    premise,
-                    ProgramPoint::AfterOperation(operation.id),
-                    Justification::OperationSemantics(operation.id),
-                );
-            }
         }
-        // Record branch conditions on true and false edges.
+        // Record branch conditions on true and false edges (`same_terminator_structure`
+        // allows pure scalar optimization to replace `condition: ValueId`).
         if let Terminator::Conditional {
             condition,
             when_true,
@@ -2232,34 +2295,6 @@ pub(super) fn form_body_facts<'a>(
                     Justification::BranchCondition { edge, holds },
                 );
             }
-        }
-    }
-    // Record excluded cases, payload equations, and payload type clauses on each dispatch edge.
-    for block in &lowered.blocks {
-        for (edge, selected) in storage.excluded_dispatch_cases(references, tables, block)? {
-            push_knowledge(
-                tables,
-                Proposition::Falsehood,
-                ProgramPoint::Edge(edge),
-                Justification::ExcludedDispatchCase { edge, selected },
-            );
-        }
-        let equations = storage
-            .payload_equations(references, tables, block)?
-            .into_iter()
-            .chain(storage.dispatch_case_names(references, tables, block)?);
-        let premises = storage.payload_premises(references, tables, block)?;
-        for (edge, proposition) in equations.chain(
-            premises
-                .into_iter()
-                .map(|(edge, _, premise)| (edge, premise)),
-        ) {
-            push_knowledge(
-                tables,
-                proposition,
-                ProgramPoint::Edge(edge),
-                Justification::DispatchBinding { edge },
-            );
         }
     }
     Ok(())

@@ -720,6 +720,8 @@ pub(crate) struct StoragePlan {
     /// any structural type reachable from this machine's places has `requires`
     /// clauses (or fails type lookup, fail-closed).
     pub(crate) has_type_clauses_or_domains: bool,
+    /// True when `check_overlay_constructor` inspected a matching target layout.
+    pub(crate) uses_overlay_literal: bool,
 }
 
 fn machine_has_type_clauses_or_domains(
@@ -1035,6 +1037,7 @@ impl<'a> Storage<'a> {
                 .collect(),
             default_operations,
             has_type_clauses_or_domains,
+            uses_overlay_literal: false,
         };
         let mut storage = Self::for_plan(
             machine,

@@ -339,11 +339,33 @@ pub(crate) struct PassOneAffineEntry {
 
 /// Pass 1 snapshots, hints, and affine entries captured for all root machines
 /// before optimization runs.
+/// Pass 1 immutable `StoragePlan` and storage-only body knowledge captured for
+/// pure-scalar-only Pass 2 reuse when no overlay literal or runtime index exists.
+pub(crate) struct PassOneBodyStorage {
+    pub(crate) storage: std::sync::Arc<places::StoragePlan>,
+    pub(crate) facts: terminal_check_tables::MachineKnowledge,
+    pub(crate) propositions: terminal_check_tables::MachinePropositions,
+    pub(crate) places_len: usize,
+    pub(crate) values_len: usize,
+    pub(crate) edges_len: usize,
+    pub(crate) invocations_len: usize,
+    pub(crate) obligations_len: usize,
+    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
+    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
+}
+
+pub(crate) enum PassOneBodyStorageFlow<'a> {
+    Capture(&'a std::sync::Mutex<Option<PassOneBodyStorage>>),
+    Reuse(&'a PassOneBodyStorage),
+}
+
 pub(crate) struct PassOneSnapshots {
     pub(crate) machines: Vec<Option<PassOneMachineSnapshot>>,
     pub(crate) hints: Vec<Option<PassOneMachineHints>>,
     pub(crate) affine: Vec<Option<PassOneAffineEntry>>,
     pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
+    pub(crate) body_storage: Vec<Option<PassOneBodyStorage>>,
 }
 
 /// Per-machine Pass 1 accepted outputs held for fail-closed reuse in Pass 2.
@@ -367,6 +389,7 @@ pub(crate) struct PassOneMachineReuse {
     pub(crate) machine_seals: Vec<Vec<ObligationEvidenceSeal>>,
     pub(crate) affine_entries: Vec<std::sync::Mutex<Option<PassOneAffineEntry>>>,
     pub(crate) structures: Vec<Option<std::sync::Arc<MachineStructure>>>,
+    pub(crate) body_storage: Vec<Option<PassOneBodyStorage>>,
 }
 
 impl PassOneMachineReuse {
@@ -381,6 +404,7 @@ impl PassOneMachineReuse {
             machine_seals,
             affine_entries,
             structures,
+            body_storage,
         } = self;
         drop(changed_machines);
         drop(changed_cfg_or_non_scalar);
@@ -403,7 +427,12 @@ impl PassOneMachineReuse {
                 || {
                     worker_budget::join(
                         || machine_hints.into_par_iter().for_each(drop),
-                        || machine_seals.into_par_iter().for_each(drop),
+                        || {
+                            worker_budget::join(
+                                || machine_seals.into_par_iter().for_each(drop),
+                                || body_storage.into_par_iter().for_each(drop),
+                            );
+                        },
                     );
                 },
             );
@@ -413,6 +442,7 @@ impl PassOneMachineReuse {
             drop(structures);
             drop(machine_hints);
             drop(machine_seals);
+            drop(body_storage);
         }
     }
 
@@ -428,6 +458,21 @@ impl PassOneMachineReuse {
     ) -> Self {
         let count = snapshots.machines.len();
         let machine_hints = snapshots.hints;
+        let body_storage: Vec<Option<PassOneBodyStorage>> = snapshots
+            .body_storage
+            .into_iter()
+            .enumerate()
+            .map(|(slot, saved)| {
+                if changed_machines.get(slot).copied() == Some(true)
+                    && changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
+                    && has_runtime_index.get(slot).copied() == Some(false)
+                {
+                    saved
+                } else {
+                    None
+                }
+            })
+            .collect();
         let structures: Vec<Option<std::sync::Arc<MachineStructure>>> = snapshots
             .structures
             .into_iter()
@@ -594,6 +639,7 @@ impl PassOneMachineReuse {
             machine_seals,
             affine_entries,
             structures,
+            body_storage,
         }
     }
 }
@@ -2047,6 +2093,12 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 .map(|_| std::sync::Mutex::new(None))
                 .collect()
         });
+    let captured_body_storage: Option<Vec<std::sync::Mutex<Option<PassOneBodyStorage>>>> =
+        capture_snapshots.then(|| {
+            (0..module.machines.len())
+                .map(|_| std::sync::Mutex::new(None))
+                .collect()
+        });
     let captured_structures: Option<
         Vec<std::sync::Mutex<Option<std::sync::Arc<MachineStructure>>>>,
     > = capture_snapshots.then(|| {
@@ -2238,6 +2290,27 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             } else {
                 None
             };
+            let local_body_storage_sink = captured_body_storage
+                .as_ref()
+                .map(|_| std::sync::Mutex::new(None));
+            let reused_body_storage_ref = reuse_ref
+                .and_then(|reuse| reuse.body_storage.get(machine_slot))
+                .and_then(Option::as_ref)
+                .filter(|saved| {
+                    terminal_semantics::layout_call_conditions_in(analyses, lowered)
+                        .is_ok_and(|calls| calls == saved.layout_calls)
+                        && terminal_semantics::layout_return_conditions_in(analyses, lowered)
+                            .is_ok_and(|returns| returns == saved.layout_returns)
+                        && terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                            analyses, lowered,
+                        )
+                        .is_ok_and(|returns| returns == saved.content_returns)
+                });
+            let body_storage_flow = if let Some(sink) = local_body_storage_sink.as_ref() {
+                Some(PassOneBodyStorageFlow::Capture(sink))
+            } else {
+                reused_body_storage_ref.map(PassOneBodyStorageFlow::Reuse)
+            };
             let mut result = machine(
                 formed,
                 owned_formed,
@@ -2259,9 +2332,27 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 retention,
                 !parallel_machine_batch,
                 machine_proof_hints,
+                body_storage_flow,
                 activity,
                 &mut guard,
             )?;
+            if let (Some(slots), Some(sink)) = (&captured_body_storage, local_body_storage_sink)
+                && machine_slot < slots.len()
+                && let Ok(Some(mut saved)) = sink.into_inner()
+                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
+                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
+                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
+                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                        analyses, lowered,
+                    ),
+                )
+                && let Ok(mut slot) = slots[machine_slot].lock()
+            {
+                saved.layout_calls = layout_calls;
+                saved.layout_returns = layout_returns;
+                saved.content_returns = content_returns;
+                *slot = Some(saved);
+            }
             if used_settled_joins {
                 let proposed_ok = result.verdicts.values().all(Result::is_ok)
                     && result.uses.iter().all(|used| used.verdict.is_ok())
@@ -2304,6 +2395,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         retention,
                         !parallel_machine_batch,
                         retry_hints,
+                        None,
                         activity,
                         &mut guard,
                     )?;
@@ -2428,11 +2520,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         Some(captured),
         Some(captured_hints),
         Some(captured_structures),
+        Some(captured_body_storage),
     ) = (
         &mut pass_one_reuse,
         captured_snapshots,
         captured_hints,
         captured_structures,
+        captured_body_storage,
     ) {
         let machines = captured
             .into_iter()
@@ -2452,11 +2546,16 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 structure
             })
             .collect();
+        let body_storage = captured_body_storage
+            .into_iter()
+            .map(|cell| cell.into_inner().ok().flatten())
+            .collect();
         **out = Some(PassOneSnapshots {
             machines,
             hints,
             affine: Vec::new(),
             structures,
+            body_storage,
         });
     }
     Ok(Discharge {

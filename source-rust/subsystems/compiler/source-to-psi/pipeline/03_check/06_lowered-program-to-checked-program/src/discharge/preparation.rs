@@ -271,6 +271,7 @@ pub(crate) fn prepare<'module>(
         formed,
         None,
         None,
+        None,
         id,
         tables,
         &inhabitation,
@@ -310,6 +311,7 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
     formed: formation::FormedModule<'module>,
     owned_formed: Option<Checked<FormedMachine>>,
     inference_analyses: Option<&'r InferenceAnalyses<'module>>,
+    body_storage: Option<super::PassOneBodyStorageFlow<'_>>,
     id: MachineId,
     tables: &mut MachineTables,
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
@@ -421,15 +423,38 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )
             }
         };
-        let mut storage = match inputs.get() {
-            Some(input) => places::Storage::for_plan(
+        let reused_body = match body_storage {
+            Some(super::PassOneBodyStorageFlow::Reuse(saved))
+                if !saved.storage.uses_overlay_literal
+                    && tables.places.len() == saved.places_len
+                    && tables.values.len() == saved.values_len
+                    && tables.edges.len() == saved.edges_len
+                    && tables.invocations.len() == saved.invocations_len
+                    && tables.obligations.len() == saved.obligations_len =>
+            {
+                Some(saved)
+            }
+            Some(
+                super::PassOneBodyStorageFlow::Capture(_) | super::PassOneBodyStorageFlow::Reuse(_),
+            )
+            | None => None,
+        };
+        let capture_body = match body_storage {
+            Some(super::PassOneBodyStorageFlow::Capture(sink)) => Some(sink),
+            Some(super::PassOneBodyStorageFlow::Reuse(_)) | None => None,
+        };
+        let mut storage = match reused_body
+            .map(|saved| &saved.storage)
+            .or_else(|| inputs.get().map(|input| &input.storage))
+        {
+            Some(plan) => places::Storage::for_plan(
                 id,
                 lowered,
                 module,
                 formed.nominal_calls(),
                 graph,
                 type_index,
-                input.storage.clone(),
+                plan.clone(),
             ),
             None => places::Storage::from_boundaries(
                 id,
@@ -482,19 +507,49 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 .admit(&storage, &mut references, module)?;
         if fill {
             storage.owed_are_minted(tables)?;
-            match inputs.get() {
-                Some(input) => {
-                    tables.knowledge.clone_from(&input.facts);
-                    tables.propositions.clone_from(&input.propositions);
+            if let Some(saved) = reused_body {
+                tables.knowledge.clone_from(&saved.facts);
+                tables.propositions.clone_from(&saved.propositions);
+                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
+            } else if let Some(input) = inputs.get() {
+                tables.knowledge.clone_from(&input.facts);
+                tables.propositions.clone_from(&input.propositions);
+            } else if let Some(sink) = capture_body
+                && !storage.uses_overlay_literal
+            {
+                super::machine::form_storage_facts(
+                    id,
+                    lowered,
+                    tables,
+                    (&storage, &mut references),
+                )?;
+                tables.knowledge.share_body();
+                tables.propositions.share_body();
+                if let Ok(mut guard) = sink.lock() {
+                    *guard = Some(super::PassOneBodyStorage {
+                        storage: storage.shared_plan(),
+                        facts: tables.knowledge.clone(),
+                        propositions: tables.propositions.clone(),
+                        places_len: tables.places.len(),
+                        values_len: tables.values.len(),
+                        edges_len: tables.edges.len(),
+                        invocations_len: tables.invocations.len(),
+                        obligations_len: tables.obligations.len(),
+                        layout_calls: Vec::new(),
+                        layout_returns: Vec::new(),
+                        content_returns: Vec::new(),
+                    });
                 }
-                None => form_body_facts(
+                super::machine::form_scalar_op_facts(module, id, lowered, tables, types)?;
+            } else {
+                form_body_facts(
                     module,
                     id,
                     lowered,
                     tables,
                     types,
                     (&storage, &mut references),
-                )?,
+                )?;
             }
             fill_contract_facts(module, id, lowered, tables, (&storage, &mut references))?;
         }

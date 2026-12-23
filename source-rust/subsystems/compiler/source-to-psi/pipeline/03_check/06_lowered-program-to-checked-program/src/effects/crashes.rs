@@ -694,6 +694,7 @@ fn narrow_undeclared_machine<'module>(
                 &elaboration.nominal_calls,
             )
         })),
+        None,
         id,
         &mut scratch,
         inhabitation,
