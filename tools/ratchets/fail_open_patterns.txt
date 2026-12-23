@@ -371,7 +371,6 @@
 2 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/ranges_and_sets/sparse_bitset.omg
 4 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/selected_functions.omg
 3 source/subsystems/compiler/psi-to-code/representations/structural-storage/structural_type_catalog.omg
-6 source/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope/native_execution_scope.omg
 2 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/geometry/native_geometry.omg
 2 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/geometry/reference_geometry.omg
 1 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/structural/structural_inputs.omg

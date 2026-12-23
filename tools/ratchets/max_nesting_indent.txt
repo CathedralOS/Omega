@@ -552,11 +552,9 @@
 60 source/subsystems/compiler/psi-to-code/representations/structural-storage/structural_type_catalog.omg
 84 source/subsystems/compiler/psi-to-code/representations/target-bound-program/entry/entry_settlement.omg
 64 source/subsystems/compiler/psi-to-code/representations/target-bound-program/entry/execution_preparation.omg
-56 source/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope/native_execution_scope.omg
 80 source/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/boundary_application_settlement.omg
 88 source/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/callback_settlement.omg
 80 source/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/comparison_settlement.omg
-52 source/subsystems/compiler/psi-to-code/representations/target-bound-program/reach_and_bindings/builtins.omg
 68 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/geometry/native_geometry.omg
 56 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/geometry/reference_geometry.omg
 52 source/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/structural/structural_inputs.omg

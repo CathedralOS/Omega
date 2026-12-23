@@ -1,0 +1,21 @@
+use {native_execution_reach}/reach.omg as er;
+
+// Emitted rows and selected candidate positions are retained in caller storage.
+// Child entries share the layout identity of their admitted parent.
+public data TargetBoundReach [copy] {
+    target_psi: u64;
+    target_profile: u64;
+    entry_machine: u64;
+    emitted: |er|::ExecutionReach;
+    candidate_count: u64;
+    layouts_digest: [u8; 32];
+    demands_digest: [u8; 32];
+}
+
+public machine order_candidates(
+    positions: @mutable [u64],
+    catalog_count: u64
+) -> bool8 {
+    |er|::sort_ids(positions);
+    positions.length == 0 || positions[positions.length - 1] < catalog_count
+}

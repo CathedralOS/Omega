@@ -1,0 +1,55 @@
+use {target_bound_program_native_execution_scope}/native_execution_scope.omg as nes;
+use {target_bound_program_native_execution_scope}/provider_identity.omg as pi;
+
+// Preparation consumes the target reach already bound into the native scope.
+public const TBP_OK: u32 = 0u32;
+public const TBP_ERR_ARTIFACT_OR_TARGET: u32 = 1u32;
+public const TBP_ERR_COVERAGE_SCOPE_MISMATCH: u32 = 10u32;
+public const TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH: u32 = 11u32;
+public const TBP_ERR_INVALID_ISSUER: u32 = 13u32;
+
+public data TargetBindingIssuer [copy] {
+    token: u32;
+}
+
+public const STAGE_01_TARGET_BINDING_ISSUER: TargetBindingIssuer = TargetBindingIssuer { token: 1u32 };
+
+public data PreparedNativeExecution [copy] {
+    authorization_manifest: u64;
+    scope: |nes|::NativeExecutionScope;
+    coverage_demands_digest: [u8; 32];
+}
+
+public data PreparedExecutionOutcome [copy] {
+    status: u32;
+    execution: PreparedNativeExecution;
+}
+
+public machine prepared_native_execution_from_binding(
+    issuer: TargetBindingIssuer,
+    authorization_manifest: u64,
+    artifact_view_psi: u64,
+    scope: |nes|::NativeExecutionScope,
+    coverage_demands_digest: [u8; 32],
+    has_evidence: bool8,
+    evidence_module_psi: u64,
+    evidence_valid: bool8
+) -> PreparedExecutionOutcome {
+    transition {
+        scope.status != |nes|::NES_OK || scope.source.status != |nes|::NES_OK || scope.source.artifact_id != authorization_manifest || scope.reach.target_psi != artifact_view_psi ->
+            PreparedExecutionOutcome { status: TBP_ERR_ARTIFACT_OR_TARGET, .. },
+        issuer.token != STAGE_01_TARGET_BINDING_ISSUER.token -> PreparedExecutionOutcome { status: TBP_ERR_INVALID_ISSUER, .. },
+        |pi|::compare(@coverage_demands_digest, @scope.reach.demands_digest) != 0 -> PreparedExecutionOutcome { status: TBP_ERR_COVERAGE_SCOPE_MISMATCH, .. },
+        has_evidence && (evidence_module_psi != artifact_view_psi || !evidence_valid) ->
+            PreparedExecutionOutcome { status: TBP_ERR_EVIDENCE_ARTIFACT_MISMATCH, .. },
+        _ ->
+            PreparedExecutionOutcome {
+                status: TBP_OK,
+                execution: PreparedNativeExecution {
+                    authorization_manifest: authorization_manifest,
+                    scope: scope,
+                    coverage_demands_digest: coverage_demands_digest
+                }
+            }
+    }
+}

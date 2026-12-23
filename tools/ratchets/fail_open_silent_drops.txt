@@ -434,7 +434,6 @@
 2 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/access_reference_validation.omg
 1 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg
 7 source/subsystems/compiler/psi-to-code/representations/structural-storage/structural_type_catalog.omg
-11 source/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope/native_execution_scope.omg
 1 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/calling/calling.omg
 1 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/facts/execution_facts.omg
 4 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/identity/identity_codec.omg
