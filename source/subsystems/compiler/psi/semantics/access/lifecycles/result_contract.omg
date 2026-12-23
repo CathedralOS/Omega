@@ -11,7 +11,15 @@ public const RC_ACCESS_MUTABLE_BORROW: u8 = 2u8;
 
 public const RC_OP_VIEW: u8 = 0u8;
 
+public data RecordStorage [copy] {
+    case Missing;
+    case Other;
+    case TargetLayout;
+    case Authored(size: u64, alignment: u64);
+}
+
 public data RcTypeRow [copy] {
+    storage: RecordStorage;
     type_id: u32;
     shape: u8;
     owns_linear_claim: bool8;
@@ -28,7 +36,7 @@ public data RcCaseRow [copy] {
 }
 
 public data RcFieldRow [copy] {
-    field_id: u32;
+    field_identity: u32;
     is_erased: bool8;
     is_structural: bool8;
     structural_type: u32;
@@ -38,7 +46,7 @@ public data RcFieldRow [copy] {
 public data ViewRefSlotResult [copy] {
     found: bool8;
     case_id: u32;
-    field_id: u32;
+    field_identity: u32;
     referent: u32;
 }
 
@@ -108,13 +116,31 @@ machine rc_types_strictly_sorted_loop(
 }
 
 // Mirrors `access_view_reference_slot`.
+// Look up the carrier in the same ordered declaration table as its reference.
+public machine record_storage(
+    types: @[RcTypeRow],
+    carrier: u32
+) -> RecordStorage {
+    let idx: u64 = bsearch_rc_type(types, 0u64, types.length, carrier);
+    transition {
+        idx >= types.length -> RecordStorage::Missing,
+        types[idx].shape != RC_SHAPE_RECORD -> RecordStorage::Other,
+        _ -> types[idx].storage
+    }
+}
+
 public machine access_view_reference_slot(
     types: @[RcTypeRow],
     cases: @[RcCaseRow],
     fields: @[RcFieldRow],
     result_type: u32
 ) -> ViewRefSlotResult {
-    let none: ViewRefSlotResult = ViewRefSlotResult { found: false, case_id: 0u32, field_id: 0u32, referent: 0u32 };
+    let none: ViewRefSlotResult = ViewRefSlotResult {
+        found: false,
+        case_id: 0u32,
+        field_identity: 0u32,
+        referent: 0u32
+    };
     transition rc_types_strictly_sorted_loop(types, 0u64) {
         false -> none,
         true -> {
@@ -134,7 +160,7 @@ public machine access_view_reference_slot(
                                         false -> none,
                                         true -> {
                                             let ready: RcCaseRow = cases[start];
-                                            transition ready.fields_len == 1u64 {
+                                            transition ready.fields_len == 1u64 && ready.case_id != cases[start + 1u64].case_id {
                                                 false -> none,
                                                 true -> {
                                                     transition ready.fields_start < fields.length {
@@ -157,7 +183,7 @@ public machine access_view_reference_slot(
                                                                                     ViewRefSlotResult {
                                                                                         found: true,
                                                                                         case_id: ready.case_id,
-                                                                                        field_id: f.field_id,
+                                                                                        field_identity: f.field_identity,
                                                                                         referent: rrow.referent
                                                                                     }
                                                                             }

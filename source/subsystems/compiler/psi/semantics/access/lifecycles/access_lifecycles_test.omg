@@ -2,7 +2,6 @@
 
 use access_lifecycles.omg;
 use result_contract.omg;
-use access_lifecycles_entrypoints.omg as ep;
 
 public trait PsiSemanticsAccessLifecyclesTests {
     machine run()
@@ -234,11 +233,13 @@ public machine view_content_dfs_and_storage_roles_test()
             nested_type: 6u32
         }
     ];
-    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 3u32) == |access_lifecycles|::VC_OK);
-    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 4u32) == |access_lifecycles|::VC_ERR_SCALAR);
-    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 5u32) == |access_lifecycles|::VC_ERR_CUSTODY);
-    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 6u32) == |access_lifecycles|::VC_ERR_CYCLE);
-    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 99u32) == |access_lifecycles|::VC_ERR_MISSING);
+    mutable stack: [|access_lifecycles|::VcFrame; 6];
+    mutable marks: [u8; 6];
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 3u32, @mutable stack[..], @mutable marks[..]) == |access_lifecycles|::VC_OK);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 4u32, @mutable stack[..], @mutable marks[..]) == |access_lifecycles|::VC_ERR_SCALAR);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 5u32, @mutable stack[..], @mutable marks[..]) == |access_lifecycles|::VC_ERR_CUSTODY);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 6u32, @mutable stack[..], @mutable marks[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types[..], @fields[..], 99u32, @mutable stack[..], @mutable marks[..]) == |access_lifecycles|::VC_ERR_MISSING);
 
     let domains: [|access_lifecycles|::DomainDeclRow; 4] = [
         |access_lifecycles|::DomainDeclRow { domain_id: 10u32, carrier: 100u32 },
@@ -281,12 +282,12 @@ public machine view_content_dfs_and_storage_roles_test()
             domain_id: 13u32
         }
     ];
-    assert_true(|ep|::validate_storage_backing_qualification(false, 0u64, false, 0u64, 10u32, @root_quals[..], @proj_quals[..]));
-    assert_true(|ep|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
-    assert_true(!|ep|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 10u32, @root_quals[..], @proj_quals[..]));
-    assert_true(|ep|::validate_storage_backing_qualification(true, 44u64, false, 0u64, 11u32, @root_quals[..], @proj_quals[..]));
-    assert_true(|ep|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 13u32, @root_quals[..], @proj_quals[..]));
-    assert_true(!|ep|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|access_lifecycles|::validate_storage_backing_qualification(false, 0u64, false, 0u64, 10u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|access_lifecycles|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
+    assert_true(!|access_lifecycles|::validate_storage_backing_qualification(false, 0u64, true, 55u64, 10u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|access_lifecycles|::validate_storage_backing_qualification(true, 44u64, false, 0u64, 11u32, @root_quals[..], @proj_quals[..]));
+    assert_true(|access_lifecycles|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 13u32, @root_quals[..], @proj_quals[..]));
+    assert_true(!|access_lifecycles|::validate_storage_backing_qualification(true, 44u64, true, 55u64, 12u32, @root_quals[..], @proj_quals[..]));
 }
 
 public machine result_contract_and_view_slot_test()
@@ -298,6 +299,7 @@ public machine result_contract_and_view_slot_test()
     // 20: Sum(3 cases at 2..5) -> Failure reason sum
     let types: [|result_contract|::RcTypeRow; 3] = [
         |result_contract|::RcTypeRow {
+            storage: |result_contract|::RecordStorage::Other,
             type_id: 10u32,
             shape: |result_contract|::RC_SHAPE_SUM,
             owns_linear_claim: false,
@@ -307,6 +309,7 @@ public machine result_contract_and_view_slot_test()
             items_len: 2u64
         },
         |result_contract|::RcTypeRow {
+            storage: |result_contract|::RecordStorage::Other,
             type_id: 11u32,
             shape: |result_contract|::RC_SHAPE_REF,
             owns_linear_claim: false,
@@ -316,6 +319,7 @@ public machine result_contract_and_view_slot_test()
             items_len: 0u64
         },
         |result_contract|::RcTypeRow {
+            storage: |result_contract|::RecordStorage::Other,
             type_id: 20u32,
             shape: |result_contract|::RC_SHAPE_SUM,
             owns_linear_claim: false,
@@ -334,35 +338,35 @@ public machine result_contract_and_view_slot_test()
     ];
     let fields: [|result_contract|::RcFieldRow; 5] = [
         |result_contract|::RcFieldRow {
-            field_id: 500u32,
+            field_identity: 500u32,
             is_erased: false,
             is_structural: true,
             structural_type: 11u32,
             is_u64_scalar: false
         },
         |result_contract|::RcFieldRow {
-            field_id: 601u32,
+            field_identity: 601u32,
             is_erased: false,
             is_structural: false,
             structural_type: 0u32,
             is_u64_scalar: true
         },
         |result_contract|::RcFieldRow {
-            field_id: 602u32,
+            field_identity: 602u32,
             is_erased: false,
             is_structural: false,
             structural_type: 0u32,
             is_u64_scalar: true
         },
         |result_contract|::RcFieldRow {
-            field_id: 603u32,
+            field_identity: 603u32,
             is_erased: false,
             is_structural: false,
             structural_type: 0u32,
             is_u64_scalar: true
         },
         |result_contract|::RcFieldRow {
-            field_id: 604u32,
+            field_identity: 604u32,
             is_erased: false,
             is_structural: false,
             structural_type: 0u32,
@@ -370,9 +374,9 @@ public machine result_contract_and_view_slot_test()
         }
     ];
     let slot: |result_contract|::ViewRefSlotResult = |result_contract|::access_view_reference_slot(@types[..], @cases[..], @fields[..], 10u32);
-    assert_true(slot.found && slot.case_id == 100u32 && slot.field_id == 500u32 && slot.referent == 42u32);
+    assert_true(slot.found && slot.case_id == 100u32 && slot.field_identity == 500u32 && slot.referent == 42u32);
     assert_true(!|result_contract|::access_view_reference_slot(@types[..], @cases[..1u64], @fields[..], 10u32).found);
-    let erased_fields: [|result_contract|::RcFieldRow; 1] = [|result_contract|::RcFieldRow { field_id: 500u32, is_erased: true, is_structural: true, structural_type: 11u32, is_u64_scalar: false }];
+    let erased_fields: [|result_contract|::RcFieldRow; 1] = [|result_contract|::RcFieldRow { field_identity: 500u32, is_erased: true, is_structural: true, structural_type: 11u32, is_u64_scalar: false }];
     assert_true(!|result_contract|::access_view_reference_slot(@types[..], @cases[..], @erased_fields[..], 10u32).found);
     let unsorted_types: [|result_contract|::RcTypeRow; 2] = [types[1u64], types[0u64]];
     assert_true(!|result_contract|::access_view_reference_slot(@unsorted_types[..], @cases[..], @fields[..], 10u32).found);
@@ -404,7 +408,7 @@ public machine result_contract_and_view_slot_test()
     assert_true(!|result_contract|::validate_result_contract_shape(3u8, true, true, 2u64, 1u64, 2u64, 0u8, 0u8, true, true, true));
 }
 
-public machine test_wired_all_access_lifecycles_entrypoints()
+public machine test_lifecycle_ordering_and_incomplete_result_contracts()
     satisfies PsiSemanticsAccessLifecyclesTests::run
     crashes? Trap {
     // access_lifecycles: validate_plan_ordering and is_reading_borrow
@@ -416,24 +420,29 @@ public machine test_wired_all_access_lifecycles_entrypoints()
         |access_lifecycles|::PlanOrderKey { boundary: 2u32, has_target: false, target_rank: 0u32 },
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 }
     ];
-    assert_true(|ep|::validate_plan_ordering(@ok_keys[..]));
-    assert_true(!|ep|::validate_plan_ordering(@bad_keys[..]));
-    assert_true(|ep|::is_reading_borrow(|access_lifecycles|::ACCESS_SHARED_BORROW));
-    assert_true(!|ep|::is_reading_borrow(|access_lifecycles|::ACCESS_OWNED));
+    assert_true(|access_lifecycles|::validate_plan_ordering(@ok_keys[..]));
+    assert_true(!|access_lifecycles|::validate_plan_ordering(@bad_keys[..]));
+    assert_true(|access_lifecycles|::is_reading_borrow(|access_lifecycles|::ACCESS_SHARED_BORROW));
+    assert_true(!|access_lifecycles|::is_reading_borrow(|access_lifecycles|::ACCESS_OWNED));
 
     // result_contract: validate_storage_qualifications, validate_result_contract_shape, access_view_reference_slot, validate_failure_cases
     let quals_ok: [u32; 2] = [10u32, 20u32];
     let quals_bad: [u32; 1] = [99u32];
-    assert_true(|ep|::validate_storage_qualifications(@quals_ok[..], 0u64, 10u32, 20u32));
-    assert_true(!|ep|::validate_storage_qualifications(@quals_bad[..], 0u64, 10u32, 20u32));
-    assert_true(!|ep|::validate_result_contract_shape(|result_contract|::RC_OP_VIEW, false, false, 1u64, 0u64, 0u64, 0u8, 0u8, false, false, false));
+    assert_true(|result_contract|::validate_storage_qualifications(@quals_ok[..], 0u64, 10u32, 20u32));
+    assert_true(!|result_contract|::validate_storage_qualifications(@quals_bad[..], 0u64, 10u32, 20u32));
+    assert_true(!|result_contract|::validate_result_contract_shape(|result_contract|::RC_OP_VIEW, false, false, 1u64, 0u64, 0u64, 0u8, 0u8, false, false, false));
 
     let empty_types: [|result_contract|::RcTypeRow; 0] = [];
     let empty_cases: [|result_contract|::RcCaseRow; 0] = [];
     let empty_fields: [|result_contract|::RcFieldRow; 0] = [];
-    let slot_miss: |result_contract|::ViewRefSlotResult = |ep|::access_view_reference_slot(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32);
+    let slot_miss: |result_contract|::ViewRefSlotResult = |result_contract|::access_view_reference_slot(
+        @empty_types[..],
+        @empty_cases[..],
+        @empty_fields[..],
+        1u32
+    );
     assert_true(!slot_miss.found);
-    assert_true(!|ep|::validate_failure_cases(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32));
+    assert_true(!|result_contract|::validate_failure_cases(@empty_types[..], @empty_cases[..], @empty_fields[..], 1u32));
 }
 
 machine fill_diamond_dag_80(
@@ -522,23 +531,23 @@ public machine test_unbounded_view_content_diamond_dag_past_64_types()
 
     mutable stack80: [|access_lifecycles|::VcFrame; 80];
     mutable marks80: [u8; 80];
-    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_OK);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_OK);
 
-    // Negative twin: undersized marks slice fails closed (VC_ERR_CYCLE).
+    // Negative twin: undersized marks slice fails closed (VC_ERR_SCRATCH).
     mutable marks79: [u8; 79];
-    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks79[..]) == |access_lifecycles|::VC_ERR_SCRATCH);
 
-    // Negative twin: undersized stack slice fails closed (VC_ERR_CYCLE).
+    // Negative twin: undersized stack slice fails closed (VC_ERR_SCRATCH).
     mutable stack40: [|access_lifecycles|::VcFrame; 40];
-    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types80[..], @fields160[..], 1u32, @mutable stack40[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_SCRATCH);
 
     // Negative twin: scalar violation at leaf type 80 (past index 64) is detected.
     types80[79u64].shape = |access_lifecycles|::VC_SHAPE_PRIMITIVE_OTHER;
-    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_SCALAR);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_SCALAR);
     types80[79u64].shape = |access_lifecycles|::VC_SHAPE_PRIMITIVE_INT;
 
     // Negative twin: back-edge cycle at type 80 -> type 70 (both past index 64) is detected.
     types80[79u64].shape = |access_lifecycles|::VC_SHAPE_FIXED_ARRAY;
     types80[79u64].element_type = 70u32;
-    assert_true(|ep|::validate_access_view_content_with_scratch(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_CYCLE);
+    assert_true(|access_lifecycles|::validate_access_view_content(@types80[..], @fields160[..], 1u32, @mutable stack80[..], @mutable marks80[..]) == |access_lifecycles|::VC_ERR_CYCLE);
 }

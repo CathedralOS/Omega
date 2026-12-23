@@ -1,3 +1,4 @@
+use {psi_semantics_access_lifecycles}/access_lifecycles.omg as vc;
 use access_lifecycles.omg as al;
 
 public trait AccessLifecyclesTests {
@@ -35,68 +36,6 @@ machine require_true(
     }
 }
 
-public machine test_compact_primitive_plans()
-    satisfies AccessLifecyclesTests::run
-    crashes? Trap
-    reaches none {
-    mutable plans: [|al|::AccessLifecyclePlanRow; 16];
-    plans[0].boundary_id = 30;
-    plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    plans[0].schema_type_id = 100;
-
-    plans[1].boundary_id = 10;
-    plans[1].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
-    plans[1].schema_type_id = 999;
-
-    plans[2].boundary_id = 20;
-    plans[2].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    plans[2].schema_type_id = 200;
-
-    plans[3].boundary_id = 30;
-    plans[3].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    plans[3].schema_type_id = 300;
-
-    let compacted: |al|::CompactPlansResult = |al|::compact_primitive_plans(@plans[..], 4);
-    require_true(compacted.plan_count == 2);
-    require_true(compacted.plans[0].boundary_id == 20 && compacted.plans[0].schema_type_id == 200);
-    // Last-write-wins for duplicate boundary 30.
-    require_true(compacted.plans[1].boundary_id == 30 && compacted.plans[1].schema_type_id == 300);
-}
-
-public machine test_require_image_contract()
-    satisfies AccessLifecyclesTests::run
-    crashes? Trap
-    reaches none {
-    mutable schemas: [|al|::StructuralSchemaRow; 16];
-    schemas[0].schema_type_id = 1;
-    schemas[0].shape_kind = |al|::SHAPE_RECORD;
-
-    // View operation delegates strictly to view_content_valid.
-    mutable view_plan: |al|::AccessLifecyclePlanRow;
-    view_plan.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
-    view_plan.view_content_valid = false;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @view_plan).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
-    view_plan.view_content_valid = true;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @view_plan).status == |al|::STATUS_OK);
-
-    // Retired Initialize (2), retired Retire (3), zero (0), and unknown (99) fail closed.
-    mutable retired_init_plan: |al|::AccessLifecyclePlanRow = view_plan;
-    retired_init_plan.operation_kind = 2;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @retired_init_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    mutable retired_retire_plan: |al|::AccessLifecyclePlanRow = view_plan;
-    retired_retire_plan.operation_kind = 3;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @retired_retire_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    mutable zero_op_plan: |al|::AccessLifecyclePlanRow = view_plan;
-    zero_op_plan.operation_kind = 0;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @zero_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    mutable bad_op_plan: |al|::AccessLifecyclePlanRow = view_plan;
-    bad_op_plan.operation_kind = 99;
-    require_true(|al|::require_image_contract(@schemas[..], 1, @bad_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
-}
-
 public machine test_selected_profile_call()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
@@ -128,38 +67,36 @@ public machine test_selected_profile_call()
     require_true(|al|::selected_profile_call(@ext_calls[..], 1, 3, 11, 7).status == |al|::STATUS_ERR_PROFILE_CALL_MISSING);
 }
 
-public machine test_profile_binding_and_traces()
-    satisfies AccessLifecyclesTests::run
-    crashes? Trap
-    reaches none {
-    mutable input: |al|::ProfileBindingInput;
-    input.caller_machine_id = 3;
-    input.call_position_id = 12;
+data ProfileFixture [copy] {
+    plan: |al|::AccessLifecyclePlanRow;
+    site: |al|::LifecycleCallSiteRow;
+    arguments: [|al|::StructuralArgumentRow; 2];
+    installed_calls: [|al|::InstalledProviderCallRow; 1];
+    local_steps: [|al|::LocalStoreInitStepRow; 20];
+    move_steps: [|al|::MoveStagingStepRow; 2];
+}
+
+machine profile_fixture(
+) -> ProfileFixture {
+    mutable input: ProfileFixture;
+    input.site.machine_id = 3;
+    input.site.call_position_id = 12;
     input.plan.boundary_id = 50;
     input.plan.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    input.plan.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
-    input.plan.boundary_first_param_access = |al|::ACCESS_READING_BORROW;
+    input.plan.operation_kind = |vc|::OP_VIEW;
+    input.plan.boundary_first_param_access = |vc|::ACCESS_MUTABLE_BORROW;
     input.plan.profile_type_id = 900;
-    input.plan.profile_requirement_count = 1;
-    input.plan.profile_requirement_boundaries[0] = 77;
-    input.plan.has_owner_storage_path = true;
-    input.plan.owner_storage_segment = 4;
-
-    input.operand_count = 1;
-    input.operands[0].storage_argument_index = 0;
-    input.operands[0].profile_argument_index = 1;
-    input.operands[0].occupied = true;
-
-    input.argument_count = 2;
+    input.plan.requirement_count = 1;
+    input.site.argument_count = 2;
     input.arguments[0].place_id = 101;
-    input.arguments[0].access_kind = |al|::ACCESS_READING_BORROW;
-    input.arguments[0].path_len = 0;
+    input.arguments[0].access_kind = |vc|::ACCESS_MUTABLE_BORROW;
+    input.arguments[0].path_len = 1;
+    input.arguments[0].path[0] = 4;
 
     input.arguments[1].place_id = 201;
-    input.arguments[1].access_kind = |al|::ACCESS_SHARED_BORROW;
+    input.arguments[1].access_kind = |vc|::ACCESS_SHARED_BORROW;
     input.arguments[1].path_len = 0;
 
-    input.installed_call_count = 1;
     input.installed_calls[0].caller_machine_id = 3;
     input.installed_calls[0].invocation_site_kind = |al|::INVOCATION_SITE_OPERATION;
     input.installed_calls[0].invocation_site_id = 11;
@@ -169,14 +106,14 @@ public machine test_profile_binding_and_traces()
     input.installed_calls[0].result_place_id = 200;
     input.installed_calls[0].result_structural_type_id = 900;
     input.installed_calls[0].structural_argument_count = 1;
-    input.installed_calls[0].first_structural_argument_access = |al|::ACCESS_SHARED_BORROW;
+    input.installed_calls[0].first_structural_argument_access = |vc|::ACCESS_SHARED_BORROW;
     input.installed_calls[0].scalar_argument_count = 0;
     input.installed_calls[0].supplied_storage_root = 100;
     input.installed_calls[0].supplied_storage_path_len = 2;
     input.installed_calls[0].supplied_storage_path[0] = 2;
     input.installed_calls[0].supplied_storage_path[1] = 4;
 
-    input.local_step_count = 2;
+    input.site.local_end = 2;
     input.local_steps[0].local_place_id = 201;
     input.local_steps[0].direct_producer_ok = false;
     input.local_steps[0].is_unique_structural_local = true;
@@ -191,7 +128,7 @@ public machine test_profile_binding_and_traces()
     input.local_steps[1].direct_producer_position_id = 5;
     input.local_steps[1].direct_payload_root = 200;
 
-    input.move_step_count = 1;
+    input.site.move_end = 1;
     input.move_steps[0].destination_place_id = 101;
     input.move_steps[0].has_unique_producer = true;
     input.move_steps[0].is_owned_move = true;
@@ -201,126 +138,140 @@ public machine test_profile_binding_and_traces()
     input.move_steps[0].move_position_id = 9;
     input.move_steps[0].unchanged_since_move = true;
 
-    input.unchanged_from_producer_to_observed = true;
+    input.site.unchanged_from_producer_to_observed = true;
 
-    require_true(|al|::bind_profile(@input) == |al|::STATUS_OK);
-
-    // Retired Initialize (2), retired Retire (3), and unknown (99) fail closed in bind_profile.
-    mutable retired_init_input: |al|::ProfileBindingInput = input;
-    retired_init_input.plan.operation_kind = 2;
-    require_true(|al|::bind_profile(@retired_init_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    mutable retired_retire_input: |al|::ProfileBindingInput = input;
-    retired_retire_input.plan.operation_kind = 3;
-    require_true(|al|::bind_profile(@retired_retire_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    mutable bad_op_input: |al|::ProfileBindingInput = input;
-    bad_op_input.plan.operation_kind = 99;
-    require_true(|al|::bind_profile(@bad_op_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
-
-    // Owned storage access on a View plan fails closed.
-    mutable owned_view_input: |al|::ProfileBindingInput = input;
-    owned_view_input.plan.boundary_first_param_access = |al|::ACCESS_OWNED;
-    require_true(|al|::bind_profile(@owned_view_input) == |al|::STATUS_ERR_STORAGE_LOAN_MISSING);
-
-    // Storage changed since move is refused.
-    mutable changed_move: |al|::ProfileBindingInput = input;
-    changed_move.move_steps[0].unchanged_since_move = false;
-    require_true(|al|::bind_profile(@changed_move) == |al|::STATUS_ERR_STORAGE_CHANGED);
-
-    // Storage changed since local store is refused.
-    mutable changed_local: |al|::ProfileBindingInput = input;
-    changed_local.local_steps[0].unchanged_since_store = false;
-    require_true(|al|::bind_profile(@changed_local) == |al|::STATUS_ERR_STORAGE_CHANGED);
-
-    // Different supplied root refuses extent mismatch.
-    mutable mismatch_extent: |al|::ProfileBindingInput = input;
-    mismatch_extent.installed_calls[0].supplied_storage_root = 999;
-    require_true(|al|::bind_profile(@mismatch_extent) == |al|::STATUS_ERR_EXTENT_MISMATCH);
-
-    // Duplicate move_steps row for the same destination stops consumed-storage tracing.
-    mutable dup_move: |al|::ProfileBindingInput = input;
-    dup_move.move_step_count = 2;
-    dup_move.move_steps[1] = dup_move.move_steps[0];
-    require_true(|al|::bind_profile(@dup_move) == |al|::STATUS_ERR_EXTENT_MISMATCH);
-
-    // Duplicate local_steps row for the same local refuses ambiguous profile producer.
-    mutable dup_local: |al|::ProfileBindingInput = input;
-    dup_local.local_step_count = 3;
-    dup_local.local_steps[2] = dup_local.local_steps[0];
-    require_true(|al|::bind_profile(@dup_local) == |al|::STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED);
-
-    // Zero operands refuses even when profile_requirement_count is also zero.
-    mutable zero_operands: |al|::ProfileBindingInput = input;
-    zero_operands.operand_count = 0;
-    zero_operands.plan.profile_requirement_count = 0;
-    require_true(|al|::bind_profile(@zero_operands) == |al|::STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER);
+    input.site.reached = true;
+    input
 }
 
-public machine test_settle_native_lifecycles()
+machine check_profile(
+    input: @ProfileFixture
+) -> u64 {
+    let requirements: [u64; 1] = [77];
+    mutable visited: [u64; 20];
+    |al|::bind_profile(
+        @input.plan,
+        @input.site,
+        @input.arguments[..],
+        @requirements[..],
+        @input.installed_calls[..],
+        @input.local_steps[..],
+        @input.move_steps[..],
+        @mutable visited[..]
+    )
+}
+
+machine extend_chain(
+    rows: @mutable [|al|::LocalStoreInitStepRow],
+    i: u64
+)
+    requires rows.length == 20 && i <= 19
+    terminates by 19 - i {
+    transition i < 19 {
+        true -> {
+            rows[i] = rows[0];
+            rows[i].local_place_id = 219 - i;
+            rows[i].source_place_id = 218 - i;
+            extend_chain(rows, i + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_profile_producer_chain()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
     reaches none {
-    mutable schemas: [|al|::StructuralSchemaRow; 16];
-    schemas[0].schema_type_id = 1;
-    schemas[0].shape_kind = |al|::SHAPE_RECORD;
-    schemas[0].field_count = 1;
-    schemas[0].fields[0].field_id = 10;
+    mutable fixture: ProfileFixture = profile_fixture();
+    fixture.arguments[1].place_id = 219;
+    fixture.local_steps[19] = fixture.local_steps[1];
+    fixture.site.local_end = 20;
+    extend_chain(@mutable fixture.local_steps[..], 0);
+    require_true(check_profile(@fixture) == |al|::STATUS_OK);
+    fixture.local_steps[18].source_place_id = 219;
+    require_true(check_profile(@fixture) == |al|::STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED);
+}
 
-    mutable plans: [|al|::AccessLifecyclePlanRow; 16];
-    plans[0].boundary_id = 40;
-    plans[0].execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-    plans[0].operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
-    plans[0].schema_type_id = 1;
-    plans[0].view_content_valid = true;
-    plans[0].policy_allowed = true;
-    plans[0].catalog_present = true;
+public machine test_profile_binding_and_traces()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none {
+    let input: ProfileFixture = profile_fixture();
+    require_true(check_profile(@input) == |al|::STATUS_OK);
 
-    mutable sites: [|al|::LifecycleCallSiteRow; 16];
-    sites[0].machine_id = 1;
-    sites[0].operation_id = 1;
-    sites[0].boundary_id = 40;
-    sites[0].reached = true;
-    sites[0].profile_binding_ok = true;
+    // Only the PSI View tag is valid.
+    mutable retired_init_input: ProfileFixture = input;
+    retired_init_input.plan.operation_kind = 1u8;
+    require_true(check_profile(@retired_init_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
 
-    sites[1].machine_id = 1;
-    sites[1].operation_id = 2;
-    sites[1].boundary_id = 40;
-    sites[1].reached = true;
-    sites[1].profile_binding_ok = true;
+    mutable retired_retire_input: ProfileFixture = input;
+    retired_retire_input.plan.operation_kind = 3;
+    require_true(check_profile(@retired_retire_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
 
-    let settled: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
-    require_true(settled.status == |al|::STATUS_OK && settled.settlement_count == 1);
-    require_true(settled.settlements[0].boundary_id == 40);
-    // Distinct plan image contract checked only once across two call sites.
-    require_true(settled.image_checks_performed == 1);
+    mutable bad_op_input: ProfileFixture = input;
+    bad_op_input.plan.operation_kind = 99;
+    require_true(check_profile(@bad_op_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
 
-    // Invalid View content and retired Initialize (2) both refuse with zeroed settlements.
-    mutable invalid_view_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
-    invalid_view_plans[0].view_content_valid = false;
-    let bad_view: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@invalid_view_plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
-    require_true(bad_view.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && bad_view.settlement_count == 0);
+    mutable shared: ProfileFixture = input;
+    shared.site.argument_start = 1;
+    require_true(check_profile(@shared) == |al|::STATUS_ERR_MISSING_OPERAND_ARGUMENT);
+    shared.site.argument_start = 0;
+    shared.plan.boundary_first_param_access = |vc|::ACCESS_SHARED_BORROW;
+    require_true(check_profile(@shared) == |al|::STATUS_ERR_ACCESS_MISMATCH);
+    shared.arguments[0].access_kind = |vc|::ACCESS_SHARED_BORROW;
+    require_true(check_profile(@shared) == |al|::STATUS_OK);
 
-    mutable retired_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
-    retired_plans[0].operation_kind = 2;
-    let retired_res: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@retired_plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
-    require_true(retired_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && retired_res.settlement_count == 0);
+    // Owned storage access on a View plan fails closed.
+    mutable owned_view_input: ProfileFixture = input;
+    owned_view_input.plan.boundary_first_param_access = |vc|::ACCESS_OWNED;
+    require_true(check_profile(@owned_view_input) == |al|::STATUS_ERR_STORAGE_LOAN_MISSING);
 
-    // Missing installation refused.
-    let no_install: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans[..], 1, @schemas[..], 1, @sites[..], 2, false);
-    require_true(no_install.status == |al|::STATUS_ERR_NO_INSTALLATION && no_install.settlement_count == 0);
+    // Storage changed since move is refused.
+    mutable changed_move: ProfileFixture = input;
+    changed_move.move_steps[0].unchanged_since_move = false;
+    require_true(check_profile(@changed_move) == |al|::STATUS_ERR_STORAGE_CHANGED);
 
-    // Failure on second site clears partial settlements.
-    mutable failing_sites: [|al|::LifecycleCallSiteRow; 16] = sites;
-    failing_sites[1].profile_binding_ok = false;
-    let partial_fail: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans[..], 1, @schemas[..], 1, @failing_sites[..], 2, true);
-    require_true(partial_fail.status == |al|::STATUS_ERR_EXTENT_MISMATCH && partial_fail.settlement_count == 0);
+    // Storage changed since local store is refused.
+    mutable changed_local: ProfileFixture = input;
+    changed_local.local_steps[0].unchanged_since_store = false;
+    require_true(check_profile(@changed_local) == |al|::STATUS_ERR_STORAGE_CHANGED);
 
-    // Unknown plan execution_kind fails closed instead of being silently dropped by compaction.
-    mutable bad_exec_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
-    bad_exec_plans[0].execution_kind = 9;
-    let bad_exec: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@bad_exec_plans[..], 1, @schemas[..], 1, @sites[..], 2, true);
-    require_true(bad_exec.status == |al|::STATUS_ERR_CONTRACT_REFUSED && bad_exec.error_boundary_id == 40 && bad_exec.settlement_count == 0);
+    // Different supplied root refuses extent mismatch.
+    mutable mismatch_extent: ProfileFixture = input;
+    mismatch_extent.installed_calls[0].supplied_storage_root = 999;
+    require_true(check_profile(@mismatch_extent) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+
+    // Duplicate move_steps row for the same destination stops consumed-storage tracing.
+    mutable dup_move: ProfileFixture = input;
+    dup_move.site.move_end = 2;
+    dup_move.move_steps[1] = dup_move.move_steps[0];
+    require_true(check_profile(@dup_move) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+
+    // Duplicate local_steps row for the same local refuses ambiguous profile producer.
+    mutable dup_local: ProfileFixture = input;
+    dup_local.site.local_end = 3;
+    dup_local.local_steps[2] = dup_local.local_steps[0];
+    require_true(check_profile(@dup_local) == |al|::STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED);
+
+    mutable malformed: ProfileFixture = input;
+    malformed.plan.requirement_count = 0;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER);
+    malformed.plan.requirement_count = 2;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER);
+    malformed = input;
+    malformed.site.argument_count = 1;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_MISSING_OPERAND_ARGUMENT);
+    malformed.site.argument_count = 3;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_MISSING_OPERAND_ARGUMENT);
+    malformed = input;
+    malformed.arguments[0].path_len = 0;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+    malformed = input;
+    malformed.site.move_end = 4;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+    malformed = input;
+    malformed.site.local_end = 21;
+    require_true(check_profile(@malformed) == |al|::STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED);
 }
 
 public machine test_settle_empty_releases()
@@ -492,176 +443,139 @@ public machine test_dense_place_id_set_inline_and_overflow()
     require_true(!|al|::dense_place_id_set_contains(@visited, 315u64));
 }
 
-machine fill_unbounded_schemas_40(
-    schemas: @mutable [|al|::StructuralSchemaRow],
-    i: u64
-)
-    requires i <= 40u64 && schemas.length >= 40u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
-        true -> {
-            mutable s: |al|::StructuralSchemaRow;
-            s.schema_type_id = 1000u64 + i;
-            s.shape_kind = |al|::SHAPE_RECORD;
-            s.field_count = 1u64;
-            s.fields[0].field_id = 1u64;
-            // Chain schemas i > 0 -> shared leaf schema 1000 (and i > 1 -> i - 1) to exercise shared DAG memoization.
-            match i > 0u64 {
-                true -> {
-                    s.fields[0].has_structural_child = true;
-                    s.fields[0].child_type_id = 1000u64 + (i - 1u64);
-                },
-                _ -> {}
-            };
-            schemas[i] = s;
-            fill_unbounded_schemas_40(schemas, i + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine fill_unbounded_plans_40(
+machine fill_view_rows(
+    types: @mutable [|vc|::ViewContentTypeRow],
+    fields: @mutable [|vc|::ViewContentFieldRow],
     plans: @mutable [|al|::AccessLifecyclePlanRow],
-    i: u64
-)
-    requires i <= 40u64 && plans.length >= 44u64
-    terminates by 40u64 - i {
-    transition i < 40u64 {
-        true -> {
-            // Store in reverse boundary order to exercise O(P log P) heapsort on 16-byte AlKeyIndex.
-            let rev: u64 = 39u64 - i;
-            mutable p: |al|::AccessLifecyclePlanRow;
-            p.boundary_id = 100u64 + rev;
-            p.execution_kind = |al|::LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE;
-            p.operation_kind = |al|::LIFECYCLE_OPERATION_VIEW;
-            p.schema_type_id = 1000u64 + rev;
-            p.view_content_valid = true;
-            p.policy_allowed = true;
-            p.catalog_present = true;
-            plans[i] = p;
-            fill_unbounded_plans_40(plans, i + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-machine fill_unbounded_sites_80(
     sites: @mutable [|al|::LifecycleCallSiteRow],
+    fixture: @ProfileFixture,
     i: u64
 )
-    requires i <= 80u64 && sites.length >= 80u64
-    terminates by 80u64 - i {
-    transition i < 80u64 {
+    requires types.length == 40 && fields.length == 40
+    requires plans.length == 44 && sites.length == 80 && i <= 40
+    terminates by 40 - i {
+    transition i < 40 {
         true -> {
-            let slot: u64 = i % 40u64;
-            sites[i] = |al|::LifecycleCallSiteRow {
-                machine_id: 1u64,
-                operation_id: 1u64 + i,
-                boundary_id: 100u64 + slot,
-                reached: true,
-                profile_binding_ok: true
+            let id: u32 = (1000u64 + i) as u32;
+            types[i].type_id = id;
+            types[i].shape = |vc|::VC_SHAPE_RECORD;
+            types[i].fields_start = i;
+            types[i].fields_len = 1;
+            match i == 0 {
+                true -> {
+                    fields[i].field_kind = |vc|::VC_FIELD_INT;
+                },
+                false -> {
+                    fields[i].field_kind = |vc|::VC_FIELD_STRUCTURAL;
+                    fields[i].nested_type = (999u64 + i) as u32;
+                }
             };
-            fill_unbounded_sites_80(sites, i + 1u64)
+            let rev: u64 = 39 - i;
+            plans[rev] = fixture.plan;
+            plans[rev].boundary_id = 100 + i;
+            plans[rev].schema_type_id = id;
+            plans[rev].policy_allowed = true;
+            plans[rev].catalog_present = true;
+            sites[i] = fixture.site;
+            sites[i].boundary_id = 100 + i;
+            sites[i + 40] = sites[i];
+            sites[i + 40].call_position_id = 13;
+            fill_view_rows(types, fields, plans, sites, fixture, i + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
-public machine test_settle_native_lifecycles_unbounded()
+data ViewRows [copy] {
+    types: [|vc|::ViewContentTypeRow; 40];
+    fields: [|vc|::ViewContentFieldRow; 40];
+    plans: [|al|::AccessLifecyclePlanRow; 44];
+    sites: [|al|::LifecycleCallSiteRow; 80];
+}
+
+machine settle(
+    rows: @ViewRows,
+    input: @ProfileFixture,
+    installed: bool8,
+    out: @mutable [|al|::BoundarySettlementRow]
+) -> |al|::LifecycleSettlementSummary {
+    let requirements: [u64; 1] = [77];
+    mutable visited: [u64; 20];
+    mutable plan_idx: [|al|::AlKeyIndex; 44];
+    mutable plan_flags: [u8; 44];
+    mutable marks: [u8; 40];
+    mutable stack: [|vc|::VcFrame; 40];
+    |al|::settle_native_lifecycles(
+        @rows.plans[..],
+        @rows.types[..],
+        @rows.fields[..],
+        @rows.sites[..],
+        @input.arguments[..],
+        @requirements[..],
+        installed,
+        @input.installed_calls[..],
+        @input.local_steps[..],
+        @input.move_steps[..],
+        @mutable visited[..],
+        @mutable plan_flags[..],
+        @mutable marks[..],
+        @mutable stack[..],
+        out,
+        @mutable plan_idx[..]
+    )
+}
+
+public machine test_settle_native_lifecycles()
     satisfies AccessLifecyclesTests::run
     crashes? Trap
     reaches none {
-    mutable schemas: [|al|::StructuralSchemaRow; 40];
-    fill_unbounded_schemas_40(@mutable schemas[..], 0u64);
-
-    // 44 plans: 40 unique reverse-ordered primitives + 2 Provider (filtered) + 2 duplicates (last-write-wins).
-    mutable plans: [|al|::AccessLifecyclePlanRow; 44];
-    fill_unbounded_plans_40(@mutable plans[..], 0u64);
-    // Sabotage earlier plan for boundary 139 (at index 0), then supply valid replacement at index 42!
-    plans[0].policy_allowed = false;
-    plans[40].boundary_id = 999u64;
-    plans[40].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
-    plans[41].boundary_id = 998u64;
-    plans[41].execution_kind = |al|::LIFECYCLE_EXECUTION_PROVIDER;
-    plans[42] = plans[0];
-    plans[42].policy_allowed = true;
-    plans[43] = plans[10];
-
-    mutable sites: [|al|::LifecycleCallSiteRow; 80];
-    fill_unbounded_sites_80(@mutable sites[..], 0u64);
-
-    mutable plan_idx: [|al|::AlKeyIndex; 44];
-    mutable plan_flags: [u8; 44];
-    mutable empty_schema_idx: [|al|::AlKeyIndex; 0];
-    mutable schema_flags: [u8; 40];
-    mutable dfs_stack: [|al|::AlDfsFrame; 44];
+    let fixture: ProfileFixture = profile_fixture();
+    mutable rows: ViewRows;
+    fill_view_rows(@mutable rows.types[..], @mutable rows.fields[..], @mutable rows.plans[..], @mutable rows.sites[..], @fixture, 0);
+    // Last primitive plan wins. Provider plans do not participate.
+    rows.plans[40].boundary_id = 999;
+    rows.plans[41].boundary_id = 998;
+    rows.plans[42] = rows.plans[0];
+    rows.plans[0].policy_allowed = false;
+    rows.plans[43] = rows.plans[10];
     mutable out: [|al|::BoundarySettlementRow; 40];
+    let settled: |al|::LifecycleSettlementSummary = settle(@rows, @fixture, true, @mutable out[..]);
+    require_true(settled.status == |al|::STATUS_OK && settled.settlement_count == 40);
+    require_true(out[0].boundary_id == 100 && out[39].boundary_id == 139);
+    let small: |al|::LifecycleSettlementSummary = settle(@rows, @fixture, true, @mutable out[..16]);
+    require_true(small.status == |al|::STATUS_ERR_CAPACITY && small.settlement_count == 0);
+    require_true(settle(@rows, @fixture, false, @mutable out[..]).status == |al|::STATUS_ERR_NO_INSTALLATION);
 
-    // 1. Happy path: 40 settlements, 40 image checks (one per unique plan despite 80 call sites), sorted schemas use zero index scratch!
-    let r_ok: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
-        @plans[..],
-        @schemas[..],
-        @sites[..],
-        true,
-        @mutable plan_idx[..],
-        @mutable plan_flags[..],
-        @mutable empty_schema_idx[..],
-        @mutable schema_flags[..],
-        @mutable dfs_stack[..],
-        @mutable out[..]
-    );
-    require_true(r_ok.status == |al|::STATUS_OK && r_ok.settlement_count == 40u64 && r_ok.image_checks_performed == 40u64);
-    require_true(out[0].boundary_id == 100u64 && out[39].boundary_id == 139u64);
+    rows.sites[40].move_end = 0;
+    let bad: |al|::LifecycleSettlementSummary = settle(@rows, @fixture, true, @mutable out[..]);
+    require_true(bad.status == |al|::STATUS_ERR_EXTENT_MISMATCH && bad.error_boundary_id == 100 && bad.settlement_count == 0);
+    rows.sites[40].reached = false;
+    require_true(settle(@rows, @fixture, true, @mutable out[..]).status == |al|::STATUS_OK);
 
-    // 2a. Invalid View content fails closed with STATUS_ERR_VIEW_CONTENT_INVALID.
-    mutable bad_view_plans: [|al|::AccessLifecyclePlanRow; 44] = plans;
-    bad_view_plans[5].view_content_valid = false;
-    let r_bad_view: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
-        @bad_view_plans[..],
-        @schemas[..],
-        @sites[..],
-        true,
-        @mutable plan_idx[..],
-        @mutable plan_flags[..],
-        @mutable empty_schema_idx[..],
-        @mutable schema_flags[..],
-        @mutable dfs_stack[..],
-        @mutable out[..]
-    );
-    require_true(r_bad_view.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && r_bad_view.settlement_count == 0u64);
+    rows.plans[5].operation_kind = 2;
+    require_true(settle(@rows, @fixture, true, @mutable out[..]).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+    rows.plans[5].operation_kind = |vc|::OP_VIEW;
+    rows.plans[40].execution_kind = 99;
+    require_true(settle(@rows, @fixture, true, @mutable out[..]).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+}
 
-    // 2b. Retired Initialize (2) fails closed with STATUS_ERR_CONTRACT_REFUSED.
-    mutable retired_plans: [|al|::AccessLifecyclePlanRow; 44] = plans;
-    retired_plans[5].operation_kind = 2u64;
-    let r_retired: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
-        @retired_plans[..],
-        @schemas[..],
-        @sites[..],
-        true,
-        @mutable plan_idx[..],
-        @mutable plan_flags[..],
-        @mutable empty_schema_idx[..],
-        @mutable schema_flags[..],
-        @mutable dfs_stack[..],
-        @mutable out[..]
-    );
-    require_true(r_retired.status == |al|::STATUS_ERR_CONTRACT_REFUSED && r_retired.settlement_count == 0u64);
-
-    // 3. Undersized output slice fails closed with STATUS_ERR_CAPACITY.
-    mutable small_out: [|al|::BoundarySettlementRow; 16];
-    let r_cap: |al|::UnboundedLifecycleSummary = |al|::settle_native_lifecycles_unbounded(
-        @plans[..],
-        @schemas[..],
-        @sites[..],
-        true,
-        @mutable plan_idx[..],
-        @mutable plan_flags[..],
-        @mutable empty_schema_idx[..],
-        @mutable schema_flags[..],
-        @mutable dfs_stack[..],
-        @mutable small_out[..]
-    );
-    require_true(r_cap.status == |al|::STATUS_ERR_CAPACITY && r_cap.settlement_count == 0u64);
+public machine test_settlement_checks_schema_graph()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+    reaches none {
+    let fixture: ProfileFixture = profile_fixture();
+    mutable rows: ViewRows;
+    fill_view_rows(@mutable rows.types[..], @mutable rows.fields[..], @mutable rows.plans[..], @mutable rows.sites[..], @fixture, 0);
+    mutable out: [|al|::BoundarySettlementRow; 40];
+    rows.types[12].is_linear = true;
+    let linear: |al|::LifecycleSettlementSummary = settle(@rows, @fixture, true, @mutable out[..]);
+    require_true(linear.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && linear.error_boundary_id == 112 && linear.settlement_count == 0);
+    rows.types[12].is_linear = false;
+    rows.fields[5].nested_type = 1007u32;
+    let cycle: |al|::LifecycleSettlementSummary = settle(@rows, @fixture, true, @mutable out[..]);
+    require_true(cycle.status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID && cycle.error_boundary_id == 105 && cycle.settlement_count == 0);
+    rows.fields[5].nested_type = 999u32;
+    require_true(settle(@rows, @fixture, true, @mutable out[..]).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
 }
 
 machine fill_er_boundaries_48(

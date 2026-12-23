@@ -1,6 +1,8 @@
 // Retained native access-reference backing validation and borrowed-view formation.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries/src/access_reference_validation.rs` 1:1.
 
+use {psi_semantics_access_lifecycles}/result_contract.omg as rc;
+use {access_view_plans}/access_view_plans.omg as avp;
 use {operation_operands}/access_references.omg as ar;
 use schema.omg as sch;
 
@@ -11,12 +13,8 @@ public const BACKING_ERR_OWNER_MISSING: u8 = 3u8;
 public const BACKING_ERR_OWNER_FIELDS_INVALID: u8 = 4u8;
 public const BACKING_ERR_ALIASED_ROLES: u8 = 5u8;
 
-public const LIFECYCLE_ALLOCATE: u8 = 0u8;
-public const LIFECYCLE_VIEW: u8 = 1u8;
-public const LIFECYCLE_RELEASE: u8 = 2u8;
-
 public data AccessViewPlanDesc [copy] {
-    schema: u64;
+    key: |avp|::LifecyclePlanKey;
     carrier: u64;
     placement_commitment: [u8; 32];
 }
@@ -28,27 +26,27 @@ public data ResidentBackingExtra [copy] {
 
 public data AccessLifecyclePlanDesc [copy] {
     boundary_id: u64;
-    operation: u8;
-    schema: u64;
+    key: |avp|::LifecyclePlanKey;
+    has_target: bool8;
+    layout_size: u64;
+    layout_alignment: u64;
     storage_carrier: u64;
     base_field: u64;
     length_field: u64;
     granted_domain: u64;
-    has_vacant: bool8;
-    has_resident: bool8;
     placement_commitment: [u8; 32];
 }
 
 public data BoundaryViewDecl [copy] {
     id: u64;
-    placement_operation: u8;
+    places_view: bool8;
     has_structural_result: bool8;
-    result_structural_type: u64;
+    result_structural_type: u32;
 }
 
 public data BorrowedViewFormationResult [copy] {
     found: bool8;
-    field_identity: u32;
+    path: [|sch|::PathSegment; 2];
     backing: |ar|::AccessReferenceBacking;
 }
 
@@ -136,7 +134,7 @@ public machine validate_backing(
     backing: |ar|::AccessReferenceBacking,
     resident_extra: ResidentBackingExtra
 ) -> u8 {
-    match |ar|::backing_source_type(backing) != source || |ar|::backing_schema(backing) != plan.schema || |ar|::backing_carrier(backing) != plan.carrier {
+    match |ar|::backing_source_type(backing) != source || |ar|::backing_schema(backing) != plan.key.schema || |ar|::backing_carrier(backing) != plan.carrier {
         true -> BACKING_ERR_SOURCE_SCHEMA_OR_CARRIER,
         _ ->
             match !digest32_eq(@backing.placement_commitment, @plan.placement_commitment) {
@@ -222,145 +220,84 @@ machine find_view_plan_by_carrier(
     }
 }
 
-// Finds the unique live structural field inside `result_type` whose target matches a declared access view carrier.
-machine find_view_slot_in_record(
-    slice: @[|sch|::StructuralFieldDesc],
+machine matches_layout(
+    storage: |rc|::RecordStorage,
+    plan: @AccessLifecyclePlanDesc
+) -> bool8 {
+    match storage {
+        |rc|::RecordStorage::TargetLayout -> true,
+        |rc|::RecordStorage::Authored { size, alignment } -> plan.has_target && size == plan.layout_size && alignment == plan.layout_alignment,
+        _ -> false
+    }
+}
+
+machine matches_carrier(
+    types: @[|rc|::RcTypeRow],
     views: @[AccessViewPlanDesc],
-    i: u64,
-    seen: bool8,
-    found_idx: u64
-) -> |sch|::OptIndex
-    requires i <= slice.length
-    terminates by slice.length - i {
-    match i < slice.length {
-        false -> |sch|::OptIndex { found: seen, index: found_idx },
+    plan: @AccessLifecyclePlanDesc,
+    carrier: u32
+) -> bool8 {
+    let id: u64 = carrier as u64;
+    let storage: |rc|::RecordStorage = |rc|::record_storage(types, carrier);
+    transition {
+        storage in |rc|::RecordStorage::Missing -> false,
+        id == plan.key.schema && matches_layout(storage, plan) -> true,
         _ -> {
-            let f: |sch|::StructuralFieldDesc = slice[i];
-            match !f.erased && f.kind == |sch|::FIELD_STRUCTURAL && find_view_plan_by_carrier(views, f.target_or_capacity, 0u64, false, 0u64).found {
-                true ->
-                    match seen {
-                        true -> |sch|::OptIndex { found: false, index: 0u64 },
-                        _ -> find_view_slot_in_record(slice, views, i + 1u64, true, i)
-                    },
-                _ -> find_view_slot_in_record(slice, views, i + 1u64, seen, found_idx)
+            let idx: |sch|::OptIndex = find_view_plan_by_carrier(views, id, 0, false, 0);
+            transition idx.found && idx.index < views.length {
+                false -> false,
+                true -> {
+                    let view: AccessViewPlanDesc = views[idx.index];
+                    |avp|::access_view_matches_lifecycle(view.key, plan.key) && digest32_eq(@view.placement_commitment, @plan.placement_commitment)
+                }
             }
         }
     }
 }
 
-machine empty_formation(
-) -> BorrowedViewFormationResult {
-    let z: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    BorrowedViewFormationResult {
-        found: false,
-        field_identity: 0u32,
-        backing: |ar|::backing_ordinary_ram(0u64, 0u64, z)
-    }
-}
-
 public machine borrowed_view_formation(
-    decls: @[|sch|::StructuralTypeDesc],
-    fields: @[|sch|::StructuralFieldDesc],
+    types: @[|rc|::RcTypeRow],
+    cases: @[|rc|::RcCaseRow],
+    fields: @[|rc|::RcFieldRow],
     views: @[AccessViewPlanDesc],
     lifecycles: @[AccessLifecyclePlanDesc],
     boundary: BoundaryViewDecl,
-    result_structural_type: u64
+    result_structural_type: u32
 ) -> BorrowedViewFormationResult {
-    match boundary.placement_operation != LIFECYCLE_VIEW || !boundary.has_structural_result || boundary.result_structural_type != result_structural_type {
-        true -> empty_formation(),
+    mutable result_row: BorrowedViewFormationResult;
+    let idx: |sch|::OptIndex = find_lifecycle_by_boundary(lifecycles, boundary.id, 0, false, 0);
+    transition {
+        !boundary.places_view || !boundary.has_structural_result || boundary.result_structural_type != result_structural_type -> result_row,
+        !idx.found || idx.index >= lifecycles.length -> result_row,
         _ -> {
-            let lidx: |sch|::OptIndex = find_lifecycle_by_boundary(lifecycles, boundary.id, 0u64, false, 0u64);
-            match lidx.found && lidx.index < lifecycles.length {
-                false -> empty_formation(),
-                _ -> {
-                    let plan: AccessLifecyclePlanDesc = lifecycles[lidx.index];
-                    match plan.operation != LIFECYCLE_VIEW || plan.has_vacant || plan.has_resident {
-                        true -> empty_formation(),
-                        _ -> {
-                            let ridx: |sch|::OptIndex = |sch|::unique_decl_index(decls, result_structural_type);
-                            match ridx.found && ridx.index < decls.length {
-                                false -> empty_formation(),
-                                _ -> {
-                                    let rdecl: |sch|::StructuralTypeDesc = decls[ridx.index];
-                                    let rr: |sch|::PoolRange = rdecl.members_range;
-                                    match (rdecl.shape_kind == |sch|::SHAPE_RECORD || rdecl.shape_kind == |sch|::SHAPE_MIXED) && rr.start <= rr.end
-                                            && rr.end <= fields.length {
-                                        false -> empty_formation(),
-                                        _ -> {
-                                            let slice: @[|sch|::StructuralFieldDesc] = @fields[rr.start..rr.end];
-                                            let sidx: |sch|::OptIndex = find_view_slot_in_record(slice, views, 0u64, false, 0u64);
-                                            match sidx.found && sidx.index < slice.length {
-                                                false -> empty_formation(),
-                                                _ -> {
-                                                    let slot: |sch|::StructuralFieldDesc = slice[sidx.index];
-                                                    let vidx: |sch|::OptIndex = find_view_plan_by_carrier(views, slot.target_or_capacity, 0u64, false, 0u64);
-                                                    match vidx.found && vidx.index < views.length {
-                                                        false -> empty_formation(),
-                                                        _ -> {
-                                                            let placed: AccessViewPlanDesc = views[vidx.index];
-                                                            match placed.schema == plan.schema && digest32_eq(
-                                                                    @placed.placement_commitment,
-                                                                    @plan.placement_commitment
-                                                                ) {
-                                                                true ->
-                                                                    BorrowedViewFormationResult {
-                                                                        found: true,
-                                                                        field_identity: slot.identity,
-                                                                        backing: |ar|::backing_borrowed_extent(
-                                                                            plan.storage_carrier,
-                                                                            plan.schema,
-                                                                            placed.carrier,
-                                                                            plan.base_field,
-                                                                            plan.length_field,
-                                                                            plan.granted_domain,
-                                                                            plan.placement_commitment
-                                                                        )
-                                                                    },
-                                                                _ -> empty_formation()
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let plan: AccessLifecyclePlanDesc = lifecycles[idx.index];
+            let slot: |rc|::ViewRefSlotResult = |rc|::access_view_reference_slot(types, cases, fields, result_structural_type);
+            transition slot.found && matches_carrier(types, views, @plan, slot.referent) {
+                false -> result_row,
+                true -> {
+                    result_row.path[0] = |sch|::PathSegment {
+                        kind: |sch|::SEG_CASE,
+                        tag_or_identity: 0u32,
+                        arg0: slot.case_id as u64,
+                        arg1: 0
+                    };
+                    result_row.path[1] = |sch|::PathSegment {
+                        kind: |sch|::SEG_FIELD,
+                        tag_or_identity: slot.field_identity,
+                        arg0: 0,
+                        arg1: 0
+                    };
+                    result_row.backing = |ar|::backing_borrowed_extent(
+                        plan.storage_carrier,
+                        plan.key.schema,
+                        slot.referent as u64,
+                        plan.base_field,
+                        plan.length_field,
+                        plan.granted_domain,
+                        plan.placement_commitment
+                    );
+                    result_row.found = true;
+                    result_row
                 }
             }
         }
