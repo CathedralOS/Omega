@@ -542,9 +542,10 @@ impl RequesterResolution {
                     }
                     let new_u32 = u32::try_from(self.traversal.packages.len())
                         .expect("source closure package index fits in u32");
-                    self.traversal
-                        .package_indices_by_key
-                        .insert(insert_at, new_u32);
+                    self.traversal.package_indices_by_key.push(new_u32);
+                    if insert_at + 1 < self.traversal.package_indices_by_key.len() {
+                        self.traversal.package_indices_by_key[insert_at..].rotate_right(1);
+                    }
                     self.traversal.packages.push(AcceptedPackage {
                         key: target,
                         custody: selected.custody,

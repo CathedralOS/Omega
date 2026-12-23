@@ -334,6 +334,83 @@ impl SourceHost<'_, '_> {
         backing: &project_build::build_execution::DependencyBacking,
         alias: Option<&str>,
     ) -> Result<usize, PackageCommandError> {
+        match self.settle_dependency_command_inner(child, purpose, backing, alias, false)? {
+            super::dependency_executions::SettledRef::Settled(index) => Ok(index),
+            super::dependency_executions::SettledRef::Deferred(deferred_index) => {
+                self.promote_deferred(deferred_index)
+            }
+        }
+    }
+
+    pub(super) fn settle_dependency_command_for_join(
+        &mut self,
+        child: &AcquiredBuildSource,
+        purpose: DependencyPurpose,
+        backing: &project_build::build_execution::DependencyBacking,
+        alias: Option<&str>,
+    ) -> Result<super::dependency_executions::SettledRef, PackageCommandError> {
+        let allow_defer = self.in_defer_scope;
+        self.settle_dependency_command_inner(child, purpose, backing, alias, allow_defer)
+    }
+
+    pub(super) fn promote_deferred(
+        &mut self,
+        deferred_index: usize,
+    ) -> Result<usize, PackageCommandError> {
+        if let Some(settled_index) = self.deferred.entries[deferred_index].promoted {
+            return Ok(settled_index);
+        }
+        let source = self.deferred.entries[deferred_index].source.clone();
+        let declared = self.deferred.entries[deferred_index].declaration.clone();
+        let registrations =
+            std::mem::take(&mut self.deferred.entries[deferred_index].registrations);
+        let allow_pre_execute = self.deferred.entries[deferred_index].allow_pre_execute;
+        let Some(stage) = self.deferred.entries[deferred_index].stage.take() else {
+            return Err("deferred dependency Build lost its execution stage"
+                .to_owned()
+                .into());
+        };
+        let previous_defer = self.in_defer_scope;
+        self.in_defer_scope = false;
+        let result = (|| -> Result<usize, PackageCommandError> {
+            let resolved = self.join(source.clone(), stage, allow_pre_execute)?;
+            let settled = resolved.root.settle_dependency(resolved.inputs)?;
+            self.session
+                .record_source_completion(settled.evaluated().source_completion_accounting.clone());
+            Ok(self.remember_settled(SettledSource {
+                source,
+                declaration: declared,
+                registrations,
+                build: settled,
+                graph: Some(resolved.sources),
+                stored_handoffs: Vec::new(),
+                bundled_store_key: None,
+                transitive_bundled_children: Vec::new(),
+            })?)
+        })();
+        self.in_defer_scope = previous_defer;
+        let settled_index = result?;
+        self.deferred.entries[deferred_index].promoted = Some(settled_index);
+        Ok(settled_index)
+    }
+
+    pub(super) fn promote_all_deferred_live(&mut self) -> Result<(), PackageCommandError> {
+        for deferred_index in 0..self.deferred.entries.len() {
+            if self.deferred.entries[deferred_index].promoted.is_none() {
+                self.promote_deferred(deferred_index)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn settle_dependency_command_inner(
+        &mut self,
+        child: &AcquiredBuildSource,
+        purpose: DependencyPurpose,
+        backing: &project_build::build_execution::DependencyBacking,
+        alias: Option<&str>,
+        allow_defer: bool,
+    ) -> Result<super::dependency_executions::SettledRef, PackageCommandError> {
         self.acquisitions.admit_build_descent(&self.active, child)?;
         if let Some(settled_source_index) = self.find_settled_by_source(child) {
             child.verify_reused_capture(&self.settled[settled_source_index].source)?;
@@ -356,7 +433,9 @@ impl SourceHost<'_, '_> {
                         },
                     );
                 }
-                return Ok(settled_source_index);
+                return Ok(super::dependency_executions::SettledRef::Settled(
+                    settled_source_index,
+                ));
             }
             // An incoming library already holds the resolved Product and its
             // frozen dependency closure, so forwarding it skips running its Build.
@@ -365,7 +444,43 @@ impl SourceHost<'_, '_> {
                 for registration in &self.settled[index].registrations {
                     super::require_programs(&registration.required_programs, &backing.programs)?;
                 }
-                return Ok(index);
+                return Ok(super::dependency_executions::SettledRef::Settled(index));
+            }
+        }
+        if let Some(deferred_index) = self.deferred.find_by_source(child) {
+            if let Some(settled_index) = self.deferred.entries[deferred_index].promoted {
+                child.verify_reused_capture(&self.settled[settled_index].source)?;
+                if let Some(registration) = self.settled[settled_index]
+                    .registrations
+                    .iter()
+                    .find(|entry| entry.matches(backing))
+                {
+                    super::require_programs(&registration.required_programs, &backing.programs)?;
+                    return Ok(super::dependency_executions::SettledRef::Settled(
+                        settled_index,
+                    ));
+                }
+            } else {
+                child.verify_reused_capture(&self.deferred.entries[deferred_index].source)?;
+                if let Some(registration) = self.deferred.entries[deferred_index]
+                    .registrations
+                    .iter()
+                    .find(|entry| entry.matches(backing))
+                {
+                    super::require_programs(&registration.required_programs, &backing.programs)?;
+                    if allow_defer {
+                        return Ok(super::dependency_executions::SettledRef::Deferred(
+                            deferred_index,
+                        ));
+                    }
+                    let settled_index = self.promote_deferred(deferred_index)?;
+                    return Ok(super::dependency_executions::SettledRef::Settled(
+                        settled_index,
+                    ));
+                }
+                if backing.frozen.is_none() {
+                    let _ = self.promote_deferred(deferred_index)?;
+                }
             }
         }
         let maybe_store_key = if super::bundled_store::is_eligible_bundled_child(child, backing) {
@@ -396,7 +511,7 @@ impl SourceHost<'_, '_> {
                     .source_completion_accounting
                     .clone(),
             );
-            return Ok(index);
+            return Ok(super::dependency_executions::SettledRef::Settled(index));
         }
         // Only eligible bundled children participate in `bundled_store` transitive
         // child tracking. Pushing a frame for `ExternalLocal` packages is dead work
@@ -405,6 +520,85 @@ impl SourceHost<'_, '_> {
         if track_bundled_children {
             self.active_bundled_children.push_frame();
         }
+        let backing_empty = backing.programs.is_empty()
+            && backing.directories.is_empty()
+            && backing.delegated_filesystem.is_none()
+            && backing.network.is_none()
+            && backing.frozen.is_none();
+        let can_defer_here = allow_defer
+            && !track_bundled_children
+            && backing_empty
+            && !self.acquisitions.is_locked()
+            && self.acquisitions.local_members.is_none()
+            && !self.active_bundled_children.has_active_frame();
+        if can_defer_here {
+            let executed = self.member_or_execute(child, purpose, backing, alias)?;
+            let allow_pre_execute = !executed.pre_executed;
+            let child = executed.receiving;
+            let stage = executed.stage;
+            let required_programs = stage.used_programs();
+            let declared = child.declare_build(stage.returned())?;
+            declared.require_dependency()?;
+            if required_programs.is_empty()
+                && declared.backings_are_empty()
+                && !stage.has_dependency_validation()
+                && self.find_settled_by_source(&child).is_none()
+                && self.deferred.find_by_source(&child).is_none()
+            {
+                let registration = SettledRegistration {
+                    network: backing.network.clone(),
+                    granted_programs: backing.programs.clone(),
+                    directories: backing.directories.clone(),
+                    delegated_filesystem: backing.delegated_filesystem.clone(),
+                    required_programs,
+                };
+                let deferred_index =
+                    self.deferred
+                        .push(super::dependency_executions::DeferredSettlement {
+                            source: child,
+                            declaration: declared,
+                            registrations: vec![registration],
+                            stage: Some(stage),
+                            allow_pre_execute,
+                            promoted: None,
+                        });
+                return Ok(super::dependency_executions::SettledRef::Deferred(
+                    deferred_index,
+                ));
+            }
+            let previous_defer = self.in_defer_scope;
+            self.in_defer_scope = false;
+            let join_res =
+                self.join(child.clone(), stage, allow_pre_execute)
+                    .and_then(|resolved| {
+                        let settled = resolved.root.settle_dependency(resolved.inputs)?;
+                        Ok((resolved.sources, settled))
+                    });
+            self.in_defer_scope = previous_defer;
+            let (graph, settled) = join_res?;
+            self.session
+                .record_source_completion(settled.evaluated().source_completion_accounting.clone());
+            return Ok(super::dependency_executions::SettledRef::Settled(
+                self.remember_settled(SettledSource {
+                    source: child,
+                    declaration: declared,
+                    registrations: vec![SettledRegistration {
+                        network: backing.network.clone(),
+                        granted_programs: backing.programs.clone(),
+                        directories: backing.directories.clone(),
+                        delegated_filesystem: backing.delegated_filesystem.clone(),
+                        required_programs,
+                    }],
+                    build: settled,
+                    graph: Some(graph),
+                    stored_handoffs: Vec::new(),
+                    bundled_store_key: None,
+                    transitive_bundled_children: Vec::new(),
+                })?,
+            ));
+        }
+        let previous_defer = self.in_defer_scope;
+        self.in_defer_scope = false;
         let live_result = (|| -> Result<_, PackageCommandError> {
             let executed = self.member_or_execute(child, purpose, backing, alias)?;
             let allow_pre_execute = !executed.pre_executed;
@@ -425,6 +619,7 @@ impl SourceHost<'_, '_> {
                 source_requests,
             ))
         })();
+        self.in_defer_scope = previous_defer;
         let transitive_children = if track_bundled_children {
             self.active_bundled_children.pop_frame()
         } else {
@@ -489,30 +684,73 @@ impl SourceHost<'_, '_> {
                     precompute_ok = false;
                     break;
                 };
-                let Ok(digest) = super::bundled_store::compilation_inputs_digest(child_inputs)
-                else {
-                    precompute_ok = false;
-                    break;
-                };
-                if handoff_purpose == DependencyPurpose::Product
+                let compute_sibling_build = handoff_purpose == DependencyPurpose::Product
                     && handoff_target == self.profile
                     && settled
                         .inputs()
                         .required_dependency_source_instances()
-                        .is_empty()
-                    && let Ok(build_inputs) = self.handoffs().select_dependency_inputs(
-                        &settled,
-                        DependencyPurpose::Build,
-                        self.profile,
-                    )
-                    && let Ok(build_digest) =
-                        super::bundled_store::compilation_inputs_digest(&build_inputs)
-                    && let Ok(build_handoff) = product.build_handoff_for_sibling_purpose(
-                        self.profile,
-                        &build_inputs,
-                        &handoff,
-                    )
+                        .is_empty();
+                let (digest_result, sibling_build) = if compute_sibling_build
+                    && worker_budget::current_workers() > 1
                 {
+                    let handoffs = self.handoffs();
+                    worker_budget::join(
+                        || super::bundled_store::compilation_inputs_digest(child_inputs),
+                        || {
+                            let build_inputs = handoffs
+                                .select_dependency_inputs(
+                                    &settled,
+                                    DependencyPurpose::Build,
+                                    self.profile,
+                                )
+                                .ok()?;
+                            let build_digest =
+                                super::bundled_store::compilation_inputs_digest(&build_inputs)
+                                    .ok()?;
+                            let build_handoff = product
+                                .build_handoff_for_sibling_purpose(
+                                    self.profile,
+                                    &build_inputs,
+                                    &handoff,
+                                )
+                                .ok()?;
+                            Some((build_digest, build_handoff))
+                        },
+                    )
+                } else {
+                    let digest_result =
+                        super::bundled_store::compilation_inputs_digest(child_inputs);
+                    let sibling_build = if compute_sibling_build {
+                        self.handoffs()
+                            .select_dependency_inputs(
+                                &settled,
+                                DependencyPurpose::Build,
+                                self.profile,
+                            )
+                            .ok()
+                            .and_then(|build_inputs| {
+                                let build_digest =
+                                    super::bundled_store::compilation_inputs_digest(&build_inputs)
+                                        .ok()?;
+                                let build_handoff = product
+                                    .build_handoff_for_sibling_purpose(
+                                        self.profile,
+                                        &build_inputs,
+                                        &handoff,
+                                    )
+                                    .ok()?;
+                                Some((build_digest, build_handoff))
+                            })
+                    } else {
+                        None
+                    };
+                    (digest_result, sibling_build)
+                };
+                let Ok(digest) = digest_result else {
+                    precompute_ok = false;
+                    break;
+                };
+                if let Some((build_digest, build_handoff)) = sibling_build {
                     stored_handoffs.push((
                         (DependencyPurpose::Build, self.profile, build_digest),
                         build_handoff,
@@ -556,22 +794,24 @@ impl SourceHost<'_, '_> {
             }
         }
 
-        Ok(self.remember_settled(SettledSource {
-            source: child,
-            registrations: vec![SettledRegistration {
-                network: backing.network.clone(),
-                granted_programs: backing.programs.clone(),
-                directories: backing.directories.clone(),
-                delegated_filesystem: backing.delegated_filesystem.clone(),
-                required_programs,
-            }],
-            declaration: declared,
-            build: settled,
-            graph: Some(graph),
-            stored_handoffs,
-            bundled_store_key: maybe_store_key,
-            transitive_bundled_children: transitive_children,
-        })?)
+        Ok(super::dependency_executions::SettledRef::Settled(
+            self.remember_settled(SettledSource {
+                source: child,
+                registrations: vec![SettledRegistration {
+                    network: backing.network.clone(),
+                    granted_programs: backing.programs.clone(),
+                    directories: backing.directories.clone(),
+                    delegated_filesystem: backing.delegated_filesystem.clone(),
+                    required_programs,
+                }],
+                declaration: declared,
+                build: settled,
+                graph: Some(graph),
+                stored_handoffs,
+                bundled_store_key: maybe_store_key,
+                transitive_bundled_children: transitive_children,
+            })?,
+        ))
     }
 }
 
@@ -1480,10 +1720,9 @@ impl HandoffSources<'_> {
                 match lookup_node_index(node_index_by_key, &key) {
                     Ok(existing_slot) => node_index_by_key[existing_slot].1 = node_index,
                     Err(insert_slot) => {
-                        if insert_slot == node_index_by_key.len() {
-                            node_index_by_key.push((key, node_index));
-                        } else {
-                            node_index_by_key.insert(insert_slot, (key, node_index));
+                        node_index_by_key.push((key, node_index));
+                        if insert_slot + 1 < node_index_by_key.len() {
+                            node_index_by_key[insert_slot..].rotate_right(1);
                         }
                     }
                 }
