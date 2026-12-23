@@ -273,25 +273,53 @@ public machine find_byte_from(
     reaches none {
     transition start_offset <= haystack.length {
         false -> FindOutcome::NotFound,
-        true -> scan(haystack, needle, start_offset, haystack.length - start_offset)
+        true -> {
+            let spread: u64 = (needle as u64) *% 0x0101_0101_0101_0101u64;
+            scan_words(haystack, needle, spread, start_offset)
+        }
     }
 
-    machine scan(
+    machine scan_words(
+        haystack: @[u8],
+        needle: u8,
+        spread_word: u64,
+        offset: u64
+    ) -> FindOutcome
+        requires offset <= haystack.length
+        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index < haystack.length })
+        reaches none
+        terminates by haystack.length - offset {
+        transition {
+            haystack.length >= 8u64 && offset <= haystack.length - 8u64 -> {
+                let word: u64 = |byte_obs|::load_u64_le(haystack, offset);
+                let diff: u64 = word ^ spread_word;
+                let has_hit: u64 = (diff -% 0x0101_0101_0101_0101u64) & (diff ^ 0xFFFF_FFFF_FFFF_FFFFu64) & 0x8080_8080_8080_8080u64;
+                match has_hit == 0u64 {
+                    true -> scan_words(haystack, needle, spread_word, offset + 8u64),
+                    false -> scan_bytes(haystack, needle, offset, offset + 8u64)
+                }
+            },
+            offset < haystack.length -> scan_bytes(haystack, needle, offset, haystack.length),
+            _ -> FindOutcome::NotFound
+        }
+    }
+
+    machine scan_bytes(
         haystack: @[u8],
         needle: u8,
         offset: u64,
-        remaining_count: u64
+        limit: u64
     ) -> FindOutcome
-        requires remaining_count <= haystack.length && offset == haystack.length - remaining_count
-        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index < haystack.length })
+        requires limit <= haystack.length && offset <= limit
+        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index < limit })
         reaches none
-        terminates by remaining_count {
-        transition remaining_count > 0 {
+        terminates by limit - offset {
+        transition offset < limit {
             false -> FindOutcome::NotFound,
             true ->
                 match haystack[offset] == needle {
                     true -> FindOutcome::Found { index: offset },
-                    false -> scan(haystack, needle, offset + 1, remaining_count - 1)
+                    false -> scan_bytes(haystack, needle, offset + 1u64, limit)
                 }
         }
     }
@@ -303,23 +331,51 @@ public machine rfind_byte(
 ) -> FindOutcome
     ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < haystack.length })
     reaches none {
-    scan(haystack, needle, haystack.length)
+    let spread: u64 = (needle as u64) *% 0x0101_0101_0101_0101u64;
+    scan_words(haystack, needle, spread, haystack.length)
 
-    machine scan(
+    machine scan_words(
         haystack: @[u8],
         needle: u8,
+        spread_word: u64,
         remaining_count: u64
     ) -> FindOutcome
         requires remaining_count <= haystack.length
-        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < haystack.length })
+        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < remaining_count })
         reaches none
         terminates by remaining_count {
-        transition remaining_count > 0 {
+        transition {
+            remaining_count >= 8u64 -> {
+                let start: u64 = remaining_count - 8u64;
+                let word: u64 = |byte_obs|::load_u64_le(haystack, start);
+                let diff: u64 = word ^ spread_word;
+                let has_hit: u64 = (diff -% 0x0101_0101_0101_0101u64) & (diff ^ 0xFFFF_FFFF_FFFF_FFFFu64) & 0x8080_8080_8080_8080u64;
+                match has_hit == 0u64 {
+                    true -> scan_words(haystack, needle, spread_word, start),
+                    false -> scan_bytes(haystack, needle, start, remaining_count)
+                }
+            },
+            remaining_count > 0u64 -> scan_bytes(haystack, needle, 0u64, remaining_count),
+            _ -> FindOutcome::NotFound
+        }
+    }
+
+    machine scan_bytes(
+        haystack: @[u8],
+        needle: u8,
+        floor: u64,
+        remaining_count: u64
+    ) -> FindOutcome
+        requires floor <= remaining_count && remaining_count <= haystack.length
+        ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < remaining_count })
+        reaches none
+        terminates by remaining_count - floor {
+        transition remaining_count > floor {
             false -> FindOutcome::NotFound,
             true ->
-                match haystack[remaining_count - 1] == needle {
-                    true -> FindOutcome::Found { index: remaining_count - 1 },
-                    false -> scan(haystack, needle, remaining_count - 1)
+                match haystack[remaining_count - 1u64] == needle {
+                    true -> FindOutcome::Found { index: remaining_count - 1u64 },
+                    false -> scan_bytes(haystack, needle, floor, remaining_count - 1u64)
                 }
         }
     }
