@@ -304,11 +304,11 @@ fn weighted_seal_ranges(
     seals: &[ObligationEvidenceSeal],
     workers: usize,
 ) -> Vec<(std::ops::Range<usize>, usize)> {
-    const MAX_SEALS_PER_CHUNK: usize = 512;
+    const MAX_SEALS_PER_CHUNK: usize = 128;
     if seals.is_empty() {
         return Vec::new();
     }
-    let target_chunks = workers.saturating_mul(8).clamp(1, seals.len());
+    let target_chunks = workers.saturating_mul(16).clamp(1, seals.len());
     let weights: Vec<usize> = if workers > 1 && seals.len() >= 128 {
         use worker_budget::prelude::*;
         seals.par_iter().map(estimate_seal_bytes).collect()

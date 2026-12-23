@@ -165,29 +165,57 @@ impl Writer {
         self.closed_types.merge(types);
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u8(&mut self, value: u8) {
         self.bytes.push(value);
     }
 
-    #[inline]
+    #[inline(always)]
+    pub fn u8_and_u32(&mut self, tag: u8, value: u32) {
+        let le = value.to_le_bytes();
+        self.bytes
+            .extend_from_slice(&[tag, le[0], le[1], le[2], le[3]]);
+    }
+
+    #[inline(always)]
+    pub fn u8_and_u64(&mut self, tag: u8, value: u64) {
+        let le = value.to_le_bytes();
+        self.bytes
+            .extend_from_slice(&[tag, le[0], le[1], le[2], le[3], le[4], le[5], le[6], le[7]]);
+    }
+
+    #[inline(always)]
+    pub fn u8_and_id(&mut self, tag: u8, id: impl NumericId) {
+        self.u8_and_u64(tag, id.get());
+    }
+
+    #[inline(always)]
+    pub fn u8_and_u128(&mut self, tag: u8, value: u128) {
+        let le = value.to_le_bytes();
+        let mut buf = [0u8; 17];
+        buf[0] = tag;
+        buf[1..17].copy_from_slice(&le);
+        self.bytes.extend_from_slice(&buf);
+    }
+
+    #[inline(always)]
     pub fn boolean(&mut self, value: bool) {
         self.u8(u8::from(value));
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u16(&mut self, value: u16) {
         self.bytes(&value.to_le_bytes());
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
     /// Reserves a 4-byte little-endian `u32` slot in the output buffer and
     /// returns its starting byte offset for [`Self::patch_u32`].
-    #[inline]
+    #[inline(always)]
     pub fn reserve_u32(&mut self) -> usize {
         let offset = self.bytes.len();
         self.bytes.extend_from_slice(&0_u32.to_le_bytes());
@@ -195,17 +223,17 @@ impl Writer {
     }
 
     /// Overwrites a 4-byte slot previously reserved by [`Self::reserve_u32`].
-    #[inline]
+    #[inline(always)]
     pub fn patch_u32(&mut self, offset: usize, value: u32) {
         self.bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn id(&mut self, id: impl NumericId) {
         self.bytes(&id.get().to_le_bytes());
     }

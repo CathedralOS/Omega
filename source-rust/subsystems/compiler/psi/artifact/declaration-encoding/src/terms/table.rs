@@ -26,16 +26,16 @@ use crate::wire::{Reader, Writer};
 /// small-arity nodes, spilling seamlessly to `Vec` when a node has more than
 /// 16 children.
 pub struct ChildSink<'term, T> {
-    inline: [Option<&'term T>; 16], // Active when `spill.is_empty()`; holds indices `0..len`.
+    inline: [Option<&'term T>; 4], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<&'term T>, // Takes over once arity exceeds 16; `inline` is ignored while non-empty.
+    spill: Vec<&'term T>, // Takes over once arity exceeds 4; `inline` is ignored while non-empty.
 }
 
 impl<'term, T> ChildSink<'term, T> {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [None; 16],
+            inline: [None; 4],
             len: 0,
             spill: Vec::new(),
         }
@@ -105,16 +105,16 @@ impl<'term, T> ChildSink<'term, T> {
 }
 
 struct SmallU32Stack {
-    inline: [u32; 32], // Active when `spill.is_empty()`; holds indices `0..len`.
+    inline: [u32; 8], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<u32>, // Mirrors full stack once depth exceeds 32.
+    spill: Vec<u32>, // Mirrors full stack once depth exceeds 8.
 }
 
 impl SmallU32Stack {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [0; 32],
+            inline: [0; 8],
             len: 0,
             spill: Vec::new(),
         }
@@ -138,6 +138,7 @@ impl SmallU32Stack {
     #[inline]
     fn drain_tail_to(&mut self, count: usize, writer: &mut Writer) {
         let base = self.len - count;
+        writer.reserve(count.saturating_mul(4));
         if self.spill.is_empty() {
             for &handle in &self.inline[base..self.len] {
                 writer.u32(handle);
@@ -175,7 +176,7 @@ impl SmallU32Stack {
 
 enum Step<'term, T> {
     Visit(&'term T),
-    Emit(&'term T, usize),
+    Emit(&'term T, u32),
 }
 
 impl<T> Clone for Step<'_, T> {
@@ -188,16 +189,16 @@ impl<T> Clone for Step<'_, T> {
 impl<T> Copy for Step<'_, T> {}
 
 struct SmallStepStack<'term, T> {
-    inline: [Option<Step<'term, T>>; 32], // Active when `spill.is_empty()`; holds indices `0..len`.
+    inline: [Option<Step<'term, T>>; 8], // Active when `spill.is_empty()`; holds indices `0..len`.
     len: usize,
-    spill: Vec<Step<'term, T>>, // Mirrors full traversal stack once depth exceeds 32.
+    spill: Vec<Step<'term, T>>, // Mirrors full traversal stack once depth exceeds 8.
 }
 
 impl<'term, T> SmallStepStack<'term, T> {
     #[inline]
     fn new() -> Self {
         Self {
-            inline: [None; 32],
+            inline: [None; 8],
             len: 0,
             spill: Vec::new(),
         }
@@ -380,7 +381,9 @@ pub fn encode_rows<'term, T: 'term>(
         }
         let (completed, pending) =
             stacks.get_or_insert_with(|| (SmallU32Stack::new(), SmallStepStack::new()));
-        pending.push(Step::Emit(root, scratch.len()));
+        let root_children =
+            u32::try_from(scratch.len()).map_err(|_| CodecError::CollectionTooLong(label))?;
+        pending.push(Step::Emit(root, root_children));
         scratch.for_each_rev(|child| pending.push(Step::Visit(child)));
         while let Some(step) = pending.pop() {
             match step {
@@ -394,13 +397,15 @@ pub fn encode_rows<'term, T: 'term>(
                             .checked_add(1)
                             .ok_or(CodecError::CollectionTooLong(label))?;
                     } else {
-                        pending.push(Step::Emit(term, scratch.len()));
+                        let term_children = u32::try_from(scratch.len())
+                            .map_err(|_| CodecError::CollectionTooLong(label))?;
+                        pending.push(Step::Emit(term, term_children));
                         scratch.for_each_rev(|child| pending.push(Step::Visit(child)));
                     }
                 }
                 Step::Emit(term, child_count) => {
                     write_row(term, writer)?;
-                    completed.drain_tail_to(child_count, writer);
+                    completed.drain_tail_to(child_count as usize, writer);
                     if !pending.is_empty() {
                         completed.push(count);
                     }
