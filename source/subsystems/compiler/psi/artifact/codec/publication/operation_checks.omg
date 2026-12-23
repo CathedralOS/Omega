@@ -817,8 +817,35 @@ machine validate_ops_in_block(
     requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
     requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
-    mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
-    validate_ops_loop(input, scratch, m_idx, first_op, count, offset, @mutable sargs[..])
+    match offset == count {
+        true -> true,
+        false -> validate_ops_with_scratch(input, scratch, m_idx, first_op, count, offset)
+    }
+
+    machine validate_ops_with_scratch(
+        input: @|canon|::CanonicalPublishInput,
+        scratch: @mutable |canon|::CanonicalPublishScratch,
+        m_idx: u64,
+        first_op: u64,
+        count: u64,
+        offset: u64
+    ) -> bool8
+        requires offset <= count, first_op <= input.op_count, count <= input.op_count - first_op
+        requires input.op_count <= |canon|::CANONICAL_MAX_OPS, m_idx < |canon|::CANONICAL_MAX_MACHINES, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+        requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+        requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+        requires input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
+        requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+        requires input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+        requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+        requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS, input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS
+        requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
+        requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
+        requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
+        requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
+        mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
+        validate_ops_loop(input, scratch, m_idx, first_op, count, offset, @mutable sargs[..])
+    }
 
     machine validate_ops_loop(
         input: @|canon|::CanonicalPublishInput,

@@ -283,11 +283,8 @@ machine write_extended_block(
                 true -> |codec_bytes|::write_u32(out, w_strp.next_pos, oc as u32),
                 false -> w_strp
             };
-            let w_ops: |codec_bytes|::WriteResult = match w_opcnt.ok {
-                true -> {
-                    mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
-                    write_mixed_ops(input, out, w_opcnt.next_pos, fo, oc, 0u64, @mutable sargs[..])
-                },
+            let w_ops: |codec_bytes|::WriteResult = match w_opcnt.ok && oc > 0u64 {
+                true -> write_mixed_ops_with_scratch(input, out, w_opcnt.next_pos, fo, oc),
                 false -> w_opcnt
             };
             // Terminator + trailing 0u8 (no assembly exit).
@@ -300,6 +297,18 @@ machine write_extended_block(
                 false -> w_term
             }
         }
+    }
+
+    machine write_mixed_ops_with_scratch(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        first_op: u64,
+        op_count: u64
+    ) -> |codec_bytes|::WriteResult
+        requires first_op <= |canon|::CANONICAL_MAX_OPS, op_count <= |canon|::CANONICAL_MAX_OPS - first_op {
+        mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
+        write_mixed_ops(input, out, offset, first_op, op_count, 0u64, @mutable sargs[..])
     }
 
     machine write_block_scalar_params(
