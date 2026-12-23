@@ -309,18 +309,6 @@ public machine structurally_equal_shifted_with_scratch(
     }
 }
 
-public machine structurally_equal_shifted(
-    nodes: @[TermNode],
-    len: u64,
-    target: u64,
-    focus: u64,
-    depth: u64
-) -> bool8
-    requires len <= nodes.length {
-    mutable stack: [EqPair; 64];
-    structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, @mutable stack[..])
-}
-
 public machine operands_of_with_scratch(
     nodes: @[TermNode],
     len: u64,
@@ -334,17 +322,6 @@ public machine operands_of_with_scratch(
         true -> BinaryOperands { found: true, first: app.first, second: app.second },
         false -> BinaryOperands { found: false, first: NO_TERM, second: NO_TERM }
     }
-}
-
-public machine operands_of(
-    nodes: @[TermNode],
-    len: u64,
-    operation: u64,
-    term: u64
-) -> BinaryOperands
-    requires len <= nodes.length {
-    mutable eq_stack: [EqPair; 64];
-    operands_of_with_scratch(nodes, len, operation, term, @mutable eq_stack[..])
 }
 
 // Iterative flat-stack term size counter (mirrors `equality.rs::size`).
@@ -401,16 +378,6 @@ public machine term_size_with_scratch(
             term_size_step(nodes, len, stack, 1u64, 0u64, compute_term_step_budget(len))
         }
     }
-}
-
-public machine term_size(
-    nodes: @[TermNode],
-    len: u64,
-    root: u64
-) -> u64
-    requires len <= nodes.length {
-    mutable stack: [DepthNode; 64];
-    term_size_with_scratch(nodes, len, root, @mutable stack[..])
 }
 
 machine push_unvisited_term_node(
@@ -494,19 +461,6 @@ public machine mentions_with_scratch(
             mentions_step(nodes, len, needle, stack, 1u64, eq_stack, visited, len)
         }
     }
-}
-
-public machine mentions(
-    nodes: @[TermNode],
-    len: u64,
-    needle: u64,
-    root: u64
-) -> bool8
-    requires len <= nodes.length {
-    mutable stack: [DepthNode; 64];
-    mutable eq_stack: [EqPair; 64];
-    mutable visited: [bool8; 256];
-    mentions_with_scratch(nodes, len, needle, root, @mutable stack[..], @mutable eq_stack[..], @mutable visited[..])
 }
 
 // Single-pass iterative post-order de Bruijn shift (`shift(arena, term, cutoff, delta)`).
@@ -748,21 +702,6 @@ public machine shift_term_with_scratch(
             shift_term_step(nodes, len, cutoff, delta, stack, 1u64, results, 0u64, compute_term_step_budget(len))
         }
     }
-}
-
-public machine shift_term(
-    nodes: @mutable [TermNode],
-    len: u64,
-    term: u64,
-    cutoff: u64,
-    delta: u64
-) -> ArenaWriteResult
-    requires len <= nodes.length
-    requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64 {
-    mutable stack: [WalkFrame; 64];
-    mutable results: [u64; 64];
-    shift_term_with_scratch(nodes, len, term, cutoff, delta, @mutable stack[..], @mutable results[..])
 }
 
 // Single-pass iterative post-order abstraction replacing every occurrence of
@@ -1016,17 +955,4 @@ public machine abstracted_with_scratch(
             }
         }
     }
-}
-
-public machine abstracted(
-    nodes: @mutable [TermNode],
-    len: u64,
-    term: u64,
-    target: u64
-) -> ArenaWriteResult
-    requires len <= nodes.length {
-    mutable stack: [WalkFrame; 64];
-    mutable results: [u64; 64];
-    mutable eq_stack: [EqPair; 64];
-    abstracted_with_scratch(nodes, len, term, target, @mutable stack[..], @mutable results[..], @mutable eq_stack[..])
 }

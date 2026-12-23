@@ -94,12 +94,26 @@ public machine test_single_pass_abstraction_under_binders()
     // 10: f(b) [no occurrence of target]
     nodes[10u64] = make_app(0u64, 2u64);
 
-    assert_true(|abs|::spine_head(@nodes[..], 11u64, 7u64) == 0u64);
-    assert_true(|abs|::term_size(@nodes[..], 11u64, 4u64) == 3u64);
-    assert_true(|abs|::mentions(@nodes[..], 11u64, 4u64, 9u64));
-    assert_true(!|abs|::mentions(@nodes[..], 11u64, 4u64, 10u64));
+    mutable depth_stack: [|abs|::DepthNode; 64];
+    mutable eq_stack: [|abs|::EqPair; 64];
+    mutable walk_stack: [|abs|::WalkFrame; 64];
+    mutable walk_results: [u64; 64];
+    mutable visited: [bool8; 64];
 
-    let res: |abs|::ArenaWriteResult = |abs|::abstracted(@mutable nodes[..], 11u64, 9u64, 4u64);
+    assert_true(|abs|::spine_head(@nodes[..], 11u64, 7u64) == 0u64);
+    assert_true(|abs|::term_size_with_scratch(@nodes[..], 11u64, 4u64, @mutable depth_stack[..]) == 3u64);
+    assert_true(|abs|::mentions_with_scratch(@nodes[..], 11u64, 4u64, 9u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+    assert_true(!|abs|::mentions_with_scratch(@nodes[..], 11u64, 4u64, 10u64, @mutable depth_stack[..], @mutable eq_stack[..], @mutable visited[..]));
+
+    let res: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        9u64,
+        4u64,
+        @mutable walk_stack[..],
+        @mutable walk_results[..],
+        @mutable eq_stack[..]
+    );
     assert_true(res.ok);
     let b0: u64 = res.next_len;
     match b0 <= 56u64 {
@@ -114,10 +128,18 @@ public machine test_single_pass_abstraction_under_binders()
             nodes[b0 + 3u64] = make_lam(3u64, b0 + 2u64);
             nodes[b0 + 4u64] = make_app(b0 + 3u64, 5u64);
             let total_len: u64 = b0 + 5u64;
-            assert_true(|abs|::structurally_equal_shifted(@nodes[..], total_len, res.handle, b0 + 4u64, 0u64));
+            assert_true(|abs|::structurally_equal_shifted_with_scratch(@nodes[..], total_len, res.handle, b0 + 4u64, 0u64, @mutable eq_stack[..]));
 
             // Unchanged term fast path: f(b) has no free variables and no occurrence of f(a).
-            let unch: |abs|::ArenaWriteResult = |abs|::abstracted(@mutable nodes[..], total_len, 10u64, 4u64);
+            let unch: |abs|::ArenaWriteResult = |abs|::abstracted_with_scratch(
+                @mutable nodes[..],
+                total_len,
+                10u64,
+                4u64,
+                @mutable walk_stack[..],
+                @mutable walk_results[..],
+                @mutable eq_stack[..]
+            );
             assert_true(unch.ok);
             assert_true(unch.handle == 10u64);
             assert_true(unch.next_len == total_len);
@@ -149,13 +171,47 @@ public machine test_summands_counting_and_budget_guard()
     nodes[13u64] = make_app(1u64, 8u64);
     nodes[14u64] = make_app(13u64, 12u64);
 
-    let r_right: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_RIGHT, 14u64);
+    mutable summand_stack: [|rear|::SummandFrame; 64];
+    mutable summand_results: [u64; 64];
+    mutable eq_stack: [|abs|::EqPair; 64];
+
+    let r_right: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+        @nodes[..],
+        15u64,
+        1u64,
+        0u64,
+        |rear|::EXPAND_RIGHT,
+        14u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
+    );
     assert_true(r_right.ok && r_right.count == 3u64);
 
-    let r_left: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_LEFT, 14u64);
+    let r_left: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+        @nodes[..],
+        15u64,
+        1u64,
+        0u64,
+        |rear|::EXPAND_LEFT,
+        14u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
+    );
     assert_true(r_left.ok && r_left.count == 2u64);
 
-    let r_both: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 15u64, 1u64, 0u64, |rear|::EXPAND_BOTH, 14u64);
+    let r_both: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+        @nodes[..],
+        15u64,
+        1u64,
+        0u64,
+        |rear|::EXPAND_BOTH,
+        14u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
+    );
     assert_true(r_both.ok && r_both.count == 6u64);
     assert_true(|rear|::summands_within_budget(r_both, |rear|::MAX_SUMMANDS));
     assert_true(!|rear|::summands_within_budget(r_both, 5u64));
@@ -166,6 +222,8 @@ public machine test_expansion_attempts_one_way_and_mutual()
     crashes? Trap {
     mutable offsets: [u64; 8];
     mutable entries: [u64; 16];
+    mutable one_way_scratch: [u64; 8];
+    mutable dirs_scratch: [u64; 8];
 
     // Case 1: one-way laws only (left + right mul over add) -> 2 attempts: [], [0, 1]
     let one_way_dists: [|rear|::DistributionLaw; 2] = [
@@ -182,7 +240,13 @@ public machine test_expansion_attempts_one_way_and_mutual()
             product_first: true
         }
     ];
-    let res1: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@one_way_dists[..], @mutable offsets[..], @mutable entries[..]);
+    let res1: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+        @one_way_dists[..],
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    );
     assert_true(res1.ok);
     assert_true(res1.attempt_count == 2u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64);
@@ -216,7 +280,13 @@ public machine test_expansion_attempts_one_way_and_mutual()
             product_first: true
         }
     ];
-    let res2: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@mutual_dists[..], @mutable offsets[..], @mutable entries[..]);
+    let res2: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+        @mutual_dists[..],
+        @mutable offsets[..],
+        @mutable entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    );
     assert_true(res2.ok);
     assert_true(res2.attempt_count == 3u64);
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64);
@@ -247,8 +317,19 @@ public machine test_ac_flatten_commute_and_canonicalize()
     nodes[10u64] = make_app(9u64, 8u64);
 
     mutable ops_buf: [u64; 8];
+    mutable flatten_stack: [|rear|::FlattenFrame; 64];
+    mutable eq_stack: [|abs|::EqPair; 64];
     // With commutativity: [30, 10, 40, 20] -> [10, 20, 30, 40] (inversions: (30,10), (40,20), (30,20) = 3 swaps)
-    let ac: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], 11u64, 0u64, true, 10u64, @mutable ops_buf[..]);
+    let ac: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        0u64,
+        true,
+        10u64,
+        @mutable ops_buf[..],
+        @mutable flatten_stack[..],
+        @mutable eq_stack[..]
+    );
     assert_true(ac.ok);
     assert_true(ac.operand_count == 4u64);
     assert_true(ac.commute_swaps == 3u64);
@@ -260,15 +341,24 @@ public machine test_ac_flatten_commute_and_canonicalize()
         },
         true -> {
             // Verify rebuilt root is right-nested op(a, op(b, op(c, d)))
-            let top_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, ac.root);
+            let top_pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(@nodes[..], ac_len, 0u64, ac.root, @mutable eq_stack[..]);
             assert_true(top_pair.found && top_pair.first == 1u64);
-            let mid_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, top_pair.second);
+            let mid_pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(@nodes[..], ac_len, 0u64, top_pair.second, @mutable eq_stack[..]);
             assert_true(mid_pair.found && mid_pair.first == 2u64);
-            let bot_pair: |abs|::BinaryOperands = |abs|::operands_of(@nodes[..], ac_len, 0u64, mid_pair.second);
+            let bot_pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(@nodes[..], ac_len, 0u64, mid_pair.second, @mutable eq_stack[..]);
             assert_true(bot_pair.found && bot_pair.first == 3u64 && bot_pair.second == 4u64);
 
             // Without commutativity: preserves [c, a, d, b] with 0 swaps.
-            let assoc_only: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], ac_len, 0u64, false, 10u64, @mutable ops_buf[..]);
+            let assoc_only: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+                @mutable nodes[..],
+                ac_len,
+                0u64,
+                false,
+                10u64,
+                @mutable ops_buf[..],
+                @mutable flatten_stack[..],
+                @mutable eq_stack[..]
+            );
             assert_true(assoc_only.ok);
             assert_true(assoc_only.commute_swaps == 0u64);
             assert_true(ops_buf[0u64] == 3u64 && ops_buf[1u64] == 1u64 && ops_buf[2u64] == 4u64 && ops_buf[3u64] == 2u64);
@@ -281,14 +371,17 @@ public machine test_abstraction_and_rearrangement_fail_closed()
     crashes? Trap {
     // 1. Unknown TermNode kind (> TERM_TWO) must fail closed in structural equality, shift_term, and abstracted.
     mutable nodes: [|abs|::TermNode; 32];
+    mutable eq_stack: [|abs|::EqPair; 64];
+    mutable walk_stack: [|abs|::WalkFrame; 64];
+    mutable walk_results: [u64; 64];
     nodes[0u64] = make_const(1u64);
     nodes[1u64] = make_const(2u64);
     nodes[2u64] = |abs|::TermNode { kind: 99u8, payload: 0u64, left: 0u64, right: 1u64 };
-    assert_true(!|abs|::structurally_equal_shifted(@nodes[..], 3u64, 2u64, 2u64, 0u64));
-    assert_true(!|abs|::shift_term(@mutable nodes[..], 3u64, 2u64, 0u64, 1u64).ok);
-    assert_true(!|abs|::abstracted(@mutable nodes[..], 3u64, 2u64, 0u64).ok);
+    assert_true(!|abs|::structurally_equal_shifted_with_scratch(@nodes[..], 3u64, 2u64, 2u64, 0u64, @mutable eq_stack[..]));
+    assert_true(!|abs|::shift_term_with_scratch(@mutable nodes[..], 3u64, 2u64, 0u64, 1u64, @mutable walk_stack[..], @mutable walk_results[..]).ok);
+    assert_true(!|abs|::abstracted_with_scratch(@mutable nodes[..], 3u64, 2u64, 0u64, @mutable walk_stack[..], @mutable walk_results[..], @mutable eq_stack[..]).ok);
 
-    // 2. Unknown expands_mode (> EXPAND_BOTH) must fail closed in count_summands.
+    // 2. Unknown expands_mode (> EXPAND_BOTH) must fail closed in count_summands_with_scratch.
     // Build mul(add(a, b), a) with 3=add, 4=mul, 5=add(0), 6=add(0)(1), 7=mul(6), 8=mul(6)(0)
     nodes[3u64] = make_const(10u64);
     nodes[4u64] = make_const(20u64);
@@ -296,10 +389,22 @@ public machine test_abstraction_and_rearrangement_fail_closed()
     nodes[6u64] = make_app(5u64, 1u64);
     nodes[7u64] = make_app(4u64, 6u64);
     nodes[8u64] = make_app(7u64, 0u64);
-    let bad_mode: |rear|::SummandCountResult = |rear|::count_summands(@nodes[..], 9u64, 4u64, 3u64, 99u8, 8u64);
+    mutable summand_stack: [|rear|::SummandFrame; 64];
+    mutable summand_results: [u64; 64];
+    let bad_mode: |rear|::SummandCountResult = |rear|::count_summands_with_scratch(
+        @nodes[..],
+        9u64,
+        4u64,
+        3u64,
+        99u8,
+        8u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
+    );
     assert_true(!bad_mode.ok);
 
-    // 3. Undersized entries_out buffer must fail closed in build_expansion_attempts (both one-way and mutual).
+    // 3. Undersized entries_out buffer must fail closed in build_expansion_attempts_with_scratch (both one-way and mutual).
     let one_way_dists: [|rear|::DistributionLaw; 2] = [
         |rear|::DistributionLaw {
             outer_op: 2u64,
@@ -316,7 +421,15 @@ public machine test_abstraction_and_rearrangement_fail_closed()
     ];
     mutable offsets: [u64; 8];
     mutable tiny_entries: [u64; 1];
-    let ow_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@one_way_dists[..], @mutable offsets[..], @mutable tiny_entries[..]);
+    mutable one_way_scratch: [u64; 8];
+    mutable dirs_scratch: [u64; 8];
+    let ow_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+        @one_way_dists[..],
+        @mutable offsets[..],
+        @mutable tiny_entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    );
     assert_true(!ow_trunc.ok);
 
     let mutual_dists: [|rear|::DistributionLaw; 2] = [
@@ -333,15 +446,31 @@ public machine test_abstraction_and_rearrangement_fail_closed()
             product_first: true
         }
     ];
-    let mut_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts(@mutual_dists[..], @mutable offsets[..], @mutable tiny_entries[..]);
+    let mut_trunc: |rear|::ExpansionAttemptsResult = |rear|::build_expansion_attempts_with_scratch(
+        @mutual_dists[..],
+        @mutable offsets[..],
+        @mutable tiny_entries[..],
+        @mutable one_way_scratch[..],
+        @mutable dirs_scratch[..]
+    );
     assert_true(!mut_trunc.ok);
 
-    // 4. Undersized operands_out buffer must fail closed in canonicalize_ac_operands.
+    // 4. Undersized operands_out buffer must fail closed in canonicalize_ac_operands_with_scratch.
     // Build add(add(0, 1), 0) -> 3 operands, buffer capacity 2.
     nodes[9u64] = make_app(3u64, 6u64);
     nodes[10u64] = make_app(9u64, 0u64);
     mutable tiny_ops: [u64; 2];
-    let ac_trunc: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands(@mutable nodes[..], 11u64, 3u64, true, 10u64, @mutable tiny_ops[..]);
+    mutable flatten_stack: [|rear|::FlattenFrame; 64];
+    let ac_trunc: |rear|::AcCanonicalResult = |rear|::canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        3u64,
+        true,
+        10u64,
+        @mutable tiny_ops[..],
+        @mutable flatten_stack[..],
+        @mutable eq_stack[..]
+    );
     assert_true(!ac_trunc.ok);
 }
 
@@ -405,9 +534,6 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
     mutable one_way_scratch: [u64; 40];
     mutable dirs_scratch: [u64; 2];
 
-    // Negative twin: legacy fixed-32 wrapper refuses 40 one-way laws.
-    assert_true(!|rear|::build_expansion_attempts(@laws[..], @mutable offsets[..], @mutable entries[..]).ok);
-
     // Negative twins: undersized one_way_scratch (39) and undersized dirs_scratch (1) fail closed.
     assert_true(!|ep|::equality_build_expansion_attempts_with_scratch(
         @laws[..],
@@ -450,6 +576,7 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
 
     mutable summand_stack: [|rear|::SummandFrame; 16];
     mutable summand_results: [u64; 16];
+    mutable eq_stack: [|abs|::EqPair; 16];
     assert_true(!|ep|::equality_count_summands_with_scratch(
         @nodes[..],
         9u64,
@@ -458,7 +585,8 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         |rear|::EXPAND_BOTH,
         8u64,
         @mutable summand_stack[0u64..0u64],
-        @mutable summand_results[..]
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
     ).ok);
     assert_true(!|ep|::equality_count_summands_with_scratch(
         @nodes[..],
@@ -468,7 +596,19 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         |rear|::EXPAND_BOTH,
         8u64,
         @mutable summand_stack[..],
-        @mutable summand_results[0u64..0u64]
+        @mutable summand_results[0u64..0u64],
+        @mutable eq_stack[..]
+    ).ok);
+    assert_true(!|ep|::equality_count_summands_with_scratch(
+        @nodes[..],
+        9u64,
+        4u64,
+        3u64,
+        |rear|::EXPAND_BOTH,
+        8u64,
+        @mutable summand_stack[..],
+        @mutable summand_results[..],
+        @mutable eq_stack[0u64..0u64]
     ).ok);
     let counted: |rear|::SummandCountResult = |ep|::equality_count_summands_with_scratch(
         @nodes[..],
@@ -478,7 +618,8 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         |rear|::EXPAND_BOTH,
         8u64,
         @mutable summand_stack[..],
-        @mutable summand_results[..]
+        @mutable summand_results[..],
+        @mutable eq_stack[..]
     );
     assert_true(counted.ok && counted.count == 4u64);
 
@@ -494,7 +635,18 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         true,
         10u64,
         @mutable operands_out[..],
-        @mutable flatten_stack[0u64..0u64]
+        @mutable flatten_stack[0u64..0u64],
+        @mutable eq_stack[..]
+    ).ok);
+    assert_true(!|ep|::equality_canonicalize_ac_operands_with_scratch(
+        @mutable nodes[..],
+        11u64,
+        3u64,
+        true,
+        10u64,
+        @mutable operands_out[..],
+        @mutable flatten_stack[..],
+        @mutable eq_stack[0u64..0u64]
     ).ok);
     let canonical: |rear|::AcCanonicalResult = |ep|::equality_canonicalize_ac_operands_with_scratch(
         @mutable nodes[..],
@@ -503,7 +655,8 @@ public machine test_rearrangement_unbounded_scratch_exceeds_legacy_caps()
         true,
         10u64,
         @mutable operands_out[..],
-        @mutable flatten_stack[..]
+        @mutable flatten_stack[..],
+        @mutable eq_stack[..]
     );
     assert_true(canonical.ok && canonical.operand_count == 3u64 && canonical.commute_swaps == 3u64);
     assert_true(operands_out[0u64] == 0u64 && operands_out[1u64] == 2u64 && operands_out[2u64] == 1u64);
@@ -766,6 +919,7 @@ public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps(
 
     mutable ops: [u64; 8];
     mutable stack: [|rear|::FlattenFrame; 16];
+    mutable eq_stack: [|abs|::EqPair; 16];
 
     // Sorted fast path: 0 swaps, operands [1, 2, 3, 4].
     let r_sorted: |rear|::AcCanonicalResult = |ep|::equality_canonicalize_ac_operands_with_scratch(
@@ -775,7 +929,8 @@ public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps(
         true,
         10u64,
         @mutable ops[..],
-        @mutable stack[..]
+        @mutable stack[..],
+        @mutable eq_stack[..]
     );
     assert_true(r_sorted.ok && r_sorted.operand_count == 4u64 && r_sorted.commute_swaps == 0u64 && r_sorted.next_len <= 64u64);
     assert_true(ops[0u64] == 1u64 && ops[1u64] == 2u64 && ops[2u64] == 3u64 && ops[3u64] == 4u64);
@@ -788,7 +943,8 @@ public machine test_canonicalize_ac_operands_sorted_fast_path_and_reverse_swaps(
         true,
         16u64,
         @mutable ops[..],
-        @mutable stack[..]
+        @mutable stack[..],
+        @mutable eq_stack[..]
     );
     assert_true(r_rev.ok && r_rev.operand_count == 4u64 && r_rev.commute_swaps == 6u64);
     assert_true(ops[0u64] == 1u64 && ops[1u64] == 2u64 && ops[2u64] == 3u64 && ops[3u64] == 4u64);
