@@ -2396,8 +2396,9 @@ public machine test_installed_interrupts_late_static_selection_collection()
     ];
     let arg_children: [u32; 1] = [1u32];
     mutable work_stack: [u32; 8];
+    mutable visited: [bool8; 4];
     mutable pairs: [|irq|::LateSelectionPair; 8];
-    let col: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections(
+    let col: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections_with_scratch(
         @nodes[..],
         @arg_children[..],
         true,
@@ -2406,6 +2407,7 @@ public machine test_installed_interrupts_late_static_selection_collection()
         0u32,
         3u32,
         @mutable work_stack[..],
+        @mutable visited[..],
         @mutable pairs[..]
     );
     require_true(col.status == |irq|::IRQ_STATUS_OK && col.count == 5u64);
@@ -2436,7 +2438,7 @@ public machine test_installed_interrupts_late_static_selection_collection()
     require_true(finalized[0u64].occurrence == 0u32 && finalized[1u64].occurrence == 1u32 && finalized[2u64].occurrence == 3u32);
 
     // Undersized work stack (2 slots: timer_slot_root + member + arg child needs 3) must fail closed.
-    let stack_oob: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections(
+    let stack_oob: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections_with_scratch(
         @nodes[..],
         @arg_children[..],
         true,
@@ -2445,6 +2447,7 @@ public machine test_installed_interrupts_late_static_selection_collection()
         0u32,
         3u32,
         @mutable work_stack[0u64..2u64],
+        @mutable visited[..],
         @mutable pairs[..]
     );
     require_true(stack_oob.status == |irq|::IRQ_ERR_CAPACITY);
