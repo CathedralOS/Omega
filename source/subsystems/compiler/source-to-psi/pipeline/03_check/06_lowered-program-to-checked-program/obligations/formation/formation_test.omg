@@ -50,9 +50,20 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
         requirement_id: 3u64
     };
     let calls: [|clauses|::ClauseCallRow; 3] = [c0, c1, c2];
-    let z: |clauses|::CheckpointRow = |clauses|::empty_checkpoint();
-    mutable cps: [|clauses|::CheckpointRow; 4] = [z, z, z, z];
-    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 3u64, @pool[..], @mutable cps[..]);
+    let z: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
+    mutable active_words: [u64; 1] = [0u64];
+    mutable cps: [|clauses|::ClauseCheckpointHeader; 4] = [z, z, z, z];
+    mutable cp_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
+        @calls[..],
+        3u64,
+        @pool[..],
+        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable active_words[..],
+        @mutable cps[..],
+        @mutable cp_words[..]
+    );
     expect_true(out.ok);
     // Only 1 new premise per call (3 total instead of 1 + 2 + 3 = 6), and only
     // 2 checkpoints pushed (final call skips pushing a useless checkpoint!).
@@ -60,7 +71,16 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
     expect_true(out.checkpoints_pushed == 2u64);
 
     // Single-call fast path pushes 0 checkpoints.
-    let single_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 1u64, @pool[..], @mutable cps[..]);
+    let single_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
+        @calls[..],
+        1u64,
+        @pool[..],
+        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable active_words[..],
+        @mutable cps[..],
+        @mutable cp_words[..]
+    );
     expect_true(single_out.ok);
     expect_true(single_out.premises_evaluated == 1u64);
     expect_true(single_out.checkpoints_pushed == 0u64);
@@ -80,7 +100,16 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
         requirement_id: 2u64
     };
     let sib_calls: [|clauses|::ClauseCallRow; 2] = [s0, s1];
-    let sib_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@sib_calls[..], 2u64, @sib_pool[..], @mutable cps[..]);
+    let sib_out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
+        @sib_calls[..],
+        2u64,
+        @sib_pool[..],
+        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable active_words[..],
+        @mutable cps[..],
+        @mutable cp_words[..]
+    );
     expect_true(!sib_out.ok);
     expect_true(sib_out.failed_call_index == 1u64);
 }
@@ -104,9 +133,20 @@ public machine test_clause_checkpoint_respects_completion_phase()
         requirement_id: 35u64
     };
     let calls: [|clauses|::ClauseCallRow; 2] = [c0, c1];
-    let z: |clauses|::CheckpointRow = |clauses|::empty_checkpoint();
-    mutable cps: [|clauses|::CheckpointRow; 2] = [z, z];
-    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications(@calls[..], 2u64, @pool[..], @mutable cps[..]);
+    let z: |clauses|::ClauseCheckpointHeader = |clauses|::empty_checkpoint_header();
+    mutable active_words: [u64; 1] = [0u64];
+    mutable cps: [|clauses|::ClauseCheckpointHeader; 2] = [z, z];
+    mutable cp_words: [u64; 2] = [0u64, 0u64];
+    let out: |clauses|::ClauseCheckOut = |clauses|::check_clause_applications_slices(
+        @calls[..],
+        2u64,
+        @pool[..],
+        |clauses|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable active_words[..],
+        @mutable cps[..],
+        @mutable cp_words[..]
+    );
     expect_true(!out.ok);
     expect_true(out.failed_call_index == 1u64);
 }
@@ -196,8 +236,6 @@ public machine test_content_projection_embeddings_depth_and_intervals()
 public machine test_wired_formation_entrypoints()
     satisfies Stage06FormationTests::run
     crashes? Trap {
-    let cp: |clauses|::CheckpointRow = |ep|::formation_empty_checkpoint();
-    expect_true(!cp.at_completion && cp.premise_len == 0u64 && cp.fact_mask == 0u64);
     let hdr: |clauses|::ClauseCheckpointHeader = |ep|::formation_empty_checkpoint_header();
     expect_true(!hdr.at_completion && hdr.premise_len == 0u64 && hdr.word_offset == 0u64);
     expect_true(|ep|::formation_is_valid_embedded_scalar(true, false, 64u64));

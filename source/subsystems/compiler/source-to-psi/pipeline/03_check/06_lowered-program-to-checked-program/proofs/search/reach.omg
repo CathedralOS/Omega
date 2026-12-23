@@ -826,49 +826,6 @@ public machine beyond_rules_with_scratch(
     }
 }
 
-// Entry point matching `Prover::beyond_rules`.
-public machine beyond_rules(
-    goal_values: @[u64],
-    goal_value_count: u64,
-    defs: @[ValueDefinition],
-    def_count: u64,
-    terms: @[TermDef],
-    term_count: u64,
-    values: @[ValueReachInfo],
-    fact_uses: @[FactInputUse],
-    use_count: u64,
-    within_ok: @mutable [bool8],
-    seen: @mutable [bool8],
-    tstack: @mutable [u64],
-    pending: @mutable [u64]
-) -> bool8
-    requires goal_value_count <= goal_values.length
-    requires goal_value_count <= pending.length
-    requires def_count <= defs.length
-    requires term_count <= terms.length
-    requires terms.length <= within_ok.length
-    requires values.length <= seen.length
-    requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64 {
-    mutable term_visited: [bool8; 128];
-    beyond_rules_with_scratch(
-        goal_values,
-        goal_value_count,
-        defs,
-        def_count,
-        terms,
-        term_count,
-        values,
-        fact_uses,
-        use_count,
-        within_ok,
-        seen,
-        tstack,
-        @mutable term_visited[..],
-        pending
-    )
-}
-
 machine copy_u64_slice(
     src: @[u64],
     dst: @mutable [u64],

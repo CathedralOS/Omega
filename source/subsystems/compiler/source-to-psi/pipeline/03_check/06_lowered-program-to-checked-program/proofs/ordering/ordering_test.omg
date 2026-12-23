@@ -958,22 +958,25 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
         |po|::OverflowDirEdgeRow { value_id: 50u64, edge: edge_c },
         |po|::OverflowDirEdgeRow { value_id: 20u64, edge: edge_d }
     ];
+    mutable scratch: [|po|::OverflowDirEdgeRow; 4];
     mutable overflow_keys: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable overflow_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable overflow_edges: [|po|::DirEdge; 4] = [edge_a, edge_a, edge_a, edge_a];
 
-    let empty_summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr(
+    let empty_summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         0u64,
+        @mutable scratch[..],
         @mutable overflow_keys[..],
         @mutable overflow_offsets[..],
         @mutable overflow_edges[..]
     );
     assert_true(empty_summary.key_count == 0u64 && empty_summary.edge_count == 0u64 && overflow_offsets[0u64] == 0u64);
 
-    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr(
+    let summary: |po|::OverflowDirEdgeSummary = |ep|::ordering_build_overflow_dir_edges_csr_with_scratch(
         @mutable rows[..],
         4u64,
+        @mutable scratch[..],
         @mutable overflow_keys[..],
         @mutable overflow_offsets[..],
         @mutable overflow_edges[..]

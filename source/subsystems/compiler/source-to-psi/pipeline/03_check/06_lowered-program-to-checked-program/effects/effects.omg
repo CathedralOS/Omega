@@ -32,7 +32,7 @@ public machine stage06_effects_compose_crash_goal(
     |crsh|::compose_crash_goal(guard_kind, guard_prop_kind, guard_prop_id, path_parts, coverage_kind, coverage_id)
 }
 
-public machine stage06_effects_validate_static_reach_module(
+public machine stage06_effects_validate_static_reach_module_into(
     machines: @[|sreach|::MachineMetaRow],
     machine_count: u64,
     sorted_requirements: @[u64],
@@ -49,7 +49,9 @@ public machine stage06_effects_validate_static_reach_module(
     conformances: @[|sreach|::StaticConformanceRow],
     conformance_count: u64,
     generic_decls: @[|sreach|::GenericCallableDeclRow],
-    generic_decl_count: u64
+    generic_decl_count: u64,
+    pending: @mutable [u64],
+    visited_words: @mutable [u64]
 ) -> u64
     requires machine_count <= machines.length
     requires req_count <= sorted_requirements.length
@@ -59,7 +61,7 @@ public machine stage06_effects_validate_static_reach_module(
     requires app_arg_count <= app_args.length
     requires conformance_count <= conformances.length
     requires generic_decl_count <= generic_decls.length {
-    |sreach|::validate_static_reach_module(
+    |sreach|::validate_static_reach_module_into(
         machines,
         machine_count,
         sorted_requirements,
@@ -76,6 +78,8 @@ public machine stage06_effects_validate_static_reach_module(
         conformances,
         conformance_count,
         generic_decls,
-        generic_decl_count
+        generic_decl_count,
+        pending,
+        visited_words
     )
 }

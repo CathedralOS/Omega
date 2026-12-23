@@ -251,8 +251,11 @@ public machine test_static_reach_validation_fast_path_and_refinements()
     ];
     let generic_decls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: true, published_may_block: false }];
 
+    mutable pending: [u64; 16];
+    mutable visited_words: [u64; 2];
+
     // Non-generic fast path returns OK immediately.
-    let fast_ok: u64 = |sreach|::validate_static_reach_module(
+    let fast_ok: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,
         @reqs[..],
@@ -269,12 +272,14 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         @conformances[..],
         0u64,
         @generic_decls[..],
-        0u64
+        0u64,
+        @mutable pending[..],
+        @mutable visited_words[..]
     );
     fail_if(fast_ok != |sreach|::STATIC_REACH_OK);
 
     // Full generic validation passes for matching machine + parameter implementations.
-    let full_ok: u64 = |sreach|::validate_static_reach_module(
+    let full_ok: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,
         @reqs[..],
@@ -291,13 +296,15 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         @conformances[..],
         2u64,
         @generic_decls[..],
-        1u64
+        1u64,
+        @mutable pending[..],
+        @mutable visited_words[..]
     );
     fail_if(full_ok != |sreach|::STATIC_REACH_OK);
 
     // Mismatched operational bounds on generic declaration rejected.
     let bad_decls: [|sreach|::GenericCallableDeclRow; 1] = [|sreach|::GenericCallableDeclRow { machine: 2u64, has_specialization: false, published_may_suspend: false, published_may_block: false }];
-    let bad_bounds: u64 = |sreach|::validate_static_reach_module(
+    let bad_bounds: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,
         @reqs[..],
@@ -314,7 +321,9 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         @conformances[..],
         2u64,
         @bad_decls[..],
-        1u64
+        1u64,
+        @mutable pending[..],
+        @mutable visited_words[..]
     );
     fail_if(bad_bounds != |sreach|::STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH);
 
@@ -330,7 +339,7 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         },
         app_args[1u64]
     ];
-    let oob_res: u64 = |sreach|::validate_static_reach_module(
+    let oob_res: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,
         @reqs[..],
@@ -347,7 +356,9 @@ public machine test_static_reach_validation_fast_path_and_refinements()
         @conformances[..],
         2u64,
         @generic_decls[..],
-        1u64
+        1u64,
+        @mutable pending[..],
+        @mutable visited_words[..]
     );
     fail_if(oob_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
 }
@@ -367,7 +378,9 @@ public machine test_wired_all_stage06_effects_entrypoints()
     let no_a: [|sreach|::StaticAppArgRow; 0] = [];
     let no_c: [|sreach|::StaticConformanceRow; 0] = [];
     let no_g: [|sreach|::GenericCallableDeclRow; 0] = [];
-    let sr: u64 = |entry|::stage06_effects_validate_static_reach_module(
+    mutable pending: [u64; 4];
+    mutable visited_words: [u64; 1];
+    let sr: u64 = |entry|::stage06_effects_validate_static_reach_module_into(
         @no_m[..],
         0u64,
         @no_u64[..],
@@ -384,7 +397,9 @@ public machine test_wired_all_stage06_effects_entrypoints()
         @no_c[..],
         0u64,
         @no_g[..],
-        0u64
+        0u64,
+        @mutable pending[..],
+        @mutable visited_words[..]
     );
     fail_if(sr != |sreach|::STATIC_REACH_OK);
 }
@@ -467,8 +482,10 @@ public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
     };
     fill_72_app_children(@mutable app_args[..], 0u64);
 
-    // Legacy 64-slot wrapper fails closed on 72-child fanout.
-    let legacy_res: u64 = |sreach|::validate_static_reach_module(
+    // Undersized 64-slot pending stack fails closed on 72-child fanout.
+    mutable pending64: [u64; 64];
+    mutable visited2: [u64; 2];
+    let small_pending_res: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,
         @reqs[..],
@@ -485,13 +502,14 @@ public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
         @conformances[..],
         2u64,
         @generic_decls[..],
-        1u64
+        1u64,
+        @mutable pending64[..],
+        @mutable visited2[..]
     );
-    fail_if(legacy_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
+    fail_if(small_pending_res != |sreach|::STATIC_REACH_REFINEMENT_MISMATCH);
 
     // Caller-owned 128-slot pending stack + 2-word visited bitset succeeds cleanly.
     mutable pending128: [u64; 128];
-    mutable visited2: [u64; 2];
     let lifted_res: u64 = |sreach|::validate_static_reach_module_into(
         @machines[..],
         2u64,

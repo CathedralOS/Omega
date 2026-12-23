@@ -49,11 +49,22 @@ public machine formation_check_single_clause_call(
     };
     let calls: [|f_clauses|::ClauseCallRow; 1] = [call_row];
     let pool: [u64; 1] = [premise_fact_id];
-    mutable checkpoints: [|f_clauses|::CheckpointRow; 2] = [
-        |f_clauses|::empty_checkpoint(),
-        |f_clauses|::empty_checkpoint()
+    mutable active_words: [u64; 1] = [0u64];
+    mutable checkpoints: [|f_clauses|::ClauseCheckpointHeader; 2] = [
+        |f_clauses|::empty_checkpoint_header(),
+        |f_clauses|::empty_checkpoint_header()
     ];
-    let outcome: |f_clauses|::ClauseCheckOut = |f_clauses|::check_clause_applications(@calls[..], 1u64, @pool[..], @mutable checkpoints[..]);
+    mutable checkpoint_words: [u64; 2] = [0u64, 0u64];
+    let outcome: |f_clauses|::ClauseCheckOut = |f_clauses|::check_clause_applications_slices(
+        @calls[..],
+        1u64,
+        @pool[..],
+        |f_clauses|::COMPLETION_ONLY_PREMISE_MIN,
+        1u64,
+        @mutable active_words[..],
+        @mutable checkpoints[..],
+        @mutable checkpoint_words[..]
+    );
     outcome.ok
 }
 
