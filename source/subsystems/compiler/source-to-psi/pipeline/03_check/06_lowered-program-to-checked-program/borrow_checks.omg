@@ -50,10 +50,10 @@ machine region(
     }
 }
 
-// Direct field reads form a parent chain ending at the root binding.
+// Inline record fields and fixed array elements preserve the storage root.
 // Align the chains before comparing. A prefix overlaps its descendants.
-// A case payload, index, or indirect step cannot prove separation here.
-machine field_depth(
+// Different index instructions never imply different elements.
+machine projection_depth(
     program: @|lpir|::LoweredProgram,
     root: u32,
     value: u32,
@@ -67,10 +67,23 @@ machine field_depth(
         _ -> {
             let row: |lpir|::LoweredInst = program.insts[value - 1];
             let kind: u8 = |lowered_types|::type_kind(@program.types.pool, row.type_id);
+            let parent: u64 = row.arg_a as u64;
             transition {
-                row.op != |lpir|::OP_FIELD_READ || row.imm_u64 != 0 || row.arg_a == 0 || row.arg_a >= value -> 0,
-                count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> 0,
-                _ -> field_depth(program, root, row.arg_a, count +| 1, remaining - 1)
+                row.imm_u64 != 0 || parent == 0 || parent >= (value as u64) || parent > program.insts.length -> 0,
+                count > 0 && kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE && kind != |lowered_types|::TY_KIND_ARRAY ->
+                    0,
+                row.op == |lpir|::OP_INDEX_READ -> {
+                    let array: u32 = program.insts[parent - 1].type_id;
+                    transition |lowered_types|::type_kind(@program.types.pool, array) == |lowered_types|::TY_KIND_ARRAY && |lowered_types|::type_data_a(
+                            @program.types.pool,
+                            array
+                        ) == row.type_id {
+                        true -> projection_depth(program, root, row.arg_a, count +| 1, remaining - 1),
+                        false -> 0
+                    }
+                },
+                row.op != |lpir|::OP_FIELD_READ -> 0,
+                _ -> projection_depth(program, root, row.arg_a, count +| 1, remaining - 1)
             }
         }
     }
@@ -92,7 +105,8 @@ machine different_fields(
             transition {
                 a > b -> different_fields(program, x.arg_a, a - 1, right, b),
                 b > a -> different_fields(program, left, a, y.arg_a, b - 1),
-                x.arg_b != y.arg_b -> true,
+                x.op != y.op -> false,
+                x.op == |lpir|::OP_FIELD_READ && x.arg_b != y.arg_b -> true,
                 _ -> different_fields(program, x.arg_a, a - 1, y.arg_a, b - 1)
             }
         }
@@ -117,11 +131,11 @@ machine matches_loan(
     ];
     let nested: bool8 = existing.field && requested.field && existing.offset == requested.offset && existing.value != 0 && requested.value != 0;
     let a: u64 = match nested {
-        true -> field_depth(program, existing.root, existing.value, 0, program.insts.length),
+        true -> projection_depth(program, existing.root, existing.value, 0, program.insts.length),
         false -> 0
     };
     let b: u64 = match nested {
-        true -> field_depth(program, requested.root, requested.value, 0, program.insts.length),
+        true -> projection_depth(program, requested.root, requested.value, 0, program.insts.length),
         false -> 0
     };
     let separate: bool8 = a > 1 && b > 1 && different_fields(program, existing.value, a, requested.value, b);

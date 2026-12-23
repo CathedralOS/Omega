@@ -11776,6 +11776,63 @@ public machine test_nested_field_loans_compare_the_full_place()
     request_loan(@program, 3, @mutable workspace, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 
+    // root.2[i].0 and root.2[j].1 are disjoint even if i and j coincide.
+    let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, record, |lowered_types|::FixedArrayLength::Literal { value: 4 });
+    program.inst_count = 10;
+    program.insts[1].type_id = array;
+    program.insts[4].type_id = array;
+    program.insts[2] = |lpir|::LoweredInst {
+        op: |lpir|::OP_CONST_UINT,
+        type_id: |lowered_types|::TYPE_U64,
+        ..
+    };
+    program.insts[5] = program.insts[2];
+    program.insts[6] = |lpir|::LoweredInst {
+        op: |lpir|::OP_INDEX_READ,
+        type_id: record,
+        arg_a: 2,
+        arg_b: 3,
+        ..
+    };
+    program.insts[7] = |lpir|::LoweredInst {
+        op: |lpir|::OP_INDEX_READ,
+        type_id: record,
+        arg_a: 5,
+        arg_b: 6,
+        ..
+    };
+    program.insts[8] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: |lowered_types|::TYPE_U64,
+        arg_a: 7,
+        arg_b: 0,
+        ..
+    };
+    program.insts[9] = |lpir|::LoweredInst {
+        op: |lpir|::OP_FIELD_READ,
+        type_id: |lowered_types|::TYPE_U64,
+        arg_a: 8,
+        arg_b: 1,
+        ..
+    };
+    |check_workspace|::clear_active_loans(@mutable workspace);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    request_loan(@program, 9, @mutable workspace, @mutable verdict);
+    request_loan(@program, 10, @mutable workspace, @mutable verdict);
+    require_ok(|cverdict|::is_ok(@verdict) && workspace.loan_count == 2);
+    // Distinct index instructions alone cannot separate loans to the same field.
+    |check_workspace|::clear_active_loans(@mutable workspace);
+    program.insts[9].arg_b = 0;
+    request_loan(@program, 9, @mutable workspace, @mutable verdict);
+    request_loan(@program, 10, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    // A loan of the entire element also conflicts with a child field.
+    |check_workspace|::clear_active_loans(@mutable workspace);
+    |cverdict|::init_checked_verdict(@mutable verdict);
+    request_loan(@program, 7, @mutable workspace, @mutable verdict);
+    request_loan(@program, 10, @mutable workspace, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
     machine request_loan(
         program: @|lpir|::LoweredProgram,
         target: u32,
