@@ -650,21 +650,34 @@ fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor) -> bool {
         .all(|sb| matches!(sb.transport, SelectedStructuralTransport::Unused))
 }
 
-fn flags_live_on_entry_by_index(
+#[derive(Default)]
+struct FlagLivenessScratch {
+    live_in: Vec<bool>,
+    passes: Vec<bool>,
+    pending: Vec<usize>,
+    pred_counts: Vec<usize>,
+    pred_offsets: Vec<usize>,
+    pred_sources: Vec<usize>,
+}
+
+fn flags_live_on_entry_by_index<'a>(
     blocks: &selected_instructions::SelectedBlocks,
     index_by_id: &DenseIdMap<SelectedBlockId, usize>,
     flag_units: &[register_model::RegisterUnitId],
-) -> Vec<bool> {
+    scratch: &'a mut FlagLivenessScratch,
+) -> &'a [bool] {
     let block_count = blocks.len();
+    scratch.live_in.clear();
+    scratch.live_in.resize(block_count, false);
     if flag_units.is_empty() || block_count == 0 {
-        return vec![false; block_count];
+        return &scratch.live_in;
     }
     let touches_flags = |units: &[register_model::RegisterUnitId]| {
         units.iter().any(|unit| flag_units.contains(unit))
     };
-    let mut live_in = vec![false; block_count];
-    let mut passes = vec![false; block_count];
-    let mut pending: Vec<usize> = Vec::new();
+    scratch.passes.clear();
+    scratch.passes.resize(block_count, false);
+    scratch.pending.clear();
     for (idx, block) in blocks.iter().enumerate() {
         let mut reads_before_write = false;
         let mut block_passes = true;
@@ -691,34 +704,63 @@ fn flags_live_on_entry_by_index(
             reads_before_write = true;
             block_passes = false;
         }
-        live_in[idx] = reads_before_write;
-        passes[idx] = block_passes;
+        scratch.live_in[idx] = reads_before_write;
+        scratch.passes[idx] = block_passes;
         if reads_before_write {
-            pending.push(idx);
+            scratch.pending.push(idx);
         }
     }
-    if !pending.is_empty() {
-        let mut preds: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+    if !scratch.pending.is_empty() {
+        // Flat 2-vec CSR predecessor graph (zero per-block heap Vecs).
+        scratch.pred_counts.clear();
+        scratch.pred_counts.resize(block_count, 0);
         for (idx, block) in blocks.iter().enumerate() {
-            if !passes[idx] {
+            if !scratch.passes[idx] {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&target) = index_by_id.get(&succ.block) {
-                    preds[target].push(idx);
+                    scratch.pred_counts[target] += 1;
                 }
             }
         }
-        while let Some(idx) = pending.pop() {
-            for &pred in &preds[idx] {
-                if !live_in[pred] {
-                    live_in[pred] = true;
-                    pending.push(pred);
+        scratch.pred_offsets.clear();
+        scratch.pred_offsets.reserve(block_count + 1);
+        let mut total = 0usize;
+        for &count in &scratch.pred_counts {
+            scratch.pred_offsets.push(total);
+            total += count;
+        }
+        scratch.pred_offsets.push(total);
+        scratch.pred_sources.clear();
+        scratch.pred_sources.resize(total, 0);
+        scratch
+            .pred_counts
+            .copy_from_slice(&scratch.pred_offsets[..block_count]);
+        for (idx, block) in blocks.iter().enumerate() {
+            if !scratch.passes[idx] {
+                continue;
+            }
+            for succ in terminator_successors(&block.terminator) {
+                if let Some(&target) = index_by_id.get(&succ.block) {
+                    let slot = scratch.pred_counts[target];
+                    scratch.pred_sources[slot] = idx;
+                    scratch.pred_counts[target] = slot + 1;
+                }
+            }
+        }
+        while let Some(idx) = scratch.pending.pop() {
+            let start = scratch.pred_offsets[idx];
+            let end = scratch.pred_offsets[idx + 1];
+            for &pred in &scratch.pred_sources[start..end] {
+                if !scratch.live_in[pred] {
+                    scratch.live_in[pred] = true;
+                    scratch.pending.push(pred);
                 }
             }
         }
     }
-    live_in
+    &scratch.live_in
 }
 
 fn work_units(work: &[operation_evidence::provenance::WorkSettlement]) -> u64 {
@@ -1607,6 +1649,53 @@ const MAX_ARM_CHAIN_LEN: usize = 4;
 /// `pred_counts >= 2`). Returns the landed block index, the incoming
 /// `SelectedSuccessor` edge into that landed block, and the ordered list of
 /// absorbed arm blocks (which are exclusively reachable along this arm and
+/// Zero-allocation endpoint lookup mirroring `follow_arm_chain` for the
+/// candidate diamond pre-check.
+fn follow_arm_chain_endpoint(
+    start_edge: &selected_instructions::SelectedSuccessor,
+    header_idx: usize,
+    entry_idx: usize,
+    blocks: &selected_instructions::SelectedBlocks,
+    index_by_id: &DenseIdMap<SelectedBlockId, usize>,
+    pred_counts: &[usize],
+    block_has_params: &DenseIdSet<SelectedBlockId>,
+) -> Option<usize> {
+    let mut cur_edge = start_edge;
+    let mut cur_idx = *index_by_id.get(&cur_edge.block)?;
+    let mut visited = [usize::MAX; MAX_ARM_CHAIN_LEN];
+    for visited_len in 0..MAX_ARM_CHAIN_LEN {
+        if cur_idx == entry_idx
+            || cur_idx == header_idx
+            || pred_counts[cur_idx] != 1
+            || !bindings_all_unused(&cur_edge.bindings)
+            || block_has_params.contains(&blocks[cur_idx].id)
+            || visited[..visited_len].contains(&cur_idx)
+        {
+            break;
+        }
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &blocks[cur_idx].terminator
+        else {
+            break;
+        };
+        if instruction.provenance.has_any_obligations() || !successor_is_plain(successor) {
+            break;
+        }
+        let Some(&next_idx) = index_by_id.get(&successor.block) else {
+            break;
+        };
+        if next_idx == cur_idx {
+            break;
+        }
+        visited[visited_len] = cur_idx;
+        cur_edge = successor;
+        cur_idx = next_idx;
+    }
+    Some(cur_idx)
+}
+
 /// removed on conversion).
 fn follow_arm_chain<'a>(
     start_edge: &'a selected_instructions::SelectedSuccessor,
@@ -1767,7 +1856,6 @@ pub(super) struct IfConvertScratch {
     index_by_id: DenseIdMap<SelectedBlockId, usize>,
     pred_counts: Vec<usize>,
     block_has_params: DenseIdSet<SelectedBlockId>,
-    empty_flags: Vec<bool>,
     vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
     origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs>,
     use_counts: StampMap<usize>,
@@ -1782,6 +1870,8 @@ pub(super) struct IfConvertScratch {
     live_before_branch: DenseIdSet<VirtualRegisterId>,
     removed_mem_insts: Vec<SelectedInstructionId>,
     removed_scratch_vregs: Vec<VirtualRegisterId>,
+    flag_liveness: FlagLivenessScratch,
+    multi_def_scratch: super::slot_analysis::MultiDefScratch,
 }
 
 impl Default for IfConvertScratch {
@@ -1790,7 +1880,6 @@ impl Default for IfConvertScratch {
             index_by_id: DenseIdMap::new(),
             pred_counts: Vec::new(),
             block_has_params: DenseIdSet::new(),
-            empty_flags: Vec::new(),
             vreg_info: DenseIdMap::new(),
             origin_vregs_by_inst: DenseIdMap::new(),
             use_counts: StampMap::new(),
@@ -1805,6 +1894,8 @@ impl Default for IfConvertScratch {
             live_before_branch: DenseIdSet::new(),
             removed_mem_insts: Vec::new(),
             removed_scratch_vregs: Vec::new(),
+            flag_liveness: FlagLivenessScratch::default(),
+            multi_def_scratch: super::slot_analysis::MultiDefScratch::default(),
         }
     }
 }
@@ -1965,11 +2056,6 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
 
     // Fast CFG pre-check: avoid allocating vreg/use/memory/flag-liveness tables
     // unless at least one conditional branch has a diamond or return-diamond shape.
-    let empty_flags = &mut scratch.empty_flags;
-    if empty_flags.len() < block_count {
-        empty_flags.resize(block_count, false);
-    }
-    let empty_flags = &empty_flags[..block_count];
     let has_candidate_diamond = (0..function.blocks.len()).any(|header_idx| {
         let Some((branch_inst, _, taken, fallthrough, zero_cmp_vreg)) =
             extract_conditional_branch(&function.blocks[header_idx].terminator)
@@ -1989,7 +2075,7 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
         {
             return false;
         }
-        let Some((join_idx, _, _)) = follow_arm_chain(
+        let Some(join_idx) = follow_arm_chain_endpoint(
             taken,
             header_idx,
             entry_idx,
@@ -1997,12 +2083,10 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
             index_by_id,
             pred_counts,
             block_has_params,
-            empty_flags,
-            empty_flags,
         ) else {
             return false;
         };
-        let Some((else_join_idx, _, _)) = follow_arm_chain(
+        let Some(else_join_idx) = follow_arm_chain_endpoint(
             fallthrough,
             header_idx,
             entry_idx,
@@ -2010,8 +2094,6 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
             index_by_id,
             pred_counts,
             block_has_params,
-            empty_flags,
-            empty_flags,
         ) else {
             return false;
         };
@@ -2073,9 +2155,14 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
     }
     let multi_def_vregs = &mut scratch.multi_def_vregs;
     multi_def_vregs.clear();
-    for vreg in collect_multi_def_vregs(function) {
-        multi_def_vregs.insert(vreg);
-    }
+    multi_def_vregs.prepare_len(vreg_count);
+    super::slot_analysis::visit_multi_def_vregs_with_scratch(
+        function,
+        &mut scratch.multi_def_scratch,
+        |vreg| {
+            multi_def_vregs.insert(vreg);
+        },
+    );
     for slot in &function.local_storage_slots {
         if let LocalStorageSlotId::Spill { register } = slot.id {
             spill_referenced_vregs.insert(register);
@@ -2153,8 +2240,12 @@ pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
     let touched = &mut scratch.touched;
     touched.clear();
     touched.resize(block_count, false);
-    let flags_live_on_entry =
-        flags_live_on_entry_by_index(&function.blocks, index_by_id, nzcv_units);
+    let flags_live_on_entry = flags_live_on_entry_by_index(
+        &function.blocks,
+        index_by_id,
+        nzcv_units,
+        &mut scratch.flag_liveness,
+    );
     let param_subst = &mut scratch.param_subst;
     param_subst.clear();
     let live_before_branch = &mut scratch.live_before_branch;

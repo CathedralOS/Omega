@@ -21,7 +21,9 @@ pub(super) use super::cleanup_passes::{
     forward_split_store32_to_load64, fuse_compare_zero_branches, fuse_packed_reg_ops,
     pair_aarch64_packed_128_frame_transfers, split_x86_tbl_u8x16,
 };
+#[cfg(test)]
 pub(super) use super::scalar_immediates::fold_scalar_immediates;
+pub(super) use super::scalar_immediates::{ScalarImmScratch, fold_scalar_immediates_with_scratch};
 use super::strength_reduce::{
     compute_flags_live_on_entry, flags_dead_into_successors, spill_register_of_memory_access,
 };
@@ -920,6 +922,29 @@ fn can_transfer_work_between(
     true
 }
 
+#[derive(Default)]
+struct DseScratch {
+    active_slot_index: SlotMap<usize>,
+    candidate_slots: Vec<(LocalStorageSlotId, usize)>,
+    slot_has_store: Vec<bool>,
+    slot_endpoints_flat: Vec<(usize, usize)>,
+    flat_endpoints: Vec<usize>,
+    slot_base: SlotMap<CompressedSlotLayout>,
+    succ_offsets: Vec<usize>,
+    succ_targets: Vec<usize>,
+    id_to_idx: StampMap<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct CompressedSlotLayout {
+    bit_base: usize,
+    bit_len: usize,
+    byte_size: usize,
+    endpoints_start: usize,
+    endpoints_len: usize,
+}
+
+#[cfg(test)]
 pub(super) fn eliminate_dead_local_stores_cfg(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -929,6 +954,30 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     const_u64: &StampMap<usize>,
     protected_origin_insts: &StampSet,
 ) -> bool {
+    let mut scratch = DseScratch::default();
+    eliminate_dead_local_stores_cfg_with_scratch(
+        function,
+        slot_sizes,
+        local_slots,
+        frame_slot_ptr,
+        structural_edge_read_slots,
+        const_u64,
+        protected_origin_insts,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eliminate_dead_local_stores_cfg_with_scratch(
+    function: &mut SelectedFunction,
+    slot_sizes: &SlotMap<usize>,
+    local_slots: &FlatSet<LocalStorageSlotId>,
+    frame_slot_ptr: &StampMap<(FrameStorageSlotId, u32)>,
+    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
+    const_u64: &StampMap<usize>,
+    protected_origin_insts: &StampSet,
+    dse_scratch: &mut DseScratch,
+) -> bool {
     if local_slots.is_empty() || function.blocks.is_empty() {
         return false;
     }
@@ -936,11 +985,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
 
-    // Pre-pass: keep only non-escaping slots that actually have at least one
-    // removable store candidate, and collect exact access endpoints per slot
-    // for lossless coordinate compression of the liveness bitsets.
-    let mut active_slot_index: SlotMap<usize> = SlotMap::new();
-    let mut candidate_slots: Vec<(LocalStorageSlotId, usize)> = Vec::new();
+    let active_slot_index = &mut dse_scratch.active_slot_index;
+    active_slot_index.clear();
+    let candidate_slots = &mut dse_scratch.candidate_slots;
+    candidate_slots.clear();
     for &s in local_slots {
         let sz = slot_sizes.get(&s).copied().unwrap_or(0);
         if sz > 0 {
@@ -952,12 +1000,14 @@ pub(super) fn eliminate_dead_local_stores_cfg(
     if candidate_slots.is_empty() {
         return false;
     }
-    let mut slot_has_store = vec![false; candidate_slots.len()];
-    let mut slot_endpoints: Vec<Vec<usize>> = vec![Vec::new(); candidate_slots.len()];
+    let slot_has_store = &mut dse_scratch.slot_has_store;
+    slot_has_store.clear();
+    slot_has_store.resize(candidate_slots.len(), false);
+    let slot_endpoints_flat = &mut dse_scratch.slot_endpoints_flat;
+    slot_endpoints_flat.clear();
     let mut record_interval = |slot_idx: usize, lo: usize, hi: usize| {
-        let eps = &mut slot_endpoints[slot_idx];
-        eps.push(lo);
-        eps.push(hi);
+        slot_endpoints_flat.push((slot_idx, lo));
+        slot_endpoints_flat.push((slot_idx, hi));
     };
     let mut any_store_candidate = false;
     for block in &function.blocks {
@@ -1057,33 +1107,39 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         return false;
     }
 
-    #[derive(Clone, Copy)]
-    struct CompressedSlotLayout {
-        bit_base: usize,
-        bit_len: usize,
-        byte_size: usize,
-        endpoints_start: usize,
-        endpoints_len: usize,
+    for (slot_idx, &(_, sz)) in candidate_slots.iter().enumerate() {
+        if slot_has_store[slot_idx] {
+            slot_endpoints_flat.push((slot_idx, 0));
+            slot_endpoints_flat.push((slot_idx, sz));
+        }
     }
-    let mut slot_base: SlotMap<CompressedSlotLayout> = SlotMap::new();
-    let mut flat_endpoints: Vec<usize> = Vec::new();
+    slot_endpoints_flat.sort_unstable();
+    slot_endpoints_flat.dedup();
+
+    let slot_base = &mut dse_scratch.slot_base;
+    slot_base.clear();
+    let flat_endpoints = &mut dse_scratch.flat_endpoints;
+    flat_endpoints.clear();
     let mut total_bits = 0usize;
-    for (slot_idx, &(s, sz)) in candidate_slots.iter().enumerate() {
-        if !slot_has_store[slot_idx] {
-            continue;
-        }
-        let mut eps = std::mem::take(&mut slot_endpoints[slot_idx]);
-        eps.push(0);
-        eps.push(sz);
-        eps.sort_unstable();
-        eps.dedup();
-        let bit_len = eps.len().saturating_sub(1);
-        if bit_len == 0 {
-            continue;
-        }
+    let mut cursor = 0usize;
+    while cursor < slot_endpoints_flat.len() {
+        let slot_idx = slot_endpoints_flat[cursor].0;
         let endpoints_start = flat_endpoints.len();
-        let endpoints_len = eps.len();
-        flat_endpoints.extend_from_slice(&eps);
+        while cursor < slot_endpoints_flat.len() && slot_endpoints_flat[cursor].0 == slot_idx {
+            flat_endpoints.push(slot_endpoints_flat[cursor].1);
+            cursor += 1;
+        }
+        if !slot_has_store[slot_idx] {
+            flat_endpoints.truncate(endpoints_start);
+            continue;
+        }
+        let (s, sz) = candidate_slots[slot_idx];
+        let endpoints_len = flat_endpoints.len() - endpoints_start;
+        let bit_len = endpoints_len.saturating_sub(1);
+        if bit_len == 0 {
+            flat_endpoints.truncate(endpoints_start);
+            continue;
+        }
         slot_base.insert(
             s,
             CompressedSlotLayout {
@@ -1117,8 +1173,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
 
     let n = function.blocks.len();
     let words = total_bits.div_ceil(64);
-    let mut succ_offsets = Vec::with_capacity(n + 1);
-    let mut succ_targets = Vec::with_capacity(n * 2);
+    let succ_offsets = &mut dse_scratch.succ_offsets;
+    succ_offsets.clear();
+    let succ_targets = &mut dse_scratch.succ_targets;
+    succ_targets.clear();
     if n == 1 {
         let single_id = function.blocks[0].id;
         succ_offsets.push(0);
@@ -1129,7 +1187,8 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         }
         succ_offsets.push(succ_targets.len());
     } else {
-        let mut id_to_idx: StampMap<usize> = StampMap::new();
+        let id_to_idx = &mut dse_scratch.id_to_idx;
+        id_to_idx.clear();
         for (i, b) in function.blocks.iter().enumerate() {
             id_to_idx.insert(b.id.0, i);
         }
@@ -1333,8 +1392,8 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         solve_dead_store_liveness_worklist(
             n,
             words,
-            &succ_offsets,
-            &succ_targets,
+            succ_offsets,
+            succ_targets,
             &block_edge_reads,
             &block_gen,
             &block_not_kill,
@@ -2301,6 +2360,10 @@ pub(super) struct DceScratch {
     protected_def: Vec<u64>,
     protected_live_in: Vec<u64>,
     protected_live_out: Vec<u64>,
+    dse_scratch: DseScratch,
+    fptr_edges: Vec<(VirtualRegisterId, VirtualRegisterId, u32)>,
+    escaped_slots_buf: Vec<FrameStorageSlotId>,
+    et_accessed_slots: Vec<LocalStorageSlotId>,
 }
 
 #[cfg(test)]
@@ -2486,19 +2549,18 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     // any load with an additional kind of memory access (such as a seal).
     let plain_reads = &mut scratch.plain_reads;
     plain_reads.clear();
-    for access in &function.memory_accesses {
-        *plain_reads.get_or_insert_with(access.instruction.0, || true) &=
-            matches!(access.role, SelectedMemoryAccessRole::ReadPlace);
-    }
     let obligation_read_insts = &mut scratch.obligation_read_insts;
     obligation_read_insts.clear();
     let write_place_pairs = &mut scratch.write_place_pairs;
     write_place_pairs.clear();
+    let track_write_places = !view_places.is_empty();
     for access in &function.memory_accesses {
+        *plain_reads.get_or_insert_with(access.instruction.0, || true) &=
+            matches!(access.role, SelectedMemoryAccessRole::ReadPlace);
         if licm::is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction.0);
         }
-        if !view_places.is_empty() && matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
+        if track_write_places && matches!(access.role, SelectedMemoryAccessRole::WritePlace) {
             write_place_pairs.push((access.instruction, access.place));
         }
     }
@@ -2657,6 +2719,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     let mut need_ptr_rebuild = true;
     let mut need_dead_store_pass = true;
     let mut any_changed = false;
+    let mut may_have_et_binding = true;
     loop {
         let mut changed = false;
         let mut operands_changed = false;
@@ -2729,98 +2792,92 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         // Load64 / PackedLoad128 across stores to unrelated pointers and delete dead loads.
         if need_ptr_rebuild {
             frame_slot_ptr.clear();
-            let mut frame_slot_ptr_count = 0usize;
             if has_any_frame_address {
-                for _ in 0..4 {
-                    let prev_len = frame_slot_ptr_count;
-                    for block in &function.blocks {
-                        for inst in &block.instructions {
-                            #[allow(clippy::wildcard_enum_match_arm)]
-                            // Frame-pointer propagation tracks only FrameAddress, CopyI64, and AddressOffset.
-                            match &inst.kind {
-                                SelectedInstructionKind::FrameAddress { slot, byte_offset }
-                                    if inst.operands.len() == 1
-                                        && inst.operands[0].access
-                                            == RegisterOperandAccess::Def
-                                        && inst.operands[0].fixed_view.is_none()
-                                        && inst.operands[0].tied_to.is_none()
-                                        && !inst.operands[0].early_clobber
-                                        && inst.implicit_defs.is_empty() =>
-                                {
-                                    let dst = inst.operands[0].virtual_register;
-                                    if !is_multi_def(dst) {
-                                        if !frame_slot_ptr.contains_key(dst.0) {
-                                            frame_slot_ptr_count += 1;
-                                        }
-                                        frame_slot_ptr.insert(dst.0, (*slot, *byte_offset));
-                                    }
+                let fptr_edges = &mut scratch.fptr_edges;
+                fptr_edges.clear();
+                for block in &function.blocks {
+                    for inst in &block.instructions {
+                        #[allow(clippy::wildcard_enum_match_arm)]
+                        // Frame-pointer propagation tracks only FrameAddress, CopyI64, and AddressOffset.
+                        match &inst.kind {
+                            SelectedInstructionKind::FrameAddress { slot, byte_offset }
+                                if inst.operands.len() == 1
+                                    && inst.operands[0].access == RegisterOperandAccess::Def
+                                    && inst.operands[0].fixed_view.is_none()
+                                    && inst.operands[0].tied_to.is_none()
+                                    && !inst.operands[0].early_clobber
+                                    && inst.implicit_defs.is_empty() =>
+                            {
+                                let dst = inst.operands[0].virtual_register;
+                                if !is_multi_def(dst) {
+                                    frame_slot_ptr.insert(dst.0, (*slot, *byte_offset));
                                 }
-                                SelectedInstructionKind::CopyI64
-                                    if inst.operands.len() == 2
-                                        && inst.operands[0].access
-                                            == RegisterOperandAccess::Use
-                                        && inst.operands[1].access
-                                            == RegisterOperandAccess::Def
-                                        && inst.operands[0].fixed_view.is_none()
-                                        && inst.operands[1].fixed_view.is_none()
-                                        && inst.operands[0].tied_to.is_none()
-                                        && inst.operands[1].tied_to.is_none()
-                                        && !inst.operands[0].early_clobber
-                                        && !inst.operands[1].early_clobber
-                                        && inst.clobbers.is_empty()
-                                        && inst.implicit_defs.is_empty()
-                                        && inst.implicit_uses.is_empty() =>
-                                {
-                                    let dst = inst.operands[1].virtual_register;
-                                    if !is_multi_def(dst)
-                                        && let Some(&orig) =
-                                            frame_slot_ptr.get(inst.operands[0].virtual_register.0)
-                                    {
-                                        if !frame_slot_ptr.contains_key(dst.0) {
-                                            frame_slot_ptr_count += 1;
-                                        }
-                                        frame_slot_ptr.insert(dst.0, orig);
-                                    }
-                                }
-                                SelectedInstructionKind::AddressOffset { byte_offset }
-                                    if inst.operands.len() == 2
-                                        && inst.operands[0].access
-                                            == RegisterOperandAccess::Use
-                                        && inst.operands[1].access
-                                            == RegisterOperandAccess::Def
-                                        && inst.operands[0].fixed_view.is_none()
-                                        && inst.operands[1].fixed_view.is_none()
-                                        && inst.operands[0].tied_to.is_none()
-                                        && inst.operands[1].tied_to.is_none()
-                                        && !inst.operands[0].early_clobber
-                                        && !inst.operands[1].early_clobber
-                                        && inst.clobbers.is_empty()
-                                        && inst.implicit_defs.is_empty()
-                                        && inst.implicit_uses.is_empty() =>
-                                {
-                                    let dst = inst.operands[1].virtual_register;
-                                    if !is_multi_def(dst)
-                                        && let Some(&(slot, off)) =
-                                            frame_slot_ptr.get(inst.operands[0].virtual_register.0)
-                                        && let Some(sum) = off.checked_add(*byte_offset)
-                                    {
-                                        if !frame_slot_ptr.contains_key(dst.0) {
-                                            frame_slot_ptr_count += 1;
-                                        }
-                                        frame_slot_ptr.insert(dst.0, (slot, sum));
-                                    }
-                                }
-                                _ => {}
                             }
+                            SelectedInstructionKind::CopyI64
+                                if inst.operands.len() == 2
+                                    && inst.operands[0].access == RegisterOperandAccess::Use
+                                    && inst.operands[1].access == RegisterOperandAccess::Def
+                                    && inst.operands[0].fixed_view.is_none()
+                                    && inst.operands[1].fixed_view.is_none()
+                                    && inst.operands[0].tied_to.is_none()
+                                    && inst.operands[1].tied_to.is_none()
+                                    && !inst.operands[0].early_clobber
+                                    && !inst.operands[1].early_clobber
+                                    && inst.clobbers.is_empty()
+                                    && inst.implicit_defs.is_empty()
+                                    && inst.implicit_uses.is_empty() =>
+                            {
+                                let dst = inst.operands[1].virtual_register;
+                                if !is_multi_def(dst) {
+                                    fptr_edges.push((inst.operands[0].virtual_register, dst, 0));
+                                }
+                            }
+                            SelectedInstructionKind::AddressOffset { byte_offset }
+                                if inst.operands.len() == 2
+                                    && inst.operands[0].access == RegisterOperandAccess::Use
+                                    && inst.operands[1].access == RegisterOperandAccess::Def
+                                    && inst.operands[0].fixed_view.is_none()
+                                    && inst.operands[1].fixed_view.is_none()
+                                    && inst.operands[0].tied_to.is_none()
+                                    && inst.operands[1].tied_to.is_none()
+                                    && !inst.operands[0].early_clobber
+                                    && !inst.operands[1].early_clobber
+                                    && inst.clobbers.is_empty()
+                                    && inst.implicit_defs.is_empty()
+                                    && inst.implicit_uses.is_empty() =>
+                            {
+                                let dst = inst.operands[1].virtual_register;
+                                if !is_multi_def(dst) {
+                                    fptr_edges.push((
+                                        inst.operands[0].virtual_register,
+                                        dst,
+                                        *byte_offset,
+                                    ));
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    if frame_slot_ptr_count == prev_len {
+                }
+                for _ in 0..4 {
+                    let mut added = false;
+                    for &(src, dst, add_off) in fptr_edges.iter() {
+                        if let Some(&(slot, base_off)) = frame_slot_ptr.get(src.0)
+                            && let Some(sum) = base_off.checked_add(add_off)
+                            && !frame_slot_ptr.contains_key(dst.0)
+                        {
+                            frame_slot_ptr.insert(dst.0, (slot, sum));
+                            added = true;
+                        }
+                    }
+                    if !added {
                         break;
                     }
                 }
             }
         }
-        let mut escaped_slots_buf: Vec<FrameStorageSlotId> = Vec::new();
+        let escaped_slots_buf = &mut scratch.escaped_slots_buf;
+        escaped_slots_buf.clear();
         for block in &function.blocks {
             if has_any_frame_address {
                 for inst in &block.instructions {
@@ -2892,7 +2949,16 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                 }
             }
         }
-        let escaped_slots: FlatSet<FrameStorageSlotId> = escaped_slots_buf.into_iter().collect();
+        if escaped_slots_buf.len() > 1 {
+            if !escaped_slots_buf.is_sorted() {
+                escaped_slots_buf.sort_unstable();
+            }
+            escaped_slots_buf.dedup();
+        }
+        let escaped_slots_slice = escaped_slots_buf.as_slice();
+        let is_escaped_slot = |slot: &FrameStorageSlotId| -> bool {
+            !escaped_slots_slice.is_empty() && escaped_slots_slice.binary_search(slot).is_ok()
+        };
 
         // Compute exact live-out sets for `fixed_entry_vregs` (excluding hard operand-fixed
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
@@ -3374,7 +3440,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         .first()
                         .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
                     {
-                        if escaped_slots.contains(&slot) {
+                        if is_escaped_slot(&slot) {
                             known_ptr_loads.clear();
                         }
                         if let Some(total_off) = base_off.checked_add(byte_offset) {
@@ -3398,10 +3464,14 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 }
                             }
                         } else {
-                            known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            if !known_frame_loads.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            }
                         }
                     } else {
-                        known_frame_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                        if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
+                            known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                        }
                         if let Some(address) = inst.operands.first()
                             && address.access == RegisterOperandAccess::Use
                         {
@@ -3427,10 +3497,12 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
                     }
                 } else if let SelectedInstructionKind::Store64 { slot, byte_offset } = inst.kind {
-                    known_frame_loads.retain(|&(s, o, lw), _| {
-                        s != slot || disjoint_frame_range(o, lw, byte_offset, 8)
-                    });
-                    if escaped_slots.contains(&slot) {
+                    if !known_frame_loads.is_empty() {
+                        known_frame_loads.retain(|&(s, o, lw), _| {
+                            s != slot || disjoint_frame_range(o, lw, byte_offset, 8)
+                        });
+                    }
+                    if is_escaped_slot(&slot) {
                         known_ptr_loads.clear();
                     }
                     if allow_store_forwarding
@@ -3449,8 +3521,10 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
                     }
                 } else if let Some((slot, true, ..)) = direct_frame_access(&inst.kind) {
-                    known_frame_loads.retain(|&(s, _, _), _| s != slot);
-                    if escaped_slots.contains(&slot) {
+                    if !known_frame_loads.is_empty() {
+                        known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                    }
+                    if is_escaped_slot(&slot) {
                         known_ptr_loads.clear();
                     }
                     if !write_place_pairs.is_empty() && !known_view_loads.is_empty() {
@@ -3477,13 +3551,17 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 s != slot || disjoint_frame_range(o, lw, total_off, w32)
                             });
                         } else {
-                            known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            if !known_frame_loads.is_empty() {
+                                known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                            }
                         }
-                        if escaped_slots.contains(&slot) {
+                        if is_escaped_slot(&slot) {
                             known_ptr_loads.clear();
                         }
                     } else {
-                        known_frame_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                        if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
+                            known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                        }
                         known_ptr_loads.clear();
                     }
                     if let Some(info) = ptr_info.as_ref()
@@ -3503,12 +3581,16 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         .get(spec.in_count)
                         .and_then(|o| frame_slot_ptr.get(o.virtual_register.0))
                     {
-                        known_frame_loads.retain(|&(s, _, _), _| s != slot);
-                        if escaped_slots.contains(&slot) {
+                        if !known_frame_loads.is_empty() {
+                            known_frame_loads.retain(|&(s, _, _), _| s != slot);
+                        }
+                        if is_escaped_slot(&slot) {
                             known_ptr_loads.clear();
                         }
                     } else {
-                        known_frame_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
+                        if !known_frame_loads.is_empty() && !escaped_slots_slice.is_empty() {
+                            known_frame_loads.retain(|&(s, _, _), _| !is_escaped_slot(&s));
+                        }
                         known_ptr_loads.clear();
                     }
                     if let Some(info) = ptr_info.as_ref()
@@ -3887,7 +3969,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
             need_dead_store_pass = false;
             if !slot_sizes.is_empty() {
                 collect_const_u64_into(function, is_multi_def, const_u64);
-                if eliminate_dead_local_stores_cfg(
+                if eliminate_dead_local_stores_cfg_with_scratch(
                     function,
                     slot_sizes,
                     non_escaping_slots,
@@ -3895,6 +3977,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                     structural_edge_read_slots,
                     const_u64,
                     protected_origin_insts,
+                    &mut scratch.dse_scratch,
                 ) {
                     changed = true;
                 }
@@ -3910,13 +3993,19 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                 }
             }
         }
-        if slot_analysis::clear_dead_edge_transfer_structural_bindings(
-            function,
-            non_escaping_slots,
-            frame_slot_ptr,
-        ) {
-            changed = true;
-            need_dead_store_pass = true;
+        if may_have_et_binding {
+            let (et_changed, has_active) =
+                slot_analysis::clear_dead_edge_transfer_structural_bindings_with_scratch(
+                    function,
+                    non_escaping_slots,
+                    frame_slot_ptr,
+                    &mut scratch.et_accessed_slots,
+                );
+            may_have_et_binding = has_active;
+            if et_changed {
+                changed = true;
+                need_dead_store_pass = true;
+            }
         }
 
         if changed {

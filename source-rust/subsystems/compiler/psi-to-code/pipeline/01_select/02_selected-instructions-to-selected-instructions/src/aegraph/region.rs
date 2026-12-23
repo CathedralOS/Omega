@@ -51,6 +51,10 @@ pub(super) struct RegionScratch {
     pub(super) root_classes: Vec<EClassId>, // Canonical e-classes corresponding 1:1 with `live_out_vregs`.
     pub(super) region_live_units: Vec<RegisterUnitId>, // Implicit physical units live across this region (e.g. flags).
     egraph: AeGraph, // Recycled per-region e-graph arena (zero allocs after warmup).
+    saturate_scratch: rewrites::SaturateScratch,
+    dp_scratch: dp_extract::DpScratch,
+    dp_schedule: Vec<EClassId>,
+    dp_emitted: Vec<bool>,
     class_sched_pos: Vec<u32>,
     primary_root_for_class: Vec<Option<(VirtualRegisterId, usize)>>,
     preserved_orig_pos: Vec<bool>,
@@ -77,6 +81,10 @@ impl RegionScratch {
             root_classes: Vec::new(),
             region_live_units: Vec::new(),
             egraph: AeGraph::empty(),
+            saturate_scratch: rewrites::SaturateScratch::default(),
+            dp_scratch: dp_extract::DpScratch::default(),
+            dp_schedule: Vec::new(),
+            dp_emitted: Vec::new(),
             class_sched_pos: Vec::new(),
             primary_root_for_class: Vec::new(),
             preserved_orig_pos: Vec::new(),
@@ -275,6 +283,10 @@ pub(super) fn optimize_pure_region_with_lanes(
     let est_nodes = region.len().saturating_mul(2).max(16);
     let mut eg = std::mem::replace(&mut scratch.egraph, AeGraph::empty());
     eg.reset_for(est_nodes);
+    let mut saturate_scratch_slot = std::mem::take(&mut scratch.saturate_scratch);
+    let mut dp_scratch_slot = std::mem::take(&mut scratch.dp_scratch);
+    let mut dp_schedule_slot = std::mem::take(&mut scratch.dp_schedule);
+    let mut dp_emitted_slot = std::mem::take(&mut scratch.dp_emitted);
     let mut class_sched_pos_slot = std::mem::take(&mut scratch.class_sched_pos);
     let mut primary_root_slot = std::mem::take(&mut scratch.primary_root_for_class);
     let result = (|| -> Option<(Vec<SelectedInstruction>, i64)> {
@@ -849,7 +861,33 @@ pub(super) fn optimize_pure_region_with_lanes(
         }
 
         let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
-        rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
+        let pre_sat_nodes = eg.node_count();
+        let sat_changed = rewrites::saturate_with_scratch(
+            &mut eg,
+            caps,
+            MAX_SATURATION_ITERS,
+            &mut saturate_scratch_slot,
+        );
+        #[cfg(all(
+            not(feature = "dag-bytes"),
+            not(feature = "dag-profile"),
+            not(feature = "dag-trial")
+        ))]
+        if region.len() == 1
+            && !sat_changed
+            && eg.node_count() == pre_sat_nodes
+            && eg.all_canonical()
+            && scratch.live_out_vregs.len() == 1
+        {
+            let root_raw = scratch.vreg_to_class[scratch.live_out_vregs[0].0.0 as usize];
+            if root_raw != NO_REGION_POS {
+                let root_class = EClassId(root_raw);
+                if eg.class_nodes(root_class).len() == 1 && eg.const_val(root_class).is_none() {
+                    return None;
+                }
+            }
+        }
+        let _ = (pre_sat_nodes, sat_changed);
         #[cfg(feature = "dag-bytes")]
         if let Some(capture) = capture.as_deref_mut() {
             capture
@@ -869,7 +907,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                 eg.find_const(EClassId(raw))
             }));
         let mut prices = std::cell::RefCell::new(byte_cost::RegionPrices::default());
-        let dp = DpExtraction::solve_legal_roots_with_exact_preference(
+        let dp = DpExtraction::solve_legal_roots_with_exact_preference_and_scratch(
             &eg,
             model,
             &scratch.root_classes,
@@ -895,11 +933,17 @@ pub(super) fn optimize_pure_region_with_lanes(
                 }
                 !has_exact_entry
             },
+            &mut dp_scratch_slot,
         )?;
-        let schedule = dp.schedule_roots(&eg, &scratch.root_classes);
+        let schedule = dp.schedule_roots_into(
+            &eg,
+            &scratch.root_classes,
+            &mut dp_schedule_slot,
+            &mut dp_emitted_slot,
+        );
         #[cfg(feature = "dag-profile")]
         if let Some(profile) = profile {
-            if profile.record(&eg, model, &scratch.root_classes, &dp, &schedule) {
+            if profile.record(&eg, model, &scratch.root_classes, &dp, schedule) {
                 return None;
             }
             if model.arch == Architecture::Aarch64 && schedule_oracle::enabled() {
@@ -941,7 +985,7 @@ pub(super) fn optimize_pure_region_with_lanes(
         }
         #[cfg(feature = "dag-bytes")]
         if let Some(capture) = capture.as_deref_mut() {
-            capture.record(&eg, model, &dp, &schedule, emit_rows, scratch);
+            capture.record(&eg, model, &dp, schedule, emit_rows, scratch);
         }
         let class_count = eg.class_count();
         let class_sched_pos = &mut class_sched_pos_slot;
@@ -1052,7 +1096,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                 model.search,
                 &eg,
                 &dp,
-                &schedule,
+                schedule,
                 &scratch.live_out_vregs,
                 &scratch.root_classes,
                 model.arch,
@@ -1096,7 +1140,10 @@ pub(super) fn optimize_pure_region_with_lanes(
         let mut new_cycles: u32 = 0;
         let mut new_inst_count: usize = 0;
         let original_cost_count = scratch.simd_costs.len();
-        for &class in direct.as_ref().map_or(&schedule, |plan| &plan.order) {
+        for &class in direct
+            .as_ref()
+            .map_or(schedule, |plan| plan.order.as_slice())
+        {
             let node = eg.node(dp.class_cost(&eg, class)?.best_node);
             if matches!(node, ENode::External(_) | ENode::ExternalVec(_)) {
                 continue;
@@ -1223,7 +1270,7 @@ pub(super) fn optimize_pure_region_with_lanes(
 
         for &c in direct
             .as_ref()
-            .map_or(&schedule, |placement| &placement.order)
+            .map_or(schedule, |placement| placement.order.as_slice())
         {
             let root = eg.find_const(c);
             let cost = dp.class_cost(&eg, root)?;
@@ -1572,7 +1619,7 @@ pub(super) fn optimize_pure_region_with_lanes(
                 &mut scratch.peak_rem_uses,
                 &mut scratch.peak_live,
             );
-            schedule_peak_live_regs(&eg, &dp, &schedule, &scratch.root_classes) < old_peak
+            schedule_peak_live_regs(&eg, &dp, schedule, &scratch.root_classes) < old_peak
         };
         let lowered_bool_select = region.len() == 1
             && emitted.len() == 1
@@ -1609,6 +1656,10 @@ pub(super) fn optimize_pure_region_with_lanes(
         Some((emitted, i64::from(baseline_cycles) - i64::from(new_cycles)))
     })();
     scratch.egraph = eg;
+    scratch.saturate_scratch = saturate_scratch_slot;
+    scratch.dp_scratch = dp_scratch_slot;
+    scratch.dp_schedule = dp_schedule_slot;
+    scratch.dp_emitted = dp_emitted_slot;
     scratch.class_sched_pos = class_sched_pos_slot;
     scratch.primary_root_for_class = primary_root_slot;
     result

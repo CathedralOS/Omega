@@ -81,7 +81,7 @@ impl StructuralRewrite {
 
     fn apply(
         self,
-        functions: &mut Vec<SelectedFunction>,
+        #[allow(clippy::ptr_arg)] functions: &mut Vec<SelectedFunction>,
         contracts: &selected_instructions::SelectedProgramContracts,
         _entry: semantic_vocabulary::MachineId,
         budget: optimization_core::OptimizationWorkBudget,
@@ -165,25 +165,12 @@ impl StructuralRewrite {
                     };
                 // Entry facts are frozen before any body changes. Indexed mutable slots
                 // preserve the correspondence with entries and the publication order.
-                let changed: Vec<semantic_vocabulary::MachineId> =
-                    if functions.len() > 1 && worker_budget::current_workers() > 1 {
-                        use worker_budget::prelude::*;
-                        functions
-                            .par_iter_mut()
-                            .enumerate()
-                            .map_init(contexts, optimize)
-                            .collect::<Vec<_>>()
-                            .into_iter()
-                            .flatten()
-                            .collect()
-                    } else {
-                        let mut machines = contexts();
-                        functions
-                            .iter_mut()
-                            .enumerate()
-                            .filter_map(|item| optimize(&mut machines, item))
-                            .collect()
-                    };
+                let mut machines = contexts();
+                let changed: Vec<semantic_vocabulary::MachineId> = functions
+                    .iter_mut()
+                    .enumerate()
+                    .filter_map(|item| optimize(&mut machines, item))
+                    .collect();
                 Ok((Vec::new(), Vec::new(), Some(changed)))
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
@@ -381,25 +368,12 @@ pub(crate) fn run_structural_rewrites_in_place(
                 (after != Some(before)).then_some(*machine)
             };
             let mut changed: Vec<semantic_vocabulary::MachineId> =
-                if range_snapshots.len() > 1 && worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    range_snapshots
-                        .par_iter()
-                        .filter_map(check_snapshot)
-                        .collect()
-                } else {
-                    range_snapshots.iter().filter_map(check_snapshot).collect()
-                };
+                range_snapshots.iter().filter_map(check_snapshot).collect();
             if !changed.is_empty() {
                 changed.sort_unstable();
                 contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));
             }
-            if range_snapshots.len() > 1 && worker_budget::current_workers() > 1 {
-                use worker_budget::prelude::*;
-                range_snapshots.into_par_iter().for_each(drop);
-            } else {
-                drop(range_snapshots);
-            }
+            drop(range_snapshots);
         }
         if !inlined_callees.is_empty() {
             contracts = Arc::new(contracts.with_inlined_callees(inlined_callees));

@@ -2295,6 +2295,17 @@ pub(crate) fn fold_constant_branches(
                 .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
     });
 
+    // Early-exit when no `MaterializeI64` exists (zero table allocs or CFG/liveness scans).
+    let has_materialize = function.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|inst| matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. }))
+    });
+    if !has_materialize {
+        return false;
+    }
+
     // Exclude any register defined at entry, pinned to a fixed view, or defined
     // on any successor edge from global single-def constant tracking.
     let mut non_global_const: StampSet = StampSet::new();

@@ -417,6 +417,19 @@ pub(crate) struct DpExtraction {
     pressure_overrode_bytes: bool,
 }
 
+/// Reusable scratch buffers hoisted across pure regions to eliminate per-region
+/// topological-sort, price, reachability, and schedule heap allocations.
+#[derive(Default)]
+pub(crate) struct DpScratch {
+    topo_state: Vec<u8>,
+    topo_stack: Vec<(EClassId, usize)>,
+    order: Vec<EClassId>,
+    prices: Vec<u32>,
+    reachable: Vec<bool>,
+    shared: Vec<bool>,
+    last_parent: Vec<Option<EClassId>>,
+}
+
 // No choice (None), priced extraction (Some), or a recorded fallback.
 pub(super) type ExtractionRoute = Result<Option<u8>, &'static str>;
 
@@ -459,6 +472,7 @@ impl DpExtraction {
 
     /// Rank only existing legal alternatives, breaking equal-cost ties in favor
     /// of alternatives that preserve checked exact arithmetic (`preserves_exact`).
+    #[cfg(test)]
     pub(crate) fn solve_legal_roots_with_exact_preference(
         eg: &AeGraph,
         model: &TargetCostModel,
@@ -467,8 +481,29 @@ impl DpExtraction {
         price: impl Fn(ENode) -> Option<u32>,
         preserves_exact: impl Fn(EClassId, ENode) -> bool,
     ) -> Option<Self> {
+        let mut scratch = DpScratch::default();
+        Self::solve_legal_roots_with_exact_preference_and_scratch(
+            eg,
+            model,
+            roots,
+            can_emit,
+            price,
+            preserves_exact,
+            &mut scratch,
+        )
+    }
+
+    pub(crate) fn solve_legal_roots_with_exact_preference_and_scratch(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
+        preserves_exact: impl Fn(EClassId, ENode) -> bool,
+        scratch: &mut DpScratch,
+    ) -> Option<Self> {
         let mut route = Err("no_legal_plan");
-        let result = Self::solve_recorded_with_exact_preference(
+        let result = Self::solve_recorded_with_exact_preference_and_scratch(
             eg,
             model,
             roots,
@@ -476,6 +511,7 @@ impl DpExtraction {
             price,
             preserves_exact,
             model.search.exact.then_some(&mut route),
+            scratch,
         );
         {
             if model.search.exact {
@@ -532,6 +568,7 @@ impl DpExtraction {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn solve_recorded_with_exact_preference(
         eg: &AeGraph,
         model: &TargetCostModel,
@@ -539,14 +576,41 @@ impl DpExtraction {
         can_emit: impl Fn(ENode) -> bool,
         price: impl Fn(ENode) -> Option<u32>,
         preserves_exact: impl Fn(EClassId, ENode) -> bool,
-        mut route: Option<&mut ExtractionRoute>,
+        route: Option<&mut ExtractionRoute>,
     ) -> Option<Self> {
-        let order = eg.topological_order();
+        let mut scratch = DpScratch::default();
+        Self::solve_recorded_with_exact_preference_and_scratch(
+            eg,
+            model,
+            roots,
+            can_emit,
+            price,
+            preserves_exact,
+            route,
+            &mut scratch,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn solve_recorded_with_exact_preference_and_scratch(
+        eg: &AeGraph,
+        model: &TargetCostModel,
+        roots: &[EClassId],
+        can_emit: impl Fn(ENode) -> bool,
+        price: impl Fn(ENode) -> Option<u32>,
+        preserves_exact: impl Fn(EClassId, ENode) -> bool,
+        mut route: Option<&mut ExtractionRoute>,
+        scratch: &mut DpScratch,
+    ) -> Option<Self> {
+        eg.topological_order_into(
+            &mut scratch.topo_state,
+            &mut scratch.topo_stack,
+            &mut scratch.order,
+        );
+        let order = &scratch.order;
         let competing = order.iter().any(|&class| eg.class_nodes(class).len() > 1);
-        // A single unknown price prevents a consistent comparison. In that
-        // case the empty table keeps the existing latency objective for the
-        // whole solve. Never remove an alternative because its cost is unknown.
-        let mut prices = Vec::new();
+        let prices = &mut scratch.prices;
+        prices.clear();
         if competing {
             for &node_id in order.iter().flat_map(|&class| eg.class_nodes(class)) {
                 let node = eg.node(node_id);
@@ -567,20 +631,16 @@ impl DpExtraction {
         let tree = Self::solve_ordered(
             eg,
             model,
-            &order,
+            order,
             &[],
             &can_emit,
-            &prices,
+            prices,
             &preserves_exact,
             &[],
         );
-        // A schedule omits classes with no cover. Reject incomplete plans
-        // before comparing costs or recording a partial schedule.
         for &root in roots {
             tree.class_cost(eg, root)?;
         }
-        // With only one encoding per value there is nothing to choose, even
-        // for a DAG. A single output, on the other hand, can hide a diamond.
         if roots.is_empty() || !competing {
             if let Some(report) = route {
                 *report = Ok(None);
@@ -593,9 +653,16 @@ impl DpExtraction {
         {
             *report = Err("unknown_price");
         }
-        let mut reachable = vec![false; eg.class_count()];
-        let mut shared = vec![false; eg.class_count()];
-        let mut last_parent = vec![None; eg.class_count()];
+        let class_count = eg.class_count();
+        let reachable = &mut scratch.reachable;
+        reachable.clear();
+        reachable.resize(class_count, false);
+        let shared = &mut scratch.shared;
+        shared.clear();
+        shared.resize(class_count, false);
+        let last_parent = &mut scratch.last_parent;
+        last_parent.clear();
+        last_parent.resize(class_count, None);
         for &root in roots {
             reachable[eg.find_const(root).0 as usize] = true;
         }
@@ -652,26 +719,26 @@ impl DpExtraction {
             bounded::extract(
                 eg,
                 roots,
-                &order,
+                order,
                 &tree,
-                &reachable,
+                reachable,
                 &can_emit,
-                &prices,
+                prices,
                 model.search.extended,
             )
         });
         let proposal = Self::solve_ordered(
             eg,
             model,
-            &order,
-            &shared,
+            order,
+            shared,
             &can_emit,
-            &prices,
+            prices,
             &preserves_exact,
             &[],
         );
-        let tree_score = tree.forest_score(eg, model, roots, &prices, &preserves_exact);
-        let proposal_score = proposal.forest_score(eg, model, roots, &prices, &preserves_exact);
+        let tree_score = tree.forest_score(eg, model, roots, prices, &preserves_exact);
+        let proposal_score = proposal.forest_score(eg, model, roots, prices, &preserves_exact);
         let (mut winner, mut score) = if proposal_score < tree_score {
             (proposal, proposal_score)
         } else {
@@ -711,14 +778,14 @@ impl DpExtraction {
                 let reuse = Self::solve_ordered(
                     eg,
                     model,
-                    &order,
+                    order,
                     available,
                     &can_emit,
-                    &prices,
+                    prices,
                     &preserves_exact,
                     &[],
                 );
-                let reuse_score = reuse.forest_score(eg, model, roots, &prices, &preserves_exact);
+                let reuse_score = reuse.forest_score(eg, model, roots, prices, &preserves_exact);
                 if reuse_score < score {
                     winner = reuse;
                     score = reuse_score;
@@ -741,15 +808,15 @@ impl DpExtraction {
                     let outputs = Self::solve_ordered(
                         eg,
                         model,
-                        &order,
-                        &reachable,
+                        order,
+                        reachable,
                         &can_emit,
-                        &prices,
+                        prices,
                         &preserves_exact,
                         &[],
                     );
                     let output_score =
-                        outputs.forest_score(eg, model, roots, &prices, &preserves_exact);
+                        outputs.forest_score(eg, model, roots, prices, &preserves_exact);
                     if output_score < score {
                         winner = outputs;
                         score = output_score;
@@ -777,15 +844,15 @@ impl DpExtraction {
                         let candidate = Self::solve_ordered(
                             eg,
                             model,
-                            &order,
+                            order,
                             &[],
                             &can_emit,
-                            &prices,
+                            prices,
                             &preserves_exact,
                             &plan.selected,
                         );
                         let actual =
-                            candidate.forest_score(eg, model, roots, &prices, &preserves_exact);
+                            candidate.forest_score(eg, model, roots, prices, &preserves_exact);
                         if actual.bytes != plan.bytes {
                             *report = Err("reconstruction");
                         } else if actual < score {
@@ -1042,25 +1109,39 @@ impl DpExtraction {
     /// ordering children of each node by descending `regs_needed` (classic
     /// Sethi-Ullman ordering) and sharing DAG nodes across roots.
     pub(crate) fn schedule_roots(&self, eg: &AeGraph, roots: &[EClassId]) -> Vec<EClassId> {
+        let mut schedule = Vec::new();
+        let mut emitted = Vec::new();
+        self.schedule_roots_into(eg, roots, &mut schedule, &mut emitted);
+        schedule
+    }
+
+    pub(crate) fn schedule_roots_into<'a>(
+        &self,
+        eg: &AeGraph,
+        roots: &[EClassId],
+        schedule: &'a mut Vec<EClassId>,
+        emitted: &mut Vec<bool>,
+    ) -> &'a [EClassId] {
+        schedule.clear();
         if roots.is_empty() {
-            return Vec::new();
+            return schedule.as_slice();
         }
         let class_count = eg.class_count();
-        let mut schedule = Vec::with_capacity(class_count);
         if class_count <= 64 {
             let mut emitted_mask = 0u64;
             for &root in roots {
                 let canon = eg.find_const(root);
-                self.emit_recursive_small(eg, canon, &mut emitted_mask, &mut schedule);
+                self.emit_recursive_small(eg, canon, &mut emitted_mask, schedule);
             }
-            return schedule;
+            return schedule.as_slice();
         }
-        let mut emitted = vec![false; class_count];
+        emitted.clear();
+        emitted.resize(class_count, false);
         for &root in roots {
             let canon = eg.find_const(root);
-            self.emit_recursive(eg, canon, &mut emitted, &mut schedule);
+            self.emit_recursive(eg, canon, emitted, schedule);
         }
-        schedule
+        schedule.as_slice()
     }
 
     fn ordered_children(&self, eg: &AeGraph, node: ENode) -> ([(EClassId, u16); 3], usize) {

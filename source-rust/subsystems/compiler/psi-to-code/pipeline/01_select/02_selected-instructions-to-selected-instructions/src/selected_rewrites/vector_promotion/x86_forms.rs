@@ -23,17 +23,9 @@ pub(crate) fn select_x86_forms(
         return Ok(false);
     }
     let function_refs: Vec<_> = plan.functions.iter().collect();
-    let parallel = function_refs.len() > 1 && worker_budget::current_workers() > 1;
-    let has_any_candidate = if parallel {
-        use worker_budget::prelude::*;
-        function_refs
-            .par_iter()
-            .any(|function| has_x86_form_candidate(function))
-    } else {
-        function_refs
-            .iter()
-            .any(|function| has_x86_form_candidate(function))
-    };
+    let has_any_candidate = function_refs
+        .iter()
+        .any(|function| has_x86_form_candidate(function));
     if !has_any_candidate {
         return Ok(false);
     }
@@ -61,27 +53,12 @@ pub(crate) fn select_x86_forms(
             });
             needs_edit.then_some((index, entry))
         };
-    let to_edit: Vec<(usize, target::X86FeatureSet)> = if parallel {
-        use worker_budget::prelude::*;
-        entries
-            .par_iter()
-            .enumerate()
-            .map_init(
-                || super::MachineContexts::new(&contracts, environment),
-                check_needs_edit,
-            )
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect()
-    } else {
-        let mut machines = super::MachineContexts::new(&contracts, environment);
-        entries
-            .iter()
-            .enumerate()
-            .filter_map(|pair| check_needs_edit(&mut machines, pair))
-            .collect()
-    };
+    let mut machines = super::MachineContexts::new(&contracts, environment);
+    let to_edit: Vec<(usize, target::X86FeatureSet)> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|pair| check_needs_edit(&mut machines, pair))
+        .collect();
     if to_edit.is_empty() {
         return Ok(false);
     }
@@ -112,13 +89,7 @@ pub(crate) fn select_x86_forms_in_place(
     if environment.target().architecture != Architecture::X86_64 || functions.is_empty() {
         return Ok(false);
     }
-    let parallel = functions.len() > 1 && worker_budget::current_workers() > 1;
-    let has_any_candidate = if parallel {
-        use worker_budget::prelude::*;
-        functions.par_iter().any(has_x86_form_candidate)
-    } else {
-        functions.iter().any(has_x86_form_candidate)
-    };
+    let has_any_candidate = functions.iter().any(has_x86_form_candidate);
     if !has_any_candidate {
         return Ok(false);
     }
@@ -147,30 +118,15 @@ pub(crate) fn select_x86_forms_in_place(
             Ok(None)
         }
     };
-    let mut changed: Vec<semantic_vocabulary::MachineId> = if parallel {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter_mut()
-            .zip(entries.par_iter())
-            .map_init(
-                || super::MachineContexts::new(&contracts_ref, environment),
-                run,
-            )
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect()
-    } else {
-        let mut machines = super::MachineContexts::new(&contracts_ref, environment);
-        functions
-            .iter_mut()
-            .zip(entries.iter())
-            .map(|item| run(&mut machines, item))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect()
-    };
+    let mut machines = super::MachineContexts::new(&contracts_ref, environment);
+    let mut changed: Vec<semantic_vocabulary::MachineId> = functions
+        .iter_mut()
+        .zip(entries.iter())
+        .map(|item| run(&mut machines, item))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     if !changed.is_empty() && !contracts.all_selected_value_ranges().is_empty() {
         changed.sort_unstable();
         *contracts = Arc::new(contracts.without_selected_value_ranges_for(&changed));

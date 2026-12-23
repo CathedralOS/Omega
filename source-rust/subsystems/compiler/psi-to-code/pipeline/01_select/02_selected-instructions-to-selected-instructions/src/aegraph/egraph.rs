@@ -1398,6 +1398,21 @@ impl AeGraph {
         self.parent.len()
     }
 
+    /// Number of allocated e-nodes in the graph.
+    #[inline]
+    pub(crate) fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Returns `true` iff no e-classes have been unioned.
+    #[inline]
+    pub(crate) fn all_canonical(&self) -> bool {
+        self.parent
+            .iter()
+            .enumerate()
+            .all(|(idx, &par)| par as usize == idx)
+    }
+
     /// Canonical representative of `id` with path compression.
     #[inline]
     pub(crate) fn find(&mut self, id: EClassId) -> EClassId {
@@ -1834,6 +1849,7 @@ impl AeGraph {
 
     /// Computes a bottom-up topological order of all canonical e-classes
     /// (children always appear before parents).
+    #[cfg(any(test, feature = "dag-profile"))]
     pub(crate) fn topological_order(&self) -> Vec<EClassId> {
         let n = self.parent.len();
         let mut state = Vec::with_capacity(n);

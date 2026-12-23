@@ -423,18 +423,9 @@ pub(super) fn promote_with_entries(
         }
         Ok(())
     };
-    if functions.len() > 1 && worker_budget::current_workers() > 1 {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter_mut()
-            .zip(entries.par_iter())
-            .map_init(|| MachineContexts::new(contracts, environment), run)
-            .collect::<Result<Vec<()>, StructuralRewriteError>>()?;
-    } else {
-        let mut machines = MachineContexts::new(contracts, environment);
-        for item in functions.iter_mut().zip(entries.iter()) {
-            run(&mut machines, item)?;
-        }
+    let mut machines = MachineContexts::new(contracts, environment);
+    for item in functions.iter_mut().zip(entries.iter()) {
+        run(&mut machines, item)?;
     }
     Ok(())
 }
