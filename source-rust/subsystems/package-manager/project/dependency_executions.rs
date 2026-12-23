@@ -178,7 +178,12 @@ impl SourceHost<'_, '_> {
             existing.cmp(&identity)
         }) {
             Ok(slot) => self.settled_by_identity[slot].1 = index,
-            Err(slot) => self.settled_by_identity.insert(slot, (identity, index)),
+            Err(slot) => {
+                self.settled_by_identity.push((identity, index));
+                if slot + 1 < self.settled_by_identity.len() {
+                    self.settled_by_identity[slot..].rotate_right(1);
+                }
+            }
         }
         Ok(index)
     }
@@ -209,5 +214,132 @@ mod tests {
         assert!(first.matches(&issued.clone()));
         assert!(!first.matches(&second));
         assert!(!first.matches(&Default::default()));
+    }
+}
+
+pub(super) enum SettledRef {
+    Settled(usize),
+    Deferred(usize),
+}
+
+pub(super) struct DeferredSettlement {
+    pub(super) source: AcquiredBuildSource,
+    pub(super) declaration: DeclaredBuildSource,
+    pub(super) registrations: Vec<SettledRegistration>,
+    pub(super) stage: Option<project_build::ReturnedPlanningStage>,
+    pub(super) allow_pre_execute: bool,
+    pub(super) promoted: Option<usize>,
+}
+
+/// Holds dependency Builds executed during an outer `join_sources` walk whose
+/// nested closure join is deferred until the outer closure finishes once.
+#[derive(Default)]
+pub(super) struct DeferredSettlements {
+    pub(super) entries: Vec<DeferredSettlement>,
+    by_source_slots: Option<Box<[u32]>>,
+    by_identity: Vec<(semantic_vocabulary::PackageKeyIdentity, usize)>,
+}
+
+impl DeferredSettlements {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.by_source_slots = None;
+        self.by_identity.clear();
+    }
+
+    pub(super) fn find_by_source(&self, target: &AcquiredBuildSource) -> Option<usize> {
+        let Some(slots) = self.by_source_slots.as_deref() else {
+            return self
+                .entries
+                .iter()
+                .position(|entry| entry.source.same_source(target));
+        };
+        let mask = slots.len() - 1;
+        let mut slot_position = target.source_hash() & mask;
+        loop {
+            let entry_slot = slots[slot_position];
+            if entry_slot == EMPTY_SETTLED_SLOT {
+                return None;
+            }
+            let entry_index = entry_slot as usize;
+            if self.entries[entry_index].source.same_source(target) {
+                return Some(entry_index);
+            }
+            slot_position = (slot_position + 1) & mask;
+        }
+    }
+
+    pub(super) fn find_by_identity(
+        &self,
+        identity: semantic_vocabulary::PackageKeyIdentity,
+    ) -> Option<usize> {
+        super::search_sorted_by(&self.by_identity, |(existing, _)| existing.cmp(&identity))
+            .ok()
+            .map(|slot| self.by_identity[slot].1)
+    }
+
+    fn rebuild_source_slots(&mut self, slot_count: usize) {
+        let mut slots = vec![EMPTY_SETTLED_SLOT; slot_count].into_boxed_slice();
+        let mask = slot_count - 1;
+        for (entry_index, entry) in self.entries.iter().enumerate() {
+            let entry_slot =
+                u32::try_from(entry_index).expect("deferred settlement index fits u32");
+            assert!(
+                entry_slot != EMPTY_SETTLED_SLOT,
+                "deferred settlement index collides with empty slot sentinel"
+            );
+            let mut slot_position = entry.source.source_hash() & mask;
+            while slots[slot_position] != EMPTY_SETTLED_SLOT {
+                slot_position = (slot_position + 1) & mask;
+            }
+            slots[slot_position] = entry_slot;
+        }
+        self.by_source_slots = Some(slots);
+    }
+
+    pub(super) fn push(&mut self, entry: DeferredSettlement) -> usize {
+        let index = self.entries.len();
+        let identity = entry.declaration.identity();
+        self.entries.push(entry);
+        if let Some(slots) = self.by_source_slots.as_deref_mut() {
+            if self.entries.len() * 2 >= slots.len() {
+                let next_slot_count = (slots.len() * 2).max(64);
+                self.rebuild_source_slots(next_slot_count);
+            } else {
+                let entry_slot = u32::try_from(index).expect("deferred settlement index fits u32");
+                assert!(
+                    entry_slot != EMPTY_SETTLED_SLOT,
+                    "deferred settlement index collides with empty slot sentinel"
+                );
+                let mask = slots.len() - 1;
+                let mut slot_position = self.entries[index].source.source_hash() & mask;
+                while slots[slot_position] != EMPTY_SETTLED_SLOT {
+                    slot_position = (slot_position + 1) & mask;
+                }
+                slots[slot_position] = entry_slot;
+            }
+        } else if self.entries.len() > SETTLED_INDEX_INLINE_LIMIT {
+            self.rebuild_source_slots(64);
+        }
+        match super::search_sorted_by(&self.by_identity, |(existing, _)| existing.cmp(&identity)) {
+            Ok(slot) => self.by_identity[slot].1 = index,
+            Err(slot) => {
+                self.by_identity.push((identity, index));
+                if slot + 1 < self.by_identity.len() {
+                    self.by_identity[slot..].rotate_right(1);
+                }
+            }
+        }
+        index
+    }
+
+    pub(super) fn take_all(&mut self) -> Vec<DeferredSettlement> {
+        self.by_source_slots = None;
+        self.by_identity.clear();
+        std::mem::take(&mut self.entries)
     }
 }

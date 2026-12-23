@@ -238,6 +238,8 @@ fn materialize_bundled_live_build(
         toolchain_identity_slot: None,
         project_core: Default::default(),
         active_bundled_children: Default::default(),
+        deferred: Default::default(),
+        in_defer_scope: false,
     };
     let purpose = restored.inputs().compilation_purpose();
     let executed = host
@@ -318,6 +320,8 @@ pub fn resolve_build_sources(
         toolchain_identity_slot: None,
         project_core: Default::default(),
         active_bundled_children: Default::default(),
+        deferred: Default::default(),
+        in_defer_scope: false,
     };
     let result = host.resolve(&acquired.entry_path(), acquired, inputs.snapshot);
     if let Err(error) = &result {
@@ -517,6 +521,8 @@ struct SourceHost<'session, 'policy> {
     project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>, // Cached once per host so all store keys share one toolchain identity.
     active_bundled_children: bundled_store::BundledChildStack, // Tracks transitive bundled children for the currently executing Build frame.
+    deferred: dependency_executions::DeferredSettlements,
+    in_defer_scope: bool,
 }
 
 impl SourceHost<'_, '_> {
@@ -559,9 +565,126 @@ impl SourceHost<'_, '_> {
         self.acquisitions
             .admit_build_descent(&self.active, &acquired)?;
         self.active.push(acquired.clone());
-        let result = self.join_sources(acquired, root, allow_pre_execute);
+        let owns_defer_scope = allow_pre_execute
+            && !self.in_defer_scope
+            && !self.acquisitions.is_locked()
+            && self.acquisitions.local_members.is_none()
+            && !self.active_bundled_children.has_active_frame()
+            && self.deferred.is_empty();
+        if owns_defer_scope {
+            self.in_defer_scope = true;
+        }
+        let result = self.join_sources(acquired, root, allow_pre_execute, owns_defer_scope);
+        if owns_defer_scope {
+            self.in_defer_scope = false;
+            self.deferred.clear();
+        }
         self.active.pop();
         result
+    }
+
+    fn finalize_deferred(
+        &mut self,
+        graph: &ResolvedBuildSources,
+    ) -> Result<(), PackageCommandError> {
+        if self.deferred.is_empty() {
+            return Ok(());
+        }
+        let entries = self.deferred.take_all();
+        let mut pending: Vec<(
+            usize,
+            semantic_vocabulary::PackageKeyIdentity,
+            project_build::ReturnedPlanningStage,
+        )> = Vec::new();
+        let mut metadata: Vec<
+            Option<(
+                AcquiredBuildSource,
+                DeclaredBuildSource,
+                Vec<SettledRegistration>,
+            )>,
+        > = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if entry.promoted.is_some() {
+                metadata.push(None);
+                continue;
+            }
+            let identity = entry.declaration.identity();
+            let Some(stage) = entry.stage else {
+                return Err("deferred dependency Build lost its execution stage"
+                    .to_owned()
+                    .into());
+            };
+            pending.push((metadata.len(), identity, stage));
+            metadata.push(Some((entry.source, entry.declaration, entry.registrations)));
+        }
+        let mut settled_results: Vec<
+            Option<Result<project_build::SettledDependency, PackageCommandError>>,
+        > = (0..metadata.len()).map(|_| None).collect();
+        let pending_len = pending.len();
+        if pending_len > 0 {
+            let worker_count = worker_budget::current_workers().min(pending_len).max(1);
+            if worker_count <= 1 {
+                for (meta_index, identity, stage) in pending {
+                    let settled = graph
+                        .compilation_inputs(identity)
+                        .map_err(PackageCommandError::from)
+                        .and_then(|inputs| {
+                            stage
+                                .settle_dependency(inputs)
+                                .map_err(PackageCommandError::from)
+                        });
+                    settled_results[meta_index] = Some(settled);
+                }
+            } else {
+                let queue = std::sync::Mutex::new(pending.into_iter());
+                let out = std::sync::Mutex::new(settled_results);
+                worker_budget::scope(|scope| {
+                    for _ in 0..worker_count {
+                        let queue = &queue;
+                        let out = &out;
+                        scope.spawn(move |_| {
+                            loop {
+                                let next_item =
+                                    queue.lock().unwrap_or_else(|e| e.into_inner()).next();
+                                let Some((meta_index, identity, stage)) = next_item else {
+                                    break;
+                                };
+                                let settled = graph
+                                    .compilation_inputs(identity)
+                                    .map_err(PackageCommandError::from)
+                                    .and_then(|inputs| {
+                                        stage
+                                            .settle_dependency(inputs)
+                                            .map_err(PackageCommandError::from)
+                                    });
+                                out.lock().unwrap_or_else(|e| e.into_inner())[meta_index] =
+                                    Some(settled);
+                            }
+                        });
+                    }
+                });
+                settled_results = out.into_inner().unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        for (meta_opt, result_opt) in metadata.into_iter().zip(settled_results) {
+            let Some((source, declaration, registrations)) = meta_opt else {
+                continue;
+            };
+            let settled = result_opt.expect("deferred settlement produced a result")?;
+            self.session
+                .record_source_completion(settled.evaluated().source_completion_accounting.clone());
+            self.remember_settled(SettledSource {
+                source,
+                declaration,
+                registrations,
+                build: settled,
+                graph: None,
+                stored_handoffs: Vec::new(),
+                bundled_store_key: None,
+                transitive_bundled_children: Vec::new(),
+            })?;
+        }
+        Ok(())
     }
 
     fn join_sources(
@@ -569,6 +692,7 @@ impl SourceHost<'_, '_> {
         acquired: AcquiredBuildSource,
         mut root: ReturnedPlanningStage,
         allow_pre_execute: bool,
+        owns_defer_scope: bool,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
         if allow_pre_execute
@@ -583,12 +707,22 @@ impl SourceHost<'_, '_> {
         let empty_backing = EMPTY_BACKING.get_or_init(Default::default);
         let root_identity = declaration.identity();
         let mut settled_source_indexes = Vec::<usize>::new();
-        let mut last_requester: Option<(semantic_vocabulary::PackageKeyIdentity, Option<usize>)> =
+        #[derive(Clone, Copy)]
+        enum RequesterRef {
+            Root,
+            Settled(usize),
+            Deferred(usize),
+        }
+        let mut last_requester: Option<(semantic_vocabulary::PackageKeyIdentity, RequesterRef)> =
             None;
         let mut next = declaration.clone().resolve()?;
         loop {
             let pending = match next {
                 ExecutedSourceResolution::Complete(graph) => {
+                    if owns_defer_scope {
+                        self.in_defer_scope = false;
+                        self.finalize_deferred(&graph)?;
+                    }
                     for settled_source_index in settled_source_indexes {
                         let settled = &self.settled[settled_source_index];
                         if let Some(settled_graph) = &settled.graph
@@ -615,22 +749,35 @@ impl SourceHost<'_, '_> {
                 ExecutedSourceResolution::Request(pending) => pending,
             };
             let pending_requester = pending.requester();
-            let requester_settled_index = if declaration.identity() == pending_requester {
-                None
-            } else if let Some((prior_requester, prior_index)) = last_requester
+            let requester_ref = if declaration.identity() == pending_requester {
+                RequesterRef::Root
+            } else if let Some((prior_requester, prior_ref)) = last_requester
                 && prior_requester == pending_requester
             {
-                prior_index
+                prior_ref
             } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
                 id.cmp(&pending_requester)
             }) {
-                let index = self.settled_by_identity[slot].1;
-                last_requester = Some((pending_requester, Some(index)));
-                Some(index)
+                let found = RequesterRef::Settled(self.settled_by_identity[slot].1);
+                last_requester = Some((pending_requester, found));
+                found
+            } else if let Some(deferred_index) = self.deferred.find_by_identity(pending_requester) {
+                let found =
+                    if let Some(settled_index) = self.deferred.entries[deferred_index].promoted {
+                        RequesterRef::Settled(settled_index)
+                    } else {
+                        RequesterRef::Deferred(deferred_index)
+                    };
+                last_requester = Some((pending_requester, found));
+                found
             } else {
                 return Err("source resolution lost the requesting Build declaration"
                     .to_owned()
                     .into());
+            };
+            let requester_settled_index = match requester_ref {
+                RequesterRef::Root | RequesterRef::Deferred(_) => None,
+                RequesterRef::Settled(index) => Some(index),
             };
             // Fast path: when an unlocked requester is already settled with its
             // verified source graph, drain all consecutive matching edges in one
@@ -745,9 +892,10 @@ impl SourceHost<'_, '_> {
             }
             let pending =
                 pending_slot.expect("pending source resolution retained on fast-path miss");
-            let requester = match requester_settled_index {
-                None => &declaration,
-                Some(index) => &self.settled[index].declaration,
+            let requester = match requester_ref {
+                RequesterRef::Root => &declaration,
+                RequesterRef::Settled(index) => &self.settled[index].declaration,
+                RequesterRef::Deferred(index) => &self.deferred.entries[index].declaration,
             };
             let purpose = pending.purpose();
             let alias = pending.explicit_alias().map(str::to_owned);
@@ -764,7 +912,7 @@ impl SourceHost<'_, '_> {
             next = loop {
                 match acquisition {
                     BuildSourceAcquisition::Reused(source, next) => {
-                        self.settle_dependency_command(
+                        self.settle_dependency_command_for_join(
                             &source,
                             purpose,
                             &backing,
@@ -773,20 +921,29 @@ impl SourceHost<'_, '_> {
                         break next;
                     }
                     BuildSourceAcquisition::Workspace { pending, workspace } => {
+                        self.in_defer_scope = false;
+                        self.promote_all_deferred_live()?;
                         let selected = self.select_workspace(workspace)?;
                         acquisition = pending.select(selected)?;
                     }
                     BuildSourceAcquisition::Execute(dependency) => {
                         let acquired = dependency.acquired_source();
-                        let settled_source_index = self.settle_dependency_command(
+                        let settled_ref = self.settle_dependency_command_for_join(
                             acquired,
                             purpose,
                             &backing,
                             alias.as_deref(),
                         )?;
-                        let (_, next) = dependency
-                            .complete_declared(&self.settled[settled_source_index].declaration)?;
-                        settled_source_indexes.push(settled_source_index);
+                        let target_declaration = match settled_ref {
+                            dependency_executions::SettledRef::Settled(index) => {
+                                settled_source_indexes.push(index);
+                                &self.settled[index].declaration
+                            }
+                            dependency_executions::SettledRef::Deferred(index) => {
+                                &self.deferred.entries[index].declaration
+                            }
+                        };
+                        let (_, next) = dependency.complete_declared(target_declaration)?;
                         break next;
                     }
                 }
@@ -1354,6 +1511,8 @@ fn open_products_with_scoped(
             toolchain_identity_slot: None,
             project_core: Default::default(),
             active_bundled_children: Default::default(),
+            deferred: Default::default(),
+            in_defer_scope: false,
         };
         let entry = if matches!(purpose, OpenPurpose::Check(..))
             && root.file_name().is_some_and(|name| name == "main.omg")
