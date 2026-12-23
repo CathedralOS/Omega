@@ -371,6 +371,7 @@ pub(crate) fn select_function(
         },
         pending_provenance: SelectedInstructionProvenance::default(),
         current_invocation_provenance: None,
+        current_value_provenance: None,
         current_inlined_machine: None,
         required_values,
         class,
@@ -1731,6 +1732,7 @@ pub(crate) struct Builder<'a> {
         semantic_vocabulary::InvocationSite,
         SelectedInstructionProvenance,
     )>, // Reuses one immutable Arc across all instructions emitted for the active invocation site.
+    pub(crate) current_value_provenance: Option<(ValueId, SelectedInstructionProvenance)>, // Reuses one immutable Arc across all instructions emitted for the active scalar value.
     pub(crate) current_inlined_machine: Option<semantic_vocabulary::MachineId>,
     pub(crate) transport: structural::Transport,
     pub(crate) registers: Vec<VirtualRegister>, // Indexed by `VirtualRegisterId.0`.
@@ -1846,6 +1848,18 @@ impl Builder<'_> {
             }
         };
         self.current_invocation_provenance = Some((site, provenance.clone()));
+        provenance
+    }
+
+    #[inline]
+    pub(crate) fn value_provenance(&mut self, value: ValueId) -> SelectedInstructionProvenance {
+        if let Some((active_value, active_provenance)) = &self.current_value_provenance
+            && *active_value == value
+        {
+            return active_provenance.clone();
+        }
+        let provenance = value_provenance(value);
+        self.current_value_provenance = Some((value, provenance.clone()));
         provenance
     }
 

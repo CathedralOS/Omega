@@ -328,12 +328,8 @@ pub(crate) fn build(
                     let output = builder.register(value, site, value_type)?;
                     builder.registers[output.0 as usize].class = reg_keys.float64_class;
                     let (bridge_kind, bridge_key) = reg_keys.arith_bridge_to_float64();
-                    builder.emit(
-                        bridge_kind,
-                        bridge_key,
-                        &[vec_input, output],
-                        super::super::value_provenance(value),
-                    )?;
+                    let prov = builder.value_provenance(value);
+                    builder.emit(bridge_kind, bridge_key, &[vec_input, output], prov)?;
                     output
                 } else if calls.is_empty()
                     && matches!(
@@ -350,11 +346,12 @@ pub(crate) fn build(
                     }
                     let output = builder.register(value, site, value_type)?;
                     builder.registers[output.0 as usize].class = reg_keys.float64_class;
+                    let prov = builder.value_provenance(value);
                     builder.emit(
                         SelectedInstructionKind::CopyFloat64,
                         copy_key,
                         &[f64_input, output],
-                        super::super::value_provenance(value),
+                        prov,
                     )?;
                     output
                 } else {
@@ -376,12 +373,8 @@ pub(crate) fn build(
                                 .get(1)
                                 .ok_or_else(invalid)?
                                 .class;
-                        builder.emit(
-                            kind,
-                            transfer_key,
-                            &[input, output],
-                            super::super::value_provenance(value),
-                        )?;
+                        let prov = builder.value_provenance(value);
+                        builder.emit(kind, transfer_key, &[input, output], prov)?;
                         output
                     } else if builder.instructions.last().is_some_and(|instruction| {
                         matches!(instruction.kind, SelectedInstructionKind::MaterializeI64 { .. })

@@ -99,10 +99,11 @@ pub(crate) fn establish(
         }
         let projected = super::leaf_copy::project_operand(source, row, builder, arg, &[])?;
         if let Some(pointer) = projected.pointer {
+            let load_prov = super::super::provenance_for(builder, row);
             super::super::vector_ssa::emit_load_into_packed_vectors(
                 builder,
                 crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-                provenance(row),
+                load_prov,
                 super::leaf_copy::CopyEnd {
                     place: arg.place,
                     pointer,

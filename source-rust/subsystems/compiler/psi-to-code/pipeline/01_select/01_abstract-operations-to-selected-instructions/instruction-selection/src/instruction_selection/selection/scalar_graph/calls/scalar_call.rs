@@ -94,12 +94,8 @@ pub(crate) fn emit(
         let vec_output = builder.register(result.value, result.definition_site, scalar_type)?;
         builder.registers[vec_output.0 as usize].class = reg_keys.vec128_class;
         let (bridge_kind, bridge_key) = reg_keys.float64_bridge_to_arith();
-        builder.emit(
-            bridge_kind,
-            bridge_key,
-            &[short_result, vec_output],
-            super::super::value_provenance(result.value),
-        )?;
+        let prov = builder.value_provenance(result.value);
+        builder.emit(bridge_kind, bridge_key, &[short_result, vec_output], prov)?;
         builder.live_float_registers.insert(
             result.value,
             vec_output,
@@ -116,11 +112,12 @@ pub(crate) fn emit(
     {
         let f64_output = builder.register(result.value, result.definition_site, scalar_type)?;
         builder.registers[f64_output.0 as usize].class = reg_keys.float64_class;
+        let prov = builder.value_provenance(result.value);
         builder.emit(
             SelectedInstructionKind::CopyFloat64,
             copy_key,
             &[short_result, f64_output],
-            super::super::value_provenance(result.value),
+            prov,
         )?;
         builder.float64_definitions.push((
             result.value,
@@ -147,11 +144,7 @@ pub(crate) fn emit(
                 )
             }
         });
-    builder.emit(
-        kind,
-        key,
-        &[short_result, output],
-        super::super::value_provenance(result.value),
-    )?;
+    let prov = builder.value_provenance(result.value);
+    builder.emit(kind, key, &[short_result, output], prov)?;
     Ok(Some(output))
 }
