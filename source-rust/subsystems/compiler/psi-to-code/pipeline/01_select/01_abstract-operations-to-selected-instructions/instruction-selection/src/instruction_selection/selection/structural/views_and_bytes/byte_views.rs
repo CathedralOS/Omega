@@ -326,32 +326,34 @@ fn byte_sequence_read(
         obligation,
         accepted_fact,
     };
-    if source.path.is_empty() {
-        charge_backing_roots(
-            function,
-            builder,
-            row,
-            source.place,
-            length,
-            |extent| SelectedMemoryAccessRole::ReadByteSpan {
-                length: extent,
-                obligation,
-                accepted_fact,
-            },
-            unsliced_payload_offset(function, source.place),
-            u32::from(byte_width),
-            read_role,
-        )?;
-    } else {
-        memory(
-            builder,
-            row,
-            source.place,
-            0,
-            u32::from(byte_width),
-            read_role,
-        )?;
-    }
+    let record_read_memory = |builder: &mut Builder<'_>| -> Result<(), SelectedInstructionError> {
+        if source.path.is_empty() {
+            charge_backing_roots(
+                function,
+                builder,
+                row,
+                source.place,
+                length,
+                |extent| SelectedMemoryAccessRole::ReadByteSpan {
+                    length: extent,
+                    obligation,
+                    accepted_fact,
+                },
+                unsliced_payload_offset(function, source.place),
+                u32::from(byte_width),
+                read_role,
+            )
+        } else {
+            memory(
+                builder,
+                row,
+                source.place,
+                0,
+                u32::from(byte_width),
+                read_role,
+            )
+        }
+    };
     let read_provenance = if let Some((folded_constant, root_length)) = zero_offset_folded {
         crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
             folded_constant,
@@ -364,6 +366,7 @@ fn byte_sequence_read(
     };
     match byte_width {
         1 => {
+            record_read_memory(builder)?;
             builder.emit(
                 SelectedInstructionKind::Load8Indexed,
                 builder.constraints.load8_indexed.ok_or_else(|| invalid())?,
@@ -379,6 +382,7 @@ fn byte_sequence_read(
                 address,
                 obligation_provenance(row, &[index, length], &[obligation]),
             )?;
+            record_read_memory(builder)?;
             builder.emit(
                 SelectedInstructionKind::Load32 { byte_offset: 0 },
                 builder.constraints.load32.ok_or_else(|| invalid())?,
@@ -394,6 +398,7 @@ fn byte_sequence_read(
                 address,
                 obligation_provenance(row, &[index, length], &[obligation]),
             )?;
+            record_read_memory(builder)?;
             builder.emit(
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
                 builder.constraints.load64.ok_or_else(|| invalid())?,
@@ -739,4 +744,231 @@ fn measured_span_reads(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::{
+        ImmediateCapabilities, ImmediateConstants,
+    };
+    use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+    use calling_conventions::{CallSignature, CallingPolicy, ValueShape, evaluate_call_plan};
+    use legalized_operations::{
+        LegalizedCallUnitParameter, LegalizedScalarFunction, LegalizedStructuralContract,
+        LegalizedValueDefinition,
+    };
+    use operation_evidence::provenance::ValueDefinitionSite;
+    use optimization_unit::{AcceptedObligationFact, EffectLink};
+    use semantic_vocabulary::{
+        BlockId, ClosedIntegerType, ClosedScalarType, IntegerSign, MachineId, ObligationId,
+        OperationId, PlaceId, StructuralTypeId, ValueId,
+    };
+    use target::NativeTarget;
+    use terminal_psi::{
+        ByteSequenceCarrier, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityTableBuilder,
+        SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker,
+    };
+
+    #[test]
+    fn wide_byte_sequence_read_attaches_memory_access_to_load_not_address() {
+        let place = PlaceId::new(1).unwrap();
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        let index_val = ValueId::new(1).unwrap();
+        let length_val = ValueId::new(2).unwrap();
+        let result_val = ValueId::new(3).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let operation = OperationId::new(1).unwrap();
+        let machine = MachineId::new(1).unwrap();
+        let u64_ty =
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let mut names = TerminalIdentityTableBuilder::default();
+        let bytes_name = names.intern("Bytes");
+        let bytes_decl = StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: structural_type,
+            identity: bytes_name,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let accepted_fact = AcceptedObligationFact::new(
+            TerminalPsiIdentity {
+                vocabulary_marker: VocabularyMarker::CURRENT,
+                program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+            },
+            [0; 32],
+            machine,
+            operation,
+            obligation,
+            Vec::new(),
+        );
+
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let geometry = NativeGeometry::new(std::slice::from_ref(&bytes_decl), target).unwrap();
+            let ptr_shape = ValueShape::integer(8, 8);
+            let call_plan = evaluate_call_plan(
+                CallingPolicy::native_for_target(target),
+                &CallSignature {
+                    parameters: vec![ptr_shape],
+                    result: None,
+                },
+            )
+            .unwrap();
+            let function = LegalizedScalarFunction {
+                machine,
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: call_plan.clone(),
+                parameters: Vec::new(),
+                structural: Some(LegalizedStructuralContract {
+                    result: None,
+                    structural_types: vec![bytes_decl.clone()].into(),
+                    parameters: vec![LegalizedCallUnitParameter {
+                        semantic: terminal_psi::StructuralParameterDeclaration {
+                            place,
+                            position: 0,
+                            structural_type,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            access: StructuralAccess::SharedBorrow,
+                            qualifications: Vec::new(),
+                            projected_qualifications: Vec::new(),
+                            additional_input_qualifications: Vec::new(),
+                        },
+                        target: target_vocabulary::TargetStructuralParameter {
+                            place,
+                            structural_type,
+                            multiplicity: StructuralMultiplicity::Unrestricted,
+                            access: StructuralAccess::SharedBorrow,
+                            projected_qualifications: Vec::new(),
+                            shape: ptr_shape,
+                            placement: call_plan.parameters[0].clone(),
+                        },
+                    }],
+                    structural_places: Vec::new(),
+                    entry_claims: Vec::new(),
+                    block_entry_claims: Vec::new(),
+                    published_service_ceiling: Vec::new(),
+                }),
+                entry_block: BlockId::new(1).unwrap(),
+                blocks: Vec::new(),
+            };
+            let source = NativeFunction::new(&function, &geometry);
+            let caps = ImmediateCapabilities {
+                architecture: target.architecture,
+                add_i64_immediate: true,
+                subtract_i64_immediate: true,
+                compare_i64_immediate: true,
+            };
+            let empty_required =
+                crate::instruction_selection::selection::value_transport::RequiredValues::default();
+            let immediate_constants =
+                ImmediateConstants::analyze(&source, caps, &[], &[], &empty_required, None);
+
+            for (bits, expected_load) in [
+                (8u16, SelectedInstructionKind::Load8Indexed),
+                (32u16, SelectedInstructionKind::Load32 { byte_offset: 0 }),
+                (64u16, SelectedInstructionKind::Load64 { byte_offset: 0 }),
+            ] {
+                let out_ty = ClosedScalarType::Integer(
+                    ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+                );
+                let row = LegalizedScalarInstruction {
+                    operation,
+                    result: Some(LegalizedValueDefinition {
+                        value: result_val,
+                        definition_site: ValueDefinitionSite::Node {
+                            block: BlockId::new(1).unwrap(),
+                            node: 0,
+                        },
+                        scalar_type: out_ty,
+                    }),
+                    kind: LegalizedScalarInstructionKind::ByteSequenceRead {
+                        source: StructuralArgument {
+                            place,
+                            access: StructuralAccess::SharedBorrow,
+                            path: Vec::new(),
+                        },
+                        indices: Vec::new(),
+                        index: index_val,
+                        length: length_val,
+                        obligation,
+                        accepted_fact: accepted_fact.identity,
+                    },
+                    work: Vec::new(),
+                    effect: EffectLink {
+                        input: 0,
+                        output: 1,
+                    },
+                    ownership: Vec::new(),
+                };
+
+                with_builder(target, |builder, _| {
+                    let ptr_reg = builder
+                        .register(
+                            ValueId::new(10).unwrap(),
+                            ValueDefinitionSite::FunctionParameter(0),
+                            u64_ty,
+                        )
+                        .unwrap();
+                    let idx_reg = builder
+                        .register(index_val, ValueDefinitionSite::FunctionParameter(1), u64_ty)
+                        .unwrap();
+                    builder.definitions.push((
+                        index_val,
+                        idx_reg,
+                        ValueDefinitionSite::FunctionParameter(1),
+                        u64_ty,
+                    ));
+                    builder.transport.pointers.push((place, ptr_reg));
+
+                    byte_observation(&source, builder, &row, &immediate_constants).unwrap();
+
+                    let read_accesses: Vec<_> = builder
+                        .transport
+                        .memory
+                        .iter()
+                        .filter(|access| {
+                            matches!(
+                                access.role,
+                                SelectedMemoryAccessRole::ReadByteSequence { .. }
+                                    | SelectedMemoryAccessRole::ReadByteSpan { .. }
+                            )
+                        })
+                        .collect();
+                    assert!(
+                        !read_accesses.is_empty(),
+                        "{target:?} u{bits}: expected ReadByteSequence memory access"
+                    );
+                    for access in &read_accesses {
+                        let inst = &builder.instructions[access.instruction.0 as usize];
+                        assert_eq!(
+                            inst.kind, expected_load,
+                            "{target:?} u{bits}: ReadByteSequence must attach to {expected_load:?}, got {:?}",
+                            inst.kind
+                        );
+                    }
+                    for access in &builder.transport.memory {
+                        let inst = &builder.instructions[access.instruction.0 as usize];
+                        assert_ne!(
+                            inst.kind,
+                            SelectedInstructionKind::ByteViewAddress,
+                            "{target:?} u{bits}: ByteViewAddress must never own a memory access record"
+                        );
+                    }
+                });
+            }
+        }
+    }
 }
