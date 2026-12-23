@@ -54,8 +54,7 @@ public machine branch_difference_bound(
     };
     let can_scan: bool8 = (a_op.field != 0 || a_op.value.local != 0 || |bounds|::singleton(a_op.value)) && (b_op.field != 0 || b_op.value.local != 0
         || |bounds|::singleton(b_op.value));
-    transition !unsigned_carrier || a_op.value.float_kind != |bounds|::FLOAT_NONE || b_op.value.float_kind != |bounds|::FLOAT_NONE || a_op.value.delta != 0i128
-            || b_op.value.delta != 0i128 {
+    transition !unsigned_carrier || a_op.value.float_kind != |bounds|::FLOAT_NONE || b_op.value.float_kind != |bounds|::FLOAT_NONE {
         true -> DifferenceBound { .. },
         false -> {
             let by_branch: DifferenceBound = match can_scan {
@@ -144,7 +143,7 @@ machine match_addend(
             },
         // A checked upper bound on the cursor can take the place
         // of that exact field in the remaining-space comparison.
-        y_op.field != 0 && z_op.value.local != 0 && |limits|::bounded_cursor(program, caller, z_op.value.local, |limits|::CursorLimit::Read { value: y_op.field }, branches, positive, negative) ->
+        y_op.field != 0 && z_op.value.local != 0 && z_op.value.delta == 0i128 && |limits|::bounded_cursor(program, caller, z_op.value.local, |limits|::CursorLimit::Read { value: y_op.field }, branches, positive, negative) ->
             AddendMatch { matched: true, strict: edge_strict },
         _ -> AddendMatch { .. }
     }
@@ -184,7 +183,7 @@ machine match_sub_edge(
                     transition {
                         u_op.float_kind != |bounds|::FLOAT_NONE || x_op.value.float_kind != |bounds|::FLOAT_NONE || y_op.value.float_kind != |bounds|::FLOAT_NONE ->
                             DifferenceBound { .. },
-                        u_op.delta != 0i128 || x_op.value.delta != 0i128 || y_op.value.delta != 0i128 -> DifferenceBound { .. },
+                        u_op.delta != 0i128 -> DifferenceBound { .. },
                         // Exact unsigned subtraction establishes a carrier
                         // ceiling even when its minuend has no stable name.
                         // Proving a specific endpoint still requires identity.
@@ -715,7 +714,7 @@ machine match_call_sub_arg(
             transition {
                 |bounds|::unwrap_integer_carrier(facts, sub.type_id) != carrier_ty -> DifferenceBound { .. },
                 u_op.float_kind != |bounds|::FLOAT_NONE || x_op.value.float_kind != |bounds|::FLOAT_NONE -> DifferenceBound { .. },
-                u_op.delta != 0i128 || x_op.value.delta != 0i128 -> DifferenceBound { .. },
+                u_op.delta != 0i128 -> DifferenceBound { .. },
                 want_upper_local != 0u32 && (u_op.local != want_upper_local || (want_upper_length && !u_is_len)) -> DifferenceBound { .. },
                 !same_addend(program, history, x_op, other_op) -> DifferenceBound { .. },
                 _ -> DifferenceBound {
