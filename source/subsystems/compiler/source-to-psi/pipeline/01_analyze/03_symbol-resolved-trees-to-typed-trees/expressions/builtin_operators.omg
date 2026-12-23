@@ -1,6 +1,7 @@
 use types/type_declarations.omg;
 use types/value_destinations.omg as destinations;
 use expressions/expression_queries.omg as queries;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -27,163 +28,224 @@ machine plain_integer_operand(
     typed: @|tside|::TypedSyntaxSideTable,
     address_operation: bool8
 ) -> bool8 {
+    plain_integer_at_depth(tables, resolved, parameters, operand, typed, address_operation, 0u64, 16u64)
+}
+
+machine plain_integer_at_depth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    operand: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable,
+    address_operation: bool8,
+    index_depth: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
     let index: u64 = operand.arena_index as u64;
-    transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
+    transition remaining > 0 && index_depth < 16 && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
+            && index <= resolved.expr_syms.length {
         false -> false,
         true ->
             match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                |exprs|::ExpressionNode::Integer { value,.. } -> index_depth == 0 && value.has_landing,
                 |exprs|::ExpressionNode::Name { .. } ->
-                    (index <= resolved.result_owner.length && resolved.result_owner[index - 1] != 0) || plain_binding(
+                    (index_depth == 0 && index <= resolved.result_owner.length && resolved.result_owner[index - 1] != 0) || plain_binding_at_depth(
                         tables,
                         resolved,
                         parameters,
                         resolved.expr_syms[index - 1],
                         typed,
-                        address_operation
+                        address_operation,
+                        index_depth
                     ),
                 // Built-in wrapping and saturating binaries also yield plain integer
                 // carriers when no scoped/policy operator was selected.
                 |exprs|::ExpressionNode::Binary { expression } ->
-                    expression.policy == |numeric|::ARITH_EXACT || (!address_operation && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE
-                        && index <= typed.call_targets.length && typed.call_targets[index - 1] == 0),
+                    index_depth == 0 && (expression.policy == |numeric|::ARITH_EXACT || (!address_operation && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE
+                        && index <= typed.call_targets.length && typed.call_targets[index - 1] == 0)),
                 |exprs|::ExpressionNode::Member { .. } ->
-                    (index <= typed.member_fields.length && index <= typed.expr_types.length && typed.member_fields[index - 1] == 0 && typed.expr_types[index - 1] == |tside|::TYPE_U64)
-                        || plain_field(tables, resolved, operand, typed),
+                    (index_depth == 0 && index <= typed.member_fields.length && index <= typed.expr_types.length && typed.member_fields[index - 1] == 0
+                        && typed.expr_types[index - 1] == |tside|::TYPE_U64) || plain_field_at_depth(tables, resolved, operand, typed, index_depth),
+                |exprs|::ExpressionNode::Indexed { expression } ->
+                    plain_integer_at_depth(tables, resolved, parameters, expression.collection, typed, address_operation, index_depth + 1, remaining - 1),
+                |exprs|::ExpressionNode::Cast { expression } ->
+                    index_depth == 0 && !|semantics|::cast_form_has_entry(expression.form) && plain_type_at_depth(
+                        tables,
+                        resolved,
+                        expression.target_type,
+                        0u64,
+                        16u64
+                    ),
+                |exprs|::ExpressionNode::Unary { expression } ->
+                    match expression.operator {
+                        |exprs|::UnaryOperator::BitwiseNot ->
+                            match index_depth == 0 {
+                                true -> plain_integer_at_depth(tables, resolved, parameters, expression.operand, typed, address_operation, 0u64, remaining - 1),
+                                false -> false
+                            },
+                        |exprs|::UnaryOperator::Dereference ->
+                            plain_integer_at_depth(tables, resolved, parameters, expression.operand, typed, address_operation, index_depth, remaining - 1),
+                        _ -> false
+                    },
                 _ -> false
             }
     }
+}
 
-    machine plain_binding(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        parameters: @[|machines|::StateParameterNode],
-        sym: u32,
-        typed: @|tside|::TypedSyntaxSideTable,
-        address_operation: bool8
-    ) -> bool8 {
-        transition sym > 0 && sym <= resolved.symbol_count {
-            false -> false,
-            true -> {
-                let row: u64 = (sym - 1) as u64;
-                transition row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
-                    false -> false,
-                    true -> {
-                        let slot: u64 = resolved.symbol_decl_index[row] as u64;
-                        let kind: u8 = resolved.symbol_kind[row];
-                        transition {
-                            kind == |rside|::KIND_CONSTANT -> true,
-                            kind == |rside|::KIND_GENERIC_PARAM && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
-                                match tables.generics.types[slot].kind {
-                                    |decl|::TypeParameterKind::Value { type_reference } -> plain_type(tables, resolved, type_reference),
-                                    |decl|::TypeParameterKind::Const { type_reference } -> plain_type(tables, resolved, type_reference),
-                                    _ -> false
-                                },
-                            kind == |rside|::KIND_PARAMETER && slot < parameters.length -> plain_type(tables, resolved, parameters[slot].type_reference),
-                            kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
-                                match tables.statements.statements[slot] {
-                                    |flow|::StatementNode::LocalData { value } ->
-                                        match address_operation && value.type_reference.arena_index == 0 {
-                                            true -> plain_field(tables, resolved, value.initial_value, typed),
-                                            false -> plain_type(tables, resolved, value.type_reference)
-                                        },
-                                    _ -> false
-                                },
-                            _ -> false
-                        }
+machine plain_binding_at_depth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    sym: u32,
+    typed: @|tside|::TypedSyntaxSideTable,
+    address_operation: bool8,
+    index_depth: u64
+) -> bool8 {
+    transition sym > 0 && sym <= resolved.symbol_count {
+        false -> false,
+        true -> {
+            let row: u64 = (sym - 1) as u64;
+            transition row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
+                false -> false,
+                true -> {
+                    let slot: u64 = resolved.symbol_decl_index[row] as u64;
+                    let kind: u8 = resolved.symbol_kind[row];
+                    transition {
+                        kind == |rside|::KIND_CONSTANT -> index_depth == 0,
+                        kind == |rside|::KIND_GENERIC_PARAM && index_depth == 0 && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
+                            match tables.generics.types[slot].kind {
+                                |decl|::TypeParameterKind::Value { type_reference } -> plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
+                                |decl|::TypeParameterKind::Const { type_reference } -> plain_type_at_depth(tables, resolved, type_reference, 0u64, 16u64),
+                                _ -> false
+                            },
+                        kind == |rside|::KIND_PARAMETER && slot < parameters.length ->
+                            plain_type_at_depth(tables, resolved, parameters[slot].type_reference, index_depth, 16u64),
+                        kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
+                            match tables.statements.statements[slot] {
+                                |flow|::StatementNode::LocalData { value } ->
+                                    match address_operation && index_depth == 0 && value.type_reference.arena_index == 0 {
+                                        true -> plain_field_at_depth(tables, resolved, value.initial_value, typed, 0u64),
+                                        false -> plain_type_at_depth(tables, resolved, value.type_reference, index_depth, 16u64)
+                                    },
+                                _ -> false
+                            },
+                        _ -> false
                     }
                 }
             }
         }
     }
+}
 
-    // A record-pattern let introduces a local initialized by a field read.
-    // Its field slot is meaningful only on the page declaring that record.
-    machine plain_field(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        read: |rel|::PageHandle,
-        typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool8 {
-        let id: u64 = read.arena_index as u64;
-        transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
-            false -> false,
-            true -> {
-                tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration(
-                    tables,
-                    resolved,
-                    typed.member_fields[id - 1],
-                    typed
-                )
+// A record-pattern let introduces a local initialized by a field read.
+// Its field slot is meaningful only on the page declaring that record.
+machine plain_field_at_depth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    read: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable,
+    index_depth: u64
+) -> bool8 {
+    let id: u64 = read.arena_index as u64;
+    transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
+        false -> false,
+        true ->
+            tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration_at_depth(
+                tables,
+                resolved,
+                typed.member_fields[id - 1],
+                typed,
+                index_depth
+            )
+    }
+}
+
+machine plain_field_declaration_at_depth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    field: u32,
+    typed: @|tside|::TypedSyntaxSideTable,
+    index_depth: u64
+) -> bool8 {
+    transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let row: u64 = (field - 1) as u64;
+            let owner: u32 = resolved.symbol_parent[row];
+            let owner_slot: u64 = (owner as u64) -| 1;
+            let slot: u64 = resolved.symbol_decl_index[row] as u64;
+            match {
+                resolved.symbol_kind[row] != |rside|::KIND_FIELD || owner == 0 || owner > resolved.symbol_count || owner_slot >= resolved.symbol_kind.length || owner_slot >= resolved.symbol_parent.length ->
+                    false,
+                // Saved case projections use the variant's payload page,
+                // not the record member page. Check the original type so
+                // a domain-qualified payload cannot select a builtin.
+                resolved.symbol_kind[owner_slot] == |rside|::KIND_VARIANT ->
+                    match local_record(resolved, resolved.symbol_parent[owner_slot]) {
+                        true ->
+                            slot < tables.payload_field_count && slot < tables.payload_fields.length && plain_type_at_depth(
+                                tables,
+                                resolved,
+                                tables.payload_fields[slot].type_reference,
+                                index_depth,
+                                16u64
+                            ),
+                        false -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row]
+                    },
+                !local_record(resolved, owner) -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row],
+                slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
+                _ ->
+                    match tables.data_members[slot] {
+                        |decl|::DataMember::Field { value } -> plain_type_at_depth(tables, resolved, value.type_reference, index_depth, 16u64),
+                        _ -> false
+                    }
             }
         }
     }
+}
 
-    machine plain_field_declaration(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        field: u32,
-        typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool8 {
-        transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
-            false -> false,
-            true -> {
-                let row: u64 = (field - 1) as u64;
-                let owner: u32 = resolved.symbol_parent[row];
-                let owner_slot: u64 = (owner as u64) -| 1;
-                let slot: u64 = resolved.symbol_decl_index[row] as u64;
-                match {
-                    resolved.symbol_kind[row] != |rside|::KIND_FIELD || owner == 0 || owner > resolved.symbol_count || owner_slot >= resolved.symbol_kind.length || owner_slot >= resolved.symbol_parent.length ->
-                        false,
-                    // Saved case projections use the variant's payload page,
-                    // not the record member page. Check the original type so
-                    // a domain-qualified payload cannot select a builtin.
-                    resolved.symbol_kind[owner_slot] == |rside|::KIND_VARIANT ->
-                        match local_record(resolved, resolved.symbol_parent[owner_slot]) {
-                            true ->
-                                slot < tables.payload_field_count && slot < tables.payload_fields.length && plain_type(
-                                    tables,
-                                    resolved,
-                                    tables.payload_fields[slot].type_reference
-                                ),
-                            false -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row]
-                        },
-                    !local_record(resolved, owner) -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row],
-                    slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
-                    _ ->
-                        match tables.data_members[slot] {
-                            |decl|::DataMember::Field { value } -> plain_type(tables, resolved, value.type_reference),
-                            _ -> false
-                        }
-                }
-            }
+machine local_record(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool8 {
+    transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+        false -> false,
+        true -> {
+            let slot: u64 = (owner - 1) as u64;
+            resolved.symbol_kind[slot] == |rside|::KIND_DATA && resolved.symbol_parent[slot] == resolved.active_module
         }
     }
+}
 
-    machine local_record(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32
-    ) -> bool8 {
-        transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
-            false -> false,
-            true -> {
-                let slot: u64 = (owner - 1) as u64;
-                resolved.symbol_kind[slot] == |rside|::KIND_DATA && resolved.symbol_parent[slot] == resolved.active_module
+machine plain_type_at_depth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    index_depth: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let index: u64 = reference.arena_index as u64;
+    transition remaining > 0 && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length {
+        false -> false,
+        true ->
+            match tables.type_references.nodes[index - 1] {
+                |types|::TypeReferenceNode::Reference { referee,.. } -> plain_type_at_depth(tables, resolved, referee, index_depth, remaining - 1),
+                |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
+                    match index_depth > 0 {
+                        true -> plain_type_at_depth(tables, resolved, element_type, index_depth - 1, remaining - 1),
+                        false -> false
+                    },
+                |types|::TypeReferenceNode::Slice { element_type } ->
+                    match index_depth > 0 {
+                        true -> plain_type_at_depth(tables, resolved, element_type, index_depth - 1, remaining - 1),
+                        false -> false
+                    },
+                |types|::TypeReferenceNode::Named { .. } ->
+                    index_depth == 0 && |type_declarations|::lookup_symbol_kind(resolved, resolved.type_syms[index - 1]) == |rside|::KIND_BUILTIN_TYPE,
+                _ -> false
             }
-        }
-    }
-
-    machine plain_type(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        reference: |rel|::PageHandle
-    ) -> bool8 {
-        let index: u64 = reference.arena_index as u64;
-        index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
-            && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Named && |type_declarations|::lookup_symbol_kind(
-            resolved,
-            resolved.type_syms[index - 1]
-        ) == |rside|::KIND_BUILTIN_TYPE
     }
 }
 
