@@ -43,33 +43,8 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
         return Err(MachineEffectError::RegisterEnvironmentMismatch);
     }
     validate_catalog_roots(source.target, constraints, selected_keys, catalog)?;
-    // Collapse duplicate `(semantic, constraint)` keys to `None` in place so
-    // `exact_declaration` distinguishes ambiguous catalog rows from missing
-    // ones with a single binary search and no side table.
-    let declarations_by_key = {
-        let mut entries: Vec<_> = catalog
-            .catalog()
-            .declarations
-            .iter()
-            .map(|row| ((row.semantic, row.constraint), Some(row)))
-            .collect();
-        if entries.len() > 1 {
-            if !entries.is_sorted_by_key(|&(key, _)| key) {
-                entries.sort_unstable_by_key(|&(key, _)| key);
-            }
-            let mut write = 0usize;
-            for read in 1..entries.len() {
-                if entries[read].0 == entries[write].0 {
-                    entries[write].1 = None;
-                } else {
-                    write += 1;
-                    entries[write] = entries[read];
-                }
-            }
-            entries.truncate(write + 1);
-        }
-        entries
-    };
+    let constraint_index = ConstraintLookupTable::build(&constraints.catalog().constraints);
+    let declarations_by_key = DeclarationLookupTable::build(&catalog.catalog().declarations);
     let compute_one =
         |function: &SelectedFunction| -> Result<FunctionMachineEffects, MachineEffectError> {
             let calls = SortedCalls::build(&function.calls)?;
@@ -84,7 +59,7 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
                         &calls,
                         &foreign_calls,
                         physical,
-                        constraints,
+                        &constraint_index,
                         &declarations_by_key,
                     )?);
                 }
@@ -95,7 +70,7 @@ pub(super) fn compute_terminal_pre_allocation_machine_effects<S: SelectedProgram
                     &calls,
                     &foreign_calls,
                     physical,
-                    constraints,
+                    &constraint_index,
                     &declarations_by_key,
                 )?);
                 blocks.push(BlockMachineEffects {
@@ -355,11 +330,8 @@ fn compute_instruction(
     calls: &SortedCalls<'_>,
     foreign_calls: &ForeignCallIndex<'_>,
     physical: &ValidatedPhysicalRegisterModel,
-    constraints: &PreparedRegisterConstraintCatalog,
-    declarations_by_key: &[(
-        (MachineSemanticKind, register_model::RegisterConstraintKey),
-        Option<&MachineEffectDeclaration>,
-    )],
+    constraints: &ConstraintLookupTable<'_>,
+    declarations_by_key: &DeclarationLookupTable<'_>,
 ) -> Result<InstructionMachineEffects, MachineEffectError> {
     if matches!(instruction.kind, SelectedInstructionKind::Store { byte_size, .. } if !matches!(byte_size, 1 | 2 | 4 | 8))
     {
@@ -439,17 +411,10 @@ fn compute_instruction(
 fn exact_declaration<'a>(
     machine: semantic_vocabulary::MachineId,
     instruction: &SelectedInstruction,
-    declarations_by_key: &[(
-        (MachineSemanticKind, register_model::RegisterConstraintKey),
-        Option<&'a MachineEffectDeclaration>,
-    )],
+    declarations_by_key: &DeclarationLookupTable<'a>,
 ) -> Result<&'a MachineEffectDeclaration, MachineEffectError> {
     let semantic = machine_semantic_kind(instruction.kind);
-    match declarations_by_key
-        .binary_search_by_key(&(semantic, instruction.constraint), |&(key, _)| key)
-        .ok()
-        .map(|pos| declarations_by_key[pos].1)
-    {
+    match declarations_by_key.find(semantic, instruction.constraint) {
         Some(Some(declaration)) => Ok(declaration),
         Some(None) => Err(MachineEffectError::AmbiguousDeclaration {
             instruction: instruction.id,
@@ -460,6 +425,170 @@ fn exact_declaration<'a>(
             semantic,
             constraint: instruction.constraint,
         }),
+    }
+}
+
+#[inline]
+fn mix_u64(mut value: u64) -> u64 {
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    value ^ (value >> 33)
+}
+
+#[inline]
+fn hash_constraint_key(key: register_model::RegisterConstraintKey) -> u64 {
+    mix_u64((u64::from(key.family.tag()) << 32) | u64::from(key.variant))
+}
+
+#[inline]
+fn hash_declaration_key(
+    semantic: MachineSemanticKind,
+    constraint: register_model::RegisterConstraintKey,
+) -> u64 {
+    let mut hasher = SemanticKeyHasher(0);
+    std::hash::Hash::hash(&semantic, &mut hasher);
+    mix_u64(hasher.0 ^ hash_constraint_key(constraint).rotate_left(17))
+}
+
+struct SemanticKeyHasher(u64);
+
+impl std::hash::Hasher for SemanticKeyHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(byte);
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, value: u8) {
+        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+    }
+    #[inline]
+    fn write_u16(&mut self, value: u16) {
+        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+    }
+    #[inline]
+    fn write_u32(&mut self, value: u32) {
+        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ u64::from(value);
+    }
+    #[inline]
+    fn write_u64(&mut self, value: u64) {
+        self.0 = self.0.wrapping_mul(0x100_0000_01b3) ^ value;
+    }
+    #[inline]
+    fn write_usize(&mut self, value: usize) {
+        self.write_u64(value as u64);
+    }
+}
+
+/// Flat power-of-2 open-addressed index over `RegisterInstructionConstraint` rows
+/// keyed by `RegisterConstraintKey` (replaces linear `find_register_constraint` scans).
+pub(super) struct ConstraintLookupTable<'a> {
+    slots: Vec<
+        Option<(
+            register_model::RegisterConstraintKey,
+            &'a register_model::RegisterInstructionConstraint,
+        )>,
+    >,
+    mask: usize,
+}
+
+impl<'a> ConstraintLookupTable<'a> {
+    fn build(rows: &'a [register_model::RegisterInstructionConstraint]) -> Self {
+        let cap = (rows.len().saturating_mul(2)).max(16).next_power_of_two();
+        let mask = cap - 1;
+        let mut slots = vec![None; cap];
+        for row in rows {
+            let mut slot = (hash_constraint_key(row.key) as usize) & mask;
+            while let Some((existing_key, _)) = slots[slot] {
+                if existing_key == row.key {
+                    // Preserve first-match semantics of `rows.iter().find(|r| r.key == key)`.
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+            if slots[slot].is_none() {
+                slots[slot] = Some((row.key, row));
+            }
+        }
+        Self { slots, mask }
+    }
+
+    #[inline]
+    pub(super) fn find(
+        &self,
+        key: register_model::RegisterConstraintKey,
+    ) -> Option<&'a register_model::RegisterInstructionConstraint> {
+        let mut slot = (hash_constraint_key(key) as usize) & self.mask;
+        loop {
+            match self.slots[slot] {
+                Some((existing_key, row)) if existing_key == key => return Some(row),
+                Some(_) => slot = (slot + 1) & self.mask,
+                None => return None,
+            }
+        }
+    }
+}
+
+/// Flat power-of-2 open-addressed index over `MachineEffectDeclaration` rows keyed by
+/// `(MachineSemanticKind, RegisterConstraintKey)`. Duplicate keys store `None` so
+/// `exact_declaration` reports `AmbiguousDeclaration` in O(1).
+struct DeclarationLookupTable<'a> {
+    slots: Vec<
+        Option<(
+            (MachineSemanticKind, register_model::RegisterConstraintKey),
+            Option<&'a MachineEffectDeclaration>,
+        )>,
+    >,
+    mask: usize,
+}
+
+impl<'a> DeclarationLookupTable<'a> {
+    fn build(rows: &'a [MachineEffectDeclaration]) -> Self {
+        let cap = (rows.len().saturating_mul(2)).max(16).next_power_of_two();
+        let mask = cap - 1;
+        let mut slots = vec![None; cap];
+        for row in rows {
+            let key = (row.semantic, row.constraint);
+            let mut slot = (hash_declaration_key(row.semantic, row.constraint) as usize) & mask;
+            loop {
+                match slots[slot] {
+                    Some((existing_key, ref mut value)) if existing_key == key => {
+                        *value = None;
+                        break;
+                    }
+                    Some(_) => slot = (slot + 1) & mask,
+                    None => {
+                        slots[slot] = Some((key, Some(row)));
+                        break;
+                    }
+                }
+            }
+        }
+        Self { slots, mask }
+    }
+
+    #[inline]
+    fn find(
+        &self,
+        semantic: MachineSemanticKind,
+        constraint: register_model::RegisterConstraintKey,
+    ) -> Option<Option<&'a MachineEffectDeclaration>> {
+        let target = (semantic, constraint);
+        let mut slot = (hash_declaration_key(semantic, constraint) as usize) & self.mask;
+        loop {
+            match self.slots[slot] {
+                Some((existing_key, value)) if existing_key == target => return Some(value),
+                Some(_) => slot = (slot + 1) & self.mask,
+                None => return None,
+            }
+        }
     }
 }
 
