@@ -362,27 +362,36 @@ machine valid_integer_operands(
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let shift: |integer|::IntegerShiftPolicy = operation.shift;
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
-    let arithmetic_valid: bool8 = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
-        true -> operation.psi_operation != 0 && |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
-        false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
-    };
-    let site_valid: bool8 = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
-        true -> operation.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
-        false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
-    };
     let conversion: |abstract_ir|::IntegerConversion = operation.conversion;
-    let conversion_valid: bool8 = match |abstract_ir|::integer_conversion(kind) {
-        true ->
-            operation.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && !operation.has_immediate && operation.right_value_id == 0 && |abstract_ir|::valid_integer_conversion(
-                kind,
-                operation.psi_operation,
-                conversion.source_type,
-                operation.result_scalar_type,
-                conversion.obligation
-            ),
-        false -> conversion.source_type == |abstract_ir|::SCALAR_TYPE_UNIT && conversion.obligation == 0
-    };
-    arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid && conversion_valid
+    match kind != |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && kind != |abstract_ir|::ADMIT_OP_SHIFT && kind != |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST
+            && kind != |abstract_ir|::ADMIT_OP_INTEGER_WIDEN && arith.obligation == 0u64 && arith.policy == 0u8 && arith.operator == 0u8 && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
+            && shift.obligation == 0u64 && site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT && !site.right && conversion.source_type == |abstract_ir|::SCALAR_TYPE_UNIT
+            && conversion.obligation == 0u64 {
+        true -> true,
+        false -> {
+            let arithmetic_valid: bool8 = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
+                true -> operation.psi_operation != 0 && |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
+                false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
+            };
+            let site_valid: bool8 = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
+                true -> operation.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
+                false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
+            };
+            let conversion_valid: bool8 = match |abstract_ir|::integer_conversion(kind) {
+                true ->
+                    operation.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && !operation.has_immediate && operation.right_value_id == 0
+                        && |abstract_ir|::valid_integer_conversion(
+                        kind,
+                        operation.psi_operation,
+                        conversion.source_type,
+                        operation.result_scalar_type,
+                        conversion.obligation
+                    ),
+                false -> conversion.source_type == |abstract_ir|::SCALAR_TYPE_UNIT && conversion.obligation == 0
+            };
+            arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid && conversion_valid
+        }
+    }
 }
 
 machine project_integer(
@@ -2167,14 +2176,14 @@ machine collect_use_owners(
             let returned: |abstract_ir|::CallArgumentSpan = term.returned_fields;
             match {
                 returned.count != 0 && |abstract_ir|::contains_arguments(@program.arguments, returned) ->
-                    reserve_arguments(state, index + 1, @program.arguments.values[returned.start..returned.start + returned.count], 0),
+                    reserve_arguments(state, (index + 1u64) as u32, @program.arguments.values[returned.start..returned.start + returned.count], 0),
                 term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE ->
-                    reserve(state, index + 1, term.value_id),
+                    reserve(state, (index + 1u64) as u32, term.value_id),
                 _ -> {}
             };
             edge_uses(@program.bindings, term.scalar_edges.taken, 0, state);
             edge_uses(@program.bindings, term.scalar_edges.other, 0, state);
-            visit(program, state, index + 1, block.operations_start, block.operations_len);
+            visit(program, state, (index + 1u64) as u32, block.operations_start, block.operations_len);
             collect_use_owners(program, state, index + 1, end)
         }
     }
@@ -2193,7 +2202,7 @@ machine collect_use_owners(
             false -> {},
             true -> {
                 let pair: |abstract_ir|::ScalarBinding = bindings.rows[edge.start + offset];
-                reserve(state, |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1, pair.argument);
+                reserve(state, (|abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64) as u32, pair.argument);
                 _ = note_vreg_defined(state, pair.parameter);
                 edge_uses(bindings, edge, offset + 1, state)
             }
@@ -2203,7 +2212,7 @@ machine collect_use_owners(
     machine visit(
         program: @|abstract_ir|::AbstractOperationProgram,
         state: @mutable BlockSelectionState,
-        owner: u64,
+        owner: u32,
         index: u64,
         remaining: u64
     )
@@ -2237,8 +2246,16 @@ machine collect_use_owners(
                     },
                     |abstract_ir|::scalar_constant(op_kind) -> {},
                     _ -> {
-                        reserve(state, owner, program.operations[index].left_value_id);
-                        reserve(state, owner, program.operations[index].right_value_id);
+                        let lv: u64 = program.operations[index].left_value_id;
+                        let rv: u64 = program.operations[index].right_value_id;
+                        match lv != 0u64 {
+                            true -> reserve(state, owner, lv),
+                            false -> {}
+                        };
+                        match rv != 0u64 {
+                            true -> reserve(state, owner, rv),
+                            false -> {}
+                        };
                     }
                 };
                 visit(program, state, owner, index + 1, remaining - 1)
@@ -2249,7 +2266,7 @@ machine collect_use_owners(
 
     machine reserve_arguments(
         state: @mutable BlockSelectionState,
-        owner: u64,
+        owner: u32,
         values: @[u64],
         i: u64
     )
@@ -2266,19 +2283,23 @@ machine collect_use_owners(
 
     machine reserve(
         state: @mutable BlockSelectionState,
-        owner: u64,
+        owner: u32,
         value: u64
     ) {
         match value < MAX_TRACKED_VREGS {
             true -> {
-                let previous: u64 = state.use_owner[value] as u64;
-                let next_owner: u64 = match previous == 0 || previous == owner {
-                    true -> owner,
-                    false -> |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1
-                };
-                state.use_owner[value] = match next_owner <= 4294967295u64 {
-                    true -> next_owner as u32,
-                    false -> 4294967295u32
+                let previous: u32 = state.use_owner[value];
+                match previous == 0u32 {
+                    true -> {
+                        state.use_owner[value] = owner;
+                    },
+                    false ->
+                        match previous != owner {
+                            true -> {
+                                state.use_owner[value] = (|abstract_ir|::MAX_ABSTRACT_BLOCKS + 1u64) as u32;
+                            },
+                            false -> {}
+                        }
                 };
                 match value + 1u64 > state.highest_vreg {
                     true -> {
