@@ -2635,25 +2635,31 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     let linux_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
     let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
     let req_win: [u64; 1] = [windows_id];
+    mutable accepted_scratch: [u64; 32];
+    mutable sorted_req_scratch: [u64; 32];
     mutable resolved_targets: [u64; 32];
-    let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets(
+    let merged: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
         @req_win[..],
         true,
         valid_single_target_lock_text(),
         true,
         windows_id,
+        @mutable accepted_scratch[..],
+        @mutable sorted_req_scratch[..],
         @mutable resolved_targets[..]
     );
     require_condition(merged.ok && merged.count == 2u64);
     require_condition(resolved_targets[0u64] == linux_id && resolved_targets[1u64] == windows_id);
 
     let empty_req: [u64; 1] = [0u64];
-    let fallback: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets(
+    let fallback: |tx_driver|::TargetListOutcome = |tx_driver|::resolve_transaction_targets_with_scratch(
         @empty_req[0u64..0u64],
         false,
         "",
         true,
         windows_id,
+        @mutable accepted_scratch[..],
+        @mutable sorted_req_scratch[..],
         @mutable resolved_targets[..]
     );
     require_condition(fallback.ok && fallback.count == 1u64 && resolved_targets[0u64] == windows_id);
@@ -3292,6 +3298,7 @@ public machine test_transaction_driver_unbounded_with_slices()
     let windows_id: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
     let requested: [u64; 1] = [windows_id];
     mutable accepted_scratch: [u64; 16];
+    mutable sorted_req_scratch: [u64; 16];
     mutable resolved_targets: [u64; 16];
     let merged: |tx_driver|::TargetListOutcome = |pm_ep|::pm_resolve_transaction_targets_with_scratch(
         @requested[..],
@@ -3300,6 +3307,7 @@ public machine test_transaction_driver_unbounded_with_slices()
         true,
         windows_id,
         @mutable accepted_scratch[..],
+        @mutable sorted_req_scratch[..],
         @mutable resolved_targets[..]
     );
     require_condition(merged.ok && merged.count == 2u64);
@@ -3307,18 +3315,7 @@ public machine test_transaction_driver_unbounded_with_slices()
 
     // 2. encode_published_lock_v4_with_scratch encodes 12 canonical targets with caller-owned pool/record scratch.
     let twelve_targets: [u64; 12] = [
-        1u64,
-        2u64,
-        3u64,
-        4u64,
-        5u64,
-        6u64,
-        7u64,
-        8u64,
-        9u64,
-        10u64,
-        11u64,
-        12u64
+        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64
     ];
     let before_build: @[u8] = "machine build(builder: @mutable BuildPlan) {}\n";
     let after_build: @[u8] = "machine build(builder: @mutable BuildPlan) { /* updated */ }\n";

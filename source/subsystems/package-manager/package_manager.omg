@@ -376,10 +376,20 @@ public machine pm_resolve_transaction_targets_with_scratch(
     has_host_target: bool8,
     host_target_id: u64,
     accepted_ids_scratch: @mutable [u64],
+    sorted_req_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> |txdrv|::TargetListOutcome
     ensures result.count <= out_targets.length {
-    |txdrv|::resolve_transaction_targets_with_scratch(requested_ids, has_lock, lock_bytes, has_host_target, host_target_id, accepted_ids_scratch, out_targets)
+    |txdrv|::resolve_transaction_targets_with_scratch(
+        requested_ids,
+        has_lock,
+        lock_bytes,
+        has_host_target,
+        host_target_id,
+        accepted_ids_scratch,
+        sorted_req_scratch,
+        out_targets
+    )
 }
 
 public machine pm_encode_published_lock_v4_with_scratch(
