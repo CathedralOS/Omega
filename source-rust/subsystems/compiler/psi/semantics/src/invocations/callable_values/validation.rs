@@ -88,13 +88,8 @@ impl<'p> CallableValueView<'p> {
             }
             Ok(())
         };
-        if self.bodies.len() >= 256 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            self.bodies.par_iter().try_for_each(check_body)?;
-        } else {
-            for row in self.bodies {
-                check_body(row)?;
-            }
+        for row in self.bodies {
+            check_body(row)?;
         }
         Ok(bindings)
     }

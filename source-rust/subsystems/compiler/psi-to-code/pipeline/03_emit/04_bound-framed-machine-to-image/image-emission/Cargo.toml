@@ -14,7 +14,6 @@ psi-entry-memory = { path = "../../../../../psi/execution-inputs/entry-memory" }
 physical-recipes = { path = "../../../../representations/selected-instructions/physical-recipes" }
 physical-program = { path = "../../../../representations/post-allocation-machine/body-facts" }
 installation-admission = { path = "../../../../verification/installation-admission" }
-worker-budget = { path = "../../../../../foundation/worker-budget" }
 wire = { path = "../../../../../../../foundation/wire" }
 target-vocabulary = { path = "../../../../representations/target-operations/target-vocabulary" }
 provider-cohorts = { path = "../../../../verification/provider-admission/cohorts" }

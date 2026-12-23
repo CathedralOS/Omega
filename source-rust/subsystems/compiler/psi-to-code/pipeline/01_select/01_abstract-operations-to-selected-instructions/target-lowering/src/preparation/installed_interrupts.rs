@@ -148,12 +148,7 @@ pub(crate) fn authorize_target(
         }
         Ok(())
     };
-    if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        target.functions.par_iter().try_for_each(check_function)?;
-    } else {
-        target.functions.iter().try_for_each(check_function)?;
-    }
+    target.functions.iter().try_for_each(check_function)?;
     Ok(())
 }
 

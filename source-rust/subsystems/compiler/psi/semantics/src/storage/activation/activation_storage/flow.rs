@@ -638,42 +638,6 @@ pub fn validate_machine(
 
 pub fn validate_module(module: &TerminalModule) -> Result<(), &'static str> {
     let prepared = ModuleActivation::new(module)?;
-    if worker_budget::current_workers() > 1 && module.machines.len() >= 64 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<usize> = (0..module.machines.len()).collect();
-        order.sort_unstable_by(|&left, &right| {
-            module.machines[right]
-                .blocks
-                .len()
-                .cmp(&module.machines[left].blocks.len())
-                .then_with(|| left.cmp(&right))
-        });
-        let outcomes: Vec<(usize, Result<(), &'static str>)> = order
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|slot| {
-                (
-                    slot,
-                    prepared
-                        .validate_machine(&module.machines[slot])
-                        .map(|_| ()),
-                )
-            })
-            .collect();
-        let mut first_error: Option<(usize, &'static str)> = None;
-        for (slot, result) in outcomes {
-            if let Err(reason) = result {
-                first_error = match first_error {
-                    Some((best, best_reason)) if best <= slot => Some((best, best_reason)),
-                    Some(_) | None => Some((slot, reason)),
-                };
-            }
-        }
-        if let Some((_, reason)) = first_error {
-            return Err(reason);
-        }
-        return Ok(());
-    }
     for machine in &module.machines {
         prepared.validate_machine(machine)?;
     }

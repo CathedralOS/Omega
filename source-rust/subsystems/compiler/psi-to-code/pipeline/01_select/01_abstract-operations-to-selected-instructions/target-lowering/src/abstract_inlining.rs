@@ -217,7 +217,6 @@ pub(crate) fn inline_acyclic_calls(
         vec![CalleeInlineFacts::default(); machine_count];
     let mut modified_machines: Vec<MachineId> = Vec::new();
     let mut slots: Vec<Option<AbstractFunction>> = plan.functions.drain(..).map(Some).collect();
-    let use_parallel = worker_budget::current_workers() > 1 && machine_count >= 2;
 
     let inline_one_caller = |caller_idx: usize,
                              caller: &mut AbstractFunction,
@@ -342,34 +341,15 @@ pub(crate) fn inline_acyclic_calls(
             let weight = function_op_count(&caller);
             wave_items.push((caller_idx, caller, weight));
         }
-        let wave_results: Vec<(usize, Option<CalleeInlineFacts>)> = if use_parallel
-            && wave_items.len() >= 2
-        {
-            use worker_budget::prelude::*;
-            let read_slots = &slots[..];
-            let read_facts = &callee_facts[..];
-            wave_items.sort_unstable_by(|left, right| {
-                right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0))
-            });
-            wave_items
-                .par_iter_mut()
-                .with_max_len(1)
-                .map(|(caller_idx, caller, _)| {
-                    let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
-                    (*caller_idx, updated)
-                })
-                .collect()
-        } else {
-            let read_slots = &slots[..];
-            let read_facts = &callee_facts[..];
-            wave_items
-                .iter_mut()
-                .map(|(caller_idx, caller, _)| {
-                    let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
-                    (*caller_idx, updated)
-                })
-                .collect()
-        };
+        let read_slots = &slots[..];
+        let read_facts = &callee_facts[..];
+        let wave_results: Vec<(usize, Option<CalleeInlineFacts>)> = wave_items
+            .iter_mut()
+            .map(|(caller_idx, caller, _)| {
+                let updated = inline_one_caller(*caller_idx, caller, read_slots, read_facts);
+                (*caller_idx, updated)
+            })
+            .collect();
         let mut wave_modified: Vec<MachineId> = Vec::new();
         for ((caller_idx, caller, _), (_, updated)) in wave_items.into_iter().zip(wave_results) {
             if let Some(facts) = updated {

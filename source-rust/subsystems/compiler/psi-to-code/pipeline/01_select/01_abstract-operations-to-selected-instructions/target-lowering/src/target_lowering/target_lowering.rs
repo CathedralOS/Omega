@@ -152,7 +152,6 @@ pub(crate) mod optimized {
             accepted_obligation_facts: &unit.accepted_obligation_facts,
         };
         let reusable_reference_graph = lowering_facts.take_reusable_reference_graph();
-        let parallel = worker_budget::current_workers() > 1 && unit.functions.len() >= 2;
         let lower = || {
             let mut program =
                 super::coordination::lower_to_target_operations_with_settlements_and_installation(
@@ -218,13 +217,9 @@ pub(crate) mod optimized {
             )
         };
         let emit = || crate::emission_facts::project(&optimized, &lowering_facts);
-        let ((mut program, types, rosters), invocations, mut facts) = if parallel {
-            let ((lowered, invocations), facts) =
-                worker_budget::join(|| worker_budget::join(lower, reach), emit);
-            (lowered?, invocations, facts)
-        } else {
-            (lower()?, reach(), emit())
-        };
+        let (mut program, types, rosters) = lower()?;
+        let invocations = reach();
+        let mut facts = emit();
         let invocations = invocations.map_err(|reason| {
             preparation_error(
                 crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
@@ -295,30 +290,7 @@ pub(crate) mod optimized {
                 })?,
             )
         } else {
-            // With no audit archive, release the temporary target graphs
-            // alongside the abstract unit as soon as their last readers finish.
-            if parallel {
-                use worker_budget::prelude::*;
-                let optimization_unit::OptimizedAbstractProgram { plan, unit, .. } = optimized;
-                // Run the three parallel drops sequentially to avoid nested
-                // rayon contention and mimalloc cross-thread free thrashing.
-                program
-                    .functions
-                    .into_par_iter()
-                    .with_max_len(16)
-                    .for_each(drop);
-                unit.functions
-                    .into_rows()
-                    .into_par_iter()
-                    .with_max_len(16)
-                    .for_each(drop);
-                if let Ok(plan) = Arc::try_unwrap(plan) {
-                    plan.functions
-                        .into_par_iter()
-                        .with_max_len(16)
-                        .for_each(drop);
-                }
-            }
+            drop((program, optimized));
             None
         };
         Ok(crate::TargetLoweringOutput {

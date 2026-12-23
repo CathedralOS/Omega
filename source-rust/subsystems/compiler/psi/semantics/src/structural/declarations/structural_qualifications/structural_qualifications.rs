@@ -849,12 +849,7 @@ fn validate_shape_from_facts_all(
         .err();
         Ok((error, root))
     };
-    let results: Vec<_> = if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        module.machines.par_iter().map(check).collect()
-    } else {
-        module.machines.iter().map(check).collect()
-    };
+    let results: Vec<_> = module.machines.iter().map(check).collect();
     for result in results {
         match result {
             Ok((error, root)) => {
@@ -876,22 +871,18 @@ fn validate_shape_from_facts_all(
     );
     // Both checks consume the same frozen descriptor rows. Discover closed
     // callers while checking replacements, then report in declaration order.
-    let (routed_result, permission_result) = worker_budget::join(
-        || {
-            #[cfg(feature = "publication-profile")]
-            let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
-            validate_routed_replacements(rows)
-        },
-        || {
-            operation_permissions::validate_all(
-                permissions,
-                rows,
-                static_parameters,
-                source_witnesses,
-                private_helpers,
-                review_members,
-            )
-        },
+    let routed_result = {
+        #[cfg(feature = "publication-profile")]
+        let _routed = crate::publication_profile::ROUTED.start(module.machines.len());
+        validate_routed_replacements(rows)
+    };
+    let permission_result = operation_permissions::validate_all(
+        permissions,
+        rows,
+        static_parameters,
+        source_witnesses,
+        private_helpers,
+        review_members,
     );
     if let Err(error) = routed_result {
         errors.push(error);
@@ -1180,32 +1171,7 @@ fn validate_routed_replacements(rows: &DescriptorRowSource<'_, '_>) -> Judged<()
             machine: Some(error.machine()),
             detail: "a routed replacement has no complete borrowed-storage graph",
         })?;
-    if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        let results: Vec<Judged<()>> = module
-            .machines
-            .par_iter()
-            .zip(defaults)
-            .with_max_len(1)
-            .map_init(
-                || {
-                    analyses.analysis(
-                        crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
-                        &graph,
-                    )
-                },
-                |references, (machine, required)| {
-                    let result =
-                        check_machine_routed_replacements(module, machine, &required, references);
-                    references.release_storage_snapshots();
-                    result
-                },
-            )
-            .collect();
-        for result in results {
-            result?;
-        }
-    } else {
+    {
         let mut references = analyses.analysis(
             crate::descriptor_results::DescriptorSlotKind::BorrowedStorage,
             &graph,

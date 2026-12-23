@@ -63,36 +63,6 @@ struct SummaryTables {
     empty_interface_body_status: Vec<std::sync::atomic::AtomicU8>,
 }
 
-impl Drop for SummaryTables {
-    fn drop(&mut self) {
-        if self.published.len() >= 256 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let published = std::mem::take(&mut self.published);
-            let validated_graphs = std::mem::take(&mut self.validated_graphs);
-            let precise_write_frames = std::mem::take(&mut self.precise_write_frames);
-            let prepared_flows = std::mem::take(&mut self.prepared_flows);
-            let retained_states = std::mem::take(&mut self.retained_states);
-            worker_budget::join(
-                || {
-                    worker_budget::join(
-                        || published.into_par_iter().for_each(drop),
-                        || validated_graphs.into_par_iter().for_each(drop),
-                    );
-                },
-                || {
-                    worker_budget::join(
-                        || precise_write_frames.into_par_iter().for_each(drop),
-                        || {
-                            prepared_flows.into_par_iter().for_each(drop);
-                            retained_states.into_par_iter().for_each(drop);
-                        },
-                    );
-                },
-            );
-        }
-    }
-}
-
 pub(crate) struct ReusableSummaries {
     machines: Vec<MachineId>, // Sorted unique machine IDs; index is the dense rank into all parallel `OnceLock` tables below.
     dynamic: Vec<MachineId>, // Sorted machine IDs containing dynamic calls; excluded from cross-closure sharing.
@@ -378,50 +348,7 @@ impl<'m> ModuleSummaries<'m> {
                             .min(RETAINED_STATE_POSITIONS_BUDGET);
                     }
                 }
-                if worker_budget::current_workers() > 1 && carried.machines.len() >= 256 {
-                    use worker_budget::prelude::*;
-                    let mut evicted_published = Vec::new();
-                    let mut evicted_graphs = Vec::new();
-                    for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
-                        if invalidated[rank] {
-                            if slot.get().is_some() {
-                                evicted_published.push(std::mem::replace(slot, OnceLock::new()));
-                            }
-                            if carried.tables.validated_graphs[rank].get().is_some() {
-                                evicted_graphs.push(std::mem::replace(
-                                    &mut carried.tables.validated_graphs[rank],
-                                    OnceLock::new(),
-                                ));
-                            }
-                        }
-                    }
-                    let old_write_frames = std::mem::replace(
-                        &mut carried.tables.precise_write_frames,
-                        (0..carried.machines.len())
-                            .map(|_| OnceLock::new())
-                            .collect(),
-                    );
-                    let old_prepared_flows = std::mem::replace(
-                        &mut carried.tables.prepared_flows,
-                        (0..carried.machines.len())
-                            .map(|_| OnceLock::new())
-                            .collect(),
-                    );
-                    worker_budget::join(
-                        || {
-                            worker_budget::join(
-                                || evicted_published.into_par_iter().for_each(drop),
-                                || evicted_graphs.into_par_iter().for_each(drop),
-                            );
-                        },
-                        || {
-                            worker_budget::join(
-                                || old_write_frames.into_par_iter().for_each(drop),
-                                || old_prepared_flows.into_par_iter().for_each(drop),
-                            );
-                        },
-                    );
-                } else {
+                {
                     for (rank, slot) in carried.tables.published.iter_mut().enumerate() {
                         if invalidated[rank] {
                             *slot = OnceLock::new();

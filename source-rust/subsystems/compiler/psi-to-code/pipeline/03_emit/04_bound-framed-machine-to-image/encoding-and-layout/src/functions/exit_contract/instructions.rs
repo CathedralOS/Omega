@@ -510,12 +510,7 @@ pub(super) fn layout_rows_proven_unique(layout: &ResolvedMachineLayout) -> bool 
         let mut seen = vec![false; count];
         identities().all(|identity| !std::mem::replace(&mut seen[identity.0 as usize], true))
     };
-    if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        functions.par_iter().all(unique)
-    } else {
-        functions.iter().all(unique)
-    }
+    functions.iter().all(unique)
 }
 
 pub(super) fn unique_layout_rows(

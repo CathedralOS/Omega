@@ -34,4 +34,3 @@ terminal-psi = { path = ".." }
 proof-admission = { path = "proofs/bounded" }
 
 proof-applications = { path = "../proofs/applications" }
-worker-budget = { path = "../../foundation/worker-budget" }

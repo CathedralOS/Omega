@@ -88,7 +88,6 @@ pub(super) fn produce(
     container: &ObjectEmissionInput,
     rosters: &source::FunctionRosters<'_>,
 ) -> Result<Vec<ObjectPortEffect>, Error> {
-    use worker_budget::prelude::*;
     let origins = container
         .emission_facts()
         .physical
@@ -101,7 +100,7 @@ pub(super) fn produce(
     let functions = container
         .text_section()
         .functions
-        .par_iter()
+        .iter()
         .map(|placed| {
             let fragment = rosters.fragment(placed.machine).ok_or(Error::Mismatch(
                 "port event lost its current function fragment",

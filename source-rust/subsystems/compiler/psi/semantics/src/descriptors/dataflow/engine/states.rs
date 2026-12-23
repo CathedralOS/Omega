@@ -79,16 +79,6 @@ impl<'a> PermissionStates<'a> {
     }
 }
 
-impl Drop for PermissionStates<'_> {
-    fn drop(&mut self) {
-        if self.machines.len() >= 256 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let machines = std::mem::take(&mut self.machines);
-            machines.into_par_iter().for_each(drop);
-        }
-    }
-}
-
 impl<'a> DescriptorAnalysis<'a> {
     pub(crate) fn with_permission_states(mut self, states: &'a PermissionStates<'a>) -> Self {
         let flow = &mut self.dataflow;

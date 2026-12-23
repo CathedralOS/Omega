@@ -558,15 +558,7 @@ pub(crate) fn check_exits(
         })
     };
     let indices = 0..selected_plan.functions.len();
-    let functions = if worker_budget::current_workers() > 1 && indices.len() >= 2 {
-        use worker_budget::prelude::*;
-        indices
-            .into_par_iter()
-            .map(check_function)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        indices.map(check_function).collect::<Result<Vec<_>, _>>()?
-    };
+    let functions = indices.map(check_function).collect::<Result<Vec<_>, _>>()?;
 
     let contract = WholeFunctionExitContract {
         post_allocation_machine: machine.plan.clone(),

@@ -706,59 +706,6 @@ impl<'a> DescriptorAnalysis<'a> {
         }
     }
 
-    pub(crate) fn index_rows(
-        machines: &'a [DescriptorMachine],
-    ) -> super::engine::SliceRowsById<'a> {
-        super::engine::SliceRowsById::new(machines)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn with_borrowed_storage_slots_precomputed(
-        types: &'a [StructuralTypeDeclaration],
-        type_index: &'a crate::descriptor_lifetimes::locations::StructuralTypeIndex<'a>,
-        machines: &'a [DescriptorMachine],
-        slice_rows: &'a super::engine::SliceRowsById<'a>,
-        precomputed: &'a [std::sync::OnceLock<Option<std::sync::Arc<super::engine::Summary>>>],
-        precomputed_graphs: &'a [std::sync::OnceLock<
-            Option<std::sync::Arc<super::case_flow::ValidatedGraph>>,
-        >],
-        precomputed_empty_interface: &'a [std::sync::atomic::AtomicU8],
-        precomputed_typed_storage: &'a [std::sync::atomic::AtomicU8],
-    ) -> Self {
-        let mut dataflow = DescriptorDataflow::with_type_index_and_rows(
-            types,
-            type_index,
-            machines.into(),
-            slice_rows,
-            DescriptorSlotKind::BorrowedStorage,
-        );
-        dataflow.precomputed = Some(precomputed);
-        dataflow.precomputed_graphs = Some(precomputed_graphs);
-        dataflow.precomputed_empty_interface = Some(precomputed_empty_interface);
-        dataflow.precomputed_typed_storage = Some(precomputed_typed_storage);
-        Self {
-            dataflow,
-            nominal_calls: &[],
-            package_sites: None,
-            storage_queries: StorageQueries::default(),
-            flows: PreparedFlowTable::default(),
-        }
-    }
-
-    pub(crate) fn prepare_write_frame_only(
-        &mut self,
-        identity: MachineId,
-    ) -> Result<(), &'static str> {
-        self.dataflow.prepare_write_frame(identity)
-    }
-
-    pub(crate) fn summary_for(
-        &self,
-        identity: MachineId,
-    ) -> Option<Option<std::sync::Arc<super::engine::Summary>>> {
-        self.dataflow.summaries.get(&identity).cloned()
-    }
-
     /// Package proof evidence records verified on the same immutable module as these rows.
     pub fn checked_package_sites(
         &self,
@@ -866,6 +813,7 @@ impl<'a> DescriptorAnalysis<'a> {
 
     /// Install a flow already prepared on the same module rows so later
     /// queries on `identity` reuse it without recomputing `identity`'s states.
+    #[cfg(test)]
     pub(crate) fn install_prepared_flow(
         &mut self,
         identity: MachineId,

@@ -284,19 +284,7 @@ pub(super) fn thread(
         iterations: 1,
         ..Default::default()
     };
-    let per_function = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter_mut()
-            .zip(controls.par_iter())
-            .map_init(
-                || (Vec::new(), Vec::new()),
-                |(indices, exits), (function, forms)| {
-                    thread_one_function(function, forms, budget, indices, exits)
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
+    let per_function = {
         let mut indices = Vec::new();
         let mut exits = Vec::new();
         functions

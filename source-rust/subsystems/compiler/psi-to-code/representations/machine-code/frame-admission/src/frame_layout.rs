@@ -868,27 +868,7 @@ pub fn prepare_frame_demands(
         }
     };
     let function_count = machine.functions.len();
-    let functions: Vec<FunctionFrameDemands> =
-        if worker_budget::current_workers() > 1 && function_count >= 2 {
-            use worker_budget::prelude::*;
-            // Schedule functions with the largest local-storage overlay work first
-            // (LPT) so heavy functions start immediately, then restore roster order.
-            let mut order: Vec<usize> = (0..function_count).collect();
-            order.sort_unstable_by(|&left, &right| {
-                let left_weight = machine.functions[left].local_storage_slots.len();
-                let right_weight = machine.functions[right].local_storage_slots.len();
-                (right_weight, left).cmp(&(left_weight, right))
-            });
-            let mut pairs: Vec<(usize, FunctionFrameDemands)> = order
-                .into_par_iter()
-                .with_max_len(1)
-                .map(|function_index| (function_index, build_demands(function_index)))
-                .collect();
-            pairs.sort_unstable_by_key(|(function_index, _)| *function_index);
-            pairs.into_iter().map(|(_, demands)| demands).collect()
-        } else {
-            (0..function_count).map(build_demands).collect()
-        };
+    let functions: Vec<FunctionFrameDemands> = (0..function_count).map(build_demands).collect();
     Ok(MachineFrameDemands {
         plan: post_allocation_machine::PostAllocationMachinePlanHandle::of(machine),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&machine.selected),

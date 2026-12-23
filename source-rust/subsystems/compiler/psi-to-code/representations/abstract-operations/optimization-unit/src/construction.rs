@@ -136,18 +136,10 @@ pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizat
             })
             .collect();
     };
-    if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        plan.functions
-            .par_iter_mut()
-            .zip(unit.functions.par_iter())
-            .for_each(restore);
-    } else {
-        plan.functions
-            .iter_mut()
-            .zip(unit.functions.iter())
-            .for_each(restore);
-    }
+    plan.functions
+        .iter_mut()
+        .zip(unit.functions.iter())
+        .for_each(restore);
 }
 
 fn build_psi_optimization_unit_unhashed_taking(
@@ -167,33 +159,18 @@ fn build_psi_optimization_unit_unhashed_taking(
             pair[1].machine,
         ));
     }
-    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> =
-        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            plan.functions
-                .par_iter_mut()
-                .map(|function| {
-                    let digest = super::identity::unit_encoding::function_row_digest(function);
-                    let row = reconstruct_psi_optimization_function_seed_taking_inner(
-                        function,
-                        include_structural_places,
-                    )?;
-                    Ok((row, digest))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            plan.functions
-                .iter_mut()
-                .map(|function| {
-                    let digest = super::identity::unit_encoding::function_row_digest(function);
-                    let row = reconstruct_psi_optimization_function_seed_taking_inner(
-                        function,
-                        include_structural_places,
-                    )?;
-                    Ok((row, digest))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> = plan
+        .functions
+        .iter_mut()
+        .map(|function| {
+            let digest = super::identity::unit_encoding::function_row_digest(function);
+            let row = reconstruct_psi_optimization_function_seed_taking_inner(
+                function,
+                include_structural_places,
+            )?;
+            Ok((row, digest))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut functions = Vec::with_capacity(pairs.len());
     let mut row_digests = Vec::with_capacity(pairs.len());
     for (row, digest) in pairs {
@@ -250,35 +227,18 @@ fn build_psi_optimization_unit_unhashed(
             pair[1].machine,
         ));
     }
-    // Fuse seed reconstruction and per-function content hashing into a single
-    // pass so each `AbstractFunction` is read once with parallel hashing.
-    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> =
-        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            plan.functions
-                .par_iter()
-                .map(|function| {
-                    let row = reconstruct_psi_optimization_function_seed_inner(
-                        function,
-                        include_structural_places,
-                    )?;
-                    let digest = super::identity::unit_encoding::function_row_digest(function);
-                    Ok((row, digest))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            plan.functions
-                .iter()
-                .map(|function| {
-                    let row = reconstruct_psi_optimization_function_seed_inner(
-                        function,
-                        include_structural_places,
-                    )?;
-                    let digest = super::identity::unit_encoding::function_row_digest(function);
-                    Ok((row, digest))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> = plan
+        .functions
+        .iter()
+        .map(|function| {
+            let row = reconstruct_psi_optimization_function_seed_inner(
+                function,
+                include_structural_places,
+            )?;
+            let digest = super::identity::unit_encoding::function_row_digest(function);
+            Ok((row, digest))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut functions = Vec::with_capacity(pairs.len());
     let mut row_digests = Vec::with_capacity(pairs.len());
     for (row, digest) in pairs {
@@ -2297,23 +2257,10 @@ pub fn refresh_functions_after_abstract_inlining(
         let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
         Ok((unit_index, rebuilt, digest))
     };
-    let built: Vec<(usize, PsiOptimizationFunction, [u8; 32])> = if worker_budget::current_workers()
-        > 1
-        && work.len() >= 2
-    {
-        use worker_budget::prelude::*;
-        work.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        work.par_iter()
-            .with_max_len(1)
-            .map(|&(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        work.into_iter()
-            .map(|(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let built: Vec<(usize, PsiOptimizationFunction, [u8; 32])> = work
+        .into_iter()
+        .map(|(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
+        .collect::<Result<Vec<_>, _>>()?;
     for (unit_index, mut rebuilt, digest) in built {
         let previous = &mut unit.functions.rows[unit_index];
         // Preserve module-attached custody metadata while keeping rebuilt

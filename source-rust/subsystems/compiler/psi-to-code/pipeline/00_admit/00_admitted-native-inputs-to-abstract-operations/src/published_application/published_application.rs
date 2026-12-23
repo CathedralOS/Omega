@@ -797,9 +797,7 @@ pub(crate) fn bind_published_application<Publisher>(
         {
             terminal.store_shared_analyses(reusable);
         } else {
-            let _ = std::thread::Builder::new()
-                .name("omega-drop-analyses".into())
-                .spawn(move || drop(reusable));
+            drop(reusable);
         }
     }
     result

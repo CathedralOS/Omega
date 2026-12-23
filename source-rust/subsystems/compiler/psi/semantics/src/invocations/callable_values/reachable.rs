@@ -1051,19 +1051,10 @@ pub fn reachable_callable_invocations_with_roots<'p>(
     loop {
         while !solver.machine_queue.is_empty() {
             let wave: Vec<MachineId> = solver.machine_queue.drain(..).collect();
-            let program_view = solver.program;
-            let dense_bodies = solver.dense_bodies;
-            let wave_sites: Vec<Vec<CallableInvocation>> =
-                if worker_budget::current_workers() > 1 && wave.len() >= 2 {
-                    use worker_budget::prelude::*;
-                    wave.par_iter()
-                        .map(|&machine| machine_call_sites(program_view, dense_bodies, machine))
-                        .collect::<CallableValueResult<Vec<_>>>()?
-                } else {
-                    wave.iter()
-                        .map(|&machine| solver.call_sites(machine))
-                        .collect::<CallableValueResult<Vec<_>>>()?
-                };
+            let wave_sites: Vec<Vec<CallableInvocation>> = wave
+                .iter()
+                .map(|&machine| solver.call_sites(machine))
+                .collect::<CallableValueResult<Vec<_>>>()?;
             for (machine, sites) in wave.into_iter().zip(wave_sites) {
                 solver.current_caller_sites.clear();
                 for invocation in sites {

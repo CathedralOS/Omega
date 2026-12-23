@@ -162,16 +162,15 @@ fn derive_optimized_scope_iter(
         }
         (operators, boundaries)
     };
-    // Each worker hashes into one buffer that starts with the authority bytes
+    // Hash sequentially into one buffer that starts with the authority bytes
     // and is cut back to them for every occurrence.
-    let projected: Vec<_> = {
-        use worker_budget::prelude::*;
-        final_plan
-            .functions
-            .par_iter()
-            .map_init(|| authority_bytes.clone(), project)
-            .collect()
-    };
+    let authority_len = authority_bytes.len();
+    let mut hash_buffer = authority_bytes;
+    let projected: Vec<_> = final_plan
+        .functions
+        .iter()
+        .map(|function| project(&mut hash_buffer, function))
+        .collect();
     for (operators, boundaries) in projected {
         for (ordinal, occurrence) in operators {
             if std::mem::replace(&mut surviving_d29[ordinal], true) {
@@ -186,7 +185,7 @@ fn derive_optimized_scope_iter(
     }
 
     let projection_identity = optimized_projection_identity(
-        &authority_bytes,
+        &hash_buffer[..authority_len],
         boundary_application_coverage_identity,
         &operator_occurrences,
         &boundary_occurrences,
@@ -198,7 +197,7 @@ fn derive_optimized_scope_iter(
         projection_identity,
     );
     let scope_identity = optimized_scope_identity(
-        &authority_bytes,
+        &hash_buffer[..authority_len],
         boundary_application_coverage_identity,
         projection_identity,
     );
@@ -215,7 +214,6 @@ fn derive_optimized_scope_iter(
 /// ordered roster cannot share a machine, so each function is checked alone;
 /// any other roster compares the operations of the whole program.
 fn repeats_final_operation(functions: &[EmissionFunctionFacts]) -> bool {
-    use worker_budget::prelude::*;
     fn repeats<Key: Ord>(mut keys: Vec<Key>) -> bool {
         if !keys.is_sorted() {
             keys.sort_unstable();
@@ -234,7 +232,7 @@ fn repeats_final_operation(functions: &[EmissionFunctionFacts]) -> bool {
         .all(|pair| pair[0].machine < pair[1].machine)
     {
         functions
-            .par_iter()
+            .iter()
             .any(|function| repeats(operations(function)))
     } else {
         repeats(

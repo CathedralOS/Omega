@@ -132,22 +132,12 @@ pub(crate) fn retain(
             });
         }
     };
-    if worker_budget::current_workers() > 1 && target.functions.len() >= 16 {
-        use worker_budget::prelude::*;
-        source
-            .functions
-            .par_iter()
-            .zip(unit.functions.par_iter())
-            .zip(target.functions.par_iter_mut())
-            .for_each(build_contract);
-    } else {
-        source
-            .functions
-            .iter()
-            .zip(&unit.functions)
-            .zip(&mut target.functions)
-            .for_each(build_contract);
-    }
+    source
+        .functions
+        .iter()
+        .zip(&unit.functions)
+        .zip(&mut target.functions)
+        .for_each(build_contract);
     Ok(())
 }
 

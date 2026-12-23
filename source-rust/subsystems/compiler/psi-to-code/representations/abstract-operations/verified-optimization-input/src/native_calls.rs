@@ -184,22 +184,12 @@ impl VerifiedPsiOptimizationInput {
             };
         let mut pending = Vec::new();
         let mut has_borrow_at = false;
-        let scanned = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            plan.functions
-                .par_iter()
-                .map_init(
-                    terminal_semantics::descriptor_results::FlatIdMap::new,
-                    |inline_views_by_type, function| scan_function(function, inline_views_by_type),
-                )
-                .collect::<Result<Vec<_>, String>>()?
-        } else {
-            let mut inline_views_by_type = terminal_semantics::descriptor_results::FlatIdMap::new();
-            plan.functions
-                .iter()
-                .map(|function| scan_function(function, &mut inline_views_by_type))
-                .collect::<Result<Vec<_>, String>>()?
-        };
+        let mut inline_views_by_type = terminal_semantics::descriptor_results::FlatIdMap::new();
+        let scanned = plan
+            .functions
+            .iter()
+            .map(|function| scan_function(function, &mut inline_views_by_type))
+            .collect::<Result<Vec<_>, String>>()?;
         for (local_bindings, local_bodies, local_results, local_pending, local_has_borrow_at) in
             scanned
         {
@@ -315,89 +305,20 @@ impl VerifiedPsiOptimizationInput {
                 groups.push((start, end));
                 start = end;
             }
-            let workers = worker_budget::current_workers();
-            let resolved: Vec<(usize, Vec<DescriptorCallOrigin>)> = if workers > 1
-                && groups.len() >= 4
-            {
-                use worker_budget::prelude::*;
-                let view_table =
-                    DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
-                // LPT-schedule groups by `pending_count * machine_size` so
-                // heavy machines run first on P-cores while each worker reuses
-                // one `DescriptorAnalysis` across every group it pulls.
-                let mut weighted_groups: Vec<(usize, usize, usize)> = groups
-                    .iter()
-                    .map(|&(group_start, group_end)| {
-                        let machine = by_machine[group_start].0;
-                        let count = group_end - group_start;
-                        let size = seed
-                            .functions
-                            .binary_search_by_key(&machine, |function| function.machine)
-                            .ok()
-                            .map_or(1, |idx| {
-                                let func = &seed.functions[idx];
-                                let nodes: usize =
-                                    func.blocks.iter().map(|block| block.nodes.len()).sum();
-                                func.blocks
-                                    .len()
-                                    .saturating_mul(16)
-                                    .saturating_add(nodes)
-                                    .max(1)
-                            });
-                        (count.saturating_mul(size), group_start, group_end)
-                    })
-                    .collect();
-                weighted_groups.sort_unstable_by(|left, right| {
-                    right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-                });
-                let group_results: Result<Vec<Vec<(usize, Vec<DescriptorCallOrigin>)>>, String> =
-                    weighted_groups
-                        .par_iter()
-                        .map_init(
-                            || {
-                                DescriptorAnalysis::for_native_returned_views_shared(
-                                    &view_table,
-                                    &graph,
-                                )
-                            },
-                            |analysis, &(_, group_start, group_end)| {
-                                let mut local = Vec::with_capacity(group_end - group_start);
-                                for &(_, index) in &by_machine[group_start..group_end] {
-                                    let row = &calls.results[index];
-                                    let origins =
-                                        analysis.try_call_origins(row.key.0, row.key.2)?;
-                                    local.push((index, origins));
-                                }
-                                Ok(local)
-                            },
-                        )
-                        .collect();
-                drop(view_table);
-                group_results?.into_iter().flatten().collect()
-            } else {
-                let mut analysis =
-                    DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
-                let mut resolved = Vec::with_capacity(pending.len());
-                for &index in &pending {
-                    let row = &calls.results[index];
-                    let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
-                    resolved.push((index, origins));
-                }
-                resolved
-            };
+            let mut analysis =
+                DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
+            let mut resolved = Vec::with_capacity(pending.len());
+            for &index in &pending {
+                let row = &calls.results[index];
+                let origins = analysis.try_call_origins(row.key.0, row.key.2)?;
+                resolved.push((index, origins));
+            }
             optimization_unit_semantics::descriptor_results::release_reference_graph(graph);
             Ok(resolved)
         };
-        let (view_origins, (reference_slots, reusable_reference_graph)) =
-            if !pending.is_empty() && worker_budget::current_workers() > 1 {
-                worker_budget::join(compute_views, || {
-                    crate::reference_slots::catalog(self, &seed, &calls)
-                })
-            } else {
-                let views = compute_views();
-                let slots = crate::reference_slots::catalog(self, &seed, &calls);
-                (views, slots)
-            };
+        let view_origins = compute_views();
+        let (reference_slots, reusable_reference_graph) =
+            crate::reference_slots::catalog(self, &seed, &calls);
         for (index, origins) in view_origins? {
             calls.results[index].origins = origins;
         }
@@ -455,14 +376,6 @@ pub(super) fn reachable_descriptor_functions<'a>(
     }
     let has_borrow_at = match known_has_borrow_at {
         Some(known) => known,
-        None if worker_budget::current_workers() > 1 && functions.len() >= 2 => {
-            use worker_budget::prelude::*;
-            functions.par_iter().any(|function| {
-                function
-                    .block_nodes()
-                    .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
-            })
-        }
         None => functions.iter().any(|function| {
             function
                 .block_nodes()

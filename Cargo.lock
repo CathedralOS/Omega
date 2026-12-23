@@ -46,7 +46,6 @@ dependencies = [
  "terminal-semantics",
  "terminal-work",
  "verified-optimization-input",
- "worker-budget",
 ]
 
 [[package]]
@@ -128,7 +127,6 @@ dependencies = [
  "terminal-work",
  "verified-optimization-input",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -549,7 +547,6 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "target-vocabulary",
- "worker-budget",
 ]
 
 [[package]]
@@ -625,7 +622,6 @@ dependencies = [
  "target",
  "target-aarch64",
  "target-x86_64",
- "worker-budget",
 ]
 
 [[package]]
@@ -676,7 +672,6 @@ dependencies = [
  "target-aarch64",
  "target-x86_64",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -721,7 +716,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -737,7 +731,6 @@ dependencies = [
  "target-aarch64",
  "target-x86_64",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1091,7 +1084,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1479,7 +1471,6 @@ dependencies = [
  "semantic-vocabulary",
  "terminal-psi",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1493,7 +1484,6 @@ dependencies = [
  "structural-storage-queries",
  "terminal-psi",
  "terminal-semantics",
- "worker-budget",
 ]
 
 [[package]]
@@ -2998,7 +2988,6 @@ dependencies = [
  "target-vocabulary",
  "terminal-psi",
  "terminal-semantics",
- "worker-budget",
 ]
 
 [[package]]
@@ -3217,7 +3206,6 @@ dependencies = [
  "source-provenance",
  "terminal-psi",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -3341,7 +3329,6 @@ dependencies = [
  "terminal-psi",
  "terminal-semantics",
  "terminal-work",
- "worker-budget",
 ]
 
 [[package]]

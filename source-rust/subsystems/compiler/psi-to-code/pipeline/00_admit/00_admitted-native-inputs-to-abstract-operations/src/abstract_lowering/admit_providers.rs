@@ -236,53 +236,24 @@ pub fn admit_prepared_native_realization_with_analyses<'execution>(
     {
         (Vec::new(), Vec::new())
     } else {
-        let mut plan_boundary_call_ops: Vec<_> =
-            if worker_budget::current_workers() > 1 && input.plan().functions.len() >= 2 {
-                use worker_budget::prelude::*;
-                input
-                    .plan()
-                    .functions
-                    .par_iter()
-                    .map(|function| {
-                        function
-                            .operations()
-                            .filter_map(|operation| {
-                                if let abstract_operations::AbstractOperation::BoundaryCall {
-                                    psi_operation,
-                                    ..
-                                } = operation
-                                {
-                                    Some((function.machine, *psi_operation))
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .flatten()
-                    .collect()
-            } else {
-                input
-                    .plan()
-                    .functions
-                    .iter()
-                    .flat_map(|function| {
-                        function.operations().filter_map(move |operation| {
-                            if let abstract_operations::AbstractOperation::BoundaryCall {
-                                psi_operation,
-                                ..
-                            } = operation
-                            {
-                                Some((function.machine, *psi_operation))
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                    .collect()
-            };
+        let mut plan_boundary_call_ops: Vec<_> = input
+            .plan()
+            .functions
+            .iter()
+            .flat_map(|function| {
+                function.operations().filter_map(move |operation| {
+                    if let abstract_operations::AbstractOperation::BoundaryCall {
+                        psi_operation,
+                        ..
+                    } = operation
+                    {
+                        Some((function.machine, *psi_operation))
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect();
         if plan_boundary_call_ops.len() > 1 && !plan_boundary_call_ops.is_sorted() {
             plan_boundary_call_ops.sort_unstable();
         }
@@ -301,41 +272,18 @@ pub fn admit_prepared_native_realization_with_analyses<'execution>(
             }
             let module_ops = module_boundary_call_ops.get_or_init(|| {
                 let machines = &input.context().module().machines;
-                let mut ops: Vec<_> = if worker_budget::current_workers() > 1 && machines.len() >= 2
-                {
-                    use worker_budget::prelude::*;
-                    machines
-                        .par_iter()
-                        .map(|machine| {
-                            machine
-                                .operations()
-                                .filter_map(|operation| {
-                                    matches!(
-                                        operation.kind,
-                                        terminal_psi::OperationKind::BoundaryCall { .. }
-                                    )
-                                    .then_some((machine.id, operation.id))
-                                })
-                                .collect::<Vec<_>>()
+                let mut ops: Vec<_> = machines
+                    .iter()
+                    .flat_map(|machine| {
+                        machine.operations().filter_map(move |operation| {
+                            matches!(
+                                operation.kind,
+                                terminal_psi::OperationKind::BoundaryCall { .. }
+                            )
+                            .then_some((machine.id, operation.id))
                         })
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .flatten()
-                        .collect()
-                } else {
-                    machines
-                        .iter()
-                        .flat_map(|machine| {
-                            machine.operations().filter_map(move |operation| {
-                                matches!(
-                                    operation.kind,
-                                    terminal_psi::OperationKind::BoundaryCall { .. }
-                                )
-                                .then_some((machine.id, operation.id))
-                            })
-                        })
-                        .collect()
-                };
+                    })
+                    .collect();
                 if ops.len() > 1 && !ops.is_sorted() {
                     ops.sort_unstable();
                 }

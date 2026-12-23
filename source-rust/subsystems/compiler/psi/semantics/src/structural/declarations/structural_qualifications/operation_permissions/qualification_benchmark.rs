@@ -145,10 +145,7 @@ fn validate(module: &TerminalModule) -> Result<(), Vec<StructuralQualificationEr
 #[test]
 fn ordered_refusals() {
     let mut module = fixture(128, 4);
-    for workers in [1, 16] {
-        let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-        budget.run(|| validate(&module)).unwrap();
-    }
+    validate(&module).unwrap();
     let empty = module.types.structural_types[1].id;
     let mut domain = super::super::default_requirement_tests::domain(empty);
     domain.predicate = None;
@@ -170,10 +167,7 @@ fn ordered_refusals() {
             detail: "a structural return does not deliver its result's exact domains",
         });
     }
-    for workers in [1, 16] {
-        let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-        assert_eq!(budget.run(|| validate(&module)), Err(expected.clone()));
-    }
+    assert_eq!(validate(&module), Err(expected.clone()));
     for index in [63, 127] {
         module.machines[index].contract.structural_parameters[0].access = StructuralAccess::Owned;
     }
@@ -199,20 +193,17 @@ fn malformed_inventories_preserve_permission_error_order() {
     // Each body reports its own transfer error. Permission discovery then
     // stops at the first malformed body with executable blocks.
     expected.push(expected[1].clone());
-    for workers in [1, 16] {
-        let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-        assert_eq!(budget.run(|| validate(&module)), Err(expected.clone()));
-    }
+    assert_eq!(validate(&module), Err(expected.clone()));
 }
 
 #[test]
 fn qualify_shared_types() {
-    for workers in [1, 16] {
-        let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+    {
+        let workers = 1usize;
         let mut samples = Vec::new();
         for _ in 0..5 {
             let module = fixture(18_089, 128);
-            let elapsed = budget.run(|| {
+            let elapsed = (|| {
                 VISITS.store(0, Ordering::Relaxed);
                 PREPARATIONS.store(0, Ordering::Relaxed);
                 let start = std::time::Instant::now();
@@ -226,7 +217,7 @@ fn qualify_shared_types() {
                     DECLARATION_NS.load(Ordering::Relaxed) as f64 / 1e6
                 );
                 elapsed.as_secs_f64() * 1000.0
-            });
+            })();
             samples.push(elapsed);
         }
         samples.sort_by(f64::total_cmp);

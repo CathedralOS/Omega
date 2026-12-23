@@ -1,7 +1,6 @@
 // Projects resolved machine instructions and their fixups from unframed
 // selected-form row coordinates into framed function coordinates. For each
-// function (in parallel across `worker_budget` workers when there are at least
-// two functions), we feed blocks through `FrameWriter` to splice prologue and
+// function sequentially, we feed blocks through `FrameWriter` to splice prologue and
 // epilogue bytes, shift instruction-relative fixups by the framed offset,
 // optionally reorder blocks with `pgo_layout`, optionally run `post_alloc_opt`
 // (skipped for checked-assembly functions so hand-verified sequences are never
@@ -289,25 +288,14 @@ pub(super) fn emit_functions(
         }
         Ok::<_, FunctionTextLayoutError>((fragment, frame, branch_origins, original))
     };
-    let emitted = if worker_budget::current_workers() > 1 && selected.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        selected
-            .functions
-            .par_iter()
-            .zip(program.control_alternatives.par_iter())
-            .enumerate()
-            .map_init(crate::post_alloc_opt::PostAllocScratch::default, emit_one)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
-        selected
-            .functions
-            .iter()
-            .zip(&program.control_alternatives[..])
-            .enumerate()
-            .map(|item| emit_one(&mut scratch, item))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let mut scratch = crate::post_alloc_opt::PostAllocScratch::default();
+    let emitted = selected
+        .functions
+        .iter()
+        .zip(&program.control_alternatives[..])
+        .enumerate()
+        .map(|item| emit_one(&mut scratch, item))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut fragments = FunctionFragmentEmissionPlan {
         psi: selected.psi,
         work_schedule: selected.work_schedule,

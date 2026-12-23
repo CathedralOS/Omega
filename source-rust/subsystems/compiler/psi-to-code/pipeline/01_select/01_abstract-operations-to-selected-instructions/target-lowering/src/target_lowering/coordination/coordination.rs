@@ -65,32 +65,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         .iter()
         .map(|function| (function.machine, function))
         .collect::<DenseIdMap<_, _>>();
-    let use_parallel = worker_budget::current_workers() > 1 && plan.functions.len() >= 2;
-    let scalar_abis = if use_parallel {
-        use worker_budget::prelude::*;
-        let rows = plan
-            .functions
-            .par_iter()
-            .map(|function| {
-                let selected = verified_input
-                    .and_then(|facts| facts.assembly_call_plan(function.machine))
-                    .map(|checked| &checked.call);
-                derive_fixed_scalar_function_abi(
-                    function,
-                    target,
-                    selected,
-                    verified_input
-                        .is_some_and(|facts| facts.permits_extended_arguments(function.machine)),
-                )
-                .map(|abi| abi.map(|abi| (function.machine, abi)))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut map = DenseIdMap::new();
-        for row in rows.into_iter().flatten() {
-            map.insert(row.0, row.1);
-        }
-        map
-    } else {
+    let scalar_abis = {
         let mut map = DenseIdMap::new();
         for function in &plan.functions {
             let selected = verified_input
@@ -126,35 +101,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         borrowed_layouts.layouts(),
     )
     .map_err(LoweringError::NonDenseStructuralTypes)?;
-    let shared_type_facts = structural_types.shared_facts();
-    let mixed_structural_scalar_abis = if use_parallel {
-        use worker_budget::prelude::*;
-        let rows = plan
-            .functions
-            .par_iter()
-            .map_init(
-                || {
-                    StructuralTypeLookup::with_shared_facts(
-                        &plan.structural_types,
-                        target,
-                        verified_input,
-                        borrowed_layouts.layouts(),
-                        &shared_type_facts,
-                    )
-                    .expect("structural types already validated")
-                },
-                |types, function| {
-                    derive_mixed_structural_scalar_function_abi(function, target, types)
-                        .map(|abi| abi.map(|abi| (function.machine, abi)))
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut map = DenseIdMap::new();
-        for row in rows.into_iter().flatten() {
-            map.insert(row.0, row.1);
-        }
-        map
-    } else {
+    let mixed_structural_scalar_abis = {
         let mut map = DenseIdMap::new();
         for function in &plan.functions {
             if let Some(abi) =
@@ -305,57 +252,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     // Publication reads only the admitted plan. Report its errors after
     // lowering, regardless of which task finishes first.
     let publish = || crate::preparation::capture_source_publication_from_unit(plan, unit);
-    let (functions, publication) = if use_parallel {
-        use worker_budget::prelude::*;
-        let lower = || {
-            let mut order: Vec<(usize, usize)> = unit
-                .functions
-                .iter()
-                .enumerate()
-                .map(|(index, function)| {
-                    let ops: usize = function.blocks.iter().map(|block| block.nodes.len()).sum();
-                    let weight = function.blocks.len().saturating_mul(16).saturating_add(ops);
-                    (weight, index)
-                })
-                .collect();
-            order.sort_unstable_by(|left, right| {
-                right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-            });
-            let results = order
-                .par_iter()
-                .map_init(
-                    || {
-                        StructuralTypeLookup::with_shared_facts(
-                            &plan.structural_types,
-                            target,
-                            verified_input,
-                            borrowed_layouts.layouts(),
-                            &shared_type_facts,
-                        )
-                        .expect("structural types already validated")
-                    },
-                    |types, &(_, index)| {
-                        let lowered =
-                            lower_one(types, (&plan.functions[index], &unit.functions[index]))?;
-                        Ok::<_, LoweringError>((index, lowered))
-                    },
-                )
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut ordered: Vec<Option<TargetFunction>> =
-                (0..plan.functions.len()).map(|_| None).collect();
-            for (index, lowered) in results {
-                ordered[index] = Some(lowered);
-            }
-            Ok::<Vec<TargetFunction>, LoweringError>(
-                ordered
-                    .into_iter()
-                    .map(|row| row.expect("every function lowered exactly once"))
-                    .collect(),
-            )
-        };
-        let (functions, publication) = worker_budget::join(lower, publish);
-        (functions?, publication)
-    } else {
+    let (functions, publication) = {
         let functions = plan
             .functions
             .iter()
@@ -447,22 +344,18 @@ fn parallel_lowering_retains_each_machines_calling_contract() {
         WorkScheduleIdentity::new(1).unwrap(),
     )
     .unwrap();
-    let lower = |workers| {
-        worker_budget::ExecutionBudget::with_workers(workers)
-            .unwrap()
-            .run(|| {
-                lower_to_target_operations_with_settlements_and_installation(
-                    &plan,
-                    &unit,
-                    HOST(),
-                    &[],
-                    None,
-                    &[],
-                    None,
-                    false,
-                )
-                .unwrap()
-            })
+    let lower = |_workers| {
+        lower_to_target_operations_with_settlements_and_installation(
+            &plan,
+            &unit,
+            HOST(),
+            &[],
+            None,
+            &[],
+            None,
+            false,
+        )
+        .unwrap()
     };
     let serial = lower(1);
     assert!(serial.functions[0].scalar_abi.is_some());

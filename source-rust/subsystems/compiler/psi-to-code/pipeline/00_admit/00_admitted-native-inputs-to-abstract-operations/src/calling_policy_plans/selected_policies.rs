@@ -360,7 +360,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         }
         // Group pending (policy_index, signature) pairs by policy so each policy
         // pays `prepare_terminal_calling_policy` once, and execute distinct groups
-        // and declarations in parallel via `worker_budget`.
+        // and declarations sequentially.
         if !pending_evaluations.is_empty() {
             let mut to_compute: Vec<(usize, CallingSignatureId)> = Vec::new();
             for &(index, signature) in &pending_evaluations {
@@ -478,12 +478,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             let computed_groups: Result<
                 Vec<Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>>,
                 Vec<Diagnostic>,
-            > = if worker_budget::current_workers() > 1 && prepared_groups.len() >= 2 {
-                use worker_budget::prelude::*;
-                prepared_groups.into_par_iter().map(run_group).collect()
-            } else {
-                prepared_groups.into_iter().map(run_group).collect()
-            };
+            > = prepared_groups.into_iter().map(run_group).collect();
             for entries in computed_groups? {
                 for (evaluation_key, application) in entries {
                     self.evaluated.push((evaluation_key, application));

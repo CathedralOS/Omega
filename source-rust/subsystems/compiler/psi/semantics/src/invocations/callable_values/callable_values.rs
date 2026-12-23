@@ -513,26 +513,6 @@ pub struct CallableValueRows {
     dense_bodies: bool,
 }
 
-impl Drop for CallableValueRows {
-    fn drop(&mut self) {
-        if self.graph.len() >= 256 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let graph = std::mem::take(&mut self.graph);
-            let bodies = std::mem::take(&mut self.bodies);
-            let reachable_sites = std::mem::take(&mut self.reachable_sites);
-            worker_budget::join(
-                || graph.into_par_iter().for_each(drop),
-                || {
-                    worker_budget::join(
-                        || bodies.into_par_iter().for_each(drop),
-                        || reachable_sites.into_par_iter().for_each(drop),
-                    );
-                },
-            );
-        }
-    }
-}
-
 impl CallableValueRows {
     /// Read the rows of a program projected from `module`.
     pub fn view<'p>(

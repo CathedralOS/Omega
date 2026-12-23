@@ -297,24 +297,13 @@ pub(crate) fn place_fixed_frame(
         ))
     };
 
-    let placed = if worker_budget::current_workers() > 1 && fragments.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        fragments
-            .functions
-            .par_iter()
-            .zip(slots.into_par_iter())
-            .enumerate()
-            .map(|(index, (function, slot))| place_one(index, function, slot))
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        fragments
-            .functions
-            .iter()
-            .zip(slots)
-            .enumerate()
-            .map(|(index, (function, slot))| place_one(index, function, slot))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let placed = fragments
+        .functions
+        .iter()
+        .zip(slots)
+        .enumerate()
+        .map(|(index, (function, slot))| place_one(index, function, slot))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let mut functions = Vec::with_capacity(placed.len());
     let mut resolved = Vec::new();

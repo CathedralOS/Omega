@@ -967,9 +967,7 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
     let (functions, plan) = emission_fixture(65, 8);
     let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
     let encode = || super::super::encode_functions(&functions, &plan, physical, &frame).unwrap();
-    let parallel = worker_budget::ExecutionBudget::with_workers(2).unwrap();
     let mut encoding = Arc::new(encode());
-    assert_eq!(*encoding, parallel.run(encode));
     let input = machine_code::layout_requirements::EncodedLayoutRequirements {
         machine: encoding.machine.clone(),
         selected: selected_instructions::SelectedInstructionPlanHandle::of(&plan.selected),
@@ -985,13 +983,12 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
             .collect(),
     };
     let resolve = || crate::compute(&input, physical, &encoding);
-    let layout = resolve().unwrap();
-    assert_eq!(layout, parallel.run(resolve).unwrap());
+    let _layout = resolve().unwrap();
     let rows = &mut Arc::make_mut(&mut encoding).rows;
     rows.truncate(64 * 8 + 3);
     let missing = || crate::compute(&input, physical, &encoding).unwrap_err();
     assert_eq!(
-        parallel.run(missing),
+        missing(),
         crate::OptimizedResolvedSelectedFormLayoutError::MissingInstruction(SelectedInstructionId(
             3
         ))
@@ -999,7 +996,7 @@ fn batched_emission_preserves_rows_and_rejects_missing_instructions_in_order() {
     Arc::make_mut(&mut encoding).rows[10].instruction = SelectedInstructionId(99);
     let first = || crate::compute(&input, physical, &encoding).unwrap_err();
     assert_eq!(
-        parallel.run(first),
+        first(),
         crate::OptimizedResolvedSelectedFormLayoutError::MissingInstruction(SelectedInstructionId(
             2
         ))
@@ -1017,20 +1014,14 @@ fn cold_emission() {
     use selected_instructions::SelectedInstructionPlanHandle;
     use std::sync::Arc;
     use std::time::Instant;
-    use worker_budget::prelude::*;
 
     const FUNCTIONS: usize = 2048;
     const ROWS: usize = 256;
-    let workers = std::env::var("EMIT_WORKERS")
-        .unwrap_or_else(|_| "1".into())
-        .parse()
-        .unwrap();
-    let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+    let workers: usize = 1;
     let physical = isa_x86_64::validated_x86_64_physical_register_model();
     let (functions, plan) = emission_fixture(FUNCTIONS, ROWS);
     let frame = Arc::new(machine_code::test_support::placeholder_frame_plan(vec![]));
-    budget.run(move || {
-        assert_eq!(worker_budget::current_workers(), workers);
+    (|| {
         let start = Instant::now();
         let origins: Vec<_> = super::super::frame_protocol::function_origins(&functions);
         let projected = Instant::now();
@@ -1043,13 +1034,11 @@ fn cold_emission() {
             target: plan.target,
             functions: functions
                 .iter()
-                .collect::<Vec<_>>()
-                .into_par_iter()
                 .map(layout_requirements::prepare_function_control)
                 .collect(),
             alternatives: plan
                 .functions
-                .par_iter()
+                .iter()
                 .map(layout_requirements::prepare_function_alternatives)
                 .collect(),
         };
@@ -1061,8 +1050,8 @@ fn cold_emission() {
         let controls = machine_code::EncodedControlIndex::for_layout(&encoding, &layout).unwrap();
         let indexed = Instant::now();
         let fragments: Vec<_> = origins
-            .par_iter()
-            .zip(layout.functions.par_iter())
+            .iter()
+            .zip(layout.functions.iter())
             .map(|(origin, function)| {
                 let writer = crate::frame_application::FrameWriter::new(
                     origin.machine,
@@ -1115,5 +1104,5 @@ fn cold_emission() {
             expected.extend((-(expected.len() as i32 + 4)).to_le_bytes());
             assert_eq!(fragment.bytes, expected);
         }
-    });
+    })();
 }
