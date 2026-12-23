@@ -68,7 +68,7 @@ pub(crate) mod references;
 
 fn binding_indices(
     bindings: &[abstract_operations::AbstractStructuralBinding],
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
@@ -324,7 +324,7 @@ impl ReferenceBlockExit {
     fn reference_arrival(
         &self,
         target: semantic_vocabulary::BlockId,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         storage: &DominatingStorageScope,
         dom_tree: &dominance::DominatorTree,
         target_position: usize,
@@ -458,7 +458,7 @@ impl LiveDefinitions {
 
     fn view_result<'function>(
         &self,
-        function: &'function AbstractFunction,
+        function: &'function optimization_unit::PsiOptimizationFunction,
         place: PlaceId,
     ) -> Option<&'function terminal_psi::StructuralOperationResult> {
         self.element_view_backings().view_result(function, place)
@@ -500,7 +500,7 @@ impl LiveDefinitions {
 
     fn structural_observation_type(
         &self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         place: PlaceId,
     ) -> Option<StructuralTypeId> {
         if let Some(home) = self.structural_homes.get(&place) {
@@ -534,8 +534,8 @@ struct PendingControlBlock {
 }
 
 pub(crate) fn lower(
-    function: &AbstractFunction,
-    optimized: &optimization_unit::PsiOptimizationFunction,
+    header: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
@@ -570,7 +570,7 @@ pub(crate) fn lower(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let prepared = super::function_signature::prepare_function_signature(
-        function,
+        header,
         target,
         structural_types,
         scalar_abis.get(&function.machine),
@@ -635,7 +635,7 @@ pub(crate) fn lower(
     let entry_references = references::entry(function, structural_types)?;
     for entry in &function.blocks {
         for (position, parameter) in entry.structural_parameters.iter().enumerate() {
-            if entry.block == function.entry
+            if entry.id == function.entry
                 || parameter.position as usize != position
                 || (!super::scalar::byte_views::is_byte_parameter(parameter, structural_types)
                     && !is_immutable_byte_carrier_parameter(parameter, structural_types)
@@ -701,15 +701,22 @@ pub(crate) fn lower(
     let entries = &function.blocks;
     if entries.is_empty()
         || entries.iter().any(|entry| {
-            entry.block == function.entry
+            entry.id == function.entry
                 && !entry.parameters.is_empty()
-                && entry.parameters != function.parameters
+                && (entry.parameters.len() != function.parameters.len()
+                    || entry
+                        .parameters
+                        .iter()
+                        .zip(&function.parameters)
+                        .any(|(left, right)| {
+                            left.value != right.value || left.scalar_type != right.scalar_type
+                        }))
         })
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     for position in 1..entries.len() {
-        if entries[position - 1].block >= entries[position].block {
+        if entries[position - 1].id >= entries[position].id {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
     }
@@ -730,7 +737,7 @@ pub(crate) fn lower(
                     in_offsets: &mut [usize]|
      -> Result<(), LoweringError> {
         let target_position = entries
-            .binary_search_by_key(&target_block, |candidate| candidate.block)
+            .binary_search_by_key(&target_block, |candidate| candidate.id)
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?;
         let edge_stamp = (position + 1) as u32;
         if seen_target_stamp[target_position] != edge_stamp {
@@ -741,12 +748,13 @@ pub(crate) fn lower(
         Ok(())
     };
     for (position, entry) in entries.iter().enumerate() {
-        if entry.block == function.entry {
+        if entry.id == function.entry {
             entry_position = Some(position);
         }
         let terminator = entry
-            .operations
+            .nodes
             .last()
+            .map(|node| &node.operation)
             .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -852,7 +860,8 @@ pub(crate) fn lower(
         for parameter in &entries[block_idx].structural_parameters {
             reference_storage_scope.record_block_site(parameter.place, position, true);
         }
-        for operation in &entries[block_idx].operations {
+        for node in &entries[block_idx].nodes {
+            let operation = &node.operation;
             if let Some((_, result)) = operation.structural_result() {
                 reference_storage_scope.record_block_site(result.place, position, false);
             }
@@ -873,7 +882,7 @@ pub(crate) fn lower(
     let mut live = LiveDefinitions {
         borrowed_reference_sources,
         stored_reference_effects,
-        reference_position: (entries[entry_position].block, 0),
+        reference_position: (entries[entry_position].id, 0),
         access_formals: references::access_formals(function, structural_types)?,
         structural_homes: ScopedDenseIdMap::new(),
         integers: ScopedDenseIdMap::from_dense(integer_parameters(
@@ -952,7 +961,7 @@ pub(crate) fn lower(
                     continue;
                 };
                 let mut arrival = match predecessor.reference_arrival(
-                    entries[position].block,
+                    entries[position].id,
                     function,
                     &reference_storage_scope,
                     &dom_tree,
@@ -967,7 +976,7 @@ pub(crate) fn lower(
                 };
                 for predecessor in predecessors {
                     let other = match predecessor.reference_arrival(
-                        entries[position].block,
+                        entries[position].id,
                         function,
                         &reference_storage_scope,
                         &dom_tree,
@@ -1043,7 +1052,7 @@ pub(crate) fn lower(
                         }
                         StructuralAccess::Owned => {
                             let home =
-                                block_home(entries[position].block, parameter, structural_types)?;
+                                block_home(entries[position].id, parameter, structural_types)?;
                             if live
                                 .structural_homes
                                 .insert(parameter.place, Arc::new(home))
@@ -1058,16 +1067,18 @@ pub(crate) fn lower(
                     }
                 }
             }
-            let (terminal, body) = entries[position]
-                .operations
+            let (terminal_node, body) = entries[position]
+                .nodes
                 .split_last()
                 .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
+            let terminal = &terminal_node.operation;
             let mut operations = Vec::with_capacity(body.len());
             block_provenance[position] = TerminalPsiProvenance::default();
             let provenance = &mut block_provenance[position];
-            for (operation_index, operation) in body.iter().enumerate() {
+            for (operation_index, node) in body.iter().enumerate() {
+                let operation = &node.operation;
                 live.reference_position = (
-                    entries[position].block,
+                    entries[position].id,
                     u32::try_from(operation_index)
                         .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?,
                 );
@@ -1075,6 +1086,7 @@ pub(crate) fn lower(
                     operation,
                     &mut RowSite::new(
                         function,
+                        &header.inlined_origins,
                         structural_types,
                         &mut live,
                         &mut operations,
@@ -1095,7 +1107,7 @@ pub(crate) fn lower(
                 )?;
             }
             live.reference_position = (
-                entries[position].block,
+                entries[position].id,
                 u32::try_from(body.len())
                     .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?,
             );
@@ -1139,7 +1151,7 @@ pub(crate) fn lower(
                 )?
             };
             lowered[position] = Some(PendingControlBlock {
-                block: entries[position].block,
+                block: entries[position].id,
                 structural_parameters: entries[position].structural_parameters.clone(),
                 parameters: entries[position]
                     .parameters
@@ -1191,7 +1203,7 @@ pub(crate) fn lower(
                     .as_ref()
                     .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?
                     .reference_arrival(
-                        entries[position].block,
+                        entries[position].id,
                         function,
                         &reference_storage_scope,
                         &dom_tree,
@@ -1220,7 +1232,7 @@ pub(crate) fn lower(
             pending.ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
         // Live arrivals can revisit a pending block. Stable source annotations
         // are copied only once, when publishing the final target graph.
-        let source = optimized
+        let source = function
             .block(pending.block)
             .ok_or(LoweringError::InstructionMetadata {
                 machine: function.machine,

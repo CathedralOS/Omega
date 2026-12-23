@@ -3,7 +3,6 @@
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_layout::parameter_storage_shape;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractFunction;
 use calling_conventions::ValueShape;
 use semantic_vocabulary::PlaceId;
 use structural_storage_queries::address_joins::is_address_join;
@@ -20,7 +19,7 @@ pub(crate) struct StructuralArgumentRoot {
 
 pub(crate) fn resolve<'parameter>(
     place: PlaceId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     parameters: impl IntoIterator<Item = &'parameter TargetStructuralParameter>,
     live: &crate::target_lowering::control_flow::LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -75,7 +74,7 @@ pub(crate) fn resolve<'parameter>(
             .find_map(|entry| {
                 entry
                     .structural_parameter(place)
-                    .map(|parameter| (entry.block, parameter))
+                    .map(|parameter| (entry.id, parameter))
             })
             .ok_or_else(unknown)?;
         if is_join_place && !is_address_join(declaration, |identity| types.get(identity).copied()) {

@@ -6,7 +6,7 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::function_signature::PreparedFunctionSignature;
 use crate::target_lowering::structural_layout::primitive_read_projection;
 use crate::target_lowering::unit::known_integers::insert_scalar_home;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use calling_conventions::ValueShape;
 use calling_conventions::terminal_layout::StructuralLayouts;
 use semantic_vocabulary::{IntegerSign, IntegerType, OperationId, ScalarType, StructuralTypeId};
@@ -55,7 +55,10 @@ pub(crate) fn native_shape(scalar: ScalarType) -> Option<ValueShape> {
     calling_conventions::terminal_layout::scalar_shape(scalar).ok()
 }
 
-fn unsigned(function: &AbstractFunction, bits: u16) -> Result<ScalarType, LoweringError> {
+fn unsigned(
+    function: &optimization_unit::PsiOptimizationFunction,
+    bits: u16,
+) -> Result<ScalarType, LoweringError> {
     Ok(ScalarType::Integer(
         IntegerType::new(IntegerSign::Unsigned, bits)
             .map_err(|_| LoweringError::unsupported_control_flow(function.machine))?,
@@ -63,7 +66,7 @@ fn unsigned(function: &AbstractFunction, bits: u16) -> Result<ScalarType, Loweri
 }
 
 pub(crate) fn byte_field_observation(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
@@ -90,7 +93,7 @@ pub(crate) fn byte_field_observation(
 }
 
 pub(crate) fn field_root(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
@@ -144,7 +147,7 @@ pub(crate) fn field_root(
 }
 
 pub(crate) fn field_indices(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,

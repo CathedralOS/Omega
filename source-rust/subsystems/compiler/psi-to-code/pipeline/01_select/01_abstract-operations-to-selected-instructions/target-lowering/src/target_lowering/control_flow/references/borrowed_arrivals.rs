@@ -17,7 +17,10 @@ pub(crate) struct BorrowedSource {
 }
 
 pub(crate) fn borrowed_source_catalog(
-    functions: &DenseIdMap<semantic_vocabulary::MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<
+        semantic_vocabulary::MachineId,
+        &optimization_unit::PsiOptimizationFunction,
+    >,
     types: &StructuralTypeLookup<'_>,
 ) -> DenseIdMap<semantic_vocabulary::MachineId, BorrowedSources> {
     functions
@@ -39,7 +42,7 @@ pub(crate) fn borrowed_source_catalog(
 }
 
 pub(crate) fn capture(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     bindings: &[abstract_operations::AbstractStructuralBinding],
@@ -168,7 +171,7 @@ pub(crate) fn merge(left: &mut BorrowedSources, right: &BorrowedSources) {
 }
 
 pub(crate) fn storage_sources(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     source: &BorrowedSource,

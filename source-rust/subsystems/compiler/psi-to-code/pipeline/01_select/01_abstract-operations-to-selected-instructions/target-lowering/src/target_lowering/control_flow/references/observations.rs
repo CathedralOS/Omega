@@ -9,7 +9,7 @@ use terminal_semantics::descriptor_lifetimes::{
 use terminal_semantics::descriptor_results::{DescriptorCallOrigin, DescriptorSourceOrigin};
 
 pub(crate) fn through_resident(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,
@@ -40,7 +40,7 @@ pub(crate) fn through_resident(
 }
 
 pub(crate) fn observe(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     place: PlaceId,

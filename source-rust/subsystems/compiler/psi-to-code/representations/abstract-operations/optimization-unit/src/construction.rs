@@ -76,6 +76,152 @@ pub fn reconstruct_psi_optimization_unit_with_inputs_and_context(
     Ok(unit)
 }
 
+/// Like `reconstruct_psi_optimization_unit_with_inputs_and_context`, but hashes
+/// each `AbstractFunction` first and then moves `function.blocks` (all
+/// `AbstractOperation`s and block structural parameter declarations) directly
+/// into the `PsiOptimizationUnit` with zero deep clones. Leaves `plan`
+/// headers intact and `function.blocks` empty.
+pub fn reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
+    plan: &mut AbstractOperationPlan,
+    work_schedule: WorkScheduleIdentity,
+    lowering_target: Option<&str>,
+    scalar_values: Option<&[u8]>,
+    scope_provider_closure: Option<[u8; 32]>,
+    module: &terminal_psi::TerminalModule,
+) -> Result<PsiOptimizationUnit, Result<OptimizationUnitBuildError, MachineId>> {
+    let mut unit = build_psi_optimization_unit_unhashed_taking(
+        plan,
+        work_schedule,
+        lowering_target,
+        scalar_values,
+        scope_provider_closure,
+    )
+    .map_err(Ok)?;
+    super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
+    Ok(unit)
+}
+
+/// Rebuilds `plan.functions[i].blocks` from `unit.functions[i].blocks` for
+/// functions whose blocks were moved into the unit. Only needed when an
+/// optional consumer (such as acyclic inlining or audit retention) requires
+/// populated `AbstractBlock` sequences on `plan`.
+pub fn restore_plan_blocks(plan: &mut AbstractOperationPlan, unit: &PsiOptimizationUnit) {
+    let restore = |(target, source): (&mut AbstractFunction, &PsiOptimizationFunction)| {
+        if !target.blocks.is_empty() || source.blocks.is_empty() {
+            return;
+        }
+        target.blocks = source
+            .blocks
+            .iter()
+            .map(|block| abstract_operations::AbstractBlock {
+                block: block.id,
+                structural_parameters: block.structural_parameters.clone(),
+                parameters: block
+                    .parameters
+                    .iter()
+                    .map(|parameter| abstract_operations::AbstractParameter {
+                        value: parameter.value,
+                        scalar_type: parameter.scalar_type,
+                    })
+                    .collect(),
+                operations: block
+                    .nodes
+                    .iter()
+                    .map(|node| node.operation.clone())
+                    .collect(),
+            })
+            .collect();
+    };
+    if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        plan.functions
+            .par_iter_mut()
+            .zip(unit.functions.par_iter())
+            .for_each(restore);
+    } else {
+        plan.functions
+            .iter_mut()
+            .zip(unit.functions.iter())
+            .for_each(restore);
+    }
+}
+
+fn build_psi_optimization_unit_unhashed_taking(
+    plan: &mut AbstractOperationPlan,
+    work_schedule: WorkScheduleIdentity,
+    lowering_target: Option<&str>,
+    scalar_values: Option<&[u8]>,
+    scope_provider_closure: Option<[u8; 32]>,
+) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
+    if let Some(pair) = plan
+        .functions
+        .windows(2)
+        .find(|pair| pair[0].machine >= pair[1].machine)
+    {
+        return Err(OptimizationUnitBuildError::UnorderedMachine(
+            pair[1].machine,
+        ));
+    }
+    let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> =
+        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            plan.functions
+                .par_iter_mut()
+                .map(|function| {
+                    let digest = super::identity::unit_encoding::function_row_digest(function);
+                    let row = reconstruct_psi_optimization_function_seed_taking(function)?;
+                    Ok((row, digest))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            plan.functions
+                .iter_mut()
+                .map(|function| {
+                    let digest = super::identity::unit_encoding::function_row_digest(function);
+                    let row = reconstruct_psi_optimization_function_seed_taking(function)?;
+                    Ok((row, digest))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+    let mut functions = Vec::with_capacity(pairs.len());
+    let mut row_digests = Vec::with_capacity(pairs.len());
+    for (row, digest) in pairs {
+        functions.push(row);
+        row_digests.push(digest);
+    }
+    let row_digests = row_digests.into_boxed_slice();
+    let digest = super::identity::unit_encoding::combine_function_digests(&row_digests);
+    Ok(PsiOptimizationUnit {
+        identity: OptimizationUnitIdentity::from_canonical_bytes(b"pending canonical content"),
+        psi: plan.psi,
+        work_schedule,
+        scope_provider_closure,
+        lowering_target: lowering_target.map(str::to_owned),
+        scalar_values_digest: scalar_values.map(|bytes| {
+            wire::digest_encoder::DomainDigestEncoder::content(
+                b"omega.native-scalar-application-values.v1\0",
+                bytes,
+            )
+        }),
+        entry: plan.entry,
+        structural_types: plan.structural_types.clone(),
+        structural_domains: Arc::new([]),
+        services: Arc::new([]),
+        root_service_reach: TerminalRootServiceReach::default(),
+        boundary_machines: plan.boundary_machines.clone(),
+        provider_candidates: plan.provider_candidates.clone(),
+        callables: plan.callables.clone(),
+        accepted_obligation_facts: Vec::new(),
+        identities: plan.identities.clone(),
+        runtime_evidence: None,
+        functions: super::OptimizationFunctions {
+            rows: functions,
+            row_digests,
+            digest,
+        },
+    })
+}
+
 fn build_psi_optimization_unit_unhashed(
     plan: &AbstractOperationPlan,
     work_schedule: WorkScheduleIdentity,
@@ -300,6 +446,188 @@ pub fn reconstruct_psi_optimization_function_seed(
         blocks.push(OptimizationBlock {
             structural_parameters: entry.structural_parameters.clone(),
             id: entry.block,
+            parameters: block_parameter_rows,
+            nodes,
+        });
+    }
+
+    super::structural_places::sort_and_dedup_strict(&mut declared_places);
+    let mut entry_claims = function
+        .entry_claims
+        .iter()
+        .map(|claim| claim.claim)
+        .collect::<Vec<_>>();
+    super::structural_places::sort_and_dedup_strict(&mut entry_claims);
+
+    Ok(PsiOptimizationFunction {
+        machine: function.machine,
+        attachment: function.attachment,
+        entry: function.entry,
+        parameters,
+        structural_parameters: function.structural_parameters.clone(),
+        structural_places,
+        result: function.result.clone(),
+        declared_places,
+        entry_claim_declarations: function.entry_claims.clone(),
+        block_entry_claims: function.block_entry_claims.clone(),
+        content_entry_claims: Vec::new(),
+        verified_contract: None,
+        evidence_contract_lanes: Vec::new(),
+        entry_claims,
+        published_service_ceiling: function.published_service_ceiling.clone(),
+        declared_service_reach: Vec::new(),
+        facts,
+        blocks,
+    })
+}
+
+pub fn reconstruct_psi_optimization_function_seed_taking(
+    function: &mut AbstractFunction,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    if function.blocks.is_empty() {
+        return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
+    }
+    let mut previous_block = None;
+    for entry in &function.blocks {
+        if let Some(previous) = previous_block
+            && entry.block <= previous
+        {
+            return Err(OptimizationUnitBuildError::UnorderedBlock(
+                function.machine,
+                entry.block,
+            ));
+        }
+        previous_block = Some(entry.block);
+    }
+
+    let parameters = function
+        .parameters
+        .iter()
+        .enumerate()
+        .map(|(position, parameter)| {
+            Ok(ValueDefinition {
+                value: parameter.value,
+                scalar_type: parameter.scalar_type,
+                site: ValueDefinitionSite::FunctionParameter(u32::try_from(position).map_err(
+                    |_| OptimizationUnitBuildError::ParameterIndexOverflow(function.machine),
+                )?),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut facts = Vec::new();
+    let mut structural_places = function
+        .structural_parameters
+        .iter()
+        .map(|parameter| StructuralPlaceDeclaration {
+            id: parameter.place,
+            kind: StructuralPlaceKind::Parameter {
+                position: parameter.position,
+            },
+        })
+        .chain(
+            function
+                .result
+                .structural()
+                .map(|result| StructuralPlaceDeclaration {
+                    id: result.place,
+                    kind: StructuralPlaceKind::Result,
+                }),
+        )
+        .collect::<Vec<_>>();
+    let mut declared_places = function
+        .structural_parameters
+        .iter()
+        .map(|parameter| parameter.place)
+        .chain(function.entry_claims.iter().map(|claim| claim.input))
+        .chain(function.result.structural().map(|result| result.place))
+        .collect::<Vec<_>>();
+    let mut effect_token = 0u64;
+    let source_blocks = std::mem::take(&mut function.blocks);
+    for entry in &source_blocks {
+        for parameter in &entry.structural_parameters {
+            structural_places.push(StructuralPlaceDeclaration {
+                id: parameter.place,
+                kind: StructuralPlaceKind::BlockParameter {
+                    block: entry.block,
+                    position: parameter.position,
+                },
+            });
+            declared_places.push(parameter.place);
+        }
+    }
+    let mut blocks = Vec::with_capacity(source_blocks.len());
+    for entry in source_blocks {
+        let block_id = entry.block;
+        let block_parameter_rows = entry
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(position, parameter)| {
+                Ok(ValueDefinition {
+                    value: parameter.value,
+                    scalar_type: parameter.scalar_type,
+                    site: ValueDefinitionSite::BlockParameter {
+                        block: block_id,
+                        position: u32::try_from(position).map_err(|_| {
+                            OptimizationUnitBuildError::ParameterIndexOverflow(function.machine)
+                        })?,
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut nodes = Vec::with_capacity(entry.operations.len());
+        for (local_index, operation) in entry.operations.into_iter().enumerate() {
+            let node = u32::try_from(local_index)
+                .map_err(|_| OptimizationUnitBuildError::NodeIndexOverflow(function.machine))?;
+            let provenance = operation_node_provenance(&operation);
+            let work = provenance
+                .iter()
+                .copied()
+                .map(|site| WorkSettlement { site, units: 1 })
+                .collect();
+            let definitions = match operation_definition(&operation) {
+                Some((value, scalar_type)) => vec![ValueDefinition {
+                    value,
+                    scalar_type,
+                    site: ValueDefinitionSite::Node {
+                        block: block_id,
+                        node,
+                    },
+                }],
+                None => Vec::new(),
+            };
+            let mut uses = Vec::new();
+            for_each_operation_use(&operation, |value| {
+                uses.push(ValueUse {
+                    value,
+                    block: block_id,
+                    node,
+                });
+            });
+            collect_places(&operation, &mut declared_places);
+            collect_operation_structural_places(&operation, &mut structural_places);
+            collect_fact(&operation, &mut facts);
+            let ownership = operation_ownership(&operation);
+            let successors = operation_edges(&operation);
+            nodes.push(OptimizationNode {
+                operation,
+                provenance,
+                work,
+                effect: EffectLink {
+                    input: effect_token,
+                    output: effect_token + 1,
+                },
+                definitions,
+                uses,
+                successors,
+                ownership,
+            });
+            effect_token += 1;
+        }
+        blocks.push(OptimizationBlock {
+            structural_parameters: entry.structural_parameters,
+            id: block_id,
             parameters: block_parameter_rows,
             nodes,
         });

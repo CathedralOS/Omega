@@ -19,7 +19,12 @@ pub(crate) fn project(
         EmissionProgramFacts {
             psi: plan.psi,
             entry: plan.entry,
-            functions: plan.functions.iter().map(function).collect(),
+            functions: plan
+                .functions
+                .iter()
+                .zip(optimized.unit().functions.iter())
+                .map(|(source, unit)| function(source, unit))
+                .collect(),
         },
         OptimizedProgramProjection {
             selection: optimized.selections().identity(),
@@ -29,7 +34,10 @@ pub(crate) fn project(
     )
 }
 
-fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionFacts {
+fn function(
+    source: &abstract_operations::AbstractFunction,
+    unit: &optimization_unit::PsiOptimizationFunction,
+) -> EmissionFunctionFacts {
     let mut facts = EmissionFunctionFacts {
         machine: source.machine,
         attachment: source.attachment,
@@ -43,7 +51,7 @@ fn function(source: &abstract_operations::AbstractFunction) -> EmissionFunctionF
         scalar_call_results: Vec::new(),
         ram_obligations: Vec::new(),
     };
-    for operation in source.operations() {
+    for operation in unit.operations() {
         let identity = operation.psi_operation();
         #[allow(
             clippy::wildcard_enum_match_arm,

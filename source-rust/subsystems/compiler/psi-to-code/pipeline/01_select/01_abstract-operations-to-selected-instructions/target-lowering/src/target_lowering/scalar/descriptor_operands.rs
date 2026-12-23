@@ -9,7 +9,6 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_layout::runtime_descriptor_projection;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractFunction;
 use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
 use target_operations::TargetIntegerExpression;
 use terminal_psi::{
@@ -19,7 +18,7 @@ use terminal_psi::{
 use terminal_semantics::collection_backing;
 
 pub(crate) fn descriptor_projection(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: ElementViewBackings<'_>,
     source: &StructuralArgument,
@@ -34,7 +33,7 @@ pub(crate) fn descriptor_projection(
 }
 
 pub(crate) fn descriptor_metadata_projection(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: ElementViewBackings<'_>,
     source: &StructuralArgument,
@@ -49,7 +48,7 @@ pub(crate) fn descriptor_metadata_projection(
 }
 
 fn descriptor_projection_access(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: ElementViewBackings<'_>,
     source: &StructuralArgument,
@@ -179,7 +178,7 @@ fn descriptor_projection_access(
 }
 
 pub(crate) fn observes_count(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
     length: semantic_vocabulary::ValueId,
     source: &StructuralArgument,
@@ -334,7 +333,7 @@ pub(crate) fn storage_backs_view_parameter(
 
 #[track_caller]
 pub(crate) fn refusal(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     context: &impl std::fmt::Debug,
 ) -> LoweringError {
     if std::env::var_os("OMEGA_COMPILER_CHECK_SITES").is_some() {

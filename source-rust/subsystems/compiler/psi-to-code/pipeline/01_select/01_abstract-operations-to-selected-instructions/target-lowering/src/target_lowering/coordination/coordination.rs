@@ -115,18 +115,23 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     let installed_by_call =
         installed_provider_calls::index_installed_provider_calls(plan, installation)?;
     let (earliest_fma, boundary_calls) =
-        installed_provider_calls::scan_fma_and_boundary_calls(plan);
+        installed_provider_calls::scan_fma_and_boundary_calls(unit);
     if let Some(operation) = earliest_fma {
         return Err(LoweringError::UnsupportedIeeeFloatFmaRealization(operation));
     }
+    let unit_functions_by_machine = unit
+        .functions
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect::<DenseIdMap<_, _>>();
     let native_callbacks_by_operation = native_callbacks::bind_native_callback_arguments(
-        &functions_by_machine,
+        &unit_functions_by_machine,
         target,
         native_callbacks,
     )?;
     validate_installed_provider_calls(plan, &installed_by_call, &boundary_calls)?;
     let installed_by_call =
-        super::selected_boundary_calls::index(plan, installed_by_call, verified_input)?;
+        super::selected_boundary_calls::index(unit, installed_by_call, verified_input)?;
     validate_settlement_roster(
         &settlements_by_boundary,
         &installed_by_call,
@@ -167,7 +172,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         });
     }
     let borrowed_reference_sources = super::control_flow::references::borrowed_source_catalog(
-        &functions_by_machine,
+        &unit_functions_by_machine,
         &structural_types,
     );
     let stored_reference_effects = verified_input
@@ -239,72 +244,69 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     };
     // Publication reads only the admitted plan. Report its errors after
     // lowering, regardless of which task finishes first.
-    let publish = || crate::preparation::capture_source_publication(plan);
-    let (functions, publication) =
-        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            let shared_type_facts = structural_types.shared_facts();
-            let lower = || {
-                let mut order: Vec<(usize, usize)> = plan
-                    .functions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, function)| {
-                        let ops: usize = function
-                            .blocks
-                            .iter()
-                            .map(|block| block.operations.len())
-                            .sum();
-                        let weight = function.blocks.len().saturating_mul(16).saturating_add(ops);
-                        (weight, index)
-                    })
-                    .collect();
-                order.sort_unstable_by(|left, right| {
-                    right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-                });
-                let results = order
-                    .par_iter()
-                    .map_init(
-                        || {
-                            StructuralTypeLookup::with_shared_facts(
-                                &plan.structural_types,
-                                target,
-                                verified_input,
-                                borrowed_layouts.layouts(),
-                                &shared_type_facts,
-                            )
-                            .expect("structural types already validated")
-                        },
-                        |types, &(_, index)| {
-                            let lowered =
-                                lower_one(types, (&plan.functions[index], &unit.functions[index]))?;
-                            Ok::<_, LoweringError>((index, lowered))
-                        },
-                    )
-                    .collect::<Result<Vec<_>, _>>()?;
-                let mut ordered: Vec<Option<TargetFunction>> =
-                    (0..plan.functions.len()).map(|_| None).collect();
-                for (index, lowered) in results {
-                    ordered[index] = Some(lowered);
-                }
-                Ok::<Vec<TargetFunction>, LoweringError>(
-                    ordered
-                        .into_iter()
-                        .map(|row| row.expect("every function lowered exactly once"))
-                        .collect(),
-                )
-            };
-            let (functions, publication) = worker_budget::join(lower, publish);
-            (functions?, publication)
-        } else {
-            let functions = plan
+    let publish = || crate::preparation::capture_source_publication_from_unit(plan, unit);
+    let (functions, publication) = if worker_budget::current_workers() > 1
+        && plan.functions.len() >= 2
+    {
+        use worker_budget::prelude::*;
+        let shared_type_facts = structural_types.shared_facts();
+        let lower = || {
+            let mut order: Vec<(usize, usize)> = unit
                 .functions
                 .iter()
-                .zip(&unit.functions)
-                .map(|pair| lower_one(&structural_types, pair))
+                .enumerate()
+                .map(|(index, function)| {
+                    let ops: usize = function.blocks.iter().map(|block| block.nodes.len()).sum();
+                    let weight = function.blocks.len().saturating_mul(16).saturating_add(ops);
+                    (weight, index)
+                })
+                .collect();
+            order.sort_unstable_by(|left, right| {
+                right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+            });
+            let results = order
+                .par_iter()
+                .map_init(
+                    || {
+                        StructuralTypeLookup::with_shared_facts(
+                            &plan.structural_types,
+                            target,
+                            verified_input,
+                            borrowed_layouts.layouts(),
+                            &shared_type_facts,
+                        )
+                        .expect("structural types already validated")
+                    },
+                    |types, &(_, index)| {
+                        let lowered =
+                            lower_one(types, (&plan.functions[index], &unit.functions[index]))?;
+                        Ok::<_, LoweringError>((index, lowered))
+                    },
+                )
                 .collect::<Result<Vec<_>, _>>()?;
-            (functions, publish())
+            let mut ordered: Vec<Option<TargetFunction>> =
+                (0..plan.functions.len()).map(|_| None).collect();
+            for (index, lowered) in results {
+                ordered[index] = Some(lowered);
+            }
+            Ok::<Vec<TargetFunction>, LoweringError>(
+                ordered
+                    .into_iter()
+                    .map(|row| row.expect("every function lowered exactly once"))
+                    .collect(),
+            )
         };
+        let (functions, publication) = worker_budget::join(lower, publish);
+        (functions?, publication)
+    } else {
+        let functions = plan
+            .functions
+            .iter()
+            .zip(&unit.functions)
+            .map(|pair| lower_one(&structural_types, pair))
+            .collect::<Result<Vec<_>, _>>()?;
+        (functions, publish())
+    };
     let mut target_plan = TargetOperationPlan {
         publication: publication.map_err(|reason| LoweringError::Publication {
             machine: plan.entry,

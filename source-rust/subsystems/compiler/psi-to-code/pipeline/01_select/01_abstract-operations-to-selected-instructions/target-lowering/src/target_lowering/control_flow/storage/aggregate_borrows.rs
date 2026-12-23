@@ -36,7 +36,7 @@ pub(crate) fn argument(
     argument: &terminal_psi::StructuralArgument,
     declaration: &terminal_psi::StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &abstract_operations::AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,

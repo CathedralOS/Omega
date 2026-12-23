@@ -38,7 +38,7 @@ enum CallContract {
 
 pub(crate) fn lower_no_normal(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
@@ -161,6 +161,7 @@ pub(crate) fn lower_call(
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
 ) -> Result<(), LoweringError> {
+    let inlined_origins = site.inlined_origins;
     let (function, types, live, operations, provenance) = site.parts();
     let published_result;
     #[allow(
@@ -393,6 +394,7 @@ pub(crate) fn lower_call(
         structural_home,
         &moved,
         function,
+        inlined_origins,
         types,
         live,
     )?;
@@ -431,7 +433,8 @@ fn land_result(
     declaration: AbstractCallSignature<'_>,
     structural_home: Option<TargetStructuralHomeRequirement>,
     moved: &super::references::ReferenceStorageMap,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
+    inlined_origins: &abstract_operations::InlinedProvenanceOrigins,
     types: &StructuralTypeLookup<'_>,
     live: &mut LiveDefinitions,
 ) -> Result<TargetCallResult, LoweringError> {
@@ -503,7 +506,7 @@ fn land_result(
                     function.machine,
                     call.psi_operation,
                     result.place,
-                    &function.inlined_origins,
+                    inlined_origins,
                 )?,
             }
         }
@@ -631,7 +634,7 @@ fn ordinary_contract(
     call: &Invocation<'_>,
     declaration: AbstractCallSignature<'_>,
     abi: Option<&ScalarFunctionAbi>,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<
@@ -685,7 +688,7 @@ fn ordinary_contract(
 fn structural_result_home(
     call: &Invocation<'_>,
     declaration: AbstractCallSignature<'_>,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<TargetStructuralHomeRequirement, LoweringError> {
     let AbstractStructuralCallResult::Structural { result, .. } = call.result else {
@@ -778,7 +781,7 @@ fn scalar_argument(
     position: usize,
     value: ValueId,
     parameter: &super::call_signature::PreparedScalarCallFormal,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
 ) -> Result<TargetUnitScalarCallArgument, LoweringError> {
     let source = super::scalar_sources::source(value, function, live)?;
@@ -801,7 +804,7 @@ pub(crate) fn structural_argument(
     formal: &StructuralCallFormal<'_>,
     placement: &super::call_signature::PreparedStructuralCallFormal,
     callee: MachineId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     prepared: &PreparedFunctionSignature,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
@@ -1014,7 +1017,7 @@ pub(crate) fn structural_argument(
 
 pub(crate) fn lower_cleanup_calls(
     terminator: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
     types: &StructuralTypeLookup<'_>,

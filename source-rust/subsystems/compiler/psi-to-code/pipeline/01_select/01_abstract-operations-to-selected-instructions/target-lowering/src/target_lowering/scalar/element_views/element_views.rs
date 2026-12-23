@@ -24,7 +24,7 @@ use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_endpoint};
 use crate::target_lowering::structural_layout::{direct_scalar_field_geometry, runtime_projection};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use arena::IdSet;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
@@ -68,7 +68,7 @@ impl<'a> ElementViewBackings<'a> {
 
     pub(crate) fn view_result(
         self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         place: PlaceId,
     ) -> Option<&terminal_psi::StructuralOperationResult> {
         let (_, _, result) = self.view_declaration(function, place).ok()?;
@@ -77,7 +77,7 @@ impl<'a> ElementViewBackings<'a> {
 
     pub(crate) fn view_declaration(
         self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         place: PlaceId,
     ) -> Result<
         (
@@ -156,7 +156,7 @@ impl<'a> ElementViewBackings<'a> {
 
     fn address(
         self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         structural_types: &StructuralTypeLookup<'_>,
         source: &StructuralArgument,
     ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
@@ -165,10 +165,12 @@ impl<'a> ElementViewBackings<'a> {
         }
         let (entry, parameter) = function.blocks.iter().find_map(|entry| {
             entry
-                .structural_parameter(source.place)
+                .structural_parameters
+                .iter()
+                .find(|parameter| parameter.place == source.place)
                 .map(|parameter| (entry, parameter))
         })?;
-        if entry.block == function.entry
+        if entry.id == function.entry
             || (source.access == StructuralAccess::MutableBorrow
                 && parameter.access != StructuralAccess::MutableBorrow)
             || !is_address_join(parameter, |identity| {
@@ -180,7 +182,7 @@ impl<'a> ElementViewBackings<'a> {
         Some((
             parameter.structural_type,
             TargetStructuralArgumentSource::BlockParameter {
-                block: entry.block,
+                block: entry.id,
                 place: parameter.place,
             },
         ))
@@ -188,16 +190,18 @@ impl<'a> ElementViewBackings<'a> {
 
     fn descriptor(
         self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         structural_types: &StructuralTypeLookup<'_>,
         source: &StructuralArgument,
     ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
         let (entry, parameter) = function.blocks.iter().find_map(|entry| {
             entry
-                .structural_parameter(source.place)
+                .structural_parameters
+                .iter()
+                .find(|parameter| parameter.place == source.place)
                 .map(|parameter| (entry, parameter))
         })?;
-        if entry.block == function.entry {
+        if entry.id == function.entry {
             return None;
         }
         let descriptor_access = terminal_semantics::descriptor_parameter_access(
@@ -220,7 +224,7 @@ impl<'a> ElementViewBackings<'a> {
         Some((
             parameter.structural_type,
             TargetStructuralArgumentSource::BlockParameter {
-                block: entry.block,
+                block: entry.id,
                 place: parameter.place,
             },
         ))
@@ -228,7 +232,7 @@ impl<'a> ElementViewBackings<'a> {
 
     pub(super) fn live_view(
         self,
-        function: &AbstractFunction,
+        function: &optimization_unit::PsiOptimizationFunction,
         structural_types: &StructuralTypeLookup<'_>,
         source: &StructuralArgument,
     ) -> Option<(StructuralTypeId, TargetStructuralArgumentSource)> {
@@ -281,7 +285,7 @@ pub(crate) fn is_element_view_parameter(
 
 pub(crate) fn lower_element_observation_with_lengths(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: ElementViewBackings<'_>,
@@ -448,7 +452,7 @@ pub(crate) fn lower_element_observation_with_lengths(
 
 pub(crate) fn float_element_read(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: ElementViewBackings<'_>,
     values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,
@@ -564,7 +568,7 @@ fn scalar_leaf_offset(
 }
 
 pub(crate) fn resolve_element_view(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: ElementViewBackings<'_>,
@@ -754,12 +758,14 @@ pub(crate) fn resolve_element_view(
     }
     if let Some((entry, parameter)) = function.blocks.iter().find_map(|entry| {
         entry
-            .structural_parameter(place)
+            .structural_parameters
+            .iter()
+            .find(|parameter| parameter.place == place)
             .map(|parameter| (entry, parameter))
     }) {
         let access = descriptor_parameter_access(parameter, structural_types.declarations())
             .ok_or_else(invalid)?;
-        if entry.block == function.entry
+        if entry.id == function.entry
             || !structural_types
                 .get(parameter.structural_type)
                 .is_some_and(|row| matches!(row.shape, StructuralTypeShape::ElementView { .. }))
@@ -768,7 +774,7 @@ pub(crate) fn resolve_element_view(
         }
         return Ok((
             TargetElementView::BlockParameter {
-                block: entry.block,
+                block: entry.id,
                 place,
                 structural_type: parameter.structural_type,
             },

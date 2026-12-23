@@ -8,7 +8,6 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::{ScalarSources, runtime_indices};
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractFunction;
 use calling_conventions::{ValuePlacement, ValueShape};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
 use target_operations::{
@@ -27,7 +26,7 @@ pub(crate) fn lower_structural_argument(
     shape: ValueShape,
     destination: &ValuePlacement,
     callee: MachineId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
@@ -330,7 +329,7 @@ pub(crate) fn lower_structural_argument(
 fn owned_owner_home(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     local_homes: &DenseIdMap<PlaceId, std::sync::Arc<TargetStructuralHomeRequirement>>,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Option<OperationId> {

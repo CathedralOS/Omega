@@ -9,7 +9,7 @@ use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_endpoint};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation, AbstractStructuralCallResult};
+use abstract_operations::{AbstractOperation, AbstractStructuralCallResult};
 use calling_conventions::ValueShape;
 use semantic_vocabulary::IntegerValue;
 use semantic_vocabulary::{
@@ -26,7 +26,7 @@ use terminal_semantics::descriptor_results::result_access;
 use terminal_semantics::{descriptor_parameter_access, fixed_byte_extent};
 
 pub(crate) fn block_source(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Option<(
@@ -34,11 +34,14 @@ pub(crate) fn block_source(
     StructuralTypeId,
 )> {
     function.blocks.iter().find_map(|entry| {
-        let parameter = entry.structural_parameter(place)?;
-        (entry.block != function.entry && is_immutable_byte_parameter(parameter, structural_types))
+        let parameter = entry
+            .structural_parameters
+            .iter()
+            .find(|parameter| parameter.place == place)?;
+        (entry.id != function.entry && is_immutable_byte_parameter(parameter, structural_types))
             .then_some((
                 target_operations::TargetStructuralArgumentSource::BlockParameter {
-                    block: entry.block,
+                    block: entry.id,
                     place,
                 },
                 parameter.structural_type,
@@ -126,7 +129,7 @@ pub(crate) fn is_owned_byte_parameter(
 
 pub(crate) fn lower_byte_observation_with_lengths(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
@@ -375,7 +378,7 @@ pub(crate) fn lower_byte_observation_with_lengths(
 }
 
 pub(crate) fn resolve_byte_view(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
@@ -569,7 +572,7 @@ pub(crate) fn resolve_byte_view(
         {
             return Ok((
                 TargetByteView::BlockParameter {
-                    block: entry.block,
+                    block: entry.id,
                     place,
                     structural_type: semantic.structural_type,
                 },
@@ -708,7 +711,7 @@ pub(crate) fn resolve_byte_view(
 }
 
 fn completed_descriptor_operation<'function>(
-    function: &'function AbstractFunction,
+    function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
     homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
@@ -744,7 +747,7 @@ fn completed_descriptor_operation<'function>(
 }
 
 pub(crate) fn completed_descriptor<'function>(
-    function: &'function AbstractFunction,
+    function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
     homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
@@ -757,7 +760,7 @@ pub(crate) fn completed_descriptor<'function>(
 }
 
 pub(crate) fn descriptor_result<'function>(
-    function: &'function AbstractFunction,
+    function: &'function optimization_unit::PsiOptimizationFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
     homes: &DenseIdMap<PlaceId, std::sync::Arc<target_operations::TargetStructuralHomeRequirement>>,
@@ -772,7 +775,7 @@ pub(crate) fn descriptor_result<'function>(
 }
 
 fn validate_whole_operand(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: super::element_views::ElementViewBackings<'_>,
     values: &crate::target_lowering::control_flow::observations::ScalarValues<'_>,

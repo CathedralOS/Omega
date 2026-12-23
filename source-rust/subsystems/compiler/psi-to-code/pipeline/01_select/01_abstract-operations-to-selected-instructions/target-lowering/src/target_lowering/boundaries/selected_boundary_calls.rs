@@ -2,7 +2,7 @@
 
 use crate::target_lowering::dense_id_map::SortedMap;
 use crate::target_lowering::{LoweringError, SelectedBoundaryCallErrorKind};
-use abstract_operations::{AbstractBoundaryResult, AbstractOperation, AbstractOperationPlan};
+use abstract_operations::{AbstractBoundaryResult, AbstractOperation};
 use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
 use target_operations::NativeCallOrigin;
@@ -20,7 +20,7 @@ pub(crate) type SelectedCallsByCall =
     SortedMap<(MachineId, InvocationSite, BoundaryMachineId), SelectedBoundaryCall>;
 
 pub(crate) fn index(
-    plan: &AbstractOperationPlan,
+    unit: &optimization_unit::PsiOptimizationUnit,
     installed: SortedMap<
         (MachineId, InvocationSite, BoundaryMachineId),
         InstalledProviderCallEvidence,
@@ -28,7 +28,7 @@ pub(crate) fn index(
     input: Option<&verified_optimization_input::AdmittedLoweringFacts>,
 ) -> Result<SelectedCallsByCall, LoweringError> {
     let mut selected = SelectedCallsByCall::new();
-    for function in &plan.functions {
+    for function in &unit.functions {
         for operation in function.operations() {
             #[allow(
                 clippy::wildcard_enum_match_arm,

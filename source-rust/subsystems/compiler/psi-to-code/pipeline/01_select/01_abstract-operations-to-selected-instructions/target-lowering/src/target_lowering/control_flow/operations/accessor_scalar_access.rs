@@ -177,7 +177,7 @@ pub(crate) fn lower(
 }
 
 fn transfer_descriptor_origins(
-    function: &abstract_operations::AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
     live: &mut super::LiveDefinitions,
     backing: &target_operations::ReferenceRoot,

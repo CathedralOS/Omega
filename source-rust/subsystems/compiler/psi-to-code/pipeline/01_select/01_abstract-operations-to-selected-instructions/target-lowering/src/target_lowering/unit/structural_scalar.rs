@@ -3,7 +3,7 @@
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use semantic_vocabulary::PlaceId;
 use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarArgumentSource,
@@ -20,7 +20,7 @@ use target_operations::TargetStructuralArgumentSource;
 
 pub(crate) fn lower_field_store(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     structural_homes: &DenseIdMap<
@@ -90,7 +90,7 @@ pub(crate) fn lower_field_store(
                         "scalar field parameter has no matching block declaration",
                     ))?;
                 target_operations::TargetStructuralArgumentSource::BlockParameter {
-                    block: block.block,
+                    block: block.id,
                     place: destination.place,
                 }
             }
@@ -146,7 +146,7 @@ pub(crate) fn lower_field_store(
     let exact_source = match source {
         TargetUnitScalarArgumentSource::BlockParameter(parameter) => {
             function.blocks.iter().any(|entry| {
-                entry.block == parameter.block
+                entry.id == parameter.block
                     && entry.parameters.iter().any(|declared| {
                         declared.value == parameter.value
                             && declared.scalar_type == parameter.scalar_type

@@ -4,7 +4,7 @@
 
 use crate::target_lowering::dense_id_map::{DenseIdMap, SortedMap};
 use crate::target_lowering::{LoweringError, NativeCallbackArgumentErrorKind};
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use calling_conventions::validate_boundary_entry_plan_with_callback_materializations;
 use calling_conventions::{CallSignature, NativePlace, ValueShape};
 use semantic_vocabulary::{MachineId, OperationId};
@@ -14,7 +14,7 @@ pub(crate) type NativeCallbacksByOperation =
     SortedMap<(MachineId, OperationId), Vec<target_operations::TargetNativeCallbackArgument>>;
 
 pub(crate) fn bind_native_callback_arguments(
-    functions_by_machine: &DenseIdMap<MachineId, &AbstractFunction>,
+    functions_by_machine: &DenseIdMap<MachineId, &optimization_unit::PsiOptimizationFunction>,
     target: NativeTarget,
     admitted_rows: &[crate::target_lowering::AdmittedNativeCallbackArgument],
 ) -> Result<NativeCallbacksByOperation, LoweringError> {

@@ -44,7 +44,7 @@ pub(crate) fn release(
 }
 
 pub(crate) fn discard_owned(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &mut LiveDefinitions,
     source: PlaceId,
@@ -60,7 +60,7 @@ pub(crate) fn discard_owned(
 }
 
 pub(crate) fn discard_subtree(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &mut LiveDefinitions,
     source: PlaceId,
@@ -83,7 +83,7 @@ pub(crate) fn discard_subtree(
 }
 
 pub(crate) fn window_descriptors(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     place: PlaceId,
@@ -128,7 +128,7 @@ pub(crate) fn window_descriptors(
 /// An asserted native address has no local home to hold its pointee's
 /// descriptor metadata. The checked storage observations describe its contents.
 pub(crate) fn is_native_window(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     place: PlaceId,
@@ -150,7 +150,7 @@ pub(crate) fn is_native_window(
 }
 
 pub(crate) fn window_storage(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     place: PlaceId,
@@ -166,7 +166,7 @@ pub(crate) fn window_storage(
 }
 
 pub(crate) fn subtree_leaves(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     destination: &[StructuralPathSegment],
@@ -222,7 +222,7 @@ pub(crate) fn relocate_leaves(
 }
 
 pub(crate) fn entry(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
 ) -> Result<ReferenceStorageMap, LoweringError> {
     let mut references = ReferenceStorageMap::new();

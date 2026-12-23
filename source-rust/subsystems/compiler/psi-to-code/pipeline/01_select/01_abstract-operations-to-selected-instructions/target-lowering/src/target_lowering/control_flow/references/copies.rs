@@ -7,7 +7,7 @@ use super::*;
 type StorageRegion = (PlaceId, Vec<StructuralPathSegment>);
 
 pub(crate) fn storage_regions(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     source: PlaceId,
@@ -18,7 +18,7 @@ pub(crate) fn storage_regions(
 }
 
 fn local_storage_regions(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     source: PlaceId,
@@ -114,7 +114,7 @@ fn local_storage_regions(
 }
 
 pub(crate) fn storage_cursor(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     origin: target_operations::TargetReferenceOrigin,
@@ -150,7 +150,7 @@ pub(crate) fn storage_cursor(
 }
 
 pub(crate) fn copied_leaves(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     live: &LiveDefinitions,
     result: &StructuralOperationResult,

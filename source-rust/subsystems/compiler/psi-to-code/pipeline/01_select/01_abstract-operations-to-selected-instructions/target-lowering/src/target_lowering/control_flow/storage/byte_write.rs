@@ -7,7 +7,7 @@ use super::primitive_storage::field_root;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use semantic_vocabulary::{IntegerSign, IntegerType, PlaceId};
 use target_operations::TargetUnitOperation;
 use terminal_psi::StructuralPathSegment;
@@ -61,7 +61,7 @@ pub(crate) fn replace(
                             declaration.shape.is_bounded_owned_byte_sequence()
                         })
                     || function
-                        .entry_claims
+                        .entry_claim_declarations
                         .iter()
                         .any(|claim| claim.input == *destination)
                 {
@@ -140,7 +140,7 @@ pub(crate) fn replace(
 }
 
 fn writable_field(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
@@ -250,7 +250,7 @@ pub(crate) fn replace_view_descriptor(
 }
 
 fn writable_byte_field(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     structural_types: &StructuralTypeLookup<'_>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
@@ -288,7 +288,7 @@ fn writable_byte_field(
         .unwrap_or((root_type, path));
     if !terminal_psi::is_structural_scalar_store_path(projection_path)
         || function
-            .entry_claims
+            .entry_claim_declarations
             .iter()
             .any(|claim| claim.input == root)
     {

@@ -22,7 +22,7 @@ use super::known_integers::{KnownUnitInteger, insert_known_unit_integer, insert_
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use calling_conventions::{
     CallSignature, CallingPolicy, ValueLocation, ValueShape, evaluate_call_plan,
 };
@@ -45,7 +45,7 @@ use normalized_foreign::{
 
 pub(crate) fn lower_boundary_call(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     structural_types: &StructuralTypeLookup<'_>,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,

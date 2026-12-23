@@ -3,20 +3,20 @@
 use super::{KnownUnitInteger, LiveDefinitions, references};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractBlock, AbstractFunction, AbstractOperation, ValueBinding};
+use abstract_operations::{AbstractOperation, ValueBinding};
 use semantic_vocabulary::{BlockId, ScalarType, ValueId};
 use structural_storage_queries::address_joins::is_static_projection;
 use target_operations::TargetScalarBlockValue;
 use terminal_semantics::descriptor_results::result_access;
 
 pub(crate) fn validate_parameters(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     definitions: &mut arena::IdSet<ValueId>,
 ) -> Result<(), LoweringError> {
     for block in function
         .blocks
         .iter()
-        .filter(|block| block.block != function.entry)
+        .filter(|block| block.id != function.entry)
     {
         for parameter in &block.parameters {
             if calling_conventions::ValueShape::for_internal_scalar(parameter.scalar_type).is_none()
@@ -32,7 +32,7 @@ pub(crate) fn validate_parameters(
 }
 
 pub(crate) fn re_home_bound_references(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     types: &StructuralTypeLookup<'_>,
     bindings: &[abstract_operations::AbstractStructuralBinding],
     parameters: &[terminal_psi::StructuralParameterDeclaration],
@@ -154,14 +154,14 @@ pub(crate) fn re_home_bound_references(
     Ok(())
 }
 
-pub(crate) fn enter(block: &AbstractBlock, live: &mut LiveDefinitions) {
+pub(crate) fn enter(block: &optimization_unit::OptimizationBlock, live: &mut LiveDefinitions) {
     for parameter in &block.parameters {
         match parameter.scalar_type {
             ScalarType::Integer(scalar_type) => {
                 live.integers.insert(
                     parameter.value,
                     KnownUnitInteger::BlockParameter {
-                        block: block.block,
+                        block: block.id,
                         value: parameter.value,
                         scalar_type,
                     },
@@ -171,7 +171,7 @@ pub(crate) fn enter(block: &AbstractBlock, live: &mut LiveDefinitions) {
                 live.scalar_block_parameters.insert(
                     parameter.value,
                     TargetScalarBlockValue {
-                        block: block.block,
+                        block: block.id,
                         value: parameter.value,
                         scalar_type: parameter.scalar_type,
                     },
@@ -191,7 +191,7 @@ pub(crate) fn is_address_join(
 }
 
 pub(crate) fn address_parameter<'a>(
-    function: &'a AbstractFunction,
+    function: &'a optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     place: semantic_vocabulary::PlaceId,
 ) -> Option<&'a terminal_psi::StructuralParameterDeclaration> {
@@ -202,7 +202,7 @@ pub(crate) fn address_parameter<'a>(
 }
 
 fn address_join_argument(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
     binding: &abstract_operations::AbstractStructuralBinding,
@@ -282,7 +282,7 @@ fn address_join_argument(
 
 pub(crate) fn validate_successors(
     operation: &AbstractOperation,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Result<(), LoweringError> {

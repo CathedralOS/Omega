@@ -5,7 +5,7 @@ use super::references::{window_projection, window_storage};
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::{AbstractFunction, AbstractOperation};
+use abstract_operations::AbstractOperation;
 use semantic_vocabulary::StructuralFieldId;
 use target_operations::TargetUnitOperation;
 use terminal_psi::{
@@ -292,7 +292,7 @@ pub(crate) fn store_field(
 }
 
 pub(crate) fn window_referent(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     root: &abstract_operations::StructuralWindowRoot,
@@ -311,7 +311,7 @@ pub(crate) fn window_referent(
 }
 
 fn root_window_loan(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
     root: &abstract_operations::StructuralWindowRoot,
@@ -400,7 +400,7 @@ fn root_window_loan(
                         parameter.access == StructuralAccess::Owned
                             && parameter.multiplicity != StructuralMultiplicity::Linear
                             && !function
-                                .entry_claims
+                                .entry_claim_declarations
                                 .iter()
                                 .any(|claim| claim.input == place)
                     }))
@@ -409,7 +409,7 @@ fn root_window_loan(
 }
 
 fn window_root(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &LiveDefinitions,
     root: &abstract_operations::StructuralWindowRoot,

@@ -8,7 +8,6 @@ use crate::target_lowering::structural_layout::reference_projection_regions;
 use crate::target_lowering::structural_layout::runtime_storage_projection;
 use crate::target_lowering::structural_layout::structural_shape;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
-use abstract_operations::AbstractFunction;
 use calling_conventions::ValueShape;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralHomeOrigin,
@@ -23,7 +22,7 @@ pub(crate) fn shared_owner_view(
     argument: &StructuralArgument,
     declaration: &StructuralParameterDeclaration,
     destination: &TargetStructuralParameter,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     prepared: &PreparedFunctionSignature,
     live: &LiveDefinitions,
     types: &StructuralTypeLookup<'_>,
@@ -84,7 +83,7 @@ pub(crate) fn shared_owner_view(
                 })
                 .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
             ResolvedSource::Owned(TargetStructuralArgumentSource::BlockParameter {
-                block: block.block,
+                block: block.id,
                 place: arrival.place,
             })
         } else {

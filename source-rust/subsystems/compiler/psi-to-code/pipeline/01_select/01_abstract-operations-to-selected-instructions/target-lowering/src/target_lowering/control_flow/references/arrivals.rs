@@ -5,7 +5,7 @@
 use super::*;
 
 pub(crate) fn merge_arrivals(
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     left: &mut ReferenceStorageMap,
     right: &ReferenceStorageMap,
 ) -> Result<(), LoweringError> {

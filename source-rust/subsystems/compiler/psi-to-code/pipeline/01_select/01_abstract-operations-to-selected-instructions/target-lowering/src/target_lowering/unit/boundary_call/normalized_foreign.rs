@@ -9,7 +9,7 @@ use super::super::super::structural_layout::{
     structural_shape,
 };
 use super::{
-    AbstractFunction, BoundaryMachineId, CallSignature, LoweringError, NativeTarget, OperationId,
+    BoundaryMachineId, CallSignature, LoweringError, NativeTarget, OperationId,
     StructuralTypeLookup, TargetUnitScalarHomeRequirement, ValueId, ValueShape,
 };
 use calling_conventions::ValueClass;
@@ -19,7 +19,7 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment, StructuralTypeShape}
 
 pub(crate) fn lower_normalized_foreign_structural_arguments(
     boundary: BoundaryMachineId,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     live: &crate::target_lowering::control_flow::LiveDefinitions,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     target: NativeTarget,
@@ -437,7 +437,7 @@ pub(crate) fn lower_normalized_foreign_structural_arguments(
 pub(crate) fn lower_normalized_foreign_scalar_arguments_with_result(
     boundary: BoundaryMachineId,
     declaration: &terminal_psi::BoundaryMachineDeclaration,
-    function: &AbstractFunction,
+    function: &optimization_unit::PsiOptimizationFunction,
     arguments: &[ValueId],
     binding: &target_operations::NormalizedForeignCallBinding,
     sources: &ScalarSources<'_>,
