@@ -962,29 +962,9 @@ public machine complete_attempt(
                 state: state
             },
         false -> {
-            let prev: OperationAttemptRow = attempts[ordinal];
-            attempts[ordinal] = OperationAttemptRow {
-                operation_tag: prev.operation_tag,
-                provider: prev.provider,
-                result_kind: RESULT_KIND_SCALAR,
-                result_scalar: result_scalar,
-                result_handle: prev.result_handle,
-                post_error: post_error,
-                has_authorized: prev.has_authorized,
-                authorized_root: prev.authorized_root,
-                authorized_access: prev.authorized_access,
-                authorized_name: prev.authorized_name,
-                has_handle_input: prev.has_handle_input,
-                handle_input: prev.handle_input,
-                has_handle_output: prev.has_handle_output,
-                handle_output: prev.handle_output,
-                handle_output_source: prev.handle_output_source,
-                has_grant_refusal: prev.has_grant_refusal,
-                refusal_access: prev.refusal_access,
-                refusal_reason: prev.refusal_reason,
-                reserved_rows: prev.reserved_rows,
-                reserved_bytes: prev.reserved_bytes
-            };
+            attempts[ordinal].result_kind = RESULT_KIND_SCALAR;
+            attempts[ordinal].result_scalar = result_scalar;
+            attempts[ordinal].post_error = post_error;
             let next_state: RuntimeLedgerState = RuntimeLedgerState {
                 scope: state.scope,
                 account: state.account,
@@ -1016,29 +996,13 @@ public machine refuse_access(
                 state: state
             },
         false -> {
-            let prev: OperationAttemptRow = attempts[ordinal];
-            attempts[ordinal] = OperationAttemptRow {
-                operation_tag: prev.operation_tag,
-                provider: prev.provider,
-                result_kind: RESULT_KIND_SCALAR,
-                result_scalar: -1i64,
-                result_handle: prev.result_handle,
-                post_error: 13i32,
-                has_authorized: false,
-                authorized_root: prev.authorized_root,
-                authorized_access: prev.authorized_access,
-                authorized_name: prev.authorized_name,
-                has_handle_input: prev.has_handle_input,
-                handle_input: prev.handle_input,
-                has_handle_output: prev.has_handle_output,
-                handle_output: prev.handle_output,
-                handle_output_source: prev.handle_output_source,
-                has_grant_refusal: true,
-                refusal_access: access,
-                refusal_reason: REFUSAL_REASON_OUTSIDE_GRANTED_ROOTS,
-                reserved_rows: prev.reserved_rows,
-                reserved_bytes: prev.reserved_bytes
-            };
+            attempts[ordinal].result_kind = RESULT_KIND_SCALAR;
+            attempts[ordinal].result_scalar = -1i64;
+            attempts[ordinal].post_error = 13i32;
+            attempts[ordinal].has_authorized = false;
+            attempts[ordinal].has_grant_refusal = true;
+            attempts[ordinal].refusal_access = access;
+            attempts[ordinal].refusal_reason = REFUSAL_REASON_OUTSIDE_GRANTED_ROOTS;
             let next_state: RuntimeLedgerState = RuntimeLedgerState {
                 scope: state.scope,
                 account: state.account,
@@ -1083,29 +1047,11 @@ public machine complete_logical_handle(
                         state: state
                     },
                 false -> {
-                    let prev: OperationAttemptRow = attempts[ordinal];
-                    attempts[ordinal] = OperationAttemptRow {
-                        operation_tag: prev.operation_tag,
-                        provider: prev.provider,
-                        result_kind: RESULT_KIND_LOGICAL_HANDLE,
-                        result_scalar: prev.result_scalar,
-                        result_handle: lh.handle,
-                        post_error: prev.post_error,
-                        has_authorized: prev.has_authorized,
-                        authorized_root: prev.authorized_root,
-                        authorized_access: prev.authorized_access,
-                        authorized_name: prev.authorized_name,
-                        has_handle_input: prev.has_handle_input,
-                        handle_input: prev.handle_input,
-                        has_handle_output: true,
-                        handle_output: lh.handle,
-                        handle_output_source: HANDLE_OUTPUT_CREATED,
-                        has_grant_refusal: prev.has_grant_refusal,
-                        refusal_access: prev.refusal_access,
-                        refusal_reason: prev.refusal_reason,
-                        reserved_rows: prev.reserved_rows,
-                        reserved_bytes: prev.reserved_bytes
-                    };
+                    attempts[ordinal].result_kind = RESULT_KIND_LOGICAL_HANDLE;
+                    attempts[ordinal].result_handle = lh.handle;
+                    attempts[ordinal].has_handle_output = true;
+                    attempts[ordinal].handle_output = lh.handle;
+                    attempts[ordinal].handle_output_source = HANDLE_OUTPUT_CREATED;
                     let next_state: RuntimeLedgerState = RuntimeLedgerState {
                         scope: state.scope,
                         account: state.account,

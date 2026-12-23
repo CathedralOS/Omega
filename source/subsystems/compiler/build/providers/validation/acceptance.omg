@@ -165,6 +165,8 @@ public data AcceptedPermissionsSliceResult [copy] {
     ident_byte_len: u64;
 }
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 const MAX_U32_U64: u64 = 4294967295u64;
 
 machine copy_slice_bytes(
@@ -174,8 +176,19 @@ machine copy_slice_bytes(
 )
     requires dst.length == src.length && i <= dst.length
     terminates by dst.length - i {
-    transition i < dst.length {
-        true -> {
+    transition {
+        dst.length >= 32u64 && i <= dst.length - 32u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
+            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
+            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
+            copy_slice_bytes(dst, src, i + 32u64)
+        },
+        dst.length >= 8u64 && i <= dst.length - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            copy_slice_bytes(dst, src, i + 8u64)
+        },
+        i < dst.length -> {
             dst[i] = src[i];
             copy_slice_bytes(dst, src, i + 1u64)
         },

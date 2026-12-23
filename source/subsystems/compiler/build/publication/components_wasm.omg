@@ -1,6 +1,8 @@
 // Companion `.wit` world naming alongside Wasm Component (`.wasm`) artifacts.
 // Mirrors `source-rust/subsystems/compiler/build/publication/components_wasm.rs` 1:1.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public data WriteNameResult [copy] {
     ok: bool8;
     len: u64;
@@ -14,8 +16,19 @@ machine copy_bytes(
     requires src.length <= dst.length
     requires i <= src.length
     terminates by src.length - i {
-    transition i < src.length {
-        true -> {
+    transition {
+        src.length >= 32u64 && i <= src.length - 32u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
+            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
+            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
+            copy_bytes(dst, src, i + 32u64)
+        },
+        src.length >= 8u64 && i <= src.length - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+            copy_bytes(dst, src, i + 8u64)
+        },
+        i < src.length -> {
             dst[i] = src[i];
             copy_bytes(dst, src, i + 1u64)
         },
@@ -43,8 +56,24 @@ public machine bytes_eq(
         requires a.length == b.length
         requires i <= a.length
         terminates by a.length - i {
-        transition i < a.length {
-            true ->
+        transition {
+            a.length >= 32u64 && i <= a.length - 32u64 ->
+                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) && |byte_obs|::load_u64_le(a, i + 8u64) == |byte_obs|::load_u64_le(
+                        b,
+                        i + 8u64
+                    ) && |byte_obs|::load_u64_le(a, i + 16u64) == |byte_obs|::load_u64_le(b, i + 16u64) && |byte_obs|::load_u64_le(a, i + 24u64) == |byte_obs|::load_u64_le(
+                        b,
+                        i + 24u64
+                    ) {
+                    true -> loop_eq(a, b, i + 32u64),
+                    _ -> false
+                },
+            a.length >= 8u64 && i <= a.length - 8u64 ->
+                match |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) {
+                    true -> loop_eq(a, b, i + 8u64),
+                    _ -> false
+                },
+            i < a.length ->
                 match a[i] == b[i] {
                     true -> loop_eq(a, b, i + 1u64),
                     _ -> false

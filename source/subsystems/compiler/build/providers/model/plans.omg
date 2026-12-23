@@ -726,9 +726,8 @@ machine provider_plan_header_and_rows_are_well_formed(
         terminates by rows.length - i {
         transition i < rows.length {
             true -> {
-                let r: ProviderPlanRowRecord = rows[i];
-                let row_ok: bool8 = r.method.len <= MAX_SHORT_TEXT && r.requirement_identity.len <= MAX_SHORT_TEXT && r.declared_requirement_identity.len <= MAX_SHORT_TEXT
-                    && r.lifetime_partition_len <= MAX_LIFETIME_PARTS && r.binding_target.len <= MAX_SHORT_TEXT && provider_binding_record_is_well_formed(@r.binding);
+                let row_ok: bool8 = rows[i].method.len <= MAX_SHORT_TEXT && rows[i].requirement_identity.len <= MAX_SHORT_TEXT && rows[i].declared_requirement_identity.len <= MAX_SHORT_TEXT
+                    && rows[i].lifetime_partition_len <= MAX_LIFETIME_PARTS && rows[i].binding_target.len <= MAX_SHORT_TEXT && provider_binding_record_is_well_formed(@rows[i].binding);
                 transition row_ok {
                     true -> check_rows(rows, i + 1u64),
                     _ -> false

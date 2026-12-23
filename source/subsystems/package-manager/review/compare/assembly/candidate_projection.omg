@@ -300,11 +300,10 @@ machine check_duplicates_loop(
     terminates by count - idx {
     transition (idx < count && idx > 0u64) {
         true -> {
-            let prev: CandidateReviewRow = reviews[idx - 1u64];
-            let cur: CandidateReviewRow = reviews[idx];
-            transition (prev.key_id == cur.key_id && prev.purpose == cur.purpose) {
+            let prev_key: u64 = reviews[idx - 1u64].key_id;
+            transition (prev_key == reviews[idx].key_id && reviews[idx - 1u64].purpose == reviews[idx].purpose) {
                 true -> {
-                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
+                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev_key }
                 },
                 false -> {
                     check_duplicates_loop(reviews, idx + 1u64, count)
@@ -449,11 +448,11 @@ machine skip_smaller_reviews_loop(
     terminates by rcount - ri {
     transition (ri < rcount) {
         true -> {
-            let r: CandidateReviewRow = reviews[ri];
-            transition (r.key_id < custody_key) {
+            let r_key: u64 = reviews[ri].key_id;
+            transition (r_key < custody_key) {
                 true -> {
                     let next_has: bool8 = true;
-                    let next_key: u64 = select_first_u64(has_unexp, unexp_key, r.key_id);
+                    let next_key: u64 = select_first_u64(has_unexp, unexp_key, r_key);
                     skip_smaller_reviews_loop(reviews, ri + 1u64, rcount, custody_key, next_has, next_key, steps + 1u64)
                 },
                 false -> {
@@ -511,10 +510,9 @@ machine match_equal_reviews_loop(
     terminates by rcount - ri {
     transition (ri < rcount) {
         true -> {
-            let r: CandidateReviewRow = reviews[ri];
-            transition (r.key_id == custody_key) {
+            transition (reviews[ri].key_id == custody_key) {
                 true -> {
-                    transition (r.resolution_id != custody_res) {
+                    transition (reviews[ri].resolution_id != custody_res) {
                         true -> {
                             MatchCustodyOutcome { status: ERR_RESOLUTION_DIFFERS, ri: ri, steps: steps + 1u64 }
                         },
