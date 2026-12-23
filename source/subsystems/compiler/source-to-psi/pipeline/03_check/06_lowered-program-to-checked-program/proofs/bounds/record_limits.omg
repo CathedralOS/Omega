@@ -308,6 +308,103 @@ machine measured(
     }
 }
 
+// An unchanged input returned as the result keeps its entry relation.
+// Reuse exactly the same record, ordinal and endpoint as at a call site.
+public machine input_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    goal: |ir|::EnsuresFieldBound
+) -> bool8 {
+    let record: u32 = stable_record(program, facts, value);
+    let field: u32 = goal.prefix_offsets[0] +| 1;
+    let limit: Limit = Limit {
+        record: record,
+        value: field,
+        upper: goal.value_param,
+        length: goal.value_param_is_length,
+        offset: 0
+    };
+    goal.owner < program.machines.length && goal.owner < 4294967295u64 && u64_field(program, facts, record, field) && inherited(
+        program,
+        (goal.owner + 1) as u32,
+        limit,
+        program.guard_count
+    )
+}
+
+// A direct result field can be bounded by a parameter of its producer.
+// Return the actual SSA argument for this particular call, never a local
+// from the producer. The field here is a zero-based declaration offset.
+public machine result_bound_argument(
+    program: @|ir|::LoweredProgram,
+    call: |ir|::LoweredInst,
+    owner: u64,
+    field: u32,
+    bound: |ir|::EnsuresFieldBound
+) -> u32 {
+    transition {
+        bound.owner != owner || bound.param_local != 0 || bound.prefix_depth != 1 || bound.prefix_offsets[0] != field || bound.has_index || bound.suffix_depth != 0 || !bound.upper || bound.lower || bound.strict ->
+            0,
+        owner >= program.machines.length || owner >= (program.machine_count as u64) || program.residual_ensures[owner] -> 0,
+        _ -> {
+            let callee: |ir|::LoweredMachine = program.machines[owner];
+            let param: u64 = bound.value_param as u64;
+            let start: u64 = callee.param_start as u64;
+            let offset: u64 = param -| (start + 1);
+            let slot: u64 = (call.arg_b as u64) + offset;
+            match call.op == |ir|::OP_CALL && call.type_id == callee.return_type && param > start && offset < (callee.param_count as u64) && slot < program.arg_count
+                    && slot < program.args.length {
+                true -> program.args[slot],
+                false -> 0
+            }
+        }
+    }
+}
+
+machine returned(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    record_arg: u32,
+    limit: Limit
+) -> bool8 {
+    let producer: u32 = |bounds|::unique_immutable_init(program, record_arg);
+    let call: |ir|::LoweredInst = instruction(program, producer);
+    transition {
+        call.op != |ir|::OP_CALL || producer > record_arg || call.type_id != instruction(program, record_arg).type_id -> false,
+        _ -> {
+            let callee: u32 = |ir|::find_machine_by_spec(program, call.arg_a);
+            callee != 0 && scan(program, facts, call, (callee as u64) -| 1, limit, program.ensures_field_bound_count)
+        }
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        call: |ir|::LoweredInst,
+        owner: u64,
+        limit: Limit,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0 || remaining > program.ensures_field_bounds.length {
+            true -> false,
+            false -> {
+                let bound: |ir|::EnsuresFieldBound = program.ensures_field_bounds[remaining - 1];
+                let arg: u32 = result_bound_argument(program, call, owner, limit.value -| 1, bound);
+                let same: bool8 = arg != 0 && bound.value_param_is_length == limit.length && match limit.length {
+                    true -> |bounds|::stable_collection_local(program, facts, arg) == limit.upper,
+                    false -> |bounds|::stable_local(program, arg) == limit.upper
+                };
+                transition same {
+                    true -> true,
+                    false -> scan(program, facts, call, owner, limit, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 public machine proves(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -343,9 +440,12 @@ public machine proves(
         offset: offset
     };
     transition {
-        caller == 0 || caller > program.machine_count || upper == 0 || owner == 0 || field == offset || !valid -> false,
+        caller == 0 || caller > program.machine_count || upper == 0 || field == 0 || field == offset || !valid -> false,
+        owner == 0 -> offset == 0 && returned(program, facts, record_arg, limit),
         !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
-        _ -> scan(program, verdict, limit, branches, positive, negative, 0) || inherited(program, caller, limit, program.guard_count)
+        _ ->
+            scan(program, verdict, limit, branches, positive, negative, 0) || inherited(program, caller, limit, program.guard_count) || (offset == 0
+                && returned(program, facts, record_arg, limit))
     }
 
     machine scan(
