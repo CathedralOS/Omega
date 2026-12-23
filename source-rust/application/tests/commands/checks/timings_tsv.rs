@@ -335,7 +335,7 @@ fn spill_trials_have_separate_timings_and_one_published_image() {
     assert!(!stderr.contains("score=Some("), "{stderr}");
     assert!(stderr.contains("recovery selected="), "{stderr}");
     assert_eq!(
-        find_row(&rows, scope, "Native 15: Objects -> ExecutableImage").measurements,
+        find_row(&rows, scope, "Native 09: Objects -> ExecutableImage").measurements,
         1
     );
 }
@@ -426,32 +426,32 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     let native_04 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 04: AbstractOperations -> TargetOperations",
+        "Native 03: AbstractOperations -> TargetOperations",
     );
     let native_05 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 05: TargetOperations -> SelectedInstructions",
+        "Native 04: TargetOperations -> SelectedInstructions",
     );
     let native_07 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 07: OptimizedInstructions -> FramedBody",
+        "Native 06: OptimizedInstructions -> FramedBody",
     );
     let native_11 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 11: BoundBody -> EncodedBody",
+        "Native 07: BoundBody -> EncodedBody",
     );
     let native_12 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 12: EncodedBody -> BodyObjects",
+        "Native 08: EncodedBody -> BodyObjects",
     );
     let native_15 = find_row(
         &rows,
         "Product (linux_x86_64)",
-        "Native 15: Objects -> ExecutableImage",
+        "Native 09: Objects -> ExecutableImage",
     );
 
     assert_nonzero_counts(native_02, "psi_ops", "abstract_ops");
@@ -475,8 +475,8 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "Psi 05:",
         "-> LoweredProgram",
         "Psi 06: LoweredProgram -> CheckedProgram",
-        "Native 04: AbstractOperations -> TargetOperations",
-        "Native 15: Objects -> ExecutableImage",
+        "Native 03: AbstractOperations -> TargetOperations",
+        "Native 09: Objects -> ExecutableImage",
         "lowered_instructions",
         "Work counters:",
         "total elapsed",

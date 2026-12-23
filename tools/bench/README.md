@@ -183,7 +183,7 @@ when moving from revisions that inferred those ranges across calls. The four
 | `numerical` | Frozen from `samples/programs/scientific/quantum_wavepacket_evolution/` | 7-file numerical simulation with console/exit bindings |
 | `proof_heavy` | Frozen from `samples/programs/algorithms/dijkstra_binary_heap/` | Verified heap/graph algorithm stressing Stage 06 obligations and joins |
 | `generics_heavy` | `tools/bench/workloads/generics_heavy/` | Generic containers, trait conformances, and 18 monomorphizations (Stages 02–05) |
-| `codegen_heavy` | Frozen from `samples/programs/arithmetic/fixed_limb_bignum/` | Multi-limb arithmetic loops, carry chains, register pressure, ABI calls (Native 04–15) |
+| `codegen_heavy` | Frozen from `samples/programs/arithmetic/fixed_limb_bignum/` | Multi-limb arithmetic loops, carry chains, register pressure, ABI calls (Native 03–09) |
 | `scale_files_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Same 16 checked machines split across 1, 4, and 16 files (`> 5.0x` superlinear flag) |
 | `scale_joins_{1x,4x,16x}` | Generated deterministically into `/out/generated/` | Fixed machines with 4, 16, and 64 live locals crossing control-flow joins (`> 5.0x` flag) |
 

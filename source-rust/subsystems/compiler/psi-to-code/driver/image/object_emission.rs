@@ -287,7 +287,7 @@ pub(crate) fn emit_realization_object(
             .iter()
             .any(|private_body| private_body.body.has_native_code_layout_pool());
     let object = observation.timings.measure_counted(
-        artifacts::compile_timings::StageMeta::new("Native 15", "BodyObjects", "FragmentObject"),
+        artifacts::compile_timings::StageMeta::new("Native 09", "BodyObjects", "FragmentObject"),
         || {
             publish_fragment_object(
                 objects.root.projection,

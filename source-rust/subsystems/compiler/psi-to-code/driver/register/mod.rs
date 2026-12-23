@@ -134,7 +134,7 @@ pub(super) fn produce(
         .with_components(components.originals)
         .map_err(|why| vec![why])?;
     let image = clock.measure_counted(
-        StageMeta::new("Native 15", "Objects", "ExecutableImage"),
+        StageMeta::new("Native 09", "Objects", "ExecutableImage"),
         || archive.publish(image.emit()?),
         |result| match result {
             Ok(emitted) => BoundaryCounts::new(

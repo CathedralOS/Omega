@@ -127,7 +127,7 @@ public machine workload_summary(
     transition idx {
         0 -> "1-machine executable floor (startup + Build + core; ms only)",
         1 -> "generic traits, const params, and monomorphization (Stages 02-05)",
-        2 -> "fixed-limb wide arithmetic loops & ABI calls (Native 04-15)",
+        2 -> "fixed-limb wide arithmetic loops & ABI calls (Native 03-09)",
         3 -> "16 machines across 1 source file (file-count scaling 1x)",
         4 -> "16 machines across 4 source files (file-count scaling 4x)",
         5 -> "16 machines across 16 source files (file-count scaling 16x)",

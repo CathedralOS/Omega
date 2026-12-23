@@ -47,7 +47,7 @@ fn span(instruction: &SelectedInstruction, offset: u64) -> FunctionFragmentInstr
         instruction: instruction.id,
         alternative,
         offset,
-        bytes: encoded.bytes().to_vec(),
+        bytes: encoded.bytes().to_vec().into(),
         branch: None,
         internal_machine_fixup: None,
         normalized_foreign_call_fixup: None,

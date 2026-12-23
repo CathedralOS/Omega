@@ -34,7 +34,7 @@ pub fn plan_native_body(
         .is_enabled()
         .then(|| input.optimization_input().plan().operation_count());
     observation.timings.measure_counted(
-        StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+        StageMeta::new("Native 03", "AbstractOperations", "TargetOperations"),
         || {
             target_lowering::lower_abstract_body(
                 input.into_optimization_input(),
@@ -215,19 +215,19 @@ pub(super) fn prepare_register_body<S, O, F, E>(
         plan.execution_plan().target_operation_count()
     });
     let (selected, selected_count) = observation.timings.measure_counted(
-        StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
+        StageMeta::new("Native 04", "TargetOperations", "SelectedInstructions"),
         || select(plan),
         |result| counts(operations, "target_ops", result),
     )?;
     observation.enter(NativePipelineStage::SelectedOptimization);
     let (optimized, optimized_count) = observation.timings.measure_counted(
-        StageMeta::new("Native 06", "SelectedInstructions", "OptimizedInstructions"),
+        StageMeta::new("Native 05", "SelectedInstructions", "OptimizedInstructions"),
         || optimize(selected),
         |result| counts(selected_count, "machine_instructions", result),
     )?;
     observation.enter(NativePipelineStage::RegisterAllocation);
     let (allocated, _) = observation.timings.measure_counted(
-        StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
+        StageMeta::new("Native 06", "OptimizedInstructions", "FramedBody"),
         || allocate(optimized),
         |result| counts(optimized_count, "machine_instructions", result),
     )?;
@@ -413,7 +413,7 @@ pub(crate) fn encode_physical_body(
     let program = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 11", "BoundBody", "EncodedBody"),
+            StageMeta::new("Native 07", "BoundBody", "EncodedBody"),
             || placement::encoding::encode(stage),
             |result| {
                 let input = bound_instructions.unwrap_or(0);
@@ -481,7 +481,7 @@ pub(crate) fn publish_encoded_body(
     } = observation
         .timings
         .measure_counted(
-            StageMeta::new("Native 12", "EncodedBody", "BodyObjects"),
+            StageMeta::new("Native 08", "EncodedBody", "BodyObjects"),
             || {
                 placement::publish_function_body(
                     program,
