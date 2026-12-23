@@ -27,8 +27,10 @@ fn optional_index(writer: &mut Writer, value: Option<usize>) -> Result<(), Codec
     match value {
         None => writer.u8(0),
         Some(value) => {
-            writer.u8(1);
-            index(writer, value)?;
+            writer.u8_and_u64(
+                1,
+                u64::try_from(value).map_err(|_| CodecError::NonCanonicalEncoding)?,
+            );
         }
     }
     Ok(())
@@ -64,7 +66,7 @@ fn branch(writer: &mut Writer, branch: &CorrelatedAffineBranchWitness) -> Result
 /// cheap even on very large derivations).
 pub fn estimate_proof_evidence_bytes(evidence: &ProofEvidenceEnvelope) -> usize {
     const MAX_SAMPLED_NODES: usize = 4096;
-    const BYTES_PER_NODE: usize = 192;
+    const BYTES_PER_NODE: usize = 104;
     let nodes = psi_declaration_encoding::terms::table::estimate_term_table_nodes::<
         ProofEvidenceTable,
     >(&evidence.proof, MAX_SAMPLED_NODES);
@@ -80,6 +82,19 @@ struct ProofEvidenceTable;
 impl TermEncoding for ProofEvidenceTable {
     type Term = ProofNode;
     const LABEL: &'static str = "proof evidence node";
+
+    #[inline]
+    fn is_leaf(term: &Self::Term) -> bool {
+        matches!(
+            &term.rule,
+            ProofRule::IntegerFloatExact
+                | ProofRule::StructuralCaseExhaustion
+                | ProofRule::Primitive(_)
+                | ProofRule::SemanticAxiom { .. }
+                | ProofRule::Assumption { .. }
+                | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
+        )
+    }
 
     fn children<'term>(term: &'term Self::Term, premises: &mut ChildSink<'term, Self::Term>) {
         match &term.rule {

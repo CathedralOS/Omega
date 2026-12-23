@@ -32,27 +32,23 @@ pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Resul
     Ok(())
 }
 
+#[inline]
 pub fn encode_ieee_float_value(writer: &mut Writer, value: IeeeFloatValue) {
     match value {
-        IeeeFloatValue::Binary32(bits) => {
-            writer.u8(1);
-            writer.u32(bits);
-        }
-        IeeeFloatValue::Binary64(bits) => {
-            writer.u8(2);
-            writer.u64(bits);
-        }
+        IeeeFloatValue::Binary32(bits) => writer.u8_and_u32(1, bits),
+        IeeeFloatValue::Binary64(bits) => writer.u8_and_u64(2, bits),
     }
 }
 
 // Records the integer width into `writer`'s closure set so closed publication
 // refuses symbolic widths while checking keys still allow them.
+#[inline]
 pub fn encode_integer_type(
     writer: &mut Writer,
     integer_type: IntegerType,
 ) -> Result<(), CodecError> {
     writer.require_integer_width(integer_type)?;
-    writer.u8(match (integer_type.carrier(), integer_type.sign()) {
+    let tag = match (integer_type.carrier(), integer_type.sign()) {
         (IntegerCarrier::Unbounded, IntegerSign::Signed) => 4,
         (IntegerCarrier::Unbounded, IntegerSign::Unsigned) => 5,
         (IntegerCarrier::Fixed, IntegerSign::Signed) => 1,
@@ -63,21 +59,34 @@ pub fn encode_integer_type(
                 semantic_vocabulary::IntegerWidthClosureError::SignedAddress,
             ));
         }
+    };
+    let mut pending_tag = Some(tag);
+    integer_type.write_width_identity(|bytes| {
+        if let Some(first_tag) = pending_tag.take()
+            && bytes.len() <= 16
+        {
+            let mut buf = [0u8; 17];
+            buf[0] = first_tag;
+            buf[1..1 + bytes.len()].copy_from_slice(bytes);
+            writer.bytes(&buf[..1 + bytes.len()]);
+        } else {
+            if let Some(first_tag) = pending_tag.take() {
+                writer.u8(first_tag);
+            }
+            writer.bytes(bytes);
+        }
     });
-    integer_type.write_width_identity(|bytes| writer.bytes(bytes));
+    if let Some(first_tag) = pending_tag {
+        writer.u8(first_tag);
+    }
     Ok(())
 }
 
+#[inline]
 pub fn encode_integer_value(writer: &mut Writer, value: IntegerValue) {
     match value {
-        IntegerValue::Signed(value) => {
-            writer.u8(1);
-            writer.bytes(&value.to_le_bytes());
-        }
-        IntegerValue::Unsigned(value) => {
-            writer.u8(2);
-            writer.bytes(&value.to_le_bytes());
-        }
+        IntegerValue::Signed(value) => writer.u8_and_u128(1, value as u128),
+        IntegerValue::Unsigned(value) => writer.u8_and_u128(2, value),
     }
 }
 
