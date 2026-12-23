@@ -1097,36 +1097,6 @@ public machine install_machine_reference_ends_into(
     }
 }
 
-public machine install_machine_reference_ends(
-    blocks: @[BlockSpan],
-    in_ops: @[OperationRecord],
-    base_op_count: u64,
-    ends: @[ReferenceEndSpec],
-    segments: @[PathSegment],
-    out_blocks: @mutable [BlockSpan],
-    out_ops: @mutable [OperationRecord],
-    places: @mutable [PlaceNode],
-    initial_place_count: u64,
-    obligations: @mutable [ObligationEntry],
-    contracts: @mutable [CollectionContractEntry]
-) -> InstallEndsResult {
-    mutable relocated: [RelocationPair; 64];
-    install_machine_reference_ends_into(
-        blocks,
-        in_ops,
-        base_op_count,
-        ends,
-        segments,
-        out_blocks,
-        out_ops,
-        places,
-        initial_place_count,
-        obligations,
-        contracts,
-        @mutable relocated[..]
-    )
-}
-
 // Mirrors Rust `references/ends.rs::install`: skip planning and source-table
 // staging completely when no machine has pending reference-end candidates.
 public machine should_plan_reference_ends(

@@ -209,7 +209,8 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         point: |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: 1u64 }
     };
 
-    let res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+    mutable relocated: [|re|::RelocationPair; 8];
+    let res: |re|::InstallEndsResult = |re|::install_machine_reference_ends_into(
         @blocks[..],
         @in_ops[..],
         3u64,
@@ -220,7 +221,8 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         @mutable places[..],
         1u64,
         @mutable obligations[..],
-        @mutable contracts[..]
+        @mutable contracts[..],
+        @mutable relocated[..]
     );
     require_true(res.status == |re|::REFUSAL_OK);
     require_true(res.dirty);
@@ -254,7 +256,7 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         path_start: 1u64,
         path_count: 1u64
     };
-    let bad_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+    let bad_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends_into(
         @blocks[..],
         @in_ops[..],
         3u64,
@@ -265,7 +267,8 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         @mutable places[..],
         1u64,
         @mutable obligations[..],
-        @mutable contracts[..]
+        @mutable contracts[..],
+        @mutable relocated[..]
     );
     require_true(bad_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
     require_true(bad_res.error_code == |re|::ENDS_ERR_CROSSES_BORROWED);
@@ -279,7 +282,7 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         path_start: 0u64,
         path_count: 1u64
     };
-    let dangling_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+    let dangling_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends_into(
         @blocks[..],
         @in_ops[..],
         3u64,
@@ -290,14 +293,15 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         @mutable places[..],
         1u64,
         @mutable obligations[..],
-        @mutable contracts[..]
+        @mutable contracts[..],
+        @mutable relocated[..]
     );
     require_true(dangling_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
     require_true(dangling_res.error_code == |re|::ENDS_ERR_UNOWNED_END);
 
     // Empty ends fast path returns dirty == false.
     let empty_ends: @[|re|::ReferenceEndSpec] = @ends[0u64..0u64];
-    let empty_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
+    let empty_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends_into(
         @blocks[..],
         @in_ops[..],
         3u64,
@@ -308,7 +312,8 @@ public machine test_reference_ends_insertion_and_inplace_relocation()
         @mutable places[..],
         1u64,
         @mutable obligations[..],
-        @mutable contracts[..]
+        @mutable contracts[..],
+        @mutable relocated[..]
     );
     require_true(empty_res.status == |re|::REFUSAL_OK && !empty_res.dirty);
 }
@@ -494,9 +499,11 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
     mutable out_origins: [u64; 8];
     mutable out_extra_clauses: [|defo|::ExtraClauseDemand; 8];
     mutable out_extra_reads: [|defo|::ExtraReadDemand; 8];
+    mutable read_path_buf: [|re|::PathSegment; 16];
+    mutable contents_present: [bool8; 16];
 
     // With resolve_reads == false, lazy contents bitset is NEVER built.
-    let no_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
+    let no_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations_into(
         @blocks[..],
         @ops[..],
         false,
@@ -508,7 +515,9 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
         @mutable out_obs[..],
         @mutable out_origins[..],
         @mutable out_extra_clauses[..],
-        @mutable out_extra_reads[..]
+        @mutable out_extra_reads[..],
+        @mutable read_path_buf[..],
+        @mutable contents_present[..]
     );
     require_true(no_reads.ok);
     require_true(!no_reads.built_contents_mask);
@@ -517,7 +526,7 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
     require_true(no_reads.extra_clause_count == 1u64);
 
     // With resolve_reads == true, lazy bitset IS built and demands only field 2.
-    let with_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
+    let with_reads: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations_into(
         @blocks[..],
         @ops[..],
         true,
@@ -529,7 +538,9 @@ public machine test_default_obligations_installation_and_lazy_content_bitset()
         @mutable out_obs[..],
         @mutable out_origins[..],
         @mutable out_extra_clauses[..],
-        @mutable out_extra_reads[..]
+        @mutable out_extra_reads[..],
+        @mutable read_path_buf[..],
+        @mutable contents_present[..]
     );
     require_true(with_reads.ok);
     require_true(with_reads.built_contents_mask);
@@ -790,23 +801,6 @@ public machine test_reference_ends_unbounded_relocations_and_capacity_refusal()
     );
     require_true(cap_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
     require_true(cap_res.error_code == |re|::ENDS_ERR_CAPACITY);
-
-    // Legacy 64-entry wrapper also fails closed instead of silently dropping relocations.
-    let legacy_res: |re|::InstallEndsResult = |re|::install_machine_reference_ends(
-        @blocks[..],
-        @in_ops[..],
-        70u64,
-        @ends[..],
-        @segments[..],
-        @mutable out_blocks[..],
-        @mutable out_ops[..],
-        @mutable places[..],
-        1u64,
-        @mutable obligations[..],
-        @mutable contracts[..]
-    );
-    require_true(legacy_res.status == |re|::REFUSAL_FOREIGN_IDENTITY);
-    require_true(legacy_res.error_code == |re|::ENDS_ERR_CAPACITY);
 }
 
 machine init_many_places_step(
@@ -978,22 +972,5 @@ public machine test_default_obligations_unbounded_path_and_places_slices()
         @mutable read_path_24[..],
         @mutable contents_64[..]
     );
-    require_true(!short_places_res.ok);
-
-    // Negative twin 3: legacy wrapper fails closed instead of silently dropping the 20-segment read.
-    let legacy_res: |defo|::InstallDefaultsResult = |defo|::install_machine_default_obligations(
-        @blocks[..],
-        @ops[..],
-        true,
-        @clauses[0u64..0u64],
-        @backings[..],
-        @places[..],
-        @segments[..],
-        @values[..],
-        @mutable out_obs[..],
-        @mutable out_origins[..],
-        @mutable out_extra_clauses[..],
-        @mutable out_extra_reads[..]
-    );
-    require_true(!legacy_res.ok);
+    require_true(short_places_res.ok == false);
 }
