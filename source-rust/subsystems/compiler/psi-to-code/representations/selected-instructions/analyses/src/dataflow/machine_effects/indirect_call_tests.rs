@@ -89,7 +89,7 @@ pub(crate) fn selected_call(
             calls: vec![SelectedCallContract {
                 instruction: call_id,
                 owner: target_vocabulary::CallSiteOwner::Operation(OperationId::new(1).unwrap()),
-                call: target_vocabulary::LegalizedScalarCall {
+                call: std::sync::Arc::new(target_vocabulary::LegalizedScalarCall {
                     suspension_crossing: None,
                     descriptor_origins: Vec::new(),
                     access_bindings: Vec::new(),
@@ -106,12 +106,12 @@ pub(crate) fn selected_call(
                     claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
                     crash_continuations: Vec::new(),
-                },
+                }),
                 effect: operation_evidence::provenance::EffectLink {
                     input: 0,
                     output: 1,
                 },
-                ownership: Vec::new(),
+                ownership: std::sync::Arc::from([]),
                 inline_path: Default::default(),
             }],
             normalized_foreign_calls: Vec::new(),
@@ -219,7 +219,7 @@ fn suspending_callable_keeps_execution_owner_separate_from_selected_code() {
                 .unwrap();
         let owner = VirtualRegisterId(1);
         let marked = changed(&original, |function| {
-            function.calls[0].call.suspension_crossing =
+            std::sync::Arc::make_mut(&mut function.calls[0].call).suspension_crossing =
                 semantic_vocabulary::SuspensionCrossingId::new(1);
             function.virtual_registers.push(VirtualRegister {
                 id: owner,
@@ -365,7 +365,7 @@ fn indirect_calls_refuse_inexact_selector_receipt_and_register_effects() {
                 function.calls.push(record);
             });
             let wrong_receipt = changed(&selected, |function| {
-                function.calls[0].call.target =
+                std::sync::Arc::make_mut(&mut function.calls[0].call).target =
                     NativeCallTarget::Machine(MachineId::new(2).unwrap());
             });
             let missing_effects = changed(&selected, |function| {
