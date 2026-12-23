@@ -63,14 +63,17 @@ machine is_address_bound_symbol(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     sym: u32
 ) -> bool8 {
-    let address_sym: u32 = |rside|::lookup_lexical(resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "address"), |rside|::NS_TYPE);
-    let bound_sym: u32 = |rside|::find_direct_child_in_namespace(
-        resolved,
-        address_sym,
-        |rside|::lookup_name_id(@resolved.names, "Bound"),
-        |rside|::NS_MATHEMATICAL
-    );
-    bound_sym != |rside|::SYMBOL_NONE && sym == bound_sym
+    let slot: u64 = (sym -| 1u32) as u64;
+    transition {
+        sym == |rside|::SYMBOL_NONE || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |rside|::KIND_MATHEMATICAL_DEFINITION -> false,
+        !|rside|::name_equals(@resolved.names, resolved.symbol_name[slot], "Bound") -> false,
+        _ -> {
+            let parent: u32 = resolved.symbol_parent[slot];
+            let pslot: u64 = (parent -| 1u32) as u64;
+            parent != |rside|::SYMBOL_NONE && pslot < resolved.symbol_kind.length && resolved.symbol_kind[pslot] == |rside|::KIND_BUILTIN_TYPE
+                && resolved.symbol_parent[pslot] == |rside|::ROOT_SYMBOL && |rside|::name_equals(@resolved.names, resolved.symbol_name[pslot], "address")
+        }
+    }
 }
 
 machine record_expression_result(

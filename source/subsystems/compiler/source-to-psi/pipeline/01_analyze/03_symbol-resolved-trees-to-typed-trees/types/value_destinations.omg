@@ -370,8 +370,7 @@ machine array_destination_type(
                             },
                             false -> {
                                 let actual: u32 = case_destination_type(tables, resolved, tables.expressions.expression_handles[base + offset], element, typed);
-                                let node: |exprs|::ExpressionNode = tables.expressions.nodes[row];
-                                let valid: bool8 = match node {
+                                let valid: bool8 = match tables.expressions.nodes[row] {
                                     |exprs|::ExpressionNode::Integer { value,.. } -> {
                                         let literal: |numbers|::IntegerLiteral = value;
                                         |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT && integer.width > 0 && (actual == element

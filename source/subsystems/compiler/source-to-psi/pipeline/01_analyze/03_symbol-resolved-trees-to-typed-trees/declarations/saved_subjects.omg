@@ -424,11 +424,10 @@ machine guarded_read(
         requires index <= last && last < |exprs|::EXPRESSION_CAPACITY && last < rows.length
         terminates by last - index {
         let empty: Guard = Guard { .. };
-        let node: |exprs|::ExpressionNode = table.nodes[index];
         let row: Guard = match {
             index == slot(read, 0) -> Guard { unguarded: true, .. },
             _ ->
-                match node {
+                match table.nodes[index] {
                     |exprs|::ExpressionNode::Membership { expression } -> {
                         let operand: u64 = slot(expression.value, 0);
                         let same: bool8 = resolved.expr_syms[index] == variant && typed.expr_types[index] == |types|::TYPE_BOOL && expression.value.generation == read.generation

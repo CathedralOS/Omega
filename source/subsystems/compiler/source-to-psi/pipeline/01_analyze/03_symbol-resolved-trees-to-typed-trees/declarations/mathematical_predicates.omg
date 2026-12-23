@@ -245,8 +245,7 @@ machine check_predicate_work(
             transition {
                 root >= tables.expressions.count || root >= tables.expressions.nodes.length || root >= typed.expr_types.length -> false,
                 _ -> {
-                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[root];
-                    transition node {
+                    transition tables.expressions.nodes[root] {
                         |exprs|::ExpressionNode::Boolean { .. } -> {
                             typed.expr_types[root] = result;
                             check_predicate_work(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
