@@ -40,7 +40,7 @@ machine actual(
                 false -> 0,
                 true -> {
                     let value: u32 = program.args[at];
-                    match instruction(program, value).type_id == program.locals[local - 1].type_id {
+                    match |types|::accepts_call_argument(@program.types, program.locals[local - 1].type_id, instruction(program, value).type_id) {
                         true -> value,
                         false -> 0
                     }
@@ -422,13 +422,17 @@ machine cursor_argument(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let owner: u32 = |record_limits|::stable_record(program, facts, actual(program, call, upper));
+    let record: u32 = actual(program, call, upper);
+    let owner: u32 = |bounds|::stable_local(program, record);
     let cursor: u32 = actual(program, call, lower);
     let id: u64 = cursor as u64;
     let row: |ir|::LoweredInst = instruction(program, cursor);
     transition {
-        lower.field != 0 || lower.is_length || upper.is_length || owner == 0 || cursor == 0 || row.type_id != carrier -> false,
-        literal(program, verdict, cursor, carrier, 0) -> |record_limits|::valid_field(program, facts, owner, path, carrier),
+        lower.field != 0 || lower.is_length || upper.is_length || record == 0 || cursor == 0 || row.type_id != carrier -> false,
+        // Zero is below every unsigned endpoint. The actual already
+        // matches the declared record type, even for a case payload.
+        literal(program, verdict, cursor, carrier, 0) -> |record_limits|::valid_field(program, facts, upper.local, path, carrier),
+        owner == 0 -> false,
         // Forwarding the same cursor needs no strict step. The separate
         // termination check still has to prove progress on a recursive cycle.
         row.op != |ir|::OP_ADD ->

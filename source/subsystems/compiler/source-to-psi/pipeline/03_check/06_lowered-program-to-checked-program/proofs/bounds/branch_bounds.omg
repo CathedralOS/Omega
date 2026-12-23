@@ -1121,20 +1121,32 @@ machine fixed_field(
     left: |ir|::LoweredInst,
     right: |ir|::LoweredInst
 ) -> bool8 {
-    let id: u64 = left.arg_a as u64;
-    transition {
-        left.op != |ir|::OP_FIELD_READ || right.op != left.op || left.type_id != right.type_id || left.imm_u64 != right.imm_u64 || left.arg_b != right.arg_b ->
-            false,
-        id == 0 || id > program.insts.length || |types|::type_kind(@program.types.pool, left.type_id) != |types|::TY_KIND_INT -> false,
-        _ -> {
-            let producer: |ir|::LoweredInst = program.insts[id - 1];
-            let kind: u8 = |types|::type_kind(@program.types.pool, producer.type_id);
-            let local: u64 = loaded_local(program, left.arg_a) as u64;
-            transition {
-                kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
-                producer.op == |ir|::OP_CALL || producer.op == |ir|::OP_STRUCT_INIT || producer.op == |ir|::OP_CASE_INIT -> left.arg_a == right.arg_a,
-                local == 0 || local > program.locals.length || local != (loaded_local(program, right.arg_a) as u64) -> false,
-                _ -> !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || unique_immutable_init(program, left.arg_a) != left.arg_a)
+    left.op == |ir|::OP_FIELD_READ && right.op == left.op && left.type_id == right.type_id && left.imm_u64 == right.imm_u64 && left.arg_b == right.arg_b
+        && |types|::type_kind(@program.types.pool, left.type_id) == |types|::TY_KIND_INT && same_record(program, left.arg_a, right.arg_a, program.insts.length)
+
+    machine same_record(
+        program: @|ir|::LoweredProgram,
+        left: u32,
+        right: u32,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count || left > program.insts.length || right > program.insts.length ->
+                false,
+            _ -> {
+                let a: |ir|::LoweredInst = program.insts[left - 1];
+                let b: |ir|::LoweredInst = program.insts[right - 1];
+                let kind: u8 = |types|::type_kind(@program.types.pool, a.type_id);
+                let local: u64 = loaded_local(program, left) as u64;
+                transition {
+                    a.type_id != b.type_id || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
+                    a.op == |ir|::OP_FIELD_READ && (b.op != a.op || a.arg_b != b.arg_b || a.imm_u64 != b.imm_u64) -> false,
+                    a.op == |ir|::OP_FIELD_READ -> same_record(program, a.arg_a, b.arg_a, remaining - 1),
+                    a.op == |ir|::OP_CALL || a.op == |ir|::OP_STRUCT_INIT || a.op == |ir|::OP_CASE_INIT -> left == right,
+                    local == 0 || local > program.locals.length || local != (loaded_local(program, right) as u64) -> false,
+                    _ -> !program.locals[local - 1].is_mutable && (program.locals[local - 1].is_param || unique_immutable_init(program, left) != left)
+                }
             }
         }
     }
