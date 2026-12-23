@@ -2268,6 +2268,8 @@ pub fn refresh_functions_after_abstract_inlining(
     if modified_machines.is_empty() {
         return Ok(());
     }
+    let mut work: Vec<(usize, usize, &AbstractFunction)> =
+        Vec::with_capacity(modified_machines.len());
     for &machine in modified_machines {
         let Some(abstract_function) = plan.function(machine) else {
             continue;
@@ -2275,27 +2277,82 @@ pub fn refresh_functions_after_abstract_inlining(
         let Some(unit_index) = unit.function_index(machine) else {
             continue;
         };
-        let mut rebuilt = reconstruct_psi_optimization_function_seed(abstract_function)?;
-        let previous = &unit.functions.rows[unit_index];
+        let ops: usize = abstract_function
+            .blocks
+            .iter()
+            .map(|block| block.operations.len())
+            .sum();
+        let weight = abstract_function
+            .blocks
+            .len()
+            .saturating_mul(16)
+            .saturating_add(ops);
+        work.push((weight, unit_index, abstract_function));
+    }
+    let build_one = |(unit_index, abstract_function): (usize, &AbstractFunction)| -> Result<
+        (usize, PsiOptimizationFunction, [u8; 32]),
+        OptimizationUnitBuildError,
+    > {
+        let rebuilt = reconstruct_psi_optimization_function_seed(abstract_function)?;
+        let digest = super::identity::unit_encoding::function_row_digest(abstract_function);
+        Ok((unit_index, rebuilt, digest))
+    };
+    let built: Vec<(usize, PsiOptimizationFunction, [u8; 32])> = if worker_budget::current_workers()
+        > 1
+        && work.len() >= 2
+    {
+        use worker_budget::prelude::*;
+        work.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        work.par_iter()
+            .with_max_len(1)
+            .map(|&(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        work.into_iter()
+            .map(|(_, unit_index, abstract_function)| build_one((unit_index, abstract_function)))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for (unit_index, mut rebuilt, digest) in built {
+        let previous = &mut unit.functions.rows[unit_index];
         // Preserve module-attached custody metadata while keeping rebuilt
         // structural_places (which include newly spliced callee places) plus
         // any prior entries not emitted directly by operations.
-        for prior_place in &previous.structural_places {
-            if !rebuilt
-                .structural_places
-                .iter()
-                .any(|entry| entry.id == prior_place.id)
-            {
-                rebuilt.structural_places.push(*prior_place);
+        if !previous.structural_places.is_empty() {
+            if rebuilt.structural_places.len() > 16 {
+                let mut existing_ids: Vec<semantic_vocabulary::PlaceId> = rebuilt
+                    .structural_places
+                    .iter()
+                    .map(|entry| entry.id)
+                    .collect();
+                if !existing_ids.is_sorted() {
+                    existing_ids.sort_unstable();
+                }
+                for prior_place in &previous.structural_places {
+                    if existing_ids.binary_search(&prior_place.id).is_err() {
+                        rebuilt.structural_places.push(*prior_place);
+                    }
+                }
+            } else {
+                for prior_place in &previous.structural_places {
+                    if !rebuilt
+                        .structural_places
+                        .iter()
+                        .any(|entry| entry.id == prior_place.id)
+                    {
+                        rebuilt.structural_places.push(*prior_place);
+                    }
+                }
             }
         }
-        rebuilt.content_entry_claims = previous.content_entry_claims.clone();
-        rebuilt.verified_contract = previous.verified_contract.clone();
-        rebuilt.evidence_contract_lanes = previous.evidence_contract_lanes.clone();
-        rebuilt.declared_service_reach = previous.declared_service_reach.clone();
-        unit.functions.rows[unit_index] = rebuilt;
+        rebuilt.content_entry_claims = std::mem::take(&mut previous.content_entry_claims);
+        rebuilt.verified_contract = previous.verified_contract.take();
+        rebuilt.evidence_contract_lanes = std::mem::take(&mut previous.evidence_contract_lanes);
+        rebuilt.declared_service_reach = std::mem::take(&mut previous.declared_service_reach);
+        *previous = rebuilt;
         if let Some(slot) = unit.functions.row_digests.get_mut(unit_index) {
-            *slot = super::identity::unit_encoding::function_row_digest(abstract_function);
+            *slot = digest;
         }
     }
     unit.functions.digest =

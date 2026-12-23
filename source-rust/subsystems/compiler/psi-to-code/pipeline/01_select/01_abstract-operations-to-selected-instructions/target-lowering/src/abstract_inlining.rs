@@ -5141,94 +5141,104 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
 /// no bindings or cleanup actions. Preserves `StructuralCase.psi_block` and
 /// `inlined_origins` so terminator obligation resolution remains exact.
 fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
-    loop {
-        let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-        for block in &function.blocks {
-            match block.operations.last() {
-                Some(AbstractOperation::Jump { target, .. }) => {
-                    let count = pred_counts.get(target).copied().unwrap_or(0) + 1;
-                    pred_counts.insert(*target, count);
-                }
-                Some(AbstractOperation::Conditional {
-                    when_true,
-                    when_false,
-                    ..
-                }) => {
-                    for target in [when_true.target, when_false.target] {
-                        let count = pred_counts.get(&target).copied().unwrap_or(0) + 1;
-                        pred_counts.insert(target, count);
-                    }
-                }
-                Some(AbstractOperation::StructuralCase { cases, .. }) => {
-                    for c in cases {
-                        let count = pred_counts.get(&c.target).copied().unwrap_or(0) + 1;
-                        pred_counts.insert(c.target, count);
-                    }
-                }
-                _ => {}
+    let block_count = function.blocks.len();
+    if block_count <= 1 {
+        return;
+    }
+    let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
+    for (idx, block) in function.blocks.iter().enumerate() {
+        block_pos.insert(block.block, idx);
+        match block.operations.last() {
+            Some(AbstractOperation::Jump { target, .. }) => {
+                let count = pred_counts.get(target).copied().unwrap_or(0) + 1;
+                pred_counts.insert(*target, count);
             }
-        }
-
-        let mut merge_pair: Option<(usize, usize)> = None;
-        for (pred_idx, pred_block) in function.blocks.iter().enumerate() {
-            let Some(AbstractOperation::Jump {
-                target,
-                bindings,
-                structural_bindings,
-                cleanup_actions,
+            Some(AbstractOperation::Conditional {
+                when_true,
+                when_false,
                 ..
-            }) = pred_block.operations.last()
-            else {
-                continue;
-            };
-            if !bindings.is_empty()
-                || !structural_bindings.is_empty()
-                || !cleanup_actions.is_empty()
-                || *target == function.entry
-                || *target == pred_block.block
-                || pred_counts.get(target).copied().unwrap_or(0) != 1
-            {
-                continue;
-            }
-            if let Some(succ_idx) = function.blocks.iter().position(|b| b.block == *target) {
-                let succ = &function.blocks[succ_idx];
-                if succ.parameters.is_empty() && succ.structural_parameters.is_empty() {
-                    merge_pair = Some((pred_idx, succ_idx));
-                    break;
+            }) => {
+                for target in [when_true.target, when_false.target] {
+                    let count = pred_counts.get(&target).copied().unwrap_or(0) + 1;
+                    pred_counts.insert(target, count);
                 }
             }
+            Some(AbstractOperation::StructuralCase { cases, .. }) => {
+                for c in cases {
+                    let count = pred_counts.get(&c.target).copied().unwrap_or(0) + 1;
+                    pred_counts.insert(c.target, count);
+                }
+            }
+            _ => {}
         }
-
-        let Some((pred_idx, succ_idx)) = merge_pair else {
-            break;
-        };
-        let pred_block_id = function.blocks[pred_idx].block;
-        let succ_block = function.blocks.remove(succ_idx);
-        let adj_pred_idx = if succ_idx < pred_idx {
-            pred_idx - 1
-        } else {
-            pred_idx
-        };
-        let succ_block_id = succ_block.block;
-        let mut succ_ops = succ_block.operations;
-        // If succ's terminator is a `StructuralCase`, update its `psi_block` to `pred_block_id`
-        // and preserve its block origin.
-        if let Some(AbstractOperation::StructuralCase { psi_block, .. }) = succ_ops.last_mut()
-            && *psi_block == succ_block_id
-        {
-            let (origin_machine, origin_block) = function
-                .inlined_origins
-                .resolve_block(function.machine, succ_block_id);
-            *psi_block = pred_block_id;
-            function.inlined_origins.blocks.push(InlinedBlockOrigin {
-                block: pred_block_id,
-                origin_machine,
-                origin_block,
-            });
+    }
+    let mut removed = vec![false; block_count];
+    let mut any_removed = false;
+    for pred_idx in 0..block_count {
+        if removed[pred_idx] {
+            continue;
         }
-        // Pop the unconditional Jump and append succ_ops directly.
-        function.blocks[adj_pred_idx].operations.pop();
-        function.blocks[adj_pred_idx].operations.extend(succ_ops);
+        loop {
+            let pred_block_id = function.blocks[pred_idx].block;
+            let succ_target = match function.blocks[pred_idx].operations.last() {
+                Some(AbstractOperation::Jump {
+                    target,
+                    bindings,
+                    structural_bindings,
+                    cleanup_actions,
+                    ..
+                }) if bindings.is_empty()
+                    && structural_bindings.is_empty()
+                    && cleanup_actions.is_empty()
+                    && *target != function.entry
+                    && *target != pred_block_id
+                    && pred_counts.get(target).copied().unwrap_or(0) == 1 =>
+                {
+                    *target
+                }
+                _ => break,
+            };
+            let Some(&succ_idx) = block_pos.get(&succ_target) else {
+                break;
+            };
+            if removed[succ_idx] || succ_idx == pred_idx {
+                break;
+            }
+            let succ = &function.blocks[succ_idx];
+            if !succ.parameters.is_empty() || !succ.structural_parameters.is_empty() {
+                break;
+            }
+            let succ_block_id = succ.block;
+            let mut succ_ops = std::mem::take(&mut function.blocks[succ_idx].operations);
+            removed[succ_idx] = true;
+            any_removed = true;
+            // If succ's terminator is a `StructuralCase`, update its `psi_block` to `pred_block_id`
+            // and preserve its block origin.
+            if let Some(AbstractOperation::StructuralCase { psi_block, .. }) = succ_ops.last_mut()
+                && *psi_block == succ_block_id
+            {
+                let (origin_machine, origin_block) = function
+                    .inlined_origins
+                    .resolve_block(function.machine, succ_block_id);
+                *psi_block = pred_block_id;
+                function.inlined_origins.blocks.push(InlinedBlockOrigin {
+                    block: pred_block_id,
+                    origin_machine,
+                    origin_block,
+                });
+            }
+            function.blocks[pred_idx].operations.pop();
+            function.blocks[pred_idx].operations.extend(succ_ops);
+        }
+    }
+    if any_removed {
+        let mut cursor = 0usize;
+        function.blocks.retain(|_| {
+            let keep = !removed[cursor];
+            cursor += 1;
+            keep
+        });
     }
 }
 
