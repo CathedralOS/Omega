@@ -420,49 +420,50 @@ pub(super) fn prepopulate_shared_inventories_batch(
         root: PathBuf,
         mount_root: PathBuf,
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-        base_filesystem: SourceFileSystem,
-        paths: Vec<PathBuf>,
-        depth_entries: Vec<(usize, PathBuf)>,
+        paths: Vec<(PathBuf, PathBuf)>, // (absolute, relative_to_mount_root)
+        depth_entries: Vec<(usize, usize)>, // (relative_depth, index into `paths`)
         boundaries: Vec<PathBuf>,
-        ordinary_parsed: Vec<(PathBuf, Arc<RetainedSourceParse>)>,
+        ordinary_parsed: Vec<(usize, Arc<RetainedSourceParse>)>, // (index into `paths`, parsed)
     }
 
     let prepare_root = |item: PendingSharedInventory| -> Option<PreparedRoot> {
-        let base_filesystem = SourceFileSystem::from_captures(vec![(
-            item.mount_root.clone(),
-            Arc::clone(&item.tree),
-        )])
-        .ok()?;
-        let inventory = base_filesystem.captured_files(&item.root).ok()?;
-        let paths: Vec<PathBuf> = inventory
-            .into_iter()
-            .filter(|path| {
-                matches!(
-                    path.extension().and_then(|extension| extension.to_str()),
+        let relative_root = item.root.strip_prefix(&item.mount_root).ok()?;
+        let paths: Vec<(PathBuf, PathBuf)> = item
+            .tree
+            .entries_under(relative_root)
+            .filter_map(|(relative, node)| {
+                if !matches!(
+                    node,
+                    build_consent::source_acquisition::capture::CapturedSourceNode::File { .. }
+                ) {
+                    return None;
+                }
+                if !matches!(
+                    relative
+                        .extension()
+                        .and_then(|extension| extension.to_str()),
                     Some("omg")
-                )
+                ) {
+                    return None;
+                }
+                Some((item.mount_root.join(relative), relative.to_path_buf()))
             })
             .collect();
         let root_depth = item.root.components().count();
-        let mut depth_entries: Vec<(usize, PathBuf)> = paths
+        let mut depth_entries: Vec<(usize, usize)> = paths
             .iter()
-            .filter(|path| {
+            .enumerate()
+            .filter(|(_, (path, _))| {
                 path.file_name()
                     .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
             })
-            .map(|path| {
-                (
-                    path.components().count().saturating_sub(root_depth),
-                    path.clone(),
-                )
-            })
+            .map(|(index, (path, _))| (path.components().count().saturating_sub(root_depth), index))
             .collect();
         depth_entries.sort_unstable_by_key(|(depth, _)| *depth);
         Some(PreparedRoot {
             root: item.root,
             mount_root: item.mount_root,
             tree: item.tree,
-            base_filesystem,
             paths,
             depth_entries,
             boundaries: Vec::new(),
@@ -493,30 +494,36 @@ pub(super) fn prepopulate_shared_inventories_batch(
             break;
         };
         let mut depth_sources: Vec<LoadedSource> = Vec::new();
-        let mut depth_targets: Vec<(usize, PathBuf)> = Vec::new();
+        let mut depth_targets: Vec<(usize, usize)> = Vec::new();
         let mut failed_roots: Vec<usize> = Vec::new();
         for (root_index, state) in prepared.iter().enumerate() {
             let mut cursor = entry_cursors[root_index];
             while cursor < state.depth_entries.len()
                 && state.depth_entries[cursor].0 == target_depth
             {
-                let path = &state.depth_entries[cursor].1;
+                let path_index = state.depth_entries[cursor].1;
+                let (path, relative) = &state.paths[path_index];
                 cursor += 1;
                 if excluded_by(&state.boundaries, path) {
                     continue;
                 }
-                match state.base_filesystem.read_to_string(path) {
-                    Ok(source) => {
+                match state
+                    .tree
+                    .file_bytes(relative)
+                    .ok()
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                {
+                    Some(source) => {
                         depth_sources.push(LoadedSource {
                             path: path.clone(),
-                            source,
+                            source: Arc::from(source),
                             origin: Some(origin_for(&state.root, path)),
                             scope: DependencyScope::Product,
                             ..Default::default()
                         });
-                        depth_targets.push((root_index, path.clone()));
+                        depth_targets.push((root_index, path_index));
                     }
-                    Err(_) => {
+                    None => {
                         failed_roots.push(root_index);
                         break;
                     }
@@ -544,9 +551,10 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 let _ = unit.declares_operator_family();
             });
         }
-        for ((root_index, path), unit) in depth_targets.into_iter().zip(parsed_batch) {
+        for ((root_index, path_index), unit) in depth_targets.into_iter().zip(parsed_batch) {
             let state = &mut prepared[root_index];
             if unit.free_machines("build").next().is_some() {
+                let path = &state.paths[path_index].0;
                 let boundary = path
                     .parent()
                     .filter(|parent| *parent != state.root.as_path())
@@ -556,7 +564,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                     .partition_point(|existing| existing.as_path() < boundary);
                 state.boundaries.insert(slot, boundary.to_owned());
             } else {
-                state.ordinary_parsed.push((path, unit));
+                state.ordinary_parsed.push((path_index, unit));
             }
         }
     }
@@ -573,50 +581,49 @@ pub(super) fn prepopulate_shared_inventories_batch(
         candidates: Vec<(usize, LoadedSource)>,
     }
 
-    let scan_root = |mut state: PreparedRoot| -> Option<ScannedRoot> {
-        state
-            .paths
-            .retain(|path| !excluded_by(&state.boundaries, path));
-        state
-            .ordinary_parsed
-            .sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        let mut retained_by_index: Vec<Option<Arc<RetainedSourceParse>>> =
+    let scan_root = |state: PreparedRoot| -> Option<ScannedRoot> {
+        let mut ordinary_by_slot: Vec<Option<Arc<RetainedSourceParse>>> =
             vec![None; state.paths.len()];
+        for (path_index, unit) in state.ordinary_parsed {
+            ordinary_by_slot[path_index] = Some(unit);
+        }
+        let mut paths = Vec::with_capacity(state.paths.len());
+        let mut retained_by_index: Vec<Option<Arc<RetainedSourceParse>>> =
+            Vec::with_capacity(state.paths.len());
         let mut candidates = Vec::new();
-        for (unit_index, path) in state.paths.iter().enumerate() {
-            if let Ok(ordinary_index) = state
-                .ordinary_parsed
-                .binary_search_by(|(existing, _)| existing.cmp(path))
-            {
-                retained_by_index[unit_index] =
-                    Some(Arc::clone(&state.ordinary_parsed[ordinary_index].1));
+        for (original_index, (path, relative)) in state.paths.into_iter().enumerate() {
+            if excluded_by(&state.boundaries, &path) {
                 continue;
             }
-            let relative = path.strip_prefix(&state.mount_root).ok()?;
-            let raw_bytes = state.tree.file_bytes(relative).ok()?;
-            if std::str::from_utf8(raw_bytes).is_err() {
-                return None;
+            let unit_index = paths.len();
+            if let Some(unit) = ordinary_by_slot[original_index].take() {
+                paths.push(path);
+                retained_by_index.push(Some(unit));
+                continue;
             }
+            let raw_bytes = state.tree.file_bytes(&relative).ok()?;
+            let text = std::str::from_utf8(raw_bytes).ok()?;
             if might_declare_operator_family_bytes(raw_bytes) {
-                let source = state.base_filesystem.read_to_string(path).ok()?;
                 candidates.push((
                     unit_index,
                     LoadedSource {
                         path: path.clone(),
-                        source,
-                        origin: Some(origin_for(&state.root, path)),
+                        source: Arc::from(text),
+                        origin: Some(origin_for(&state.root, &path)),
                         scope: DependencyScope::Product,
                         ..Default::default()
                     },
                 ));
             }
+            paths.push(path);
+            retained_by_index.push(None);
         }
         Some(ScannedRoot {
             root: state.root,
             mount_root: state.mount_root,
             tree: state.tree,
             boundaries: state.boundaries,
-            paths: state.paths,
+            paths,
             retained_by_index,
             candidates,
         })
@@ -705,6 +712,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
     }
 
     let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
+    let mut appended = false;
     for record in records {
         let start = entries.partition_point(|entry| entry.root.as_path() < record.root.as_path());
         let already_present = entries[start..]
@@ -715,8 +723,12 @@ pub(super) fn prepopulate_shared_inventories_batch(
                     && (Arc::ptr_eq(&entry.tree, &record.tree) || entry.tree == record.tree)
             });
         if !already_present {
-            entries.insert(start, record);
+            entries.push(record);
+            appended = true;
         }
+    }
+    if appended {
+        entries.sort_by(|left, right| left.root.cmp(&right.root));
     }
 }
 

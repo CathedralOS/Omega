@@ -580,13 +580,26 @@ impl ImmutableSourceParseCheckpoint {
                         verified_selection_sources,
                     )?;
                     let mut added = false;
+                    let selected_product_paths: Vec<&std::path::Path> = if seeds.is_empty() {
+                        Vec::new()
+                    } else {
+                        let mut paths: Vec<&std::path::Path> = source_storage
+                            .sources
+                            .selected_files()
+                            .filter(|file| {
+                                file.dependency_scope == source_provenance::DependencyScope::Product
+                            })
+                            .map(|file| file.path.as_path())
+                            .collect();
+                        paths.sort_unstable();
+                        paths
+                    };
                     for seed in seeds {
                         let already_selected = imports
                             .contains(&seed, source_provenance::DependencyScope::Product)
-                            || source_storage.sources.selected_files().any(|file| {
-                                file.dependency_scope == source_provenance::DependencyScope::Product
-                                    && file.path == seed
-                            });
+                            || selected_product_paths
+                                .binary_search(&seed.as_path())
+                                .is_ok();
                         if !already_selected {
                             imports.seed(seed, source_provenance::DependencyScope::Product);
                             added = true;
