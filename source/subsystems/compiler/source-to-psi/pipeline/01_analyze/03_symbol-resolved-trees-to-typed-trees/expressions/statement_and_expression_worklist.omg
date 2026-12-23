@@ -358,6 +358,14 @@ machine drain_expr_worklist(
                                                     };
                                                     let binding: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                     |type_declarations|::bind_scalar_domain(tables, resolved, value.type_reference, binding, ann_ty, typed);
+                                                    |type_declarations|::bind_byte_sequence_domain(
+                                                        tables,
+                                                        resolved,
+                                                        value.type_reference,
+                                                        binding,
+                                                        ann_ty,
+                                                        typed
+                                                    );
                                                     |domains|::bind_generic_scalar_domain(
                                                         source,
                                                         tables,

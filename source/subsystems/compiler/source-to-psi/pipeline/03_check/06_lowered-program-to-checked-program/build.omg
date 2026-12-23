@@ -45,6 +45,7 @@ machine build(
     _ = builder.tests.group::<|result_tests|::ResultProofTests::run>();
     _ = builder.tests.group::<|result_tests|::SliceLengthUpperBoundTests::run>();
     _ = builder.tests.group::<|result_tests|::DomainCastCollectionBoundsTests::run>();
+    _ = builder.tests.group::<|result_tests|::BytePredicateDomainQualificationTests::run>();
     _ = builder.tests.group::<|safety_tests|::ArithmeticSafetyTests::run>();
     _ = builder.tests.group::<|capacity_tests|::ProgramCapacityTests::run>();
     _ = builder.tests.group::<|observation_tests|::EntryObservationTests::run>();

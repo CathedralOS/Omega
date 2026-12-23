@@ -342,6 +342,7 @@ public machine record_predicate_summary(
 }
 
 public data Application [copy] {
+    callee: u32;
     summary: |ir|::PredicateSummary;
     argument: u64;
 }
@@ -367,6 +368,7 @@ public machine lookup(
             let index: u64 = arg.arena_index as u64;
             transition arg.generation == generation && index > 0 && index <= call_slot && call_slot < tables.expressions.count && call_slot < tables.expressions.nodes.length {
                 true -> Application {
+                        callee: callee,
                         summary: |ir|::find_predicate_summary(program, callee),
                         argument: index - 1
                     },

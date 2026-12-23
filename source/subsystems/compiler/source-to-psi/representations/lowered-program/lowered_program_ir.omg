@@ -296,6 +296,8 @@ public data LoweredLocal [copy] {
     maximum_op: u8;
     // Nonzero divisors require an unsigned parameter with zero remainder.
     entry_multiple: u64;
+    // Bitmask of `byte_predicates::BP_*` observations required at machine entry.
+    entry_byte_mask: u8;
     // Only a successful store synthesized for an omitted initializer sets this.
     defaulted: bool8;
     sym_id: u32;
@@ -3489,6 +3491,7 @@ public machine append_local(
                 minimum_op: 0,
                 maximum_op: 0,
                 entry_multiple: 0,
+                entry_byte_mask: 0u8,
                 sym_id: sym_id,
                 type_id: type_id,
                 is_param: is_param,
