@@ -589,11 +589,34 @@ fn compute(
     let functions = if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
         use worker_budget::prelude::*;
         let slices: Vec<_> = input.functions.iter().map(&mut take_rows).collect();
-        slices
-            .into_par_iter()
+        let mut order: Vec<(usize, usize)> = input
+            .functions
+            .iter()
             .enumerate()
-            .map(resolve)
-            .collect::<Result<Vec<_>, _>>()?
+            .map(|(index, function)| {
+                let weight = function
+                    .blocks
+                    .len()
+                    .saturating_mul(16)
+                    .saturating_add(slices[index].len());
+                (weight, index)
+            })
+            .collect();
+        order.sort_unstable_by(|left, right| {
+            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+        });
+        let resolved = order
+            .into_par_iter()
+            .map(|(_, index)| Ok((index, resolve((index, slices[index]))?)))
+            .collect::<Result<Vec<_>, OptimizedResolvedSelectedFormLayoutError>>()?;
+        let mut ordered: Vec<Option<_>> = (0..slices.len()).map(|_| None).collect();
+        for (index, function) in resolved {
+            ordered[index] = Some(function);
+        }
+        ordered
+            .into_iter()
+            .map(|row| row.expect("every function laid out exactly once"))
+            .collect()
     } else {
         input
             .functions

@@ -115,13 +115,21 @@ fn encode_program(
         Arc::clone(&input.frame_demands),
         machine_code::SelectedFormEncodingHandle::of(&program),
     ));
-    let exit_requirements = Arc::new(
-        exit_requirements::prepare_exit_requirements(&input.instructions, &program)
-            .map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?,
-    );
-    let layout_requirements = Arc::new(layout_requirements::prepare_layout_requirements(
-        &input.instructions,
-    ));
+    let (exit_requirements, layout_requirements) =
+        if worker_budget::current_workers() > 1 && input.instructions.functions.len() >= 2 {
+            worker_budget::join(
+                || exit_requirements::prepare_exit_requirements(&input.instructions, &program),
+                || layout_requirements::prepare_layout_requirements(&input.instructions),
+            )
+        } else {
+            (
+                exit_requirements::prepare_exit_requirements(&input.instructions, &program),
+                layout_requirements::prepare_layout_requirements(&input.instructions),
+            )
+        };
+    let exit_requirements =
+        Arc::new(exit_requirements.map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?);
+    let layout_requirements = Arc::new(layout_requirements);
     let machine_code::FramedMachineProgram {
         bindings,
         fragment_origins,
@@ -315,7 +323,7 @@ fn encode_functions(
         // first. Only the merge determines global handles and error order.
         let target_rows = row_count
             .div_ceil(worker_budget::current_workers() * 8)
-            .min(4096);
+            .min(16384);
         let mut jobs = Vec::new();
         let mut first = 0;
         let mut pending = 0;
