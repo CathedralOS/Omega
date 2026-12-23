@@ -985,28 +985,33 @@ machine select_single_operation(
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS -> {
             let span: |literals|::Span = operation.literal;
+            let lit_start: u64 = span.start as u64;
+            let lit_len: u64 = span.length as u64;
             let start: u64 = out_selected.literals.count;
             transition {
                 target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-                span.start > abstract_program.literals.count || abstract_program.literals.count > abstract_program.literals.bytes.length || span.length > abstract_program.literals.count - span.start ->
+                start > 65535u64 || lit_start > abstract_program.literals.count || abstract_program.literals.count > abstract_program.literals.bytes.length || lit_len > abstract_program.literals.count - lit_start ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                 _ -> {
-                    // Each linked package owns only its functions' literals.
-                    let bytes: @[u8] = @abstract_program.literals.bytes[span.start..span.start + span.length];
-                    let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
-                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                        destination_vreg: operation.result_value_id,
-                        literal: |literals|::Span { start: start, length: span.length },
-                        ..
-                    };
-                    match note_vreg_defined(state, operation.result_value_id) && |literals|::append(@mutable out_selected.literals, bytes) && |word|::append(
-                            out_selected,
-                            address
-                        ) {
-                        true -> |selected_ir|::SELECT_OK,
-                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                    transition lit_start <= abstract_program.literals.bytes.length && lit_len <= abstract_program.literals.bytes.length - lit_start {
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                        true -> {
+                            // Each linked package owns only its functions' literals.
+                            let bytes: @[u8] = @abstract_program.literals.bytes[lit_start..lit_start + lit_len];
+                            let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                destination_vreg: operation.result_value_id,
+                                literal: |literals|::Span { start: start as u16, length: span.length },
+                                ..
+                            };
+                            match note_vreg_defined(state, operation.result_value_id) && |literals|::append(@mutable out_selected.literals, bytes)
+                                    && |word|::append(out_selected, address) {
+                                true -> |selected_ir|::SELECT_OK,
+                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                            }
+                        }
                     }
                 }
             }
@@ -2318,7 +2323,7 @@ machine select_function_blocks_loop(
                                     let raw_len: u64 = inst_end - inst_start;
                                     let has_term_use: bool8 = term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH;
                                     let allow_shift_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
-                                    let after_shift_len: u64 = match allow_shift_fuse {
+                                    let after_shift_len: u64 = match allow_shift_fuse && raw_len >= 2u64 {
                                         true ->
                                             apply_shifted_alu_fusion_to_block(
                                                 abstract_program.target_arch,

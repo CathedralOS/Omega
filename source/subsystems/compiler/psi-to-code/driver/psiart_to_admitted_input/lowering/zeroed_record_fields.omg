@@ -2722,7 +2722,7 @@ machine literal_address(
         true -> {
             let at: u64 = $cursor;
             let pointer: u64 = locals.next_register;
-            let span: |literals|::Span = |literals|::Span { start: start, length: bytes.length };
+            let span: |literals|::Span = |literals|::Span { start: start as u16, length: bytes.length as u16 };
             transition {
                 at >= out_input.operations.length || pointer == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || !|literals|::valid(@out_input.literals, span) -> 0,
                 _ -> {
