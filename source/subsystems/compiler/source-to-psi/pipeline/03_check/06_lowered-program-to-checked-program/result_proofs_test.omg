@@ -9,6 +9,11 @@ public trait ResultProofTests {
         crashes? Trap;
 }
 
+public trait DomainCastCollectionBoundsTests {
+    machine run()
+        crashes? Trap;
+}
+
 machine require_ok(
     condition: bool8
 )
@@ -419,4 +424,76 @@ public machine test_multi_result_upper_bounds_and_branch_guard_twins()
     |ir|::set_block_terminator(@mutable program, b_false, |ir|::TERM_RETURN, lv0, 0u32, 0u32, 0u32);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_domain_removal_cast_slice_index_bounds_twins()
+    satisfies DomainCastCollectionBoundsTests::run
+    crashes? Trap {
+    // Models: machine inspect(path: @[u8] in Path, other: @[u8], i: u64) -> u8
+    //   requires i < path.length { (path as - Path)[i] }
+    mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    |ir|::init_lowered_program(@mutable program);
+    let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+    let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
+    require_ok(slice_u8 != 0u32 && ref_slice_u8 != 0u32);
+
+    let path_loc: u32 = |ir|::append_local(@mutable program, 1u32, ref_slice_u8, true, false);
+    let other_loc: u32 = |ir|::append_local(@mutable program, 2u32, ref_slice_u8, true, false);
+    let idx_loc: u32 = |ir|::append_local(@mutable program, 3u32, |types|::TYPE_U64, true, false);
+    let raw_loc: u32 = |ir|::append_local(@mutable program, 4u32, ref_slice_u8, false, false);
+
+    let entry: u32 = |ir|::append_block(@mutable program);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, ref_slice_u8, path_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, ref_slice_u8, other_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    let ld_path: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, ref_slice_u8, path_loc, 0u32, 0u64);
+    let cast_path: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CAST, ref_slice_u8, ld_path, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_STORE_LOCAL, ref_slice_u8, raw_loc, cast_path, 0u64);
+    let ld_idx: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, idx_loc, 0u32, 0u64);
+    _ = |ir|::append_inst(@mutable program, entry, |ir|::OP_INDEX_READ, |types|::TYPE_U8, cast_path, ld_idx, 0u64);
+    let ld_raw: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, ref_slice_u8, raw_loc, 0u32, 0u64);
+    let local_elem: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_INDEX_READ, |types|::TYPE_U8, ld_raw, ld_idx, 0u64);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, local_elem, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 20u32,
+        spec_id: 20u32,
+        param_start: 0u32,
+        param_count: 3u32,
+        local_start: 0u32,
+        local_count: 4u32,
+        return_type: |types|::TYPE_U8,
+        entry_block: entry,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: i < path.length justifies both (path as - Path)[i] and (let raw = path as - Path; raw[i]).
+    program.comparisons[0] = |ir|::ParameterComparison {
+        owner: 0u64,
+        carrier: |types|::TYPE_U64,
+        left: idx_loc,
+        left_length: false,
+        right: path_loc,
+        right_length: true,
+        relation: |ir|::ParameterRelation::Less,
+        ..
+    };
+    program.comparison_count = 1u64;
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: comparing i against a different slice parameter does NOT prove (path as - Path)[i].
+    program.comparisons[0].right = other_loc;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+
+    // Negative twin 2: removing the requires comparison altogether is refused.
+    program.comparison_count = 0u64;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }

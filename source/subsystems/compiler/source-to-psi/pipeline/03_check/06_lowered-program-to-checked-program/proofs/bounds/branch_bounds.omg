@@ -292,12 +292,32 @@ public machine stable_local(
     }
 }
 
+machine peel_same_carrier_cast(
+    program: @|ir|::LoweredProgram,
+    id: u32,
+    depth: u64
+) -> u32
+    terminates by depth {
+    let index: u64 = id as u64;
+    transition {
+        depth == 0u64 || index == 0u64 || index >(program.inst_count as u64) || index > program.insts.length -> id,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[index - 1u64];
+            let source: u64 = inst.arg_a as u64;
+            match inst.op == |ir|::OP_CAST && inst.selection == 0u32 && source > 0u64 && source < index && source <= program.insts.length && program.insts[source - 1u64].type_id == inst.type_id {
+                true -> peel_same_carrier_cast(program, inst.arg_a, depth - 1u64),
+                false -> id
+            }
+        }
+    }
+}
+
 public machine stable_collection_local(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     id: u32
 ) -> u32 {
-    let local: u32 = loaded_local(program, id);
+    let local: u32 = loaded_local(program, peel_same_carrier_cast(program, id, 8u64));
     let slot: u64 = local as u64;
     match slot > 0 && slot <= program.locals.length {
         false -> 0u32,
@@ -364,7 +384,7 @@ machine canonical_immutable_local(
                 transition inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == target {
                     false -> unique_immutable_copy_source(program, target, target_type, index + 1u64, found, store_count),
                     true -> {
-                        let rhs_local: u32 = loaded_local(program, inst.arg_b);
+                        let rhs_local: u32 = loaded_local(program, peel_same_carrier_cast(program, inst.arg_b, 8u64));
                         let rhs_slot: u64 = rhs_local as u64;
                         let valid_src: bool8 = rhs_slot > 0u64 && rhs_slot <= program.locals.length && !program.locals[rhs_slot - 1u64].is_mutable
                             && program.locals[rhs_slot - 1u64].type_id == target_type;

@@ -1094,6 +1094,7 @@ machine check_instruction(
                                     ),
                                 inst.imm_u64 == 0 -> {
                                     |domain_checks|::check_integer_cast(program, facts, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
+                                    propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
                                     match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
                                         true -> {
                                             let src_iv: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
@@ -1114,6 +1115,7 @@ machine check_instruction(
                                         },
                                         false -> {}
                                     };
+                                    propagate_same_carrier_cast_metadata(program, inst, inst_slot, workspace);
                                     match source > 0 && source <= program.insts.length && source <= verdict.ranges.length && program.insts[source - 1].type_id == inst.type_id
                                             && verdict.ranges[source - 1].known {
                                         true -> {
@@ -2172,6 +2174,35 @@ machine check_instruction(
                 },
                 false -> {}
             };
+        },
+        false -> {}
+    };
+}
+
+// A same-carrier OP_CAST (domain addition or removal) preserves collection
+// extent and origin metadata because the runtime carrier is unchanged.
+machine propagate_same_carrier_cast_metadata(
+    program: @|lpir|::LoweredProgram,
+    inst: |lpir|::LoweredInst,
+    inst_slot: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS {
+    let source: u64 = inst.arg_a as u64;
+    match inst.selection == 0u32 && source > 0u64 && source <= program.insts.length && source <= workspace.collection_lengths.length && source <= workspace.val_origin_local.length
+            && program.insts[source - 1u64].type_id == inst.type_id {
+        true -> {
+            let source_slot: u64 = source - 1u64;
+            match workspace.collection_lengths[source_slot].known {
+                true -> {
+                    workspace.collection_lengths[inst_slot] = workspace.collection_lengths[source_slot];
+                },
+                false -> {}
+            };
+            workspace.val_origin_local[inst_slot] = workspace.val_origin_local[source_slot];
+            workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
+            workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
+            workspace.val_projection_writable[inst_slot] = workspace.val_projection_writable[source_slot];
         },
         false -> {}
     };
