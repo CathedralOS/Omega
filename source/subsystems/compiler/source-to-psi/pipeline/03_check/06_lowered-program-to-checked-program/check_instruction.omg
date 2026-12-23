@@ -2166,6 +2166,12 @@ machine check_instruction(
                     inst.type_id
                 ) == |lowered_types|::TY_KIND_INT {
                 true -> {
+                    match op == |lpir|::OP_FIELD_READ {
+                        true -> {
+                            verdict.ranges[inst_slot] = |call_guarantees|::result_interval(program, workspace, verdict, inst_id, verdict.ranges[inst_slot]);
+                        },
+                        false -> {}
+                    };
                     verdict.ranges[inst_slot] = |projection_bounds|::interval(
                         program,
                         @workspace.history,
