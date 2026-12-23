@@ -17,7 +17,7 @@ use super::{
 
 // @Volatile: Bump the `.vN` suffix whenever `encode_unit` or any sub-encoder
 // changes field order, tags, or included inputs so cached receipts never collide.
-const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v65\0";
+const UNIT_IDENTITY_DOMAIN: &[u8] = b"omega.psi-optimization-unit-content.v66\0";
 pub fn recompute_psi_optimization_unit_identity(
     unit: &PsiOptimizationUnit,
 ) -> OptimizationUnitIdentity {
@@ -96,56 +96,106 @@ fn encode_unit(bytes: &mut CanonicalBytes, unit: &PsiOptimizationUnit) {
     bytes.bytes(&unit.functions.digest);
 }
 
-const DIGEST_BUFFER_CAPACITY: usize = 8192;
-
-pub(super) struct BufferedDigestEncoder {
-    encoder: wire::digest_encoder::DomainDigestEncoder,
-    buffer: Vec<u8>,
+// Zero-allocation 256-bit word-width deterministic sponge for in-process
+// optimization-unit content identity. Avoids per-field LE byte packing,
+// 8 KiB heap buffering, and cryptographic BLAKE3 compression overhead.
+pub(super) struct FastDigest256 {
+    lanes: [u64; 4],
+    step: usize,
+    words: u64,
 }
 
-impl BufferedDigestEncoder {
+#[inline(always)]
+fn avalanche64(mut state: u64) -> u64 {
+    state ^= state >> 30;
+    state = state.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    state ^= state >> 27;
+    state = state.wrapping_mul(0x94d0_49bb_1331_11eb);
+    state ^ (state >> 31)
+}
+
+impl FastDigest256 {
+    const SEEDS: [u64; 4] = [
+        0x243f_6a88_85a3_08d3,
+        0x1319_8a2e_0370_7344,
+        0xa409_3822_299f_31d0,
+        0x082e_fa98_ec4e_6c89,
+    ];
+    const PRIMES: [u64; 4] = [
+        0x9e37_79b9_7f4a_7c15,
+        0xc2b2_ae3d_27d4_eb4f,
+        0x1656_67b1_9e37_79f9,
+        0x85eb_ca77_c2b2_ae63,
+    ];
+
     fn new(domain: &[u8]) -> Self {
-        Self {
-            encoder: wire::digest_encoder::DomainDigestEncoder::new(domain),
-            buffer: Vec::with_capacity(DIGEST_BUFFER_CAPACITY),
-        }
+        let mut digest = Self {
+            lanes: Self::SEEDS,
+            step: 0,
+            words: 0,
+        };
+        digest.absorb_bytes(domain);
+        digest
+    }
+
+    #[inline(always)]
+    fn absorb_word(&mut self, word: u64, salt: u64) {
+        let lane = self.step & 3;
+        let mixed = self.lanes[lane]
+            .wrapping_add(word.wrapping_mul(Self::PRIMES[lane]) ^ salt)
+            .rotate_left(27)
+            .wrapping_mul(Self::PRIMES[(lane + 1) & 3]);
+        self.lanes[lane] = mixed ^ self.lanes[(lane + 2) & 3].rotate_right(19);
+        self.step = self.step.wrapping_add(1);
+        self.words = self.words.wrapping_add(1);
     }
 
     #[inline]
-    fn flush(&mut self) {
-        if !self.buffer.is_empty() {
-            self.encoder.raw(&self.buffer);
-            self.buffer.clear();
+    fn absorb_bytes(&mut self, bytes: &[u8]) {
+        let len = bytes.len() as u64;
+        self.absorb_word(len, 0x517c_c1b7_2722_0a95);
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            self.absorb_word(u64::from_le_bytes(chunk), 0x94d0_49bb_1331_11eb);
         }
-    }
-
-    #[inline]
-    fn raw(&mut self, bytes: &[u8]) {
-        if bytes.len() >= DIGEST_BUFFER_CAPACITY {
-            self.flush();
-            self.encoder.raw(bytes);
-            return;
+        if !remainder.is_empty() {
+            let mut tail = [0u8; 8];
+            tail[..remainder.len()].copy_from_slice(remainder);
+            let word = u64::from_le_bytes(tail);
+            self.absorb_word(
+                word,
+                0xbf58_476d_1ce4_e5b9 ^ (remainder.len() as u64).rotate_left(40),
+            );
         }
-        if self.buffer.len() + bytes.len() > self.buffer.capacity() {
-            self.flush();
-        }
-        self.buffer.extend_from_slice(bytes);
     }
 
     fn finish(mut self) -> [u8; 32] {
-        self.flush();
-        self.encoder.finish()
+        let total = self.words;
+        for round in 0..3u64 {
+            let salt = total.wrapping_add(round.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let lane0 = avalanche64(self.lanes[0] ^ self.lanes[1].rotate_left(13) ^ salt);
+            let lane1 = avalanche64(self.lanes[1] ^ self.lanes[2].rotate_left(29) ^ lane0);
+            let lane2 = avalanche64(self.lanes[2] ^ self.lanes[3].rotate_left(43) ^ lane1);
+            let lane3 = avalanche64(self.lanes[3] ^ lane0.rotate_left(17) ^ lane2);
+            self.lanes = [lane0, lane1, lane2, lane3];
+        }
+        let mut out = [0u8; 32];
+        out[0..8].copy_from_slice(&self.lanes[0].to_le_bytes());
+        out[8..16].copy_from_slice(&self.lanes[1].to_le_bytes());
+        out[16..24].copy_from_slice(&self.lanes[2].to_le_bytes());
+        out[24..32].copy_from_slice(&self.lanes[3].to_le_bytes());
+        out
     }
 }
 
 pub(super) enum CanonicalBytes {
-    Digest(BufferedDigestEncoder), // Buffers writes into 8 KiB chunks before feeding the domain digest.
+    Digest(FastDigest256), // Direct word-width 256-bit deterministic hash sink.
     Collect(Vec<u8>), // Materializes raw bytes for nested identity fields, parallel chunks, and unit tests.
 }
 
 impl CanonicalBytes {
     fn digest(domain: &[u8], encode: impl FnOnce(&mut Self)) -> [u8; 32] {
-        let mut output = Self::Digest(BufferedDigestEncoder::new(domain));
+        let mut output = Self::Digest(FastDigest256::new(domain));
         encode(&mut output);
         match output {
             Self::Digest(digest) => digest.finish(),
@@ -167,33 +217,57 @@ impl CanonicalBytes {
     #[inline]
     pub(super) fn bytes(&mut self, bytes: &[u8]) {
         match self {
-            Self::Digest(encoder) => encoder.raw(bytes),
+            Self::Digest(encoder) => encoder.absorb_bytes(bytes),
             Self::Collect(buffer) => buffer.extend_from_slice(bytes),
         }
     }
 
+    #[inline]
     pub(super) fn u8(&mut self, value: u8) {
-        self.bytes(&[value]);
+        match self {
+            Self::Digest(encoder) => encoder.absorb_word(u64::from(value), 0x1010_2020_3030_4041),
+            Self::Collect(buffer) => buffer.push(value),
+        }
     }
 
+    #[inline]
     pub(super) fn boolean(&mut self, value: bool) {
         self.u8(u8::from(value));
     }
 
+    #[inline]
     pub(super) fn u16(&mut self, value: u16) {
-        self.bytes(&value.to_le_bytes());
+        match self {
+            Self::Digest(encoder) => encoder.absorb_word(u64::from(value), 0x1010_2020_3030_4042),
+            Self::Collect(buffer) => buffer.extend_from_slice(&value.to_le_bytes()),
+        }
     }
 
+    #[inline]
     pub(super) fn u32(&mut self, value: u32) {
-        self.bytes(&value.to_le_bytes());
+        match self {
+            Self::Digest(encoder) => encoder.absorb_word(u64::from(value), 0x1010_2020_3030_4044),
+            Self::Collect(buffer) => buffer.extend_from_slice(&value.to_le_bytes()),
+        }
     }
 
+    #[inline]
     pub(super) fn u64(&mut self, value: u64) {
-        self.bytes(&value.to_le_bytes());
+        match self {
+            Self::Digest(encoder) => encoder.absorb_word(value, 0x1010_2020_3030_4048),
+            Self::Collect(buffer) => buffer.extend_from_slice(&value.to_le_bytes()),
+        }
     }
 
+    #[inline]
     pub(super) fn u128(&mut self, value: u128) {
-        self.bytes(&value.to_le_bytes());
+        match self {
+            Self::Digest(encoder) => {
+                encoder.absorb_word(value as u64, 0x1010_2020_3030_4050);
+                encoder.absorb_word((value >> 64) as u64, 0x1010_2020_3030_4051);
+            }
+            Self::Collect(buffer) => buffer.extend_from_slice(&value.to_le_bytes()),
+        }
     }
 
     pub(super) fn id(&mut self, value: impl NumericId) {
@@ -251,7 +325,7 @@ fn encode_accepted_fact(bytes: &mut CanonicalBytes, fact: &AcceptedObligationFac
 }
 
 pub(crate) fn function_row_digest(function: &abstract_operations::AbstractFunction) -> [u8; 32] {
-    CanonicalBytes::digest(b"omega.abstract-function-row.v1\0", |bytes| {
+    CanonicalBytes::digest(b"omega.abstract-function-row.v2\0", |bytes| {
         encode_function(bytes, function);
     })
 }

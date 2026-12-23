@@ -150,7 +150,7 @@ impl VerifiedPsiOptimizationInput {
             );
             let graph = match scoped.as_deref() {
                 Some(subset) => {
-                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
+                    optimization_unit_semantics::descriptor_results::optimized_catalog_graph_with_address_effects(
                         subset.iter().copied(),
                         &plan.boundary_machines,
                         &plan.structural_types,
@@ -174,6 +174,9 @@ impl VerifiedPsiOptimizationInput {
                             }
                             Some(Cow::Borrowed(&node.operation))
                         },
+                        // `reachable_descriptor_functions` only returns `Some`
+                        // when zero functions contain `BorrowAt`.
+                        Some(false),
                     )
                 }
                 None => optimization_unit_semantics::descriptor_results::optimized_catalog_graph(
@@ -226,29 +229,58 @@ impl VerifiedPsiOptimizationInput {
                 use worker_budget::prelude::*;
                 let view_table =
                     DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
-                let chunk_size = groups.len().div_ceil(workers).max(1);
-                let chunk_results: Result<Vec<Vec<(usize, Vec<DescriptorCallOrigin>)>>, String> =
-                    groups
-                        .par_chunks(chunk_size)
-                        .map(|chunk| {
-                            let mut analysis = DescriptorAnalysis::for_native_returned_views_shared(
-                                &view_table,
-                                &graph,
-                            );
-                            let mut local = Vec::new();
-                            for &(group_start, group_end) in chunk {
+                // LPT-schedule groups by `pending_count * machine_size` so
+                // heavy machines run first on P-cores while each worker reuses
+                // one `DescriptorAnalysis` across every group it pulls.
+                let mut weighted_groups: Vec<(usize, usize, usize)> = groups
+                    .iter()
+                    .map(|&(group_start, group_end)| {
+                        let machine = by_machine[group_start].0;
+                        let count = group_end - group_start;
+                        let size = seed
+                            .functions
+                            .binary_search_by_key(&machine, |function| function.machine)
+                            .ok()
+                            .map_or(1, |idx| {
+                                let func = &seed.functions[idx];
+                                let nodes: usize =
+                                    func.blocks.iter().map(|block| block.nodes.len()).sum();
+                                func.blocks
+                                    .len()
+                                    .saturating_mul(16)
+                                    .saturating_add(nodes)
+                                    .max(1)
+                            });
+                        (count.saturating_mul(size), group_start, group_end)
+                    })
+                    .collect();
+                weighted_groups.sort_unstable_by(|left, right| {
+                    right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
+                });
+                let group_results: Result<Vec<Vec<(usize, Vec<DescriptorCallOrigin>)>>, String> =
+                    weighted_groups
+                        .par_iter()
+                        .map_init(
+                            || {
+                                DescriptorAnalysis::for_native_returned_views_shared(
+                                    &view_table,
+                                    &graph,
+                                )
+                            },
+                            |analysis, &(_, group_start, group_end)| {
+                                let mut local = Vec::with_capacity(group_end - group_start);
                                 for &(_, index) in &by_machine[group_start..group_end] {
                                     let row = &calls.results[index];
                                     let origins =
                                         analysis.try_call_origins(row.key.0, row.key.2)?;
                                     local.push((index, origins));
                                 }
-                            }
-                            Ok(local)
-                        })
+                                Ok(local)
+                            },
+                        )
                         .collect();
                 drop(view_table);
-                chunk_results?.into_iter().flatten().collect()
+                group_results?.into_iter().flatten().collect()
             } else {
                 let mut analysis =
                     DescriptorAnalysis::for_native_returned_views(&plan.structural_types, &graph);
@@ -323,11 +355,21 @@ pub(super) fn reachable_descriptor_functions<'a>(
     if functions.is_empty() {
         return Some(Vec::new());
     }
-    if functions.iter().any(|function| {
-        function
-            .block_nodes()
-            .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
-    }) {
+    let has_borrow_at = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
+        use worker_budget::prelude::*;
+        functions.par_iter().any(|function| {
+            function
+                .block_nodes()
+                .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
+        })
+    } else {
+        functions.iter().any(|function| {
+            function
+                .block_nodes()
+                .any(|node| matches!(node.operation, AbstractOperation::BorrowAt { .. }))
+        })
+    };
+    if has_borrow_at {
         return None;
     }
     if !functions
@@ -354,6 +396,15 @@ pub(super) fn reachable_descriptor_functions<'a>(
         owned_activation_boundaries.dedup();
     }
     let lookup = |machine: MachineId| {
+        if let Some(slot) = usize::try_from(machine.get())
+            .ok()
+            .and_then(|raw| raw.checked_sub(1))
+            && functions
+                .get(slot)
+                .is_some_and(|function| function.machine == machine)
+        {
+            return Some(slot);
+        }
         functions
             .binary_search_by_key(&machine, |function| function.machine)
             .ok()
