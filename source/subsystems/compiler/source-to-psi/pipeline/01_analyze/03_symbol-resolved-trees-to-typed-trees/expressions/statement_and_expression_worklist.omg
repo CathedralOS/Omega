@@ -147,7 +147,18 @@ machine expand_expression(
                         },
                         false -> {}
                     };
-                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.target, 0u32, 0u32, typed)
+                    let referent_expected: u32 = match |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_REFERENCE {
+                        true -> {
+                            let referent: u32 = |tside|::type_data_a(@typed.pool, expected);
+                            let ref_kind: u8 = |tside|::type_kind(@typed.pool, referent);
+                            match ref_kind == |tside|::TY_KIND_DATA || ref_kind == |tside|::TY_KIND_GENERIC_INSTANCE || ref_kind == |tside|::TY_KIND_ARRAY {
+                                true -> referent,
+                                false -> 0u32
+                            }
+                        },
+                        false -> 0u32
+                    };
+                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.target, referent_expected, 0u32, typed)
                 },
                 |exprs|::ExpressionNode::Binary { expression } -> {
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, 0u32, item.index, typed);
