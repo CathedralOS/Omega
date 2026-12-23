@@ -735,7 +735,7 @@ public machine resolve_provider_choices_slice(
 /// Rejects `Independent` providers, verifies every reached boundary agrees across all
 /// targets on the exact checked provider identity, requires the anchor target to have
 /// a unique checked implementation, and returns deduplicated selections.
-public machine resolve_provider_choices(
+machine resolve_provider_choices_wide(
     target_count: u64,
     requirements: @[TargetRequirementRow],
     out_selections: @mutable [ProviderSelectionRow]
@@ -744,6 +744,217 @@ public machine resolve_provider_choices(
     mutable boundaries: [u64; 256];
     mutable choices: [TargetBoundaryChoice; 256];
     resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
+}
+
+public machine resolve_provider_choices(
+    target_count: u64,
+    requirements: @[TargetRequirementRow],
+    out_selections: @mutable [ProviderSelectionRow]
+) -> ChoicesOutcome
+    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS {
+    match requirements.length <= 16u64 {
+        true -> {
+            mutable boundaries: [u64; 16];
+            mutable choices: [TargetBoundaryChoice; 16];
+            resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
+        },
+        false -> resolve_provider_choices_wide(target_count, requirements, out_selections)
+    }
+}
+
+machine hash_selection_slot(
+    row: ProviderSelectionRow,
+    mask: u64
+) -> u64
+    reaches none
+    ensures result <= mask {
+    let s0: u64 = row.selection_id & 65535u64;
+    let s1: u64 = (row.selection_id >> 16u64) & 65535u64;
+    let vh0: u64 = row.identity.value_head & 65535u64;
+    let pk0: u64 = row.identity.package_id & 65535u64;
+    let ah0: u64 = row.identity.applied_hash & 65535u64;
+    let ah1: u64 = (row.identity.applied_hash >> 16u64) & 65535u64;
+    let ai0: u64 = row.identity.application_identity & 65535u64;
+    let folded: u64 = (s0 + (s1 * 37u64) + (vh0 * 131u64) + (pk0 * 257u64) + (ah0 * 521u64) + (ah1 * 1031u64) + (ai0 * 2053u64)) & 65535u64;
+    let mixed: u64 = folded * 40503u64;
+    (mixed ^ (mixed >> 16u64)) & mask
+}
+
+machine selection_probe_contains(
+    items: @[ProviderSelectionRow],
+    count: u64,
+    slots: @[u16],
+    mask: u64,
+    target: ProviderSelectionRow
+) -> bool8
+    requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64
+    reaches none {
+    let start: u64 = hash_selection_slot(target, mask);
+    step(items, count, slots, mask, target, start, 0u64)
+
+    machine step(
+        items: @[ProviderSelectionRow],
+        count: u64,
+        slots: @[u16],
+        mask: u64,
+        target: ProviderSelectionRow,
+        slot: u64,
+        probes: u64
+    ) -> bool8
+        requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        reaches none
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> false,
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < count && selection_row_eq(items[stored], target) {
+                            true -> true,
+                            false -> step(items, count, slots, mask, target, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> selections_contains_loop(items, count, 0u64, target)
+        }
+    }
+}
+
+machine selection_probe_insert(
+    items: @[ProviderSelectionRow],
+    idx: u64,
+    row: ProviderSelectionRow,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+    reaches none {
+    let start: u64 = hash_selection_slot(row, mask);
+    step(items, idx, row, slots, mask, start, 0u64);
+
+    machine step(
+        items: @[ProviderSelectionRow],
+        idx: u64,
+        row: ProviderSelectionRow,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        probes: u64
+    )
+        requires idx < items.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+        reaches none
+        terminates by slots.length - probes {
+        transition probes < slots.length {
+            true -> {
+                let enc: u16 = slots[slot];
+                match enc > 0u16 {
+                    false -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                    },
+                    true -> {
+                        let stored: u64 = (enc - 1u16) as u64;
+                        match stored < idx && selection_row_eq(items[stored], row) {
+                            true -> {},
+                            false -> step(items, idx, row, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine selection_probe_seed(
+    items: @[ProviderSelectionRow],
+    count: u64,
+    idx: u64,
+    slots: @mutable [u16],
+    mask: u64
+)
+    requires count <= items.length && count <= 2048u64 && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    reaches none
+    terminates by count - idx {
+    transition idx < count {
+        true -> {
+            selection_probe_insert(items, idx, items[idx], slots, mask);
+            selection_probe_seed(items, count, idx + 1u64, slots, mask)
+        },
+        false -> {}
+    }
+}
+
+machine merge_reached_with_slots(
+    reached: @[ProviderSelectionRow],
+    reached_count: u64,
+    supplied: @mutable [ProviderSelectionRow],
+    supplied_count: u64,
+    slots: @mutable [u16],
+    mask: u64
+) -> u64
+    requires reached_count <= reached.length
+        && supplied_count <= supplied.length
+        && supplied.length <= 2048u64
+        && slots.length > 0u64
+        && mask == slots.length - 1u64
+    ensures result <= supplied.length && supplied_count <= result
+    reaches none {
+    selection_probe_seed(@supplied[..], supplied_count, 0u64, slots, mask);
+    step(reached, reached_count, 0u64, supplied, supplied_count, slots, mask)
+
+    machine step(
+        reached: @[ProviderSelectionRow],
+        reached_count: u64,
+        idx: u64,
+        supplied: @mutable [ProviderSelectionRow],
+        count: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> u64
+        requires reached_count <= reached.length
+            && idx <= reached_count
+            && count <= supplied.length
+            && supplied.length <= 2048u64
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        ensures result <= supplied.length && count <= result
+        reaches none
+        terminates by reached_count - idx {
+        match idx == reached_count {
+            true -> count,
+            false -> {
+                let row: ProviderSelectionRow = reached[idx];
+                match selection_probe_contains(@supplied[..], count, @slots[..], mask, row) {
+                    true -> step(reached, reached_count, idx + 1u64, supplied, count, slots, mask),
+                    false ->
+                        match count < supplied.length {
+                            false -> count,
+                            true -> {
+                                supplied[count] = row;
+                                selection_probe_insert(@supplied[..], count, row, slots, mask);
+                                step(reached, reached_count, idx + 1u64, supplied, count + 1u64, slots, mask)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine merge_reached_wide(
+    reached: @[ProviderSelectionRow],
+    reached_count: u64,
+    supplied: @mutable [ProviderSelectionRow],
+    supplied_count: u64
+) -> u64
+    requires reached_count <= reached.length && supplied_count <= supplied.length && supplied.length <= 2048u64
+    ensures result <= supplied.length && supplied_count <= result
+    reaches none {
+    mutable slots: [u16; 4096];
+    merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 4095u64)
 }
 
 /// Merge newly reached selections into `supplied` and report whether the
@@ -756,7 +967,17 @@ public machine merge_reached_selections(
 ) -> u64
     requires reached_count <= reached.length && supplied_count <= supplied.length
     ensures result <= supplied.length && supplied_count <= result {
-    merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
+    match reached_count > 12u64 && supplied.length > 12u64 && supplied.length <= 256u64 {
+        true -> {
+            mutable slots: [u16; 512];
+            merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 511u64)
+        },
+        false ->
+            match reached_count > 12u64 && supplied.length > 256u64 && supplied.length <= 2048u64 {
+                true -> merge_reached_wide(reached, reached_count, supplied, supplied_count),
+                false -> merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
+            }
+    }
 
     machine merge_loop(
         reached: @[ProviderSelectionRow],
