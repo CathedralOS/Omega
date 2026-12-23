@@ -5,10 +5,11 @@ use super::{ForwardingIndex, work::ForwardingWork};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{
-    FrameStorageSlotId, SelectedCasePayloadTransport, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccess, SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedSuccessor,
-    SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedCasePayloadTransport, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedMemoryAccess, SelectedMemoryAccessRole,
+    SelectedStructuralTransport, SelectedSuccessor, SelectedValueTransport, VirtualRegisterId,
+    VirtualRegisterOrigin, terminator_instruction,
 };
 use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralPlaceDeclaration;
@@ -107,7 +108,12 @@ pub(crate) fn admit<'source>(
     }
     let index = match cached_index {
         Some(index) => index,
-        None => cached_index.insert(Box::new(ForwardingIndex::build(function, work)?)),
+        None => cached_index.insert(Box::new(ForwardingIndex::build(
+            function,
+            plan.contracts.inlined_callees(),
+            plan.contracts.specialized_clones(),
+            work,
+        )?)),
     };
     work.scan(1)?;
     let positions = index.rows_for(load);
@@ -118,6 +124,12 @@ pub(crate) fn admit<'source>(
         return Err(StoredLoadForwardingError::UnsupportedPair);
     };
     let read = &function.memory_accesses[load_access];
+    // Cloned memory accesses from an inlined callee keep that callee's local
+    // `PlaceId` and `ValueId` namespaces (and nested inlines collapse onto the
+    // outer call site), so never equate them with caller places.
+    if index.is_inlined_origin(read.origin) {
+        return Err(StoredLoadForwardingError::UnsupportedPair);
+    }
     let sequence_index = match read.role {
         SelectedMemoryAccessRole::ReadPlace
             if !indexed && read.byte_offset == encoded_offset && read.byte_count == width =>
@@ -631,6 +643,38 @@ fn interferes<'a>(
     facts: &ForwardingIndex,
     instruction_rows: impl Iterator<Item = &'a SelectedMemoryAccess>,
 ) -> bool {
+    if facts.is_inlined_origin(access.origin) {
+        // An inlined callee's `access.place` is in the callee's local `PlaceId`
+        // namespace and may alias any caller place at any offset. Only reads,
+        // outgoing-argument staging, and the callee's own private inlined stack
+        // slots are disjoint from caller structural places.
+        return match access.role {
+            SelectedMemoryAccessRole::WriteBacking
+            | SelectedMemoryAccessRole::WriteBackingSpan
+            | SelectedMemoryAccessRole::WritePlace
+            | SelectedMemoryAccessRole::WriteByteSequence { .. }
+            | SelectedMemoryAccessRole::WriteByteSpan { .. }
+            | SelectedMemoryAccessRole::WriteElementView { .. }
+            | SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteIndexedStructural { .. } => true,
+            SelectedMemoryAccessRole::WriteLocal { slot }
+            | SelectedMemoryAccessRole::AddressLocal { slot } => {
+                !matches!(slot, LocalStorageSlotId::Inlined { .. })
+            }
+            SelectedMemoryAccessRole::ReadReturnedView { .. }
+            | SelectedMemoryAccessRole::ReadBacking
+            | SelectedMemoryAccessRole::ReadBackingSpan
+            | SelectedMemoryAccessRole::ReadLocal { .. }
+            | SelectedMemoryAccessRole::ReadPlace
+            | SelectedMemoryAccessRole::ReadByteSpan { .. }
+            | SelectedMemoryAccessRole::ReadByteSequence { .. }
+            | SelectedMemoryAccessRole::ReadMeasuredSpan { .. }
+            | SelectedMemoryAccessRole::ReadElementView { .. }
+            | SelectedMemoryAccessRole::ReadIndexedPrimitive { .. }
+            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+            | SelectedMemoryAccessRole::AddressOutgoing { .. } => false,
+        };
+    }
     match access.role {
         SelectedMemoryAccessRole::WriteBacking | SelectedMemoryAccessRole::WriteBackingSpan => true,
         SelectedMemoryAccessRole::WritePlace => {
@@ -696,7 +740,7 @@ fn load_reuse_source(
     environment: &ValidatedTargetRegisterEnvironment,
     facts: &ForwardingIndex,
 ) -> Option<VirtualRegisterId> {
-    if row.place != forwarded.place {
+    if facts.is_inlined_origin(row.origin) || row.place != forwarded.place {
         return None;
     }
     let matches_read = match (instruction.kind, row.role) {
@@ -761,7 +805,10 @@ fn forwarding_source(
     let reject = || StoredLoadForwardingError::AliasingWrite;
     let structural_places = structural_place_declarations(function);
     // Wide reuse requires a prior load, including on loop backedges.
-    if forwarded.byte_count > 8 || row.place != forwarded.place {
+    if forwarded.byte_count > 8
+        || facts.is_inlined_origin(row.origin)
+        || row.place != forwarded.place
+    {
         return Err(reject());
     }
     if let SelectedMemoryAccessRole::WriteByteSequence { index, .. } = row.role {
@@ -1076,13 +1123,13 @@ fn candidate_accesses<'function>(
                 work.scan(structural_places.len())?;
             }
             SelectedMemoryAccessRole::WriteByteSequence { .. }
-                if access.place == forwarded.place =>
+                if !index.is_inlined_origin(access.origin) && access.place == forwarded.place =>
             {
                 work.scan(index.constant_lookup_steps())?;
             }
             SelectedMemoryAccessRole::WriteIndexedPrimitive { .. }
             | SelectedMemoryAccessRole::WriteIndexedStructural { .. }
-                if access.place == forwarded.place =>
+                if !index.is_inlined_origin(access.origin) && access.place == forwarded.place =>
             {
                 // Resolving the position visits these rows and looks up at
                 // most one constant subscript per row.
