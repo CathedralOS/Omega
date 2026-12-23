@@ -5787,7 +5787,7 @@ machine retain_element_predicate(
                         },
                         true -> {
                             mutable template: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
-                            let resolved_ok: bool8 = extract_ensures_field_prefix(
+                            let resolved_ok: bool8 = extract_ensures_field_path(
                                 tables,
                                 resolved,
                                 typed,
@@ -5795,6 +5795,7 @@ machine retain_element_predicate(
                                 unwrapped_slot,
                                 machine_row,
                                 program,
+                                false,
                                 @mutable template
                             );
                             let emitted: bool8 = resolved_ok && emit_ensures_elem_conjuncts(
@@ -6110,9 +6111,9 @@ machine reverse_offsets_8(
     }
 }
 
-// Extract a root-to-leaf field path ending at an array (`holder.items` or `result.items`)
-// into `out.param_local`, `out.prefix_offsets`, `out.prefix_depth`.
-machine extract_ensures_field_prefix(
+// Walk from leaf to root once. Fields above a constant subscript
+// form the suffix. Without a subscript every field is in the prefix.
+machine extract_ensures_field_path(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -6120,17 +6121,18 @@ machine extract_ensures_field_prefix(
     slot: u64,
     machine_row: |ir|::LoweredMachine,
     program: @|ir|::LoweredProgram,
+    allow_index: bool8,
     out: @mutable |ir|::EnsuresFieldBound
 ) -> bool8 {
-    mutable rev_prefix: [u32; 8];
-    let ok: bool8 = walk_prefix(tables, resolved, typed, prepared, slot, machine_row, program, @mutable rev_prefix, 0u64, out);
+    mutable reversed: [u32; 8];
+    let ok: bool8 = walk(tables, resolved, typed, prepared, slot, machine_row, program, @mutable reversed, 0u64, allow_index, out);
     transition ok {
         false -> false,
         true -> {
             let depth: u64 = out.prefix_depth;
-            transition depth <= 8u64 {
+            transition depth <= 8u64 && (!allow_index || out.has_index || depth > 0) {
                 true -> {
-                    reverse_offsets_8(@rev_prefix, @mutable out.prefix_offsets, 0u64, depth);
+                    reverse_offsets_8(@reversed, @mutable out.prefix_offsets, 0u64, depth);
                     true
                 },
                 false -> false
@@ -6138,7 +6140,7 @@ machine extract_ensures_field_prefix(
         }
     }
 
-    machine walk_prefix(
+    machine walk(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -6146,8 +6148,9 @@ machine extract_ensures_field_prefix(
         slot: u64,
         machine_row: |ir|::LoweredMachine,
         program: @|ir|::LoweredProgram,
-        rev_prefix: @mutable [u32; 8],
+        reversed: @mutable [u32; 8],
         depth: u64,
+        allow_index: bool8,
         out: @mutable |ir|::EnsuresFieldBound
     ) -> bool8
         terminates by slot {
@@ -6179,6 +6182,23 @@ machine extract_ensures_field_prefix(
                                 }
                             }
                         },
+                    |exprs|::ExpressionNode::Indexed { expression } -> {
+                        let col_idx: u64 = expression.collection.arena_index as u64;
+                        let idx_idx: u64 = expression.index.arena_index as u64;
+                        let generation: u32 = tables.text.sources[0].generation;
+                        transition allow_index && depth <= 8 && expression.collection.generation == generation && expression.index.generation == generation
+                                && col_idx > 0u64 && col_idx <= slot && idx_idx > 0u64 && idx_idx <= slot && idx_idx <= prepared.expr_const.length
+                                && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
+                            false -> false,
+                            true -> {
+                                out.has_index = true;
+                                out.index_const = prepared.expr_const[idx_idx - 1u64].u64_val;
+                                out.suffix_depth = depth;
+                                reverse_offsets_8(reversed, @mutable out.suffix_offsets, 0, depth);
+                                walk(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, reversed, 0, false, out)
+                            }
+                        }
+                    },
                     |exprs|::ExpressionNode::Member { value } -> {
                         let recv: u64 = value.receiver.arena_index as u64;
                         let field_sym: u32 = typed.member_fields[slot];
@@ -6188,86 +6208,8 @@ machine extract_ensures_field_prefix(
                                 && fslot < prepared.sym_field_offset.length {
                             false -> false,
                             true -> {
-                                rev_prefix[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
-                                walk_prefix(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, rev_prefix, depth + 1u64, out)
-                            }
-                        }
-                    },
-                    _ -> false
-                }
-        }
-    }
-}
-
-// Extract a postcondition path such as `result.items[0].code` or `holder.items[0]`.
-machine extract_ensures_field_path(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    slot: u64,
-    machine_row: |ir|::LoweredMachine,
-    program: @|ir|::LoweredProgram,
-    out: @mutable |ir|::EnsuresFieldBound
-) -> bool8 {
-    mutable rev_suffix: [u32; 8];
-    let ok: bool8 = walk_suffix(tables, resolved, typed, prepared, slot, machine_row, program, @mutable rev_suffix, 0u64, out);
-    transition ok {
-        false -> false,
-        true -> {
-            let depth: u64 = out.suffix_depth;
-            transition depth <= 8u64 && (out.has_index || out.prefix_depth > 0u64) {
-                true -> {
-                    reverse_offsets_8(@rev_suffix, @mutable out.suffix_offsets, 0u64, depth);
-                    true
-                },
-                false -> false
-            }
-        }
-    }
-
-    machine walk_suffix(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        slot: u64,
-        machine_row: |ir|::LoweredMachine,
-        program: @|ir|::LoweredProgram,
-        rev_suffix: @mutable [u32; 8],
-        depth: u64,
-        out: @mutable |ir|::EnsuresFieldBound
-    ) -> bool8
-        terminates by slot {
-        let generation: u32 = tables.text.sources[0].generation;
-        transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.member_fields.length {
-            true -> false,
-            false ->
-                match tables.expressions.nodes[slot] {
-                    |exprs|::ExpressionNode::Indexed { expression } -> {
-                        let col_idx: u64 = expression.collection.arena_index as u64;
-                        let idx_idx: u64 = expression.index.arena_index as u64;
-                        transition expression.collection.generation == generation && expression.index.generation == generation && col_idx > 0u64
-                                && col_idx <= slot && idx_idx > 0u64 && idx_idx <= slot && idx_idx <= prepared.expr_const.length && prepared.expr_const[idx_idx - 1u64].kind == |pside|::CONST_UINT {
-                            false -> false,
-                            true -> {
-                                out.has_index = true;
-                                out.index_const = prepared.expr_const[idx_idx - 1u64].u64_val;
-                                out.suffix_depth = depth;
-                                extract_ensures_field_prefix(tables, resolved, typed, prepared, col_idx - 1u64, machine_row, program, out)
-                            }
-                        }
-                    },
-                    |exprs|::ExpressionNode::Member { value } -> {
-                        let recv: u64 = value.receiver.arena_index as u64;
-                        let field_sym: u32 = typed.member_fields[slot];
-                        let fslot: u64 = (field_sym as u64) -| 1u64;
-                        transition depth < 8u64 && recv > 0u64 && recv <= slot && value.receiver.generation == generation && field_sym > 0u32
-                                && fslot < resolved.symbol_kind.length && resolved.symbol_kind[fslot] == |rside|::KIND_FIELD && fslot < prepared.sym_field_offset.length {
-                            false -> false,
-                            true -> {
-                                rev_suffix[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
-                                walk_suffix(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, rev_suffix, depth + 1u64, out)
+                                reversed[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
+                                walk(tables, resolved, typed, prepared, recv - 1u64, machine_row, program, reversed, depth + 1u64, allow_index, out)
                             }
                         }
                     },
@@ -6299,7 +6241,7 @@ machine retain_ensures_field_bound_const(
         endpoint: endpoint,
         ..
     };
-    transition extract_ensures_field_path(tables, resolved, typed, prepared, variable, machine_row, program, @mutable bound) {
+    transition extract_ensures_field_path(tables, resolved, typed, prepared, variable, machine_row, program, true, @mutable bound) {
         true -> |ir|::append_ensures_field_bound(program, bound, machine_row.sym_id),
         false -> false
     }
@@ -6348,7 +6290,7 @@ machine retain_ensures_field_bound_param(
                     };
                     mutable peer: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { owner: machine_index, .. };
                     let sibling: bool8 = !valid_param && upper && !lower && !is_name && !is_length && input < typed.expr_types.length && typed.expr_types[input] == |tside|::TYPE_U64
-                        && typed.expr_types[variable] == |tside|::TYPE_U64 && extract_ensures_field_prefix(
+                        && typed.expr_types[variable] == |tside|::TYPE_U64 && extract_ensures_field_path(
                         tables,
                         resolved,
                         typed,
@@ -6356,6 +6298,7 @@ machine retain_ensures_field_bound_param(
                         input,
                         row,
                         program,
+                        false,
                         @mutable peer
                     ) && peer.param_local == 0 && peer.prefix_depth == 1 && peer.prefix_offsets[0] < 4294967295;
                     transition !valid_param && !sibling {
@@ -6375,9 +6318,9 @@ machine retain_ensures_field_bound_param(
                             };
                             let found: bool8 = match upper || lower {
                                 true ->
-                                    extract_ensures_field_prefix(tables, resolved, typed, prepared, variable, row, program, @mutable bound) && bound.param_local == 0
-                                        && bound.prefix_depth == 1,
-                                false -> extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, @mutable bound)
+                                    extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, false, @mutable bound)
+                                        && bound.param_local == 0 && bound.prefix_depth == 1,
+                                false -> extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, true, @mutable bound)
                             };
                             let appended: bool8 = found && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
                             match appended && machine_index < program.guarantees.length {
