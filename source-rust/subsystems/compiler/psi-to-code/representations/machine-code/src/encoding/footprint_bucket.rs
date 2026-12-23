@@ -1,28 +1,52 @@
-// Domain-separated FNV-1a storage keys used by `SharedFootprints` to bucket equal decoded footprints for interning.
+// Domain-separated fast storage keys used by `SharedFootprints` to bucket equal decoded footprints for interning.
 
 use super::SelectedFormDecodedFootprint;
 use crate::encode_units;
 use crate::identity_encoding::encode_views;
 
+const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
+const DOMAIN_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
+
 // Storage key only; no verification check compares this digest, and the encoding carries no content hash.
-struct FootprintHasher(wire::fnv1a::Fnv1a);
+struct FootprintHasher(u64);
 
 impl FootprintHasher {
+    #[inline]
     fn new() -> Self {
-        let mut hasher = wire::fnv1a::Fnv1a::new();
-        hasher.bytes_terminated(b"omega.selected-form-decoded-footprint.storage.v1", 0);
-        Self(hasher)
+        Self(DOMAIN_SEED)
     }
 
+    #[inline]
+    fn mix_word(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(FX_SEED);
+    }
+
+    #[inline]
     fn finish(self) -> u64 {
-        self.0.finish()
+        // Final avalanche so high and low bits are well-distributed before slot masking.
+        let mut mixed = self.0;
+        mixed ^= mixed >> 33;
+        mixed = mixed.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        mixed ^= mixed >> 33;
+        mixed
     }
 }
 
 impl selected_instructions::MachineIdentityBytes for FootprintHasher {
     #[inline]
     fn identity_bytes(&mut self, bytes: &[u8]) {
-        self.0.bytes(bytes);
+        self.mix_word(bytes.len() as u64);
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.mix_word(u64::from_le_bytes(*chunk));
+        }
+        if !remainder.is_empty() {
+            let mut tail = 0u64;
+            for (shift, &byte) in remainder.iter().enumerate() {
+                tail |= u64::from(byte) << (shift * 8);
+            }
+            self.mix_word(tail);
+        }
     }
 }
 

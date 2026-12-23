@@ -244,11 +244,42 @@ pub fn prepare_exit_requirements(
 
     let functions = if worker_budget::current_workers() > 1 && function_slices.len() >= 2 {
         use worker_budget::prelude::*;
-        function_slices
+        let total_rows: usize = function_slices.iter().map(|(_, rows)| rows.len()).sum();
+        let target_rows = total_rows
+            .div_ceil(worker_budget::current_workers() * 4)
+            .max(1);
+        let mut jobs = Vec::new();
+        let mut first = 0usize;
+        let mut pending = 0usize;
+        for (index, (_, rows)) in function_slices.iter().enumerate() {
+            let count = rows.len();
+            if index > first && pending + count > target_rows {
+                jobs.push((first..index, pending));
+                first = index;
+                pending = 0;
+            }
+            pending += count;
+        }
+        jobs.push((first..function_slices.len(), pending));
+        jobs.sort_unstable_by_key(|(range, weight)| (std::cmp::Reverse(*weight), range.start));
+        let mut batches = jobs
             .into_par_iter()
-            .with_min_len(64)
-            .map(prepare_function)
-            .collect::<Result<Vec<_>, _>>()?
+            .with_max_len(1)
+            .map(|(range, _)| {
+                let start = range.start;
+                let mut local = Vec::with_capacity(range.len());
+                for slice in &function_slices[range] {
+                    local.push(prepare_function(*slice)?);
+                }
+                Ok::<_, WholeFunctionExitContractError>((start, local))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        batches.sort_unstable_by_key(|(start, _)| *start);
+        let mut ordered = Vec::with_capacity(function_slices.len());
+        for (_, batch) in batches {
+            ordered.extend(batch);
+        }
+        ordered
     } else {
         function_slices
             .into_iter()
