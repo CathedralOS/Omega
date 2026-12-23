@@ -30,7 +30,7 @@ public machine settle(
         n > LIMIT || offsets.length != n + 1 || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
         offsets[0] != 0 || (offsets[n] as u64) != targets.length -> false,
         n <= SMALL_LIMIT && targets.length <= SMALL_INSTS -> settle_small(progress, offsets, targets, n),
-        _ -> settle_large(progress, offsets, targets, n)
+        _ -> settle_large(progress, offsets, targets, n, 1u8)
     }
 }
 
@@ -76,44 +76,52 @@ machine settle_small(
     }
 }
 
+// Keep the full-size fallback out of settle's small-path prologue.
 machine settle_large(
     progress: @mutable [|ir|::MachineProgress],
     offsets: @[u32],
     targets: @[u32],
-    n: u64
+    n: u64,
+    enter: u8
 ) -> bool8
-    requires n <= LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= |ir|::MAX_LOWERED_INSTS {
-    mutable ranks: [|graph|::RankInput; LIMIT];
-    transition !prepare(progress, offsets, @mutable ranks[..n], n) {
-        true -> false,
+    requires n <= LIMIT && n == progress.length && offsets.length == n + 1 && targets.length <= |ir|::MAX_LOWERED_INSTS
+    terminates by enter as u64 {
+    transition enter > 1u8 {
+        true -> settle_large(progress, offsets, targets, n, enter - 1u8),
         false -> {
-            mutable reverse: [u32; LIMIT + 1];
-            mutable sites: [|graph|::ReverseCallSite; |ir|::MAX_LOWERED_INSTS];
-            mutable owners: [u32; LIMIT];
-            mutable components: [|graph|::ComponentMeta; LIMIT];
-            mutable members: [u32; LIMIT];
-            mutable visited: [bool8; LIMIT];
-            mutable finished: [u32; LIMIT];
-            mutable stack: [|graph|::DfsFrame; LIMIT];
-            mutable work: [u32; LIMIT];
-            mutable slots: [u32; LIMIT];
-            settle_with_buffers(
-                progress,
-                offsets,
-                targets,
-                n,
-                @ranks[..n],
-                @mutable reverse[..],
-                @mutable sites[..],
-                @mutable owners[..],
-                @mutable components[..],
-                @mutable members[..],
-                @mutable visited[..],
-                @mutable finished[..],
-                @mutable stack[..],
-                @mutable work[..],
-                @mutable slots[..]
-            )
+            mutable ranks: [|graph|::RankInput; LIMIT];
+            transition !prepare(progress, offsets, @mutable ranks[..n], n) {
+                true -> false,
+                false -> {
+                    mutable reverse: [u32; LIMIT + 1];
+                    mutable sites: [|graph|::ReverseCallSite; |ir|::MAX_LOWERED_INSTS];
+                    mutable owners: [u32; LIMIT];
+                    mutable components: [|graph|::ComponentMeta; LIMIT];
+                    mutable members: [u32; LIMIT];
+                    mutable visited: [bool8; LIMIT];
+                    mutable finished: [u32; LIMIT];
+                    mutable stack: [|graph|::DfsFrame; LIMIT];
+                    mutable work: [u32; LIMIT];
+                    mutable slots: [u32; LIMIT];
+                    settle_with_buffers(
+                        progress,
+                        offsets,
+                        targets,
+                        n,
+                        @ranks[..n],
+                        @mutable reverse[..],
+                        @mutable sites[..],
+                        @mutable owners[..],
+                        @mutable components[..],
+                        @mutable members[..],
+                        @mutable visited[..],
+                        @mutable finished[..],
+                        @mutable stack[..],
+                        @mutable work[..],
+                        @mutable slots[..]
+                    )
+                }
+            }
         }
     }
 }

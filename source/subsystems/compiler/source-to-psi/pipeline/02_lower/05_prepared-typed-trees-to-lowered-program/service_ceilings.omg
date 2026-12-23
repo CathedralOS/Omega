@@ -191,7 +191,7 @@ public machine finish(
         !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->
             finish_small(typed, program, n, derive),
-        n <= |ir|::MAX_LOWERED_MACHINES -> finish_large(typed, program, n, derive),
+        n <= |ir|::MAX_LOWERED_MACHINES -> finish_large(typed, program, n, derive, 1u8),
         _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     }
 }
@@ -223,31 +223,39 @@ machine finish_small(
     );
 }
 
+// Keep the 48 MiB fallback out of finish's small-path prologue.
 machine finish_large(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
     n: u64,
-    derive: bool8
+    derive: bool8,
+    enter: u8
 )
-    requires n <= |ir|::MAX_LOWERED_MACHINES {
-    mutable calls: Calls;
-    mutable links: [|reach|::ReachLink; |ir|::MAX_LOWERED_INSTS];
-    mutable slots: [|reach|::ReachSlot; |ir|::MAX_LOWERED_MACHINES];
-    mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-    finish_with_buffers(
-        typed,
-        program,
-        n,
-        derive,
-        @mutable calls.machines[..],
-        @mutable calls.offsets[..],
-        @mutable calls.targets[..],
-        @mutable calls.requirements[..],
-        @mutable calls.boundary_calls[..],
-        @mutable links[..],
-        @mutable slots[..],
-        @mutable scratch[..]
-    );
+    requires n <= |ir|::MAX_LOWERED_MACHINES
+    terminates by enter as u64 {
+    transition enter > 1u8 {
+        true -> finish_large(typed, program, n, derive, enter - 1u8),
+        false -> {
+            mutable calls: Calls;
+            mutable links: [|reach|::ReachLink; |ir|::MAX_LOWERED_INSTS];
+            mutable slots: [|reach|::ReachSlot; |ir|::MAX_LOWERED_MACHINES];
+            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
+            finish_with_buffers(
+                typed,
+                program,
+                n,
+                derive,
+                @mutable calls.machines[..],
+                @mutable calls.offsets[..],
+                @mutable calls.targets[..],
+                @mutable calls.requirements[..],
+                @mutable calls.boundary_calls[..],
+                @mutable links[..],
+                @mutable slots[..],
+                @mutable scratch[..]
+            );
+        }
+    }
 }
 
 machine finish_with_buffers(
