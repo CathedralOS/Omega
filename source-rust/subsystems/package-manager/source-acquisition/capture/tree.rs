@@ -212,6 +212,73 @@ impl CapturedSourceTree {
             .map(|index| &self.entries[index].1)
     }
 
+    pub(crate) fn from_observed_entries(
+        mut observed: Vec<(
+            PathBuf,
+            CapturedSourceNode,
+            Option<Arc<str>>,
+            Option<Arc<OnceLock<[u8; 32]>>>,
+        )>,
+    ) -> io::Result<Self> {
+        let mut sorted = true;
+        for index in 0..observed.len() {
+            validate_entry_path(&observed[index].0)?;
+            if index > 0 && observed[index - 1].0 >= observed[index].0 {
+                sorted = false;
+            }
+        }
+        if !sorted {
+            observed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if let Some(pair) = observed.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(path_error(
+                    io::ErrorKind::AlreadyExists,
+                    &pair[1].0,
+                    "duplicate captured entry",
+                ));
+            }
+        }
+        let count = observed.len();
+        let mut entries = Vec::with_capacity(count);
+        let mut utf8_views = Vec::with_capacity(count);
+        let mut content_digests = Vec::with_capacity(count);
+        let mut has_symlinks = false;
+        for (path, node, text_view, shared_digest) in observed {
+            if matches!(node, CapturedSourceNode::Symlink { .. }) {
+                has_symlinks = true;
+            }
+            let view_slot = OnceLock::new();
+            if let Some(text) = text_view {
+                if let CapturedSourceNode::File { bytes, .. } = &node {
+                    assert!(std::ptr::eq(bytes.as_ref(), text.as_bytes()));
+                } else {
+                    unreachable!("retained text view must belong to a file entry");
+                }
+                let _ = view_slot.set(Some(text));
+            }
+            let digest_slot = OnceLock::new();
+            if let Some(digest) = shared_digest {
+                debug_assert!(matches!(node, CapturedSourceNode::File { .. }));
+                let _ = digest_slot.set(DigestSlot::Shared(digest));
+            }
+            entries.push((path, node));
+            utf8_views.push(view_slot);
+            content_digests.push(digest_slot);
+        }
+        if let Err(missing_parent_child) = verify_explicit_parent_directories(&entries) {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                missing_parent_child,
+                "captured parent is not an explicit directory",
+            ));
+        }
+        Ok(Self {
+            entries,
+            utf8_views: utf8_views.into_boxed_slice(),
+            content_digests: content_digests.into_boxed_slice(),
+            has_symlinks,
+        })
+    }
+
     pub fn new(
         entries: impl IntoIterator<Item = (PathBuf, CapturedSourceNode)>,
     ) -> io::Result<Self> {
@@ -433,26 +500,6 @@ impl CapturedSourceTree {
                 "captured source is a directory",
             )),
         }
-    }
-
-    // Caller must pass an `Arc<str>` backed by the exact same allocation as the
-    // stored `File` bytes (asserted below) so `utf8_views` never diverges from `entries`.
-    pub(crate) fn retain_text(&self, path: &Path, text: Arc<str>) {
-        let index = self.get_index(path).expect("selected file");
-        let CapturedSourceNode::File { bytes, .. } = &self.entries[index].1 else {
-            unreachable!()
-        };
-        assert!(std::ptr::eq(bytes.as_ref(), text.as_bytes()));
-        let _ = self.utf8_views[index].set(Some(text));
-    }
-
-    pub(crate) fn retain_shared_digest(&self, path: &Path, digest: Arc<OnceLock<[u8; 32]>>) {
-        let index = self.get_index(path).expect("selected file");
-        debug_assert!(matches!(
-            self.entries[index].1,
-            CapturedSourceNode::File { .. }
-        ));
-        let _ = self.content_digests[index].set(DigestSlot::Shared(digest));
     }
 
     pub fn read_to_string(&self, path: &Path) -> io::Result<Arc<str>> {

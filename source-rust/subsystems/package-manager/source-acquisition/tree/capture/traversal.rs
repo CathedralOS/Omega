@@ -24,7 +24,7 @@ pub(super) const MAX_OPEN_DIRECTORIES: usize = 256;
 /// Cap parallel OS filesystem workers. On Windows, kernel file-object creation
 /// peaks around 4 threads and regresses past 6-8 threads due to contention.
 pub(super) fn capture_worker_count(work_items: usize) -> usize {
-    if work_items < 2 {
+    if work_items < 2 || worker_budget::on_budget_worker() {
         return 1;
     }
     #[cfg(windows)]
@@ -238,6 +238,38 @@ fn find_sorted_dir_entry(
     {
         Ok(offset) => Ok(offset + 1),
         Err(offset) => Err(offset + 1),
+    }
+}
+
+fn open_verified_child_lazy(
+    parent_directory: &CapabilityDirectory,
+    leaf: &OsStr,
+    display_path: impl FnOnce() -> PathBuf,
+) -> Result<Arc<CapabilityDirectory>, SourceResolveError> {
+    match open_captured_directory(parent_directory, leaf, Path::new("")) {
+        Ok(child) => Ok(Arc::new(child)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Err(local_source_changed(&display_path()))
+        }
+        Err(error) => Err(io_error(&display_path(), error)),
+    }
+}
+
+fn rebind_verify_error(error: SourceResolveError, display_path: PathBuf) -> SourceResolveError {
+    if matches!(error, SourceResolveError::LocalSourceChanged { .. }) {
+        local_source_changed(&display_path)
+    } else if let SourceResolveError::Io { message, .. } = error {
+        SourceResolveError::Io {
+            path: display_path,
+            message,
+        }
+    } else {
+        error
     }
 }
 
@@ -488,7 +520,10 @@ pub(super) fn verify_captured_tree(
     }
 
     let total_work = observations.directories.len() + observations.members.len();
-    let workers = if total_work < 32 {
+    let use_budget_scope = total_work >= 32
+        && worker_budget::on_budget_worker()
+        && worker_budget::current_workers() > 1;
+    let workers = if total_work < 32 || use_budget_scope {
         1
     } else {
         capture_worker_count(total_work)
@@ -500,11 +535,29 @@ pub(super) fn verify_captured_tree(
         root,
         children_by_parent: &children_by_parent,
         members_by_parent: &members_by_parent,
-        parallel_members: workers > 1,
+        parallel_members: use_budget_scope || workers > 1,
         policy,
     };
 
-    if workers <= 1 {
+    if use_budget_scope {
+        let failed = AtomicBool::new(false);
+        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
+        worker_budget::scope(|scope| {
+            let Some(first) = initial_tasks.pop() else {
+                return;
+            };
+            for sibling in initial_tasks {
+                scope.spawn(|inner_scope| {
+                    run_budget_verify(inner_scope, sibling, &context, &failed, &errors);
+                });
+            }
+            run_budget_verify(scope, first, &context, &failed, &errors);
+        });
+        let mut errors = errors.into_inner().expect("error lock poisoned");
+        if !errors.is_empty() {
+            return Err(errors.remove(0));
+        }
+    } else if workers <= 1 {
         while let Some(task) = initial_tasks.pop() {
             let mut sink = VerifySink::Local(&mut initial_tasks);
             process_verify_task(task, &mut sink, &context)?;
@@ -557,6 +610,37 @@ struct VerifyContext<'a, 'b> {
     policy: SourceTreePolicy,
 }
 
+fn run_budget_verify<'scope, 'a: 'scope, 'b: 'scope>(
+    scope: &worker_budget::Scope<'scope>,
+    mut task: VerifyTask<'a, 'b>,
+    context: &'scope VerifyContext<'a, 'b>,
+    failed: &'scope AtomicBool,
+    errors: &'scope Mutex<Vec<SourceResolveError>>,
+) {
+    let mut spawned = Vec::new();
+    loop {
+        if failed.load(Ordering::Relaxed) {
+            return;
+        }
+        spawned.clear();
+        let mut sink = VerifySink::Local(&mut spawned);
+        if let Err(error) = process_verify_task(task, &mut sink, context) {
+            failed.store(true, Ordering::Relaxed);
+            errors.lock().expect("error lock poisoned").push(error);
+            return;
+        }
+        let Some(next) = spawned.pop() else {
+            return;
+        };
+        for sibling in spawned.drain(..) {
+            scope.spawn(move |inner_scope| {
+                run_budget_verify(inner_scope, sibling, context, failed, errors);
+            });
+        }
+        task = next;
+    }
+}
+
 fn process_verify_task<'a, 'b>(
     task: VerifyTask<'a, 'b>,
     sink: &mut VerifySink<'a, 'b, '_>,
@@ -567,7 +651,7 @@ fn process_verify_task<'a, 'b>(
             parent_directory,
             record,
         } => {
-            let display_path = context.root.join(&record.relative_path);
+            let display_path = || context.root.join(&record.relative_path);
             let directory = if record.relative_path.as_os_str().is_empty() {
                 Arc::clone(context.root_arc)
             } else if let Some(parent_directory) = parent_directory {
@@ -575,43 +659,60 @@ fn process_verify_task<'a, 'b>(
                     .relative_path
                     .file_name()
                     .expect("nonempty directory relative path");
-                open_verified_child(&parent_directory, leaf, &display_path)?
+                open_verified_child_lazy(&parent_directory, leaf, display_path)?
             } else {
-                open_from_root(context.root_directory, &record.relative_path, &display_path)?
+                open_from_root(
+                    context.root_directory,
+                    &record.relative_path,
+                    &display_path(),
+                )?
             };
 
-            let closing_metadata = directory.dir_metadata().at(&display_path)?;
-            context
-                .policy
-                .verify_entry(&record.metadata, &closing_metadata, &display_path)?;
+            let closing_metadata = directory
+                .dir_metadata()
+                .map_err(|error| io_error(&display_path(), error))?;
+            if let Err(error) =
+                context
+                    .policy
+                    .verify_entry(&record.metadata, &closing_metadata, Path::new(""))
+            {
+                return Err(rebind_verify_error(error, display_path()));
+            }
 
             if let Some(listed_names) = &record.listed_names {
+                let entries = directory
+                    .entries()
+                    .map_err(|error| io_error(&display_path(), error))?;
                 if listed_names.is_empty() {
-                    for entry in directory.entries().at(&display_path)? {
-                        let name = entry.at(&display_path)?.file_name();
+                    for entry in entries {
+                        let name = entry
+                            .map_err(|error| io_error(&display_path(), error))?
+                            .file_name();
                         if !excluded_from_capture(context.policy, &record.relative_path, &name) {
-                            return Err(local_source_changed(&display_path));
+                            return Err(local_source_changed(&display_path()));
                         }
                     }
                 } else {
                     let mut closed_names: Vec<OsString> = Vec::with_capacity(listed_names.len());
-                    for entry in directory.entries().at(&display_path)? {
-                        let name = entry.at(&display_path)?.file_name();
+                    for entry in entries {
+                        let name = entry
+                            .map_err(|error| io_error(&display_path(), error))?
+                            .file_name();
                         if !excluded_from_capture(context.policy, &record.relative_path, &name) {
                             if closed_names.len() == listed_names.len() {
-                                return Err(local_source_changed(&display_path));
+                                return Err(local_source_changed(&display_path()));
                             }
                             closed_names.push(name);
                         }
                     }
                     if closed_names.len() != listed_names.len() {
-                        return Err(local_source_changed(&display_path));
+                        return Err(local_source_changed(&display_path()));
                     }
                     if !closed_names.is_sorted() {
                         closed_names.sort_unstable();
                     }
                     if closed_names != *listed_names {
-                        return Err(local_source_changed(&display_path));
+                        return Err(local_source_changed(&display_path()));
                     }
                 }
             }
@@ -1020,6 +1121,13 @@ mod tree_tests {
             fixture.verify(&observations),
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
+    }
+
+    #[test]
+    fn capture_worker_count_stays_inline_on_budget_workers() {
+        let budget = worker_budget::ExecutionBudget::with_workers(4).expect("create budget");
+        let on_worker_count = budget.run(|| super::capture_worker_count(1024));
+        assert_eq!(on_worker_count, 1);
     }
 
     #[test]

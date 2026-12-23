@@ -20,7 +20,7 @@ use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::error::{local_source_changed, too_many_bytes, too_many_files};
 use crate::source_acquisition::limits::{LocalSourceLimits, SOURCE_BYTE_ABSOLUTE_LIMIT};
 use crate::source_acquisition::tree::filesystem::{
-    FILE_READ_BUFFER_BYTES, IoResultAt, io_error, read_capability_file_observed,
+    IoResultAt, io_error, read_capability_file_observed,
 };
 
 struct SharedBudget<'a> {
@@ -161,6 +161,27 @@ struct ChildWork {
 enum CaptureTask {
     Directory(ActiveDirectory),
     LeafBatch(Vec<ChildWork>),
+}
+
+enum CaptureSink<'q> {
+    Local(&'q mut Vec<CaptureTask>),
+    Shared(&'q WorkQueue<CaptureTask>),
+}
+
+impl CaptureSink<'_> {
+    fn push(&mut self, task: CaptureTask) {
+        match self {
+            Self::Local(stack) => stack.push(task),
+            Self::Shared(queue) => queue.push(task),
+        }
+    }
+
+    fn push_many(&mut self, items: impl IntoIterator<Item = CaptureTask>) {
+        match self {
+            Self::Local(stack) => stack.extend(items),
+            Self::Shared(queue) => queue.push_many(items),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -468,16 +489,52 @@ pub(super) fn capture_members(
         }
     }
 
-    let workers = if !has_nested_dirs && pending_leaves < 16 {
+    let wants_parallel = has_nested_dirs || pending_leaves >= 16;
+    let use_budget_scope =
+        wants_parallel && worker_budget::on_budget_worker() && worker_budget::current_workers() > 1;
+    let workers = if !wants_parallel || use_budget_scope {
         1
     } else {
         capture_worker_count(usize::MAX)
     };
 
-    if workers <= 1 {
-        let mut scratch = vec![0_u8; FILE_READ_BUFFER_BYTES];
-        let queue = WorkQueue::new(initial_tasks);
-        while let Some((task, _guard)) = queue.pop() {
+    if use_budget_scope {
+        let failed = AtomicBool::new(false);
+        let errors: Mutex<Vec<SourceResolveError>> = Mutex::new(Vec::new());
+        let collected: Mutex<Vec<WorkerOutput>> = Mutex::new(Vec::new());
+        let context = BudgetCaptureContext {
+            root_directory,
+            root,
+            limits,
+            policy,
+            budget: &budget,
+            failed: &failed,
+            errors: &errors,
+            collected: &collected,
+        };
+        worker_budget::scope(|scope| {
+            let Some(first) = initial_tasks.pop() else {
+                return;
+            };
+            for sibling in initial_tasks {
+                scope.spawn(|inner_scope| {
+                    run_budget_capture(inner_scope, sibling, &context);
+                });
+            }
+            run_budget_capture(scope, first, &context);
+        });
+        let mut errors = errors.into_inner().expect("error lock poisoned");
+        if !errors.is_empty() {
+            return Err(errors.remove(0));
+        }
+        merge_worker_output(seed_output, entries, observations);
+        for output in collected.into_inner().expect("output lock poisoned") {
+            merge_worker_output(output, entries, observations);
+        }
+    } else if workers <= 1 {
+        let mut scratch = Vec::new();
+        while let Some(task) = initial_tasks.pop() {
+            let mut sink = CaptureSink::Local(&mut initial_tasks);
             run_capture_task(
                 task,
                 root_directory,
@@ -485,7 +542,7 @@ pub(super) fn capture_members(
                 limits,
                 policy,
                 &budget,
-                &queue,
+                &mut sink,
                 &mut scratch,
                 &mut seed_output,
                 false,
@@ -500,9 +557,10 @@ pub(super) fn capture_members(
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
                     scope.spawn(|| {
-                        let mut scratch = vec![0_u8; FILE_READ_BUFFER_BYTES];
+                        let mut scratch = Vec::new();
                         let mut output = WorkerOutput::default();
                         while let Some((task, _guard)) = queue.pop() {
+                            let mut sink = CaptureSink::Shared(&queue);
                             if !failed.load(Ordering::Relaxed)
                                 && let Err(error) = run_capture_task(
                                     task,
@@ -511,7 +569,7 @@ pub(super) fn capture_members(
                                     limits,
                                     policy,
                                     &budget,
-                                    &queue,
+                                    &mut sink,
                                     &mut scratch,
                                     &mut output,
                                     true,
@@ -545,6 +603,70 @@ pub(super) fn capture_members(
         return Err(too_many_files(limits.max_entries));
     }
     Ok(())
+}
+
+struct BudgetCaptureContext<'a> {
+    root_directory: &'a CapabilityDirectory,
+    root: &'a Path,
+    limits: LocalSourceLimits,
+    policy: SourceTreePolicy,
+    budget: &'a SharedBudget<'a>,
+    failed: &'a AtomicBool,
+    errors: &'a Mutex<Vec<SourceResolveError>>,
+    collected: &'a Mutex<Vec<WorkerOutput>>,
+}
+
+fn run_budget_capture<'scope>(
+    scope: &worker_budget::Scope<'scope>,
+    mut task: CaptureTask,
+    context: &'scope BudgetCaptureContext<'scope>,
+) {
+    let mut scratch = Vec::new();
+    let mut output = WorkerOutput::default();
+    let mut spawned = Vec::new();
+    loop {
+        if context.failed.load(Ordering::Relaxed) {
+            break;
+        }
+        spawned.clear();
+        let mut sink = CaptureSink::Local(&mut spawned);
+        if let Err(error) = run_capture_task(
+            task,
+            context.root_directory,
+            context.root,
+            context.limits,
+            context.policy,
+            context.budget,
+            &mut sink,
+            &mut scratch,
+            &mut output,
+            true,
+        ) {
+            context.failed.store(true, Ordering::Relaxed);
+            context
+                .errors
+                .lock()
+                .expect("error lock poisoned")
+                .push(error);
+            return;
+        }
+        let Some(next) = spawned.pop() else {
+            break;
+        };
+        for sibling in spawned.drain(..) {
+            scope.spawn(move |inner_scope| {
+                run_budget_capture(inner_scope, sibling, context);
+            });
+        }
+        task = next;
+    }
+    if !output.entries.is_empty() || !output.directories.is_empty() || !output.members.is_empty() {
+        context
+            .collected
+            .lock()
+            .expect("output lock poisoned")
+            .push(output);
+    }
 }
 
 fn merge_worker_output(
@@ -655,8 +777,8 @@ fn run_capture_task(
     limits: LocalSourceLimits,
     policy: SourceTreePolicy,
     budget: &SharedBudget<'_>,
-    queue: &WorkQueue<CaptureTask>,
-    scratch: &mut [u8],
+    sink: &mut CaptureSink<'_>,
+    scratch: &mut Vec<u8>,
     output: &mut WorkerOutput,
     parallel: bool,
 ) -> Result<(), SourceResolveError> {
@@ -667,7 +789,7 @@ fn run_capture_task(
             if parallel && leaves.len() >= 16 {
                 let mut batches = Vec::with_capacity(leaves.len().div_ceil(8));
                 push_leaf_batches(leaves, &mut batches);
-                queue.push_many(batches);
+                sink.push_many(batches);
             } else {
                 for leaf in leaves {
                     process_child(
@@ -677,7 +799,7 @@ fn run_capture_task(
                         limits,
                         policy,
                         budget,
-                        queue,
+                        sink,
                         scratch,
                         output,
                     )?;
@@ -691,7 +813,7 @@ fn run_capture_task(
                     limits,
                     policy,
                     budget,
-                    queue,
+                    sink,
                     scratch,
                     output,
                 )?;
@@ -707,7 +829,7 @@ fn run_capture_task(
                     limits,
                     policy,
                     budget,
-                    queue,
+                    sink,
                     scratch,
                     output,
                 )?;
@@ -724,8 +846,8 @@ fn process_child(
     limits: LocalSourceLimits,
     policy: SourceTreePolicy,
     budget: &SharedBudget<'_>,
-    queue: &WorkQueue<CaptureTask>,
-    scratch: &mut [u8],
+    sink: &mut CaptureSink<'_>,
+    scratch: &mut Vec<u8>,
     output: &mut WorkerOutput,
 ) -> Result<(), SourceResolveError> {
     let display = root.join(&item.relative_path);
@@ -767,7 +889,7 @@ fn process_child(
                 relative_path: item.relative_path.clone(),
                 kind: SourceEntryKind::Directory,
             });
-            queue.push(CaptureTask::Directory(ActiveDirectory {
+            sink.push(CaptureTask::Directory(ActiveDirectory {
                 relative_path: item.relative_path,
                 relative_bytes: item.relative_bytes,
                 depth: item.depth,
@@ -831,7 +953,7 @@ fn process_child(
                     relative_path: item.relative_path.clone(),
                     kind: SourceEntryKind::Directory,
                 });
-                queue.push(CaptureTask::Directory(ActiveDirectory {
+                sink.push(CaptureTask::Directory(ActiveDirectory {
                     relative_path: item.relative_path,
                     relative_bytes: item.relative_bytes,
                     depth: item.depth,
