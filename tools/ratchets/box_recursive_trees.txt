@@ -147,12 +147,10 @@
 1 source-rust/subsystems/compiler/psi/types/structural/queries.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/declaration_lookup/declaration_lookup.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/record.rs
-4 source-rust/subsystems/compiler/source-to-psi/driver/interface_summary_store.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/batch.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parse_source_batch.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_files.rs
 1 source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_unit_table.rs
-1 source-rust/subsystems/compiler/source-to-psi/driver/side_table_core_store.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/declarations/data/owner.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/expressions/postfix.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs

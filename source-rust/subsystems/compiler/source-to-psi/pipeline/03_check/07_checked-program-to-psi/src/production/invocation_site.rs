@@ -139,7 +139,7 @@ impl ProducedTerminalProgram {
 /// `FrozenTypedTrees` or `ExpressionHandle`, delegating to
 /// [`check_invocation_with_context`].
 pub fn issue_source_free_invocation<'a>(
-    context: &dyn InvocationSiteSourceContext,
+    context: &(impl InvocationSiteSourceContext + ?Sized),
     site: SourceFreeInvocationSite,
     program: &'a ProducedTerminalProgram,
 ) -> Result<PublishedSourceFreeInvocation<'a>, String> {
@@ -156,7 +156,7 @@ pub fn issue_source_free_invocation<'a>(
 /// Authenticate a generated invocation site against a published [`TerminalModule`]
 /// via [`InvocationSiteSourceContext`], without reading `FrozenTypedTrees` directly.
 pub fn check_invocation_with_context(
-    context: &dyn InvocationSiteSourceContext,
+    context: &(impl InvocationSiteSourceContext + ?Sized),
     module: &TerminalModule,
     has_evidence: bool,
     caller_symbol: SymbolHandle,

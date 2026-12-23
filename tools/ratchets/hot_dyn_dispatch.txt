@@ -19,7 +19,7 @@
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/entries/hosted_unit_entry/hosted_unit_entry.rs
 1 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/native_artifact/native_artifact.rs
 2 source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/package_publication.rs
-5 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
+3 source-rust/subsystems/compiler/psi/artifact/authorization/selection_questions/selection_questions.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/arithmetic/ieee_arith/div_sqrt_ops.rs
 1 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/typing/judgments/comparison.rs
@@ -63,8 +63,6 @@
 3 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/loans/ancestry.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/places/views/byte_views.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/accepted.rs
-2 source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/production/invocation_site.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
 4 source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/results.rs

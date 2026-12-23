@@ -1154,7 +1154,7 @@ impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
 /// Resolve declared boundary requirements from an [`Elaboration`] via
 /// [`BoundaryRequirementSourceContext`] without walking `FrozenTypedTrees`.
 pub fn boundary_requirements_declared_with_context(
-    source: &dyn BoundaryRequirementSourceContext,
+    source: &(impl BoundaryRequirementSourceContext + ?Sized),
     elaboration: &terminal_check_tables::program::Elaboration,
 ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
     let lost = |detail: &str| {
@@ -1538,7 +1538,7 @@ impl AcceptedTerminalSummary {
 
     pub fn boundary_requirements_declared(
         &self,
-        context: &dyn BoundaryRequirementSourceContext,
+        context: &(impl BoundaryRequirementSourceContext + ?Sized),
     ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
         boundary_requirements_declared_with_context(context, self.closure.elaboration())
     }

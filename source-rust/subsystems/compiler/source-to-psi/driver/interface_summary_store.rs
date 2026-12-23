@@ -180,10 +180,52 @@ impl RetainedUpstreamInterface {
 }
 
 struct StructuralPackageKey {
-    package_name: Box<str>,
+    package_name_end: usize,
     total_source_bytes: usize,
     fingerprint: u64,
-    ordered_sources: Box<[(Box<str>, Box<str>)]>,
+    // Single packed buffer holding `package_name` followed by every
+    // `(relative_path, source_text)` pair, sliced via `(path_end, source_end)`.
+    packed_text: Arc<str>,
+    source_spans: Arc<[(usize, usize)]>,
+}
+
+impl StructuralPackageKey {
+    fn from_parts(
+        package_name: &str,
+        total_source_bytes: usize,
+        fingerprint: u64,
+        ordered: &[UpstreamSourceUnit<'_>],
+    ) -> Self {
+        let mut packed_len = package_name.len();
+        for unit in ordered {
+            packed_len = packed_len
+                .saturating_add(unit.relative_path.len())
+                .saturating_add(unit.source_text.len());
+        }
+        let mut packed = String::with_capacity(packed_len);
+        packed.push_str(package_name);
+        let package_name_end = packed.len();
+        let mut spans = Vec::with_capacity(ordered.len());
+        for unit in ordered {
+            packed.push_str(unit.relative_path);
+            let path_end = packed.len();
+            packed.push_str(unit.source_text);
+            let source_end = packed.len();
+            spans.push((path_end, source_end));
+        }
+        Self {
+            package_name_end,
+            total_source_bytes,
+            fingerprint,
+            packed_text: Arc::from(packed),
+            source_spans: Arc::from(spans),
+        }
+    }
+
+    #[inline]
+    fn package_name(&self) -> &str {
+        &self.packed_text[..self.package_name_end]
+    }
 }
 
 struct RetainedInterfaceSlot {
@@ -246,20 +288,21 @@ fn compare_package_key(
     ordered: &[UpstreamSourceUnit<'_>],
 ) -> Ordering {
     slot_key
-        .package_name
-        .as_ref()
+        .package_name()
         .cmp(package_name)
         .then_with(|| slot_key.total_source_bytes.cmp(&total_source_bytes))
         .then_with(|| slot_key.fingerprint.cmp(&fingerprint))
-        .then_with(|| slot_key.ordered_sources.len().cmp(&ordered.len()))
+        .then_with(|| slot_key.source_spans.len().cmp(&ordered.len()))
         .then_with(|| {
-            for ((left_path, left_source), right) in
-                slot_key.ordered_sources.iter().zip(ordered.iter())
+            let mut cursor = slot_key.package_name_end;
+            for (&(path_end, source_end), right) in slot_key.source_spans.iter().zip(ordered.iter())
             {
+                let left_path = &slot_key.packed_text[cursor..path_end];
+                let left_source = &slot_key.packed_text[path_end..source_end];
+                cursor = source_end;
                 let ord = left_path
-                    .as_ref()
                     .cmp(right.relative_path)
-                    .then_with(|| left_source.as_ref().cmp(right.source_text));
+                    .then_with(|| left_source.cmp(right.source_text));
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -330,15 +373,12 @@ fn insert_in_process_sorted(
             entries[existing].interface = Arc::clone(interface);
         }
         Err(insert_index) => {
-            let key = StructuralPackageKey {
-                package_name: package_name.into(),
+            let key = StructuralPackageKey::from_parts(
+                package_name,
                 total_source_bytes,
                 fingerprint,
-                ordered_sources: ordered
-                    .iter()
-                    .map(|unit| (unit.relative_path.into(), unit.source_text.into()))
-                    .collect(),
-            };
+                ordered,
+            );
             let slot = RetainedInterfaceSlot {
                 key,
                 interface: Arc::clone(interface),
