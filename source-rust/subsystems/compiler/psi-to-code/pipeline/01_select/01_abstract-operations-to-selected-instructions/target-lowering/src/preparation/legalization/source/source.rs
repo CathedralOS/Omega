@@ -45,14 +45,41 @@ pub(crate) fn derive_target_function_rosters(
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<SourceFunctionRosters, LegalizationError> {
+    // Deduplicate borrowed catalog slice descriptors once on the calling thread
+    // so worker `map_init` builds per-thread `NativeGeometries` from the unique
+    // catalog set instead of rescanning every function on every thread.
+    let mut unique_catalogs = Vec::new();
+    for function in &target.functions {
+        let entry = (
+            function.graph.structural_types.as_ref(),
+            function.graph.structural_types.storage_inputs(),
+        );
+        let key = (
+            entry.0.as_ptr() as usize,
+            entry.0.len(),
+            entry.1.owned_sequences.as_ptr() as usize,
+            entry.1.owned_sequences.len(),
+            entry.1.package_witnesses.as_ptr() as usize,
+            entry.1.package_witnesses.len(),
+            entry.1.execution_owners.as_ptr() as usize,
+            entry.1.execution_owners.len(),
+            entry.1.disable_x86_64_internal_vector128,
+        );
+        if unique_catalogs
+            .last()
+            .is_some_and(|&(prev_key, _)| prev_key == key)
+        {
+            continue;
+        }
+        unique_catalogs.push((key, entry));
+    }
+    if unique_catalogs.len() > 1 {
+        unique_catalogs.sort_unstable_by_key(|&(key, _)| key);
+        unique_catalogs.dedup_by_key(|(key, _)| *key);
+    }
     let build_geometries = || {
         crate::preparation::native_geometry::NativeGeometries::new(
-            target.functions.iter().map(|function| {
-                (
-                    function.graph.structural_types.as_ref(),
-                    function.graph.structural_types.storage_inputs(),
-                )
-            }),
+            unique_catalogs.iter().map(|&(_, entry)| entry),
             target.target,
         )
         .map_err(|cause| LegalizationError::custody_with_cause(cause))

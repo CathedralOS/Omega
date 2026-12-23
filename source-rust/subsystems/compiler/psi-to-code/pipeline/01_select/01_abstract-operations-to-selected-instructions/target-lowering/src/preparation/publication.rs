@@ -49,9 +49,9 @@ pub fn capture_source_publication(
 ) -> Result<NativePublicationFacts, String> {
     let layouts = StructuralLayouts::new(plan.structural_types.as_slice()).ok();
     let escape_facts = analyze_shared_borrow_escapes(plan);
-    let mut functions = Vec::with_capacity(plan.functions.len());
-    let mut boundary_owners = Vec::new();
-    for function in &plan.functions {
+    let capture_one = |layouts: Option<&StructuralLayouts<'_>>,
+                       function: &AbstractFunction|
+     -> Result<(NativeFunctionPublication, bool), String> {
         let count = function
             .blocks
             .iter()
@@ -64,13 +64,7 @@ pub fn capture_source_publication(
         let mut sites = Vec::with_capacity(count);
         let constant_aggregates = if has_poolable_aggregate_candidates(function) {
             let constants = scalar_constant_definitions(function);
-            constant_aggregate_literals(
-                plan,
-                function,
-                layouts.as_ref(),
-                constants.as_ref(),
-                &escape_facts,
-            )
+            constant_aggregate_literals(plan, function, layouts, constants.as_ref(), &escape_facts)
         } else {
             DenseIdMap::new()
         };
@@ -132,9 +126,6 @@ pub fn capture_source_publication(
                 call_targets.push((*psi_operation, *callee));
             }
         }
-        if owns_boundary {
-            boundary_owners.push(function.machine);
-        }
         if sites.len() > 1 {
             if !sites.is_sorted_by_key(|row| row.0) {
                 sites.sort_unstable_by_key(|row| row.0);
@@ -149,13 +140,40 @@ pub fn capture_source_publication(
         if call_targets.len() > 1 && !call_targets.is_sorted_by_key(|row| row.0) {
             call_targets.sort_unstable_by_key(|row| row.0);
         }
-        functions.push(NativeFunctionPublication {
-            machine: function.machine,
-            operation_count,
-            sites,
-            byte_literals,
-            call_targets,
-        });
+        Ok((
+            NativeFunctionPublication {
+                machine: function.machine,
+                operation_count,
+                sites,
+                byte_literals,
+                call_targets,
+            },
+            owns_boundary,
+        ))
+    };
+    let captured: Vec<(NativeFunctionPublication, bool)> =
+        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            plan.functions
+                .par_iter()
+                .map_init(
+                    || StructuralLayouts::new(plan.structural_types.as_slice()).ok(),
+                    |worker_layouts, function| capture_one(worker_layouts.as_ref(), function),
+                )
+                .collect::<Result<Vec<_>, String>>()?
+        } else {
+            plan.functions
+                .iter()
+                .map(|function| capture_one(layouts.as_ref(), function))
+                .collect::<Result<Vec<_>, String>>()?
+        };
+    let mut functions = Vec::with_capacity(captured.len());
+    let mut boundary_owners = Vec::new();
+    for (publication, owns_boundary) in captured {
+        if owns_boundary {
+            boundary_owners.push(publication.machine);
+        }
+        functions.push(publication);
     }
     let catalogs = target_vocabulary::NativeCodeCatalogs::seal(plan.callables.clone())
         .map_err(|error| format!("publication code catalogs cannot be encoded: {error}"))?;
@@ -365,15 +383,12 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
     for (function_index, function) in plan.functions.iter().enumerate() {
         machine_to_index.insert(function.machine, function_index as u32);
     }
-    // Single pass over all operations in the plan to seed directly-escaping
-    // machines and extract compact inter-procedural call edges.
-    let mut escape_worklist: Vec<MachineId> = Vec::new();
-    let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
-    let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
-    let mut forward_targets: Vec<MachineId> = Vec::new();
-    forward_offsets.push(0u32);
-    for function in &plan.functions {
+    // Scan all functions to seed directly-escaping machines and extract compact
+    // inter-procedural call edges (in parallel when multiple workers are available).
+    let scan_function = |function: &AbstractFunction| {
         let mut directly_escapes = false;
+        let mut forward: Vec<MachineId> = Vec::new();
+        let mut reverse: Vec<u32> = Vec::new();
         for operation in function.operations() {
             #[allow(
                 clippy::wildcard_enum_match_arm,
@@ -388,9 +403,9 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
                 }
                 Operation::CallStructural { callee, .. } => match callee {
                     target_vocabulary::NativeCallTarget::Machine(target) => {
-                        forward_targets.push(*target);
+                        forward.push(*target);
                         if let Some(&callee_index) = machine_to_index.get(target) {
-                            reverse_edges.push((callee_index, function.machine));
+                            reverse.push(callee_index);
                         }
                     }
                     _ => {
@@ -399,13 +414,32 @@ fn analyze_shared_borrow_escapes(plan: &AbstractOperationPlan) -> SharedBorrowEs
                 },
                 Operation::InvokeNoNormal { callee, .. } => {
                     if let Some(&callee_index) = machine_to_index.get(callee) {
-                        reverse_edges.push((callee_index, function.machine));
+                        reverse.push(callee_index);
                     }
                 }
                 _ => {}
             }
         }
+        (directly_escapes, forward, reverse)
+    };
+    let scanned: Vec<(bool, Vec<MachineId>, Vec<u32>)> =
+        if worker_budget::current_workers() > 1 && function_count >= 2 {
+            use worker_budget::prelude::*;
+            plan.functions.par_iter().map(scan_function).collect()
+        } else {
+            plan.functions.iter().map(scan_function).collect()
+        };
+    let mut escape_worklist: Vec<MachineId> = Vec::new();
+    let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
+    let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);
+    let mut forward_targets: Vec<MachineId> = Vec::new();
+    forward_offsets.push(0u32);
+    for (function, (directly_escapes, forward, reverse)) in plan.functions.iter().zip(scanned) {
+        forward_targets.extend(forward);
         forward_offsets.push(forward_targets.len() as u32);
+        for callee_index in reverse {
+            reverse_edges.push((callee_index, function.machine));
+        }
         if directly_escapes && escaping_machines.insert(function.machine) {
             escape_worklist.push(function.machine);
         }

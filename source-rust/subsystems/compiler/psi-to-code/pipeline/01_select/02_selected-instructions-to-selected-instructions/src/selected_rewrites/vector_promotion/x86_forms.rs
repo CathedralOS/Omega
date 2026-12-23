@@ -22,12 +22,23 @@ pub(crate) fn select_x86_forms(
     if environment.target().architecture != Architecture::X86_64 {
         return Ok(false);
     }
-    let has_any_candidate = plan.functions.iter().any(has_x86_form_candidate);
+    let function_refs: Vec<_> = plan.functions.iter().collect();
+    let parallel = function_refs.len() > 1 && worker_budget::current_workers() > 1;
+    let has_any_candidate = if parallel {
+        use worker_budget::prelude::*;
+        function_refs
+            .par_iter()
+            .any(|function| has_x86_form_candidate(function))
+    } else {
+        function_refs
+            .iter()
+            .any(|function| has_x86_form_candidate(function))
+    };
     if !has_any_candidate {
         return Ok(false);
     }
     let entries = FunctionMachineContext::entry_features(
-        &plan.functions.iter().collect::<Vec<_>>(),
+        &function_refs,
         Some(&plan.contracts),
         &[
             X86TargetFeature::Avx,
@@ -36,28 +47,51 @@ pub(crate) fn select_x86_forms(
         ],
     );
     let contracts = Arc::clone(&plan.contracts);
+    let check_needs_edit =
+        |machines: &mut super::MachineContexts<'_>,
+         (index, &entry): (usize, &target::X86FeatureSet)| {
+            let function = function_refs[index];
+            if !has_x86_form_candidate(function) {
+                return None;
+            }
+            let machine = machines.for_function(function, entry)?;
+            let needs_edit = function.blocks.iter().any(|block| {
+                let features = machine.x86_features_at_block(block.id);
+                block_needs_x86_form_rewrite(block, features)
+            });
+            needs_edit.then_some((index, entry))
+        };
+    let to_edit: Vec<(usize, target::X86FeatureSet)> = if parallel {
+        use worker_budget::prelude::*;
+        entries
+            .par_iter()
+            .enumerate()
+            .map_init(
+                || super::MachineContexts::new(&contracts, environment),
+                check_needs_edit,
+            )
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        let mut machines = super::MachineContexts::new(&contracts, environment);
+        entries
+            .iter()
+            .enumerate()
+            .filter_map(|pair| check_needs_edit(&mut machines, pair))
+            .collect()
+    };
+    if to_edit.is_empty() {
+        return Ok(false);
+    }
     let mut machines = super::MachineContexts::new(&contracts, environment);
     let mut changed = Vec::new();
-    for (index, entry) in entries.into_iter().enumerate() {
-        let function = &plan.functions[index];
-        if !has_x86_form_candidate(function) {
-            continue;
-        }
+    for (index, entry) in to_edit {
+        let function = &mut Arc::make_mut(plan).functions[index];
         let Some(machine) = machines.for_function(function, entry) else {
             continue;
         };
-        let mut needs_edit = false;
-        for block in &function.blocks {
-            let features = machine.x86_features_at_block(block.id);
-            if block_needs_x86_form_rewrite(block, features) {
-                needs_edit = true;
-                break;
-            }
-        }
-        if !needs_edit {
-            continue;
-        }
-        let function = &mut Arc::make_mut(plan).functions[index];
         if apply_x86_forms_to_function(function, machine, environment)? {
             changed.push(function.machine);
         }

@@ -251,17 +251,19 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     let (functions, publication) =
         if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
             use worker_budget::prelude::*;
+            let shared_type_facts = structural_types.shared_facts();
             let lower = || {
                 plan.functions
                     .par_iter()
                     .zip(unit.functions.par_iter())
                     .map_init(
                         || {
-                            StructuralTypeLookup::new(
+                            StructuralTypeLookup::with_shared_facts(
                                 &plan.structural_types,
                                 target,
                                 verified_input,
                                 borrowed_layouts.layouts(),
+                                &shared_type_facts,
                             )
                             .expect("structural types already validated")
                         },
