@@ -362,64 +362,32 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             return Err(noncanonical!("evidence package outputs by position"));
         }
     }
-    for declaration in &module.types.structural_types {
-        if let Some(StructuralFieldType::RefinedScalar(refinement)) =
-            &declaration.scalar_restriction
-        {
-            validate_canonical_proposition_with_order_scratch(
-                refinement.predicate(),
-                &mut scratch,
-            )?;
+    let workers = worker_budget::current_workers();
+    if workers > 1 && module.types.structural_types.len() >= 64 {
+        use worker_budget::prelude::*;
+        let chunk_size = (module.types.structural_types.len() / (workers * 4)).clamp(16, 256);
+        let chunk_errors: Vec<Option<CodecError>> = module
+            .types
+            .structural_types
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                let mut local_scratch = CanonicalOrderScratch::default();
+                for declaration in chunk {
+                    if let Err(error) =
+                        validate_structural_type_order(declaration, &mut local_scratch)
+                    {
+                        return Some(error);
+                    }
+                }
+                None
+            })
+            .collect();
+        if let Some(error) = chunk_errors.into_iter().flatten().next() {
+            return Err(error);
         }
-        // Authored order is the clauses' identity (a `DataDomain`
-        // obligation names its clause by position), so only each
-        // clause's own form is canonical, not their order.
-        for clause in &declaration.requires {
-            validate_canonical_proposition_with_order_scratch(clause, &mut scratch)?;
-        }
-        for field in declaration.shape.fields() {
-            if let StructuralFieldType::RefinedScalar(refinement) = &field.field_type {
-                validate_canonical_proposition_with_order_scratch(
-                    refinement.predicate(),
-                    &mut scratch,
-                )?;
-            }
-        }
-        match &declaration.shape {
-            StructuralTypeShape::Record { fields, .. } => {
-                check_order!(
-                    fields.iter().map(|f| f.id),
-                    "structural fields by StructuralFieldId"
-                );
-            }
-            StructuralTypeShape::Sum { cases } => {
-                check_order!(
-                    cases.iter().map(|c| c.id),
-                    "structural cases by StructuralCaseId"
-                );
-                check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "structural case fields by StructuralFieldId");
-            }
-            StructuralTypeShape::Mixed { fields, cases }
-            | StructuralTypeShape::TargetSum { fields, cases, .. } => {
-                check_order!(
-                    fields.iter().map(|f| f.id),
-                    "mixed structural fields by StructuralFieldId"
-                );
-                check_order!(
-                    cases.iter().map(|c| c.id),
-                    "mixed structural cases by StructuralCaseId"
-                );
-                check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "mixed structural case fields by StructuralFieldId");
-            }
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::PrimitiveScalar(_)
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::ElementView { .. }
-            | StructuralTypeShape::FixedArray { .. }
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => {}
+    } else {
+        for declaration in &module.types.structural_types {
+            validate_structural_type_order(declaration, &mut scratch)?;
         }
     }
     check_order!(
@@ -490,56 +458,32 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.interfaces.boundary_machines.iter().map(|d| d.id),
         "boundary machines by BoundaryMachineId"
     );
-    for declaration in &module.interfaces.boundary_machines {
-        if let BoundaryMachineResult::Structural(result) = &declaration.result {
-            check_order!(
-                result.qualifications.iter().copied(),
-                "boundary result qualifications by StructuralDomainId"
-            );
-            check_order!(
-                result.projected_qualifications.iter(),
-                "boundary result projected qualifications by path and domain"
-            );
+    if workers > 1 && module.interfaces.boundary_machines.len() >= 64 {
+        use worker_budget::prelude::*;
+        let chunk_size = (module.interfaces.boundary_machines.len() / (workers * 4)).clamp(16, 256);
+        let chunk_errors: Vec<Option<CodecError>> = module
+            .interfaces
+            .boundary_machines
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                let mut local_scratch = CanonicalOrderScratch::default();
+                for declaration in chunk {
+                    if let Err(error) =
+                        validate_boundary_machine_order(declaration, &mut local_scratch)
+                    {
+                        return Some(error);
+                    }
+                }
+                None
+            })
+            .collect();
+        if let Some(error) = chunk_errors.into_iter().flatten().next() {
+            return Err(error);
         }
-        check_order!(
-            routes & declaration.crash_routes,
-            "boundary crash route buckets"
-        );
-        validate_parameter_order(&declaration.structural_parameters)?;
-        check_order!(
-            declaration.requires.iter(),
-            "boundary requirements by argument index, path and domain"
-        );
-        check_order!(
-            declaration.normal_qualifications.iter(),
-            "boundary normal parameter qualifications"
-        );
-        check_order!(
-            declaration.scalar_domain_requirements.iter().copied(),
-            "boundary scalar domain requirements by argument index and domain"
-        );
-        check_order!(
-            props & declaration.scalar_requires,
-            "boundary scalar requires propositions",
-            &mut scratch
-        );
-        check_order!(
-            props & declaration.scalar_ensures,
-            "boundary scalar ensures propositions",
-            &mut scratch
-        );
-        check_order!(
-            declaration.published_service_ceiling.iter().copied(),
-            "boundary published service ceiling by ServiceId"
-        );
-        check_order!(
-            declaration.published_synchronous_entries.iter().copied(),
-            "boundary published synchronous entries by ServiceId"
-        );
-        check_order!(
-            declaration.fixed_service_reach.iter().copied(),
-            "boundary fixed service reach by ServiceId"
-        );
+    } else {
+        for declaration in &module.interfaces.boundary_machines {
+            validate_boundary_machine_order(declaration, &mut scratch)?;
+        }
     }
     check_order!(
         module
@@ -677,23 +621,44 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
         module.execution.declaration_contracts.iter().map(|c| c.id),
         "declaration contracts by ContractId"
     );
-    for contract in &module.execution.declaration_contracts {
-        validate_contract_order(contract, &mut scratch)?;
+    if workers > 1 && module.execution.declaration_contracts.len() >= 64 {
+        use worker_budget::prelude::*;
+        let chunk_size =
+            (module.execution.declaration_contracts.len() / (workers * 4)).clamp(16, 256);
+        let chunk_errors: Vec<Option<CodecError>> = module
+            .execution
+            .declaration_contracts
+            .par_chunks(chunk_size)
+            .map(|chunk| {
+                let mut local_scratch = CanonicalOrderScratch::default();
+                for contract in chunk {
+                    if let Err(error) = validate_contract_order(contract, &mut local_scratch) {
+                        return Some(error);
+                    }
+                }
+                None
+            })
+            .collect();
+        if let Some(error) = chunk_errors.into_iter().flatten().next() {
+            return Err(error);
+        }
+    } else {
+        for contract in &module.execution.declaration_contracts {
+            validate_contract_order(contract, &mut scratch)?;
+        }
     }
     check_order!(
         module.machines.iter().map(|m| m.id),
         "machines by MachineId"
     );
-    if worker_budget::current_workers() > 1 && module.machines.len() >= 128 {
+    if workers > 1 && module.machines.len() >= 16 {
         use worker_budget::prelude::*;
-        let chunk_size =
-            (module.machines.len() / (worker_budget::current_workers() * 4)).clamp(32, 256);
-        let chunk_errors: Vec<Option<CodecError>> = module
-            .machines
-            .par_chunks(chunk_size)
-            .map(|chunk| {
+        let ranges = crate::module_wire::weighted_machine_ranges(&module.machines, workers);
+        let chunk_errors: Vec<Option<CodecError>> = ranges
+            .into_par_iter()
+            .map(|range| {
                 let mut local_scratch = CanonicalOrderScratch::default();
-                for machine in chunk {
+                for machine in &module.machines[range] {
                     if let Err(error) = validate_machine_order(machine, &mut local_scratch) {
                         return Some(error);
                     }
@@ -709,6 +674,119 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             validate_machine_order(machine, &mut scratch)?;
         }
     }
+    Ok(())
+}
+
+fn validate_structural_type_order(
+    declaration: &terminal_psi::StructuralTypeDeclaration,
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<(), CodecError> {
+    if let Some(StructuralFieldType::RefinedScalar(refinement)) = &declaration.scalar_restriction {
+        validate_canonical_proposition_with_order_scratch(refinement.predicate(), scratch)?;
+    }
+    // Authored order is the clauses' identity (a `DataDomain`
+    // obligation names its clause by position), so only each
+    // clause's own form is canonical, not their order.
+    for clause in &declaration.requires {
+        validate_canonical_proposition_with_order_scratch(clause, scratch)?;
+    }
+    for field in declaration.shape.fields() {
+        if let StructuralFieldType::RefinedScalar(refinement) = &field.field_type {
+            validate_canonical_proposition_with_order_scratch(refinement.predicate(), scratch)?;
+        }
+    }
+    match &declaration.shape {
+        StructuralTypeShape::Record { fields, .. } => {
+            check_order!(
+                fields.iter().map(|f| f.id),
+                "structural fields by StructuralFieldId"
+            );
+        }
+        StructuralTypeShape::Sum { cases } => {
+            check_order!(
+                cases.iter().map(|c| c.id),
+                "structural cases by StructuralCaseId"
+            );
+            check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "structural case fields by StructuralFieldId");
+        }
+        StructuralTypeShape::Mixed { fields, cases }
+        | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            check_order!(
+                fields.iter().map(|f| f.id),
+                "mixed structural fields by StructuralFieldId"
+            );
+            check_order!(
+                cases.iter().map(|c| c.id),
+                "mixed structural cases by StructuralCaseId"
+            );
+            check_order!(all cases, |c| c.fields.iter().map(|f| f.id), "mixed structural case fields by StructuralFieldId");
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::PrimitiveScalar(_)
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::FixedArray { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => {}
+    }
+    Ok(())
+}
+
+fn validate_boundary_machine_order(
+    declaration: &terminal_psi::BoundaryMachineDeclaration,
+    scratch: &mut CanonicalOrderScratch,
+) -> Result<(), CodecError> {
+    if let BoundaryMachineResult::Structural(result) = &declaration.result {
+        check_order!(
+            result.qualifications.iter().copied(),
+            "boundary result qualifications by StructuralDomainId"
+        );
+        check_order!(
+            result.projected_qualifications.iter(),
+            "boundary result projected qualifications by path and domain"
+        );
+    }
+    check_order!(
+        routes & declaration.crash_routes,
+        "boundary crash route buckets"
+    );
+    validate_parameter_order(&declaration.structural_parameters)?;
+    check_order!(
+        declaration.requires.iter(),
+        "boundary requirements by argument index, path and domain"
+    );
+    check_order!(
+        declaration.normal_qualifications.iter(),
+        "boundary normal parameter qualifications"
+    );
+    check_order!(
+        declaration.scalar_domain_requirements.iter().copied(),
+        "boundary scalar domain requirements by argument index and domain"
+    );
+    check_order!(
+        props & declaration.scalar_requires,
+        "boundary scalar requires propositions",
+        scratch
+    );
+    check_order!(
+        props & declaration.scalar_ensures,
+        "boundary scalar ensures propositions",
+        scratch
+    );
+    check_order!(
+        declaration.published_service_ceiling.iter().copied(),
+        "boundary published service ceiling by ServiceId"
+    );
+    check_order!(
+        declaration.published_synchronous_entries.iter().copied(),
+        "boundary published synchronous entries by ServiceId"
+    );
+    check_order!(
+        declaration.fixed_service_reach.iter().copied(),
+        "boundary fixed service reach by ServiceId"
+    );
     Ok(())
 }
 

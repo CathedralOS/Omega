@@ -271,7 +271,7 @@ wire_record! {
     }
 }
 
-fn estimate_machine_bytes(machine: &terminal_psi::TerminalMachine) -> usize {
+pub(crate) fn estimate_machine_bytes(machine: &terminal_psi::TerminalMachine) -> usize {
     let block_count = machine.blocks.len();
     let op_count: usize = machine
         .blocks
@@ -279,8 +279,50 @@ fn estimate_machine_bytes(machine: &terminal_psi::TerminalMachine) -> usize {
         .map(|block| block.operations.len())
         .sum();
     128usize
+        .saturating_add(machine.structural_parameters.len().saturating_mul(48))
+        .saturating_add(machine.contract.entry_claims.len().saturating_mul(24))
+        .saturating_add(machine.block_entry_claims.len().saturating_mul(24))
+        .saturating_add(machine.loan_completions.len().saturating_mul(32))
+        .saturating_add(machine.content_identity_reshuffles.len().saturating_mul(48))
         .saturating_add(block_count.saturating_mul(96))
         .saturating_add(op_count.saturating_mul(160))
+}
+
+/// Partition `machines` into contiguous, order-preserving ranges balanced by
+/// estimated encoded work so skewed giant machines spread evenly across workers.
+pub(crate) fn weighted_machine_ranges(
+    machines: &[terminal_psi::TerminalMachine],
+    workers: usize,
+) -> Vec<std::ops::Range<usize>> {
+    const MAX_MACHINES_PER_CHUNK: usize = 256;
+    if machines.is_empty() {
+        return Vec::new();
+    }
+    let target_chunks = workers.saturating_mul(4).clamp(1, machines.len());
+    let total_weight: usize = machines.iter().fold(0usize, |total, machine| {
+        total.saturating_add(estimate_machine_bytes(machine))
+    });
+    let target_weight = total_weight.div_ceil(target_chunks).max(1);
+    let mut ranges = Vec::with_capacity(target_chunks + 4);
+    let mut start = 0usize;
+    while start < machines.len() {
+        let mut end = start;
+        let mut weight = 0usize;
+        while end < machines.len() && (end - start) < MAX_MACHINES_PER_CHUNK {
+            let machine_weight = estimate_machine_bytes(&machines[end]);
+            if end > start && weight.saturating_add(machine_weight) > target_weight {
+                break;
+            }
+            weight = weight.saturating_add(machine_weight);
+            end += 1;
+            if weight >= target_weight {
+                break;
+            }
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
 }
 
 fn estimate_module_bytes(module: &TerminalModule) -> usize {
@@ -294,9 +336,102 @@ fn estimate_module_bytes(module: &TerminalModule) -> usize {
     let machine_bytes: usize = module.machines.iter().fold(0usize, |total, machine| {
         total.saturating_add(estimate_machine_bytes(machine))
     });
+    let metadata_bytes = 0usize
+        .saturating_add(module.types.structural_types.len().saturating_mul(96))
+        .saturating_add(module.types.structural_domains.len().saturating_mul(48))
+        .saturating_add(
+            module
+                .types
+                .structural_qualification_changes
+                .len()
+                .saturating_mul(48),
+        )
+        .saturating_add(module.interfaces.services.len().saturating_mul(32))
+        .saturating_add(
+            module
+                .interfaces
+                .boundary_machines
+                .len()
+                .saturating_mul(160),
+        )
+        .saturating_add(
+            module
+                .interfaces
+                .calling_signatures
+                .len()
+                .saturating_mul(64),
+        )
+        .saturating_add(
+            module
+                .interfaces
+                .calling_abi_signatures
+                .len()
+                .saturating_mul(64),
+        )
+        .saturating_add(
+            module
+                .scalars
+                .folded_constants
+                .dependencies
+                .len()
+                .saturating_mul(48),
+        )
+        .saturating_add(
+            module
+                .execution
+                .declaration_contracts
+                .len()
+                .saturating_mul(192),
+        )
+        .saturating_add(
+            module
+                .execution
+                .suspension_call_plans
+                .len()
+                .saturating_mul(96),
+        )
+        .saturating_add(module.proofs.theorem_parameters.len().saturating_mul(64))
+        .saturating_add(module.proofs.theorem_applications.len().saturating_mul(64))
+        .saturating_add(module.proofs.theorem_citations.len().saturating_mul(64))
+        .saturating_add(
+            module
+                .proofs
+                .proposition_declarations
+                .len()
+                .saturating_mul(96),
+        )
+        .saturating_add(
+            module
+                .proofs
+                .proposition_applications
+                .len()
+                .saturating_mul(64),
+        )
+        .saturating_add(module.proofs.evidence_terms.len().saturating_mul(64))
+        .saturating_add(
+            module
+                .proofs
+                .scalar_block_invariants
+                .len()
+                .saturating_mul(96),
+        )
+        .saturating_add(
+            module
+                .proofs
+                .operation_crash_contracts
+                .len()
+                .saturating_mul(64),
+        )
+        .saturating_add(
+            module
+                .layouts
+                .target_layout_applications
+                .len()
+                .saturating_mul(64),
+        );
     256usize
         .saturating_add(identity_bytes)
-        .saturating_add(module.types.structural_types.len().saturating_mul(64))
+        .saturating_add(metadata_bytes)
         .saturating_add(machine_bytes)
 }
 
@@ -310,10 +445,11 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
         if workers > 1 && values.len() >= 16 {
             use worker_budget::prelude::*;
             writer.len("list", values.len())?;
-            let chunk_size = (values.len() / (workers * 4)).clamp(16, 256);
-            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = values
-                .par_chunks(chunk_size)
-                .map(|chunk| {
+            let ranges = weighted_machine_ranges(values, workers);
+            let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = ranges
+                .into_par_iter()
+                .map(|range| {
+                    let chunk = &values[range];
                     let capacity: usize = chunk.iter().fold(0usize, |total, machine| {
                         total.saturating_add(estimate_machine_bytes(machine))
                     });

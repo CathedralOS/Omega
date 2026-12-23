@@ -55,32 +55,570 @@ impl ClosedSynchronization {
     pub fn inspect(module: &TerminalModule) -> Self {
         let root = preparation_root(module);
         let inventory = HardwareInventory::inspect(module, Admission::Native);
-        let native = inventory.review(module, module.entry, Admission::Native);
-        let preparation = inventory.review(module, root, Admission::Preparation);
+        let same_root = root == module.entry;
+        let workers = worker_budget::current_workers();
+        if workers <= 1 || module.machines.len() < 16 {
+            let native = inventory.review(module, module.entry, Admission::Native);
+            let preparation = inventory.review(module, root, Admission::Preparation);
+            let mut result = Self::default();
+            visit(module, |machine, row| {
+                if row == SynchronizationRow::Other(0) {
+                    result.report.rows += 1;
+                    return;
+                }
+                result.report.observe(row.tag());
+                result.native = result.native.or_else(|| native(machine, row));
+                if same_root {
+                    result.preparation = result.preparation.or_else(|| preparation(machine, row));
+                }
+            });
+            if !same_root {
+                result.preparation = first_rejection(module, root, false, preparation);
+            }
+            return result;
+        }
+
+        use worker_budget::prelude::*;
+        let caller = matches!(module.entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
+        let transfer = std::sync::OnceLock::new();
+        let get_transfer = || *transfer.get_or_init(|| caller || transfers::direct(module, &[]));
+        let portable = std::sync::OnceLock::new();
+        let get_portable = || *portable.get_or_init(|| transfers::portable_provider_calls(module));
+        let dormant_crossings = std::sync::OnceLock::new();
+        let get_dormant = || {
+            *dormant_crossings
+                .get_or_init(|| transfers::dormant_portable_provider_calls(module, module.entry))
+        };
+        let native_providers =
+            BoundaryProviderIndex::new(module, Admission::Native, inventory.interrupts);
+        let prep_providers = (!same_root).then(|| {
+            BoundaryProviderIndex::new(module, Admission::Preparation, inventory.interrupts)
+        });
+
+        let local = {
+            let descriptors = &module.execution.callables.descriptors;
+            if descriptors.is_empty() {
+                false
+            } else {
+                let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
+                if !ids.is_sorted() {
+                    ids.sort_unstable();
+                }
+                descriptors
+                    .iter()
+                    .all(|d| ids.binary_search(&d.machine).is_ok())
+            }
+        };
+
         let mut result = Self::default();
-        visit(module, |machine, row| {
-            // `SynchronizationRow::Other(0)` always has tag 0 and is always accepted
-            // by `HardwareInventory::review`, so skip both reviewer closures on the common path.
+        let mut observe_global = |row: SynchronizationRow| {
             if row == SynchronizationRow::Other(0) {
                 result.report.rows += 1;
                 return;
             }
-            result.report.observe(row.tag());
-            result.native = result.native.or_else(|| native(machine, row));
-            if root == module.entry {
-                result.preparation = result.preparation.or_else(|| preparation(machine, row));
+            let tag = row.tag();
+            result.report.observe(tag);
+            if result.native.is_none()
+                && !review_sync_row(
+                    module,
+                    caller,
+                    None,
+                    row,
+                    inventory.interrupts,
+                    CallbackReview::Inventory(inventory.callbacks),
+                    true,
+                    Admission::Native,
+                    &native_providers,
+                    get_portable,
+                    get_dormant,
+                )
+            {
+                result.native = Some((0, tag));
             }
-        });
-        // Entryless components use a representative machine for preparation.
-        // Their published inventory still describes the absent default entry.
-        if root != module.entry {
-            result.preparation = first_rejection(module, root, false, preparation);
+            if same_root
+                && result.preparation.is_none()
+                && !review_sync_row(
+                    module,
+                    caller,
+                    None,
+                    row,
+                    inventory.interrupts,
+                    CallbackReview::Inventory(inventory.callbacks),
+                    true,
+                    Admission::Preparation,
+                    &native_providers,
+                    get_portable,
+                    get_dormant,
+                )
+            {
+                result.preparation = Some((0, tag));
+            }
+        };
+        emit_global_rows(
+            module,
+            module.entry,
+            false,
+            caller,
+            get_transfer,
+            &mut observe_global,
+        );
+
+        let ranges = weighted_sync_machine_ranges(&module.machines, workers);
+        let chunks: Vec<(
+            usize,
+            usize,
+            Option<(usize, u8)>,
+            Option<(u64, u8)>,
+            Option<(u64, u8)>,
+        )> = ranges
+            .into_par_iter()
+            .map(|range| {
+                let mut rows = 0usize;
+                let mut obligations = 0usize;
+                let mut first: Option<(usize, u8)> = None;
+                let mut native_reject: Option<(u64, u8)> = None;
+                let mut prep_reject: Option<(u64, u8)> = None;
+                for machine in &module.machines[range] {
+                    emit_machine_rows(
+                        module,
+                        machine,
+                        false,
+                        false,
+                        || local,
+                        get_transfer,
+                        &mut |owner, row| {
+                            rows += 1;
+                            if row == SynchronizationRow::Other(0) {
+                                return;
+                            }
+                            let tag = row.tag();
+                            obligations += 1;
+                            if first.is_none() {
+                                first = Some((rows, tag));
+                            }
+                            if native_reject.is_none()
+                                && !review_sync_row(
+                                    module,
+                                    caller,
+                                    Some(owner),
+                                    row,
+                                    inventory.interrupts,
+                                    CallbackReview::Inventory(inventory.callbacks),
+                                    true,
+                                    Admission::Native,
+                                    &native_providers,
+                                    get_portable,
+                                    get_dormant,
+                                )
+                            {
+                                native_reject = Some((owner.id.get(), tag));
+                            }
+                            if same_root
+                                && prep_reject.is_none()
+                                && !review_sync_row(
+                                    module,
+                                    caller,
+                                    Some(owner),
+                                    row,
+                                    inventory.interrupts,
+                                    CallbackReview::Inventory(inventory.callbacks),
+                                    true,
+                                    Admission::Preparation,
+                                    &native_providers,
+                                    get_portable,
+                                    get_dormant,
+                                )
+                            {
+                                prep_reject = Some((owner.id.get(), tag));
+                            }
+                        },
+                    );
+                }
+                (rows, obligations, first, native_reject, prep_reject)
+            })
+            .collect();
+
+        for (rows, obligations, first, native_reject, prep_reject) in chunks {
+            let offset = result.report.rows;
+            result.report.rows += rows;
+            result.report.obligations += obligations;
+            if result.report.first.is_none()
+                && let Some((local_row, tag)) = first
+            {
+                result.report.first = Some((offset + local_row, tag));
+            }
+            if result.native.is_none() {
+                result.native = native_reject;
+            }
+            if same_root && result.preparation.is_none() {
+                result.preparation = prep_reject;
+            }
+        }
+        if !same_root {
+            let providers = prep_providers.expect("initialized when root != entry");
+            let prep_caller = matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
+            let prep_portable = std::sync::OnceLock::new();
+            let get_prep_portable =
+                || *prep_portable.get_or_init(|| transfers::portable_provider_calls(module));
+            let prep_dormant = std::sync::OnceLock::new();
+            let get_prep_dormant = || {
+                *prep_dormant
+                    .get_or_init(|| transfers::dormant_portable_provider_calls(module, root))
+            };
+            result.preparation = first_rejection(module, root, false, |machine, row| {
+                if row == SynchronizationRow::Other(0) {
+                    return None;
+                }
+                (!review_sync_row(
+                    module,
+                    prep_caller,
+                    machine,
+                    row,
+                    inventory.interrupts,
+                    CallbackReview::Inventory(inventory.callbacks),
+                    true,
+                    Admission::Preparation,
+                    &providers,
+                    get_prep_portable,
+                    get_prep_dormant,
+                ))
+                .then(|| (machine.map_or(0, |body| body.id.get()), row.tag()))
+            });
         }
         result
     }
 
     pub fn admit_preparation(&self) -> Result<(), String> {
         admission_result(self.preparation)
+    }
+}
+
+fn weighted_sync_machine_ranges(
+    machines: &[terminal_psi::TerminalMachine],
+    workers: usize,
+) -> Vec<std::ops::Range<usize>> {
+    const MAX_MACHINES_PER_CHUNK: usize = 256;
+    if machines.is_empty() {
+        return Vec::new();
+    }
+    let machine_weight = |machine: &terminal_psi::TerminalMachine| -> usize {
+        let ops: usize = machine
+            .blocks
+            .iter()
+            .map(|block| block.operations.len())
+            .sum();
+        1usize
+            .saturating_add(machine.blocks.len())
+            .saturating_add(ops)
+    };
+    let target_chunks = workers.saturating_mul(4).clamp(1, machines.len());
+    let total_weight: usize = machines.iter().map(machine_weight).sum();
+    let target_weight = total_weight.div_ceil(target_chunks).max(1);
+    let mut ranges = Vec::with_capacity(target_chunks + 4);
+    let mut start = 0usize;
+    while start < machines.len() {
+        let mut end = start;
+        let mut weight = 0usize;
+        while end < machines.len() && (end - start) < MAX_MACHINES_PER_CHUNK {
+            let item = machine_weight(&machines[end]);
+            if end > start && weight.saturating_add(item) > target_weight {
+                break;
+            }
+            weight = weight.saturating_add(item);
+            end += 1;
+            if weight >= target_weight {
+                break;
+            }
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges
+}
+
+/// Flat read-only index for `local_provider_choice` avoiding O(N^2) linear
+/// scans over `provider_candidates` and `boundary_machines`.
+struct BoundaryProviderIndex {
+    candidates_sorted: bool,
+    boundary_ids_sorted: bool,
+    admission: Admission,
+    interrupts: bool,
+    verdicts: std::sync::Arc<[std::sync::atomic::AtomicU8]>, // 0 = unchecked, 1 = false, 2 = true.
+    service_offsets: std::sync::Arc<[u32]>,
+    service_boundaries: std::sync::Arc<[u32]>,
+    max_service_id: u64,
+}
+
+impl BoundaryProviderIndex {
+    fn new(module: &TerminalModule, admission: Admission, interrupts: bool) -> Self {
+        let boundaries = &module.interfaces.boundary_machines;
+        let candidates_sorted = module
+            .interfaces
+            .provider_candidates
+            .windows(2)
+            .all(|pair| pair[0].boundary <= pair[1].boundary);
+        let boundary_ids_sorted = boundaries.windows(2).all(|pair| pair[0].id < pair[1].id);
+        let max_service_id = module
+            .interfaces
+            .services
+            .iter()
+            .map(|service| service.id.get())
+            .max()
+            .unwrap_or(0);
+        let (service_offsets, service_boundaries) =
+            if boundaries.len() >= 8 && max_service_id > 0 && max_service_id <= 65_536 {
+                let service_slots = max_service_id as usize;
+                let mut counts = vec![0u32; service_slots];
+                for boundary in boundaries {
+                    if let Some(service) = boundary.owning_service {
+                        let raw = service.get() as usize;
+                        if raw >= 1 && raw <= service_slots {
+                            counts[raw - 1] += 1;
+                        }
+                    }
+                }
+                let mut offsets = vec![0u32; service_slots + 1];
+                for index in 0..service_slots {
+                    offsets[index + 1] = offsets[index] + counts[index];
+                }
+                let mut write = offsets[..service_slots].to_vec();
+                let mut children = vec![0u32; offsets[service_slots] as usize];
+                for (boundary_index, boundary) in boundaries.iter().enumerate() {
+                    if let Some(service) = boundary.owning_service {
+                        let raw = service.get() as usize;
+                        if raw >= 1 && raw <= service_slots {
+                            let slot = write[raw - 1] as usize;
+                            children[slot] = boundary_index as u32;
+                            write[raw - 1] += 1;
+                        }
+                    }
+                }
+                (offsets.into(), children.into())
+            } else {
+                (std::sync::Arc::from([]), std::sync::Arc::from([]))
+            };
+        let verdicts = (0..boundaries.len())
+            .map(|_| std::sync::atomic::AtomicU8::new(0))
+            .collect::<Vec<_>>()
+            .into();
+        Self {
+            candidates_sorted,
+            boundary_ids_sorted,
+            admission,
+            interrupts,
+            verdicts,
+            service_offsets,
+            service_boundaries,
+            max_service_id,
+        }
+    }
+
+    fn boundary_slot(&self, module: &TerminalModule, id: BoundaryMachineId) -> Option<usize> {
+        let boundaries = &module.interfaces.boundary_machines;
+        if self.boundary_ids_sorted {
+            boundaries.binary_search_by_key(&id, |row| row.id).ok()
+        } else {
+            boundaries.iter().position(|row| row.id == id)
+        }
+    }
+
+    fn has_local_candidate(&self, module: &TerminalModule, id: BoundaryMachineId) -> bool {
+        let candidates = &module.interfaces.provider_candidates;
+        let slice = if self.candidates_sorted {
+            let start = candidates.partition_point(|candidate| candidate.boundary < id);
+            let end =
+                start + candidates[start..].partition_point(|candidate| candidate.boundary == id);
+            &candidates[start..end]
+        } else {
+            candidates.as_slice()
+        };
+        let mut found = false;
+        for candidate in slice {
+            if candidate.boundary == id {
+                if module.machine(candidate.candidate).is_none() {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
+    fn check(&self, module: &TerminalModule, id: BoundaryMachineId) -> bool {
+        use std::sync::atomic::Ordering;
+        let Some(slot) = self.boundary_slot(module, id) else {
+            return false;
+        };
+        match self.verdicts[slot].load(Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+        let mut visited = Vec::new();
+        let mut visiting = Vec::new();
+        let ok = self.visit_entry(module, slot, &mut visited, &mut visiting);
+        self.verdicts[slot].store(if ok { 2 } else { 1 }, Ordering::Relaxed);
+        ok
+    }
+
+    fn local_ok(
+        &self,
+        module: &TerminalModule,
+        requirement: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> bool {
+        use terminal_semantics::descriptor_results::{
+            selected_checked_provider_bodies, selected_checked_provider_body,
+        };
+        if requirement.published_synchronous_entries.is_empty() {
+            return false;
+        }
+        if self.interrupts
+            && module
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .any(|r| {
+                    r.registrar_boundary == requirement.id
+                        && selected_checked_provider_body(module, requirement) == Some(r.machine)
+                        && module
+                            .boundary_machine(r.installer)
+                            .is_some_and(|installer| {
+                                installer.published_synchronous_entries
+                                    == requirement.published_synchronous_entries
+                            })
+                })
+        {
+            return true;
+        }
+        if self.admission == Admission::Native {
+            return selected_checked_provider_bodies(module, requirement)
+                .is_some_and(|bodies| !bodies.is_empty());
+        }
+        self.has_local_candidate(module, requirement.id)
+            && matches!(
+                requirement
+                    .declaration
+                    .as_ref()
+                    .map(|callable| &callable.execution),
+                Some(terminal_psi::CheckedBoundaryExecution::Provider)
+            )
+    }
+
+    fn visit_entry(
+        &self,
+        module: &TerminalModule,
+        slot: usize,
+        visited: &mut Vec<usize>,
+        visiting: &mut Vec<usize>,
+    ) -> bool {
+        use std::sync::atomic::Ordering;
+        match self.verdicts[slot].load(Ordering::Relaxed) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+        if visited.contains(&slot) {
+            return true;
+        }
+        let requirement = &module.interfaces.boundary_machines[slot];
+        if visiting.contains(&slot) || !self.local_ok(module, requirement) {
+            return false;
+        }
+        visiting.push(slot);
+        let boundaries = &module.interfaces.boundary_machines;
+        let ok = requirement
+            .published_synchronous_entries
+            .iter()
+            .all(|&service| {
+                if module.service(service).is_none() {
+                    return false;
+                }
+                if !self.service_offsets.is_empty() {
+                    let raw = service.get();
+                    if raw >= 1 && raw <= self.max_service_id {
+                        let start = self.service_offsets[raw as usize - 1] as usize;
+                        let end = self.service_offsets[raw as usize] as usize;
+                        return self.service_boundaries[start..end].iter().all(|&child| {
+                            self.visit_entry(module, child as usize, visited, visiting)
+                        });
+                    }
+                    return true;
+                }
+                boundaries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, child)| child.owning_service == Some(service))
+                    .all(|(child_slot, _)| self.visit_entry(module, child_slot, visited, visiting))
+            });
+        visiting.pop();
+        if ok {
+            visited.push(slot);
+        }
+        ok
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn review_sync_row(
+    module: &TerminalModule,
+    caller: bool,
+    machine: Option<&terminal_psi::TerminalMachine>,
+    row: SynchronizationRow,
+    interrupts: bool,
+    callbacks: CallbackReview,
+    checked_fences: bool,
+    admission: Admission,
+    providers: &BoundaryProviderIndex,
+    portable: impl FnOnce() -> bool,
+    dormant_crossings: impl FnOnce() -> bool,
+) -> bool {
+    match row {
+        SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
+        SynchronizationRow::BoundaryCall(id) => {
+            reviewed_boundary(module, id, interrupts)
+                || providers.check(module, id)
+                || (admission != Admission::Native && open_service_contract(module, id))
+                || (module.activation_operation(id).is_some() && portable())
+                || (module.activation_operation(id).is_some() && caller)
+        }
+        SynchronizationRow::Other(152)
+            if interrupts || matches!(callbacks, CallbackReview::Inventory(true)) =>
+        {
+            true
+        }
+        SynchronizationRow::Other(153) if interrupts => true,
+        SynchronizationRow::Fence(_) => {
+            checked_fences
+                && machine.is_some_and(|body| {
+                    body.declaration.as_ref().is_some_and(|declaration| {
+                        declaration.contract != [0; 32]
+                            && module
+                                .identities
+                                .text(declaration.semantic_declaration)
+                                .is_some_and(|name| !name.is_empty())
+                            && module
+                                .execution
+                                .callables
+                                .machine_envelope(body.id)
+                                .is_some_and(|envelope| {
+                                    envelope.blocks == declaration.published_may_block
+                                        && envelope.suspends == declaration.published_may_suspend
+                                        && envelope.service_reach == body.published_service_ceiling
+                                })
+                    })
+                })
+        }
+        SynchronizationRow::Other(_)
+        | SynchronizationRow::AddressBorrow
+        | SynchronizationRow::MutabilityUpgrade
+        | SynchronizationRow::MayBlock
+        | SynchronizationRow::CallerTransfer
+        | SynchronizationRow::Atomic(_)
+        | SynchronizationRow::CatalogCall => {
+            reviewed_for_publication(row)
+                || (matches!(row, SynchronizationRow::Other(121 | 122)) && portable())
+                || (row == SynchronizationRow::Other(121) && dormant_crossings())
+        }
     }
 }
 
@@ -1358,7 +1896,50 @@ fn visit_inventory(
     mut record: impl FnMut(Option<&terminal_psi::TerminalMachine>, SynchronizationRow),
 ) {
     let closure = std::cell::LazyCell::new(|| serial_closure(module, entry));
-    let mut emit = |row| record(None, row);
+    let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
+    // Ordinary modules without claims or suspension rows need no second walk.
+    let transfer = std::cell::LazyCell::new(|| caller || transfers::direct(module, &[]));
+    emit_global_rows(
+        module,
+        entry,
+        serial && closure.is_some(),
+        caller,
+        || *transfer,
+        &mut |row| record(None, row),
+    );
+    // Compute the catalog obligation once, and only for modules with
+    // indirect calls. Every possible descriptor must select a local body.
+    let local = std::cell::LazyCell::new(|| {
+        let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
+        ids.sort_unstable();
+        let descriptors = &module.execution.callables.descriptors;
+        !descriptors.is_empty()
+            && descriptors
+                .iter()
+                .all(|d| ids.binary_search(&d.machine).is_ok())
+    });
+    for (index, machine) in module.machines.iter().enumerate() {
+        let dormant = serial && closure.as_ref().is_some_and(|seen| !seen[index]);
+        emit_machine_rows(
+            module,
+            machine,
+            serial,
+            dormant,
+            || *local,
+            || *transfer,
+            &mut |owner, row| record(Some(owner), row),
+        );
+    }
+}
+
+fn emit_global_rows(
+    module: &TerminalModule,
+    entry: Option<TargetMachineCallable>,
+    dormant_serial_closure: bool,
+    caller: bool,
+    transfer: impl FnOnce() -> bool,
+    emit: &mut impl FnMut(SynchronizationRow),
+) {
     use SynchronizationRow::*;
     let execution = &module.execution;
     let interfaces = &module.interfaces;
@@ -1367,89 +1948,86 @@ fn visit_inventory(
         Some(TargetMachineCallable::Machine(id)) if module.machines.iter().any(|m| m.id == id) => {}
         _ => emit(Other(255)),
     }
-    let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
-    // Ordinary modules without claims or suspension rows need no second walk.
-    let transfer = std::cell::LazyCell::new(|| caller || transfers::direct(module, &[]));
     if !caller && !execution.task_activation_demands.is_empty() {
         emit(Other(122));
     }
     if (execution.suspension_call_plan_count != 0
         || !execution.suspension_call_sites.is_empty()
         || !execution.suspension_call_plans.is_empty())
-        && !*transfer
+        && !transfer()
     {
         emit(Other(121));
     }
     if (!interfaces.callback_applications.is_empty() || has_registrar(module))
-        && (!serial || closure.is_none())
+        && !dormant_serial_closure
     {
         emit(Other(152));
     }
     if !interfaces.installed_interrupt_registrations.is_empty() {
         emit(Other(153));
     }
-    // Compute the catalog obligation once, and only for modules with
-    // indirect calls. Every possible descriptor must select a local body.
-    let local = std::cell::LazyCell::new(|| {
-        let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
-        ids.sort_unstable();
-        let descriptors = &execution.callables.descriptors;
-        !descriptors.is_empty()
-            && descriptors
-                .iter()
-                .all(|d| ids.binary_search(&d.machine).is_ok())
-    });
-    for (index, machine) in module.machines.iter().enumerate() {
-        let mut emit = |row| record(Some(machine), row);
-        if machine.blocks.is_empty() {
-            emit(Other(255));
-        }
-        for block in &machine.blocks {
-            for op in &block.operations {
-                let row = match operation(&op.kind) {
-                    // The interpreter checks the installed processor, flags and
-                    // private ordering model before entry. AtomicFence remains
-                    // a separate synchronization obligation.
-                    Other(141) if serial && modeled_processor_effect(machine, op) => Other(0),
-                    // Psi treats pause and prefetch as unit-valued hints. Only
-                    // discharge dormant hints, never a reached hardware row.
-                    Other(141)
-                        if serial
-                            && matches!(
-                                op.kind,
-                                OperationKind::RegisterAccess {
-                                    service: None,
-                                    event: terminal_psi::RegisterAccessEvent::CpuPause
-                                        | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
-                                }
-                            )
-                            && op.result == terminal_psi::OperationResult::Unit
-                            && closure.as_ref().is_some_and(|seen| !seen[index]) =>
-                    {
-                        Other(0)
-                    }
-                    Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
-                    Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
-                    row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock
-                    | CallerTransfer | Atomic(_) | Fence(_) | CatalogCall
-                    | BoundaryCall(_) | ProcessExit(_)) => row,
-                };
-                emit(if matches!(row, Other(125 | 126)) && *transfer {
+}
+
+fn emit_machine_rows<'a>(
+    module: &'a TerminalModule,
+    machine: &'a terminal_psi::TerminalMachine,
+    serial: bool,
+    dormant: bool,
+    local: impl Fn() -> bool,
+    transfer: impl Fn() -> bool,
+    record: &mut impl FnMut(&'a terminal_psi::TerminalMachine, SynchronizationRow),
+) {
+    use SynchronizationRow::*;
+    if machine.blocks.is_empty() {
+        record(machine, Other(255));
+    }
+    for block in &machine.blocks {
+        for op in &block.operations {
+            let row = match operation(&op.kind) {
+                Other(141) if serial && modeled_processor_effect(machine, op) => Other(0),
+                Other(141)
+                    if dormant
+                        && matches!(
+                            op.kind,
+                            OperationKind::RegisterAccess {
+                                service: None,
+                                event: terminal_psi::RegisterAccessEvent::CpuPause
+                                    | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
+                            }
+                        )
+                        && op.result == terminal_psi::OperationResult::Unit =>
+                {
+                    Other(0)
+                }
+                Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
+                Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
+                row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock | CallerTransfer
+                | Atomic(_) | Fence(_) | CatalogCall | BoundaryCall(_) | ProcessExit(_)) => row,
+            };
+            record(
+                machine,
+                if matches!(row, Other(125 | 126)) && transfer() {
                     CallerTransfer
-                } else if row == CatalogCall && !*local {
+                } else if row == CatalogCall && !local() {
                     Other(111)
                 } else {
                     row
-                });
-                if op.suspension_crossing.is_some() {
-                    emit(if *transfer {
+                },
+            );
+            if op.suspension_crossing.is_some() {
+                record(
+                    machine,
+                    if transfer() {
                         CallerTransfer
                     } else {
                         Other(121)
-                    });
-                }
+                    },
+                );
             }
-            emit(match block.terminator {
+        }
+        record(
+            machine,
+            match block.terminator {
                 Terminator::ExternalCompletion {
                     boundary,
                     kind: ExternalCompletionKind::ProcessExit,
@@ -1465,30 +2043,29 @@ fn visit_inventory(
                 | Terminator::ReturnUnit { .. }
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. } => Other(0),
-            });
-            // Ordinary assembly edges carry register constraints on a checked Psi
-            // transition. Only a hardware entry exit leaves the interpreter model.
-            if let Some(exit) = &block.assembly_exit {
-                use terminal_psi::AssemblyExitConstraint;
-                match exit {
-                    AssemblyExitConstraint::Adjacent { .. }
-                    | AssemblyExitConstraint::ScalarReturn(_) => emit(Other(0)),
-                    AssemblyExitConstraint::HardwareEntryExit(_) => emit(Other(142)),
-                }
+            },
+        );
+        if let Some(exit) = &block.assembly_exit {
+            use terminal_psi::AssemblyExitConstraint;
+            match exit {
+                AssemblyExitConstraint::Adjacent { .. }
+                | AssemblyExitConstraint::ScalarReturn(_) => record(machine, Other(0)),
+                AssemblyExitConstraint::HardwareEntryExit(_) => record(machine, Other(142)),
             }
         }
-        if machine.published_may_suspend
-            || machine.declared_must_block
-            || machine.declared_must_suspend
-        {
-            emit(if *transfer {
+    }
+    if machine.published_may_suspend || machine.declared_must_block || machine.declared_must_suspend
+    {
+        record(
+            machine,
+            if transfer() {
                 CallerTransfer
             } else {
                 Other(121)
-            });
-        } else if machine.published_may_block {
-            emit(MayBlock);
-        }
+            },
+        );
+    } else if machine.published_may_block {
+        record(machine, MayBlock);
     }
 }
 
