@@ -815,7 +815,7 @@ pub(crate) struct Reaching {
     // whole-aggregate checks can revisit that same row via every back edge.
     // Keep only completed results from this query, separated by remaining
     // shortcut depth. The ordinary leaf walk still decides at the limit.
-    pub(super) partial_writes: std::collections::BTreeMap<(usize, u8), bool>,
+    pub(super) partial_writes: Vec<((usize, u8), bool)>,
     pub(super) partial_write_depth: u8, // Caps recursive whole-array partial-write checks at 8 levels.
     pub(super) crossed_entries: CrossedEntries,
     // Entries whose current selector evaluations justify a reaching store.

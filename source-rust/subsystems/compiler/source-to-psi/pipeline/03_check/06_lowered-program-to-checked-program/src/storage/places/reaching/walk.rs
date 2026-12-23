@@ -814,7 +814,11 @@ impl<'a> Storage<'a> {
             | Stored::Case(_) => Ok(true),
             Stored::Moved(source) => {
                 let key = (log_index, trace.partial_write_depth);
-                if let Some(&preserved) = trace.partial_writes.get(&key) {
+                if let Some(&(_, preserved)) = trace
+                    .partial_writes
+                    .iter()
+                    .find(|(existing, _)| *existing == key)
+                {
                     return Ok(preserved);
                 }
                 let before = (row.block, row.position - 1);
@@ -855,7 +859,15 @@ impl<'a> Storage<'a> {
                         )? == Reached::Unestablished)
                     },
                 )?;
-                trace.partial_writes.insert(key, !missing);
+                if let Some((_, existing)) = trace
+                    .partial_writes
+                    .iter_mut()
+                    .find(|(existing_key, _)| *existing_key == key)
+                {
+                    *existing = !missing;
+                } else {
+                    trace.partial_writes.push((key, !missing));
+                }
                 Ok(!missing)
             }
             Stored::Vacated
