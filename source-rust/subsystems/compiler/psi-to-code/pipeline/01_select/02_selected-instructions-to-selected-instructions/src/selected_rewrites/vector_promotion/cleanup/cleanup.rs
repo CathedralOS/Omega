@@ -2244,6 +2244,48 @@ fn disjoint_frame_range(
             || u64::from(write_offset) + u64::from(write_width) <= u64::from(load_offset))
 }
 
+#[derive(Default)]
+pub(super) struct DceScratch {
+    reg_class_table: Vec<Option<RegisterClassId>>,
+    scalar_type_table: Vec<Option<ScalarType>>,
+    source_value_table: Vec<Option<semantic_vocabulary::ValueId>>,
+    hard_fixed_vregs: Vec<bool>,
+    def_counts: Vec<u8>,
+    copy_source_vregs: Vec<bool>,
+    fixed_entry_vregs: Vec<bool>,
+    vreg_to_prot_slot: Vec<usize>,
+    block_id_to_idx: Vec<usize>,
+    plain_reads: StampMap<bool>,
+    obligation_read_insts: StampSet,
+    write_place_pairs: Vec<(SelectedInstructionId, semantic_vocabulary::PlaceId)>,
+    vreg_single_block: StampMap<usize>,
+    frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)>,
+    cse_removable_loads: StampSet,
+    copy_map: StampMap<VirtualRegisterId>,
+    float_to_bits_src: StampMap<(VirtualRegisterId, bool)>,
+    ext_source: StampMap<(VirtualRegisterId, u8)>,
+    known_frame_loads: FlatMap<(FrameStorageSlotId, u32, u8), VirtualRegisterId>,
+    known_ptr_loads: FlatMap<(VirtualRegisterId, u32, u8), VirtualRegisterId>,
+    known_view_loads: FlatMap<(semantic_vocabulary::PlaceId, u32), VirtualRegisterId>,
+    known_byte_view_addrs: FlatMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
+    protected_origin_insts: StampSet,
+    last_use_in_block: StampMap<usize>,
+    defined_in_block: StampSet,
+    used: StampSet,
+    const_u64: StampMap<usize>,
+    protected_ids: Vec<VirtualRegisterId>,
+    prot_succ_offsets: Vec<usize>,
+    prot_succ_targets: Vec<usize>,
+    prot_worklist: Vec<usize>,
+    prot_in_worklist: Vec<bool>,
+    block_params: Vec<u64>,
+    protected_use_before_def: Vec<u64>,
+    protected_def: Vec<u64>,
+    protected_live_in: Vec<u64>,
+    protected_live_out: Vec<u64>,
+}
+
+#[cfg(test)]
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -2252,7 +2294,8 @@ pub(super) fn dce_and_copy_prop(
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
 ) -> bool {
-    dce_and_copy_prop_with_policy(
+    let mut scratch = DceScratch::default();
+    dce_and_copy_prop_with_scratch(
         function,
         slot_sizes,
         non_escaping_slots,
@@ -2260,6 +2303,7 @@ pub(super) fn dce_and_copy_prop(
         is_multi_def,
         is_folded_ext_load,
         true,
+        &mut scratch,
     )
 }
 
@@ -2272,6 +2316,30 @@ pub(super) fn dce_and_copy_prop_with_policy(
     is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
     allow_store_forwarding: bool,
 ) -> bool {
+    let mut scratch = DceScratch::default();
+    dce_and_copy_prop_with_scratch(
+        function,
+        slot_sizes,
+        non_escaping_slots,
+        structural_edge_read_slots,
+        is_multi_def,
+        is_folded_ext_load,
+        allow_store_forwarding,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dce_and_copy_prop_with_scratch(
+    function: &mut SelectedFunction,
+    slot_sizes: &SlotMap<usize>,
+    non_escaping_slots: &FlatSet<LocalStorageSlotId>,
+    structural_edge_read_slots: &FlatMap<usize, FlatSet<LocalStorageSlotId>>,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    is_folded_ext_load: impl Fn(SelectedInstructionId) -> bool,
+    allow_store_forwarding: bool,
+    scratch: &mut DceScratch,
+) -> bool {
     let max_vreg = function
         .virtual_registers
         .iter()
@@ -2279,9 +2347,15 @@ pub(super) fn dce_and_copy_prop_with_policy(
         .max()
         .unwrap_or(0)
         + 1;
-    let mut reg_class_table = vec![None::<RegisterClassId>; max_vreg];
-    let mut scalar_type_table = vec![None::<ScalarType>; max_vreg];
-    let mut source_value_table = vec![None::<semantic_vocabulary::ValueId>; max_vreg];
+    let reg_class_table = &mut scratch.reg_class_table;
+    reg_class_table.clear();
+    reg_class_table.resize(max_vreg, None);
+    let scalar_type_table = &mut scratch.scalar_type_table;
+    scalar_type_table.clear();
+    scalar_type_table.resize(max_vreg, None);
+    let source_value_table = &mut scratch.source_value_table;
+    source_value_table.clear();
+    source_value_table.resize(max_vreg, None);
     for r in &function.virtual_registers {
         let idx = r.id.0 as usize;
         reg_class_table[idx] = Some(r.class);
@@ -2304,9 +2378,15 @@ pub(super) fn dce_and_copy_prop_with_policy(
         |v: VirtualRegisterId| scalar_type_table.get(v.0 as usize).copied().flatten();
     let source_value_of =
         |v: VirtualRegisterId| source_value_table.get(v.0 as usize).copied().flatten();
-    let mut hard_fixed_vregs = vec![false; max_vreg];
-    let mut def_counts = vec![0u8; max_vreg];
-    let mut copy_source_vregs = vec![false; max_vreg];
+    let hard_fixed_vregs = &mut scratch.hard_fixed_vregs;
+    hard_fixed_vregs.clear();
+    hard_fixed_vregs.resize(max_vreg, false);
+    let def_counts = &mut scratch.def_counts;
+    def_counts.clear();
+    def_counts.resize(max_vreg, 0);
+    let copy_source_vregs = &mut scratch.copy_source_vregs;
+    copy_source_vregs.clear();
+    copy_source_vregs.resize(max_vreg, false);
     let mut has_any_frame_address = false;
     for inst in function.blocks.iter().flat_map(block_instructions) {
         if matches!(
@@ -2342,7 +2422,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
     let is_multi_def = |v: VirtualRegisterId| -> bool {
         is_multi_def(v) || def_counts.get(v.0 as usize).copied().unwrap_or(0) > 1
     };
-    let mut fixed_entry_vregs = hard_fixed_vregs.clone();
+    let fixed_entry_vregs = &mut scratch.fixed_entry_vregs;
+    fixed_entry_vregs.clear();
+    fixed_entry_vregs.extend_from_slice(hard_fixed_vregs);
     for r in &function.virtual_registers {
         if r.entry_fixed_view.is_some() {
             fixed_entry_vregs[r.id.0 as usize] = true;
@@ -2383,14 +2465,16 @@ pub(super) fn dce_and_copy_prop_with_policy(
     // Ordinary place reads can carry work. The dead-load path below transfers
     // that work to a surviving instruction or the block terminator. Exclude
     // any load with an additional kind of memory access (such as a seal).
-    let mut plain_reads = StampMap::new();
+    let plain_reads = &mut scratch.plain_reads;
+    plain_reads.clear();
     for access in &function.memory_accesses {
         *plain_reads.get_or_insert_with(access.instruction.0, || true) &=
             matches!(access.role, SelectedMemoryAccessRole::ReadPlace);
     }
-    let mut obligation_read_insts = StampSet::new();
-    let mut write_place_pairs: Vec<(SelectedInstructionId, semantic_vocabulary::PlaceId)> =
-        Vec::new();
+    let obligation_read_insts = &mut scratch.obligation_read_insts;
+    obligation_read_insts.clear();
+    let write_place_pairs = &mut scratch.write_place_pairs;
+    write_place_pairs.clear();
     for access in &function.memory_accesses {
         if licm::is_obligation_read_role(&access.role) {
             obligation_read_insts.insert(access.instruction.0);
@@ -2411,27 +2495,36 @@ pub(super) fn dce_and_copy_prop_with_policy(
         !write_place_pairs.is_empty() && write_place_pairs.binary_search(&(inst_id, place)).is_ok()
     };
 
-    let mut vreg_single_block: StampMap<usize> = StampMap::new();
-    let mut frame_slot_ptr: StampMap<(FrameStorageSlotId, u32)> = StampMap::new();
-    let mut cse_removable_loads = StampSet::new();
-    let mut copy_map: StampMap<VirtualRegisterId> = StampMap::new();
-    let mut float_to_bits_src: StampMap<(VirtualRegisterId, bool)> = StampMap::new();
-    let mut ext_source: StampMap<(VirtualRegisterId, u8)> = StampMap::new();
-    let mut known_frame_loads: FlatMap<(FrameStorageSlotId, u32, u8), VirtualRegisterId> =
-        FlatMap::new();
-    let mut known_ptr_loads: FlatMap<(VirtualRegisterId, u32, u8), VirtualRegisterId> =
-        FlatMap::new();
-    let mut known_view_loads: FlatMap<(semantic_vocabulary::PlaceId, u32), VirtualRegisterId> =
-        FlatMap::new();
-    let mut known_byte_view_addrs: FlatMap<
-        (VirtualRegisterId, VirtualRegisterId),
-        VirtualRegisterId,
-    > = FlatMap::new();
-    let mut protected_origin_insts = StampSet::new();
-    let mut last_use_in_block: StampMap<usize> = StampMap::new();
-    let mut defined_in_block = StampSet::new();
-    let mut used = StampSet::new();
-    let mut const_u64: StampMap<usize> = StampMap::new();
+    let vreg_single_block = &mut scratch.vreg_single_block;
+    vreg_single_block.clear();
+    let frame_slot_ptr = &mut scratch.frame_slot_ptr;
+    frame_slot_ptr.clear();
+    let cse_removable_loads = &mut scratch.cse_removable_loads;
+    cse_removable_loads.clear();
+    let copy_map = &mut scratch.copy_map;
+    copy_map.clear();
+    let float_to_bits_src = &mut scratch.float_to_bits_src;
+    float_to_bits_src.clear();
+    let ext_source = &mut scratch.ext_source;
+    ext_source.clear();
+    let known_frame_loads = &mut scratch.known_frame_loads;
+    known_frame_loads.clear();
+    let known_ptr_loads = &mut scratch.known_ptr_loads;
+    known_ptr_loads.clear();
+    let known_view_loads = &mut scratch.known_view_loads;
+    known_view_loads.clear();
+    let known_byte_view_addrs = &mut scratch.known_byte_view_addrs;
+    known_byte_view_addrs.clear();
+    let protected_origin_insts = &mut scratch.protected_origin_insts;
+    protected_origin_insts.clear();
+    let last_use_in_block = &mut scratch.last_use_in_block;
+    last_use_in_block.clear();
+    let defined_in_block = &mut scratch.defined_in_block;
+    defined_in_block.clear();
+    let used = &mut scratch.used;
+    used.clear();
+    let const_u64 = &mut scratch.const_u64;
+    const_u64.clear();
 
     let max_block_id = function
         .blocks
@@ -2440,15 +2533,20 @@ pub(super) fn dce_and_copy_prop_with_policy(
         .max()
         .unwrap_or(0)
         + 1;
-    let mut block_id_to_idx = vec![usize::MAX; max_block_id];
+    let block_id_to_idx = &mut scratch.block_id_to_idx;
+    block_id_to_idx.clear();
+    block_id_to_idx.resize(max_block_id, usize::MAX);
     for (i, b) in function.blocks.iter().enumerate() {
         block_id_to_idx[b.id.0 as usize] = i;
     }
     // Only track protected liveness for `fixed_entry && !hard_fixed` vregs that
     // actually appear as the source of a copy instruction; no other register is
     // ever queried against `protected_live_out`.
-    let mut protected_ids: Vec<VirtualRegisterId> = Vec::new();
-    let mut vreg_to_prot_slot = vec![usize::MAX; max_vreg];
+    let protected_ids = &mut scratch.protected_ids;
+    protected_ids.clear();
+    let vreg_to_prot_slot = &mut scratch.vreg_to_prot_slot;
+    vreg_to_prot_slot.clear();
+    vreg_to_prot_slot.resize(max_vreg, usize::MAX);
     for (vid, ((&fe, &hf), &is_copy_src)) in fixed_entry_vregs
         .iter()
         .zip(hard_fixed_vregs.iter())
@@ -2462,8 +2560,10 @@ pub(super) fn dce_and_copy_prop_with_policy(
     }
     let prot_words = protected_ids.len().div_ceil(64);
     let num_blocks = function.blocks.len();
-    let mut prot_succ_offsets: Vec<usize> = Vec::new();
-    let mut prot_succ_targets: Vec<usize> = Vec::new();
+    let prot_succ_offsets = &mut scratch.prot_succ_offsets;
+    prot_succ_offsets.clear();
+    let prot_succ_targets = &mut scratch.prot_succ_targets;
+    prot_succ_targets.clear();
     if prot_words > 0 {
         prot_succ_offsets.reserve(num_blocks + 1);
         for block in &function.blocks {
@@ -2482,30 +2582,40 @@ pub(super) fn dce_and_copy_prop_with_policy(
     }
     let has_protected_liveness = prot_words > 0 && !prot_succ_targets.is_empty();
     let (prot_pred_offsets, prot_pred_targets) = if has_protected_liveness {
-        build_predecessor_csr(num_blocks, &prot_succ_offsets, &prot_succ_targets)
+        build_predecessor_csr(num_blocks, prot_succ_offsets, prot_succ_targets)
     } else {
         (Vec::new(), Vec::new())
     };
-    let mut prot_worklist: Vec<usize> = if has_protected_liveness {
-        Vec::with_capacity(num_blocks)
-    } else {
-        Vec::new()
-    };
-    let mut prot_in_worklist: Vec<bool> = if has_protected_liveness {
-        vec![false; num_blocks]
-    } else {
-        Vec::new()
-    };
+    let prot_worklist = &mut scratch.prot_worklist;
+    prot_worklist.clear();
+    if has_protected_liveness {
+        prot_worklist.reserve(num_blocks);
+    }
+    let prot_in_worklist = &mut scratch.prot_in_worklist;
+    prot_in_worklist.clear();
+    if has_protected_liveness {
+        prot_in_worklist.resize(num_blocks, false);
+    }
     let prot_table_len = if has_protected_liveness {
         num_blocks * prot_words
     } else {
         0
     };
-    let mut block_params = vec![0u64; prot_table_len];
-    let mut protected_use_before_def = vec![0u64; prot_table_len];
-    let mut protected_def = vec![0u64; prot_table_len];
-    let mut protected_live_in = vec![0u64; prot_table_len];
-    let mut protected_live_out = vec![0u64; prot_table_len];
+    let block_params = &mut scratch.block_params;
+    block_params.clear();
+    block_params.resize(prot_table_len, 0);
+    let protected_use_before_def = &mut scratch.protected_use_before_def;
+    protected_use_before_def.clear();
+    protected_use_before_def.resize(prot_table_len, 0);
+    let protected_def = &mut scratch.protected_def;
+    protected_def.clear();
+    protected_def.resize(prot_table_len, 0);
+    let protected_live_in = &mut scratch.protected_live_in;
+    protected_live_in.clear();
+    protected_live_in.resize(prot_table_len, 0);
+    let protected_live_out = &mut scratch.protected_live_out;
+    protected_live_out.clear();
+    protected_live_out.resize(prot_table_len, 0);
 
     // Protect every instruction belonging to a NormalizedForeignCall operation
     // (argument setup, stack restore, scalar/structural result normalization,
@@ -2565,7 +2675,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
         for (b_idx, block) in function.blocks.iter().enumerate() {
             for inst in block_instructions(block) {
                 for op in &inst.operands {
-                    record_vreg_block(&mut vreg_single_block, op.virtual_register, b_idx);
+                    record_vreg_block(vreg_single_block, op.virtual_register, b_idx);
                 }
             }
             for succ in terminator_successors(&block.terminator) {
@@ -2578,7 +2688,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             | EdgeRegister::Case
                             | EdgeRegister::CaseParameter
                     ) {
-                        record_vreg_block(&mut vreg_single_block, register, b_idx);
+                        record_vreg_block(vreg_single_block, register, b_idx);
                     }
                 });
             }
@@ -2850,17 +2960,17 @@ pub(super) fn dce_and_copy_prop_with_policy(
             solve_protected_liveness_worklist(
                 num_blocks,
                 prot_words,
-                &prot_succ_offsets,
-                &prot_succ_targets,
+                prot_succ_offsets,
+                prot_succ_targets,
                 &prot_pred_offsets,
                 &prot_pred_targets,
-                &block_params,
-                &protected_use_before_def,
-                &protected_def,
-                &mut protected_live_in,
-                &mut protected_live_out,
-                &mut prot_worklist,
-                &mut prot_in_worklist,
+                block_params,
+                protected_use_before_def,
+                protected_def,
+                protected_live_in,
+                protected_live_out,
+                prot_worklist,
+                prot_in_worklist,
             );
         }
 
@@ -3491,7 +3601,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
         }
 
         // Compute global Use set across all instructions, terminators, and successor transports.
-        collect_used_vregs_into(function, &mut used);
+        collect_used_vregs_into(function, used);
         // Protect origin instructions of still-used virtual registers so
         // `prune_dead_metadata` never drops a live register whose origin
         // instruction was removed. Once a register is unused, its defining
@@ -3745,25 +3855,25 @@ pub(super) fn dce_and_copy_prop_with_policy(
         if need_dead_store_pass {
             need_dead_store_pass = false;
             if !slot_sizes.is_empty() {
-                collect_const_u64_into(function, is_multi_def, &mut const_u64);
+                collect_const_u64_into(function, is_multi_def, const_u64);
                 if eliminate_dead_local_stores_cfg(
                     function,
                     slot_sizes,
                     non_escaping_slots,
-                    &frame_slot_ptr,
+                    frame_slot_ptr,
                     structural_edge_read_slots,
-                    &const_u64,
-                    &protected_origin_insts,
+                    const_u64,
+                    protected_origin_insts,
                 ) {
                     changed = true;
                 }
                 if eliminate_entry_block_dead_zero_init(
                     function,
                     slot_sizes,
-                    &frame_slot_ptr,
+                    frame_slot_ptr,
                     is_multi_def,
-                    &const_u64,
-                    &protected_origin_insts,
+                    const_u64,
+                    protected_origin_insts,
                 ) {
                     changed = true;
                 }
@@ -3772,7 +3882,7 @@ pub(super) fn dce_and_copy_prop_with_policy(
         if slot_analysis::clear_dead_edge_transfer_structural_bindings(
             function,
             non_escaping_slots,
-            &frame_slot_ptr,
+            frame_slot_ptr,
         ) {
             changed = true;
             need_dead_store_pass = true;

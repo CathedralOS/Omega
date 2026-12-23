@@ -35,16 +35,37 @@ impl<'a> EntryRanges<'a> {
         self.selected
     }
 
+    /// Snapshot only `EntryParameter` descriptors so callers never bump the
+    /// `Arc` strong count of `function.contracts` (which would force CoW clones
+    /// of the entire contract chunk on every mutation).
+    pub(crate) fn snapshot_parameters(
+        function: &SelectedFunction,
+    ) -> (MachineId, Vec<VirtualRegister>) {
+        let params = function
+            .virtual_registers
+            .iter()
+            .filter(|register| {
+                matches!(
+                    register.origin,
+                    VirtualRegisterOrigin::EntryParameter { .. }
+                )
+            })
+            .cloned()
+            .collect();
+        (function.machine, params)
+    }
+
     /// Compaction retains entry parameters in order, but may change their IDs.
     /// Keep only the same ABI word with the same typed source and definition.
     /// Graph construction independently excludes multiply defined registers.
-    pub(crate) fn remap_parameters(
+    pub(crate) fn remap_parameters_from_snapshot(
         self,
-        before: &selected_instructions::SelectedFunctionContracts,
+        before_machine: MachineId,
+        before_params: &[VirtualRegister],
         after: &SelectedFunction,
     ) -> Option<SelectedValueRanges> {
         let selected = self.selected?;
-        if before.machine != after.machine || selected.register_ranges.is_empty() {
+        if before_machine != after.machine || selected.register_ranges.is_empty() {
             return None;
         }
         let parameter = |register: &&VirtualRegister| {
@@ -54,10 +75,8 @@ impl<'a> EntryRanges<'a> {
             )
         };
         let mut retained = Vec::new();
-        for (original, current) in before
-            .virtual_registers
+        for (original, current) in before_params
             .iter()
-            .filter(parameter)
             .zip(after.virtual_registers.iter().filter(parameter))
         {
             if let Some(range) = selected.register_range(original.id) {
@@ -74,6 +93,26 @@ impl<'a> EntryRanges<'a> {
             block_offsets: std::sync::Arc::from([]),
             block_entries: std::sync::Arc::from([]),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remap_parameters(
+        self,
+        before: &selected_instructions::SelectedFunctionContracts,
+        after: &SelectedFunction,
+    ) -> Option<SelectedValueRanges> {
+        let params: Vec<VirtualRegister> = before
+            .virtual_registers
+            .iter()
+            .filter(|register| {
+                matches!(
+                    register.origin,
+                    VirtualRegisterOrigin::EntryParameter { .. }
+                )
+            })
+            .cloned()
+            .collect();
+        self.remap_parameters_from_snapshot(before.machine, &params, after)
     }
 
     pub(crate) fn with_remapped_parameters(
