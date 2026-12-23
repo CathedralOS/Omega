@@ -7,7 +7,7 @@ use package_compilation::PackageCompilationInputs;
 use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::build_execution::BuildSnapshotRequest;
 use package_manager::project::{
-    CheckSubject, OfflineCheckBatch, RootBuildInputs, open_check_subjects,
+    CheckSubject, GraphSubject, OfflineCheckBatch, RootBuildInputs, open_graph_subjects,
 };
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -85,7 +85,7 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
             ..Default::default()
         };
         let prior_reused = batch.as_ref().map_or(0, OfflineCheckBatch::reused_handoffs);
-        let opened: Result<Vec<CheckSubject>, String> = match &mut batch {
+        let opened: Result<Vec<GraphSubject>, String> = match &mut batch {
             Some(active_batch) => active_batch
                 .open(
                     &canonical_entry,
@@ -94,9 +94,40 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
                     inputs,
                     &|_| Ok(()),
                 )
-                .map(Iterator::collect)
+                .map(|iter| {
+                    iter.map(|subject: CheckSubject| GraphSubject {
+                        entry: subject.entry,
+                        targets: subject.products.map(|products| {
+                            let rows = request
+                                .targets
+                                .iter()
+                                .map(|&target| {
+                                    let res = products.settle_rechecks(target).and_then(|_| {
+                                        let product = products.select(target)?;
+                                        let pkg_inputs =
+                                            product.package_inputs().cloned().ok_or_else(|| {
+                                                vec![diagnostics::Diagnostic::error(
+                                                    "no package inputs",
+                                                )]
+                                            })?;
+                                        Ok(package_manager::project::GraphProduct {
+                                            inputs: pkg_inputs,
+                                            dependency_validation: product
+                                                .evaluated()
+                                                .dependency_validation
+                                                .clone(),
+                                        })
+                                    });
+                                    (target, res)
+                                })
+                                .collect();
+                            package_manager::project::ProjectGraph(rows)
+                        }),
+                    })
+                    .collect()
+                })
                 .map_err(format_messages),
-            None => open_check_subjects(
+            None => open_graph_subjects(
                 &canonical_entry,
                 &request.targets,
                 true,
@@ -105,7 +136,6 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
                 inputs,
                 &|_| Ok(()),
             )
-            .map(Iterator::collect)
             .map_err(format_messages),
         };
         let mut reset_batch = false;
@@ -138,61 +168,52 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
                         "SUBJECT_BEGIN\t{entry_index}\t{}",
                         escape_tsv(&subject_display)
                     );
-                    match subject.products {
+                    match subject.targets {
                         Err(errors) => {
                             let reason = format_messages(errors);
                             let _ = writeln!(report_buffer, "SUBJECT_ERR\t{}", escape_tsv(&reason));
                             reset_batch = true;
                         }
-                        Ok(products) => {
+                        Ok(graph) => {
                             for (target_index, &target) in request.targets.iter().enumerate() {
                                 let _ = writeln!(
                                     report_buffer,
                                     "TARGET_BEGIN\t{target_index}\t{}",
                                     target.target_name()
                                 );
-                                if let Err(errors) = products.settle_rechecks(target) {
-                                    let _ = writeln!(
-                                        report_buffer,
-                                        "TARGET_ERR\t{}",
-                                        escape_tsv(&format_messages(errors))
-                                    );
+                                let Some((_, target_result)) =
+                                    graph.0.iter().find(|(profile, _)| *profile == target)
+                                else {
+                                    let _ =
+                                        writeln!(report_buffer, "TARGET_ERR\tmissing target graph");
                                     reset_batch = true;
                                     let _ = writeln!(report_buffer, "TARGET_END");
                                     continue;
-                                }
-                                let product = match products.select(target) {
+                                };
+                                let graph_product = match target_result {
                                     Ok(selected) => selected,
                                     Err(errors) => {
                                         let _ = writeln!(
                                             report_buffer,
                                             "TARGET_ERR\t{}",
-                                            escape_tsv(&format_messages(errors))
+                                            escape_tsv(&format_messages(errors.clone()))
                                         );
                                         reset_batch = true;
                                         let _ = writeln!(report_buffer, "TARGET_END");
                                         continue;
                                     }
                                 };
-                                let Some(package_inputs) = product.package_inputs() else {
-                                    let _ =
-                                        writeln!(report_buffer, "TARGET_ERR\tno package inputs");
-                                    reset_batch = true;
-                                    let _ = writeln!(report_buffer, "TARGET_END");
-                                    continue;
-                                };
                                 emit_closure(
                                     "main",
                                     None,
-                                    package_inputs,
+                                    &graph_product.inputs,
                                     canonical_root.as_deref(),
                                     &mut report_buffer,
                                 );
-                                let validations = &product.evaluated().dependency_validation;
-                                for validation in validations {
+                                for validation in &graph_product.dependency_validation {
                                     emit_closure(
                                         "validation",
-                                        Some((package_inputs, validation.purpose)),
+                                        Some((&graph_product.inputs, validation.purpose)),
                                         &validation.inputs,
                                         canonical_root.as_deref(),
                                         &mut report_buffer,

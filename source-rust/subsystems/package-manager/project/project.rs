@@ -39,7 +39,10 @@ mod successor_inputs;
 mod validation;
 mod workspace_check;
 pub use bundled_store::clear_in_process_bundled_records;
-pub use workspace_check::{CheckSubject, discover_check_root, open_check_subjects};
+pub use workspace_check::{
+    CheckSubject, GraphProduct, GraphSubject, ProjectGraph, discover_check_root,
+    open_check_subjects, open_graph_subjects,
+};
 
 use crate::resolution::source::{
     AcquiredBuildSource, AcquiredWorkspaceBuild, BuildSourceAcquisition, BuildSourceAcquisitions,
@@ -1248,6 +1251,7 @@ pub fn open_products(
 enum OpenPurpose<'a> {
     Product,
     Check(BuildLogSink<'a>, Option<&'a check_handoffs::Handoffs>),
+    Graph(BuildLogSink<'a>, Option<&'a check_handoffs::Handoffs>),
     Member(
         &'a AcquiredBuildSource,
         &'a Arc<crate::resolution::source::LocalWorkspaceMembers>,
@@ -1260,6 +1264,7 @@ enum OpenedRoot {
         ProjectProducts,
         Option<package_compilation::build_declarations::ProjectName>,
     ),
+    Graph(ProjectGraph),
     Catalog(project_build::build_execution::SourceBuildDeclaration),
 }
 
@@ -1267,6 +1272,11 @@ impl OpenedRoot {
     fn into_product(self) -> Result<ProjectProducts, Vec<Diagnostic>> {
         match self {
             Self::Product(products, _) => Ok(products),
+            Self::Graph(_) => Err(vec![
+                Diagnostic::error("a package graph has no compiled Product").with_refusal_kind(
+                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                ),
+            ]),
             Self::Catalog(_) => Err(vec![
                 Diagnostic::error("a workspace catalog has no Product").with_refusal_kind(
                     diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
@@ -1345,7 +1355,9 @@ fn open_products_with_scoped(
 ) -> Result<OpenedRoot, Vec<diagnostics::Diagnostic>> {
     let snapshot = root_inputs.snapshot;
     let alongside = !matches!(purpose, OpenPurpose::Product);
-    let batch = if let OpenPurpose::Check(_, Some(batch)) = purpose
+    let graph_only = matches!(purpose, OpenPurpose::Graph(..));
+    let batch = if let OpenPurpose::Check(_, Some(batch)) | OpenPurpose::Graph(_, Some(batch)) =
+        purpose
         && offline
     {
         Some(batch)
@@ -1441,7 +1453,9 @@ fn open_products_with_scoped(
             keep_live_bundled_builds: true,
             check_log: match purpose {
                 OpenPurpose::Product => None,
-                OpenPurpose::Check(log, _) | OpenPurpose::Member(_, _, log) => Some(log),
+                OpenPurpose::Check(log, _)
+                | OpenPurpose::Graph(log, _)
+                | OpenPurpose::Member(_, _, log) => Some(log),
             },
             root_programs: root_inputs.programs,
             root_network: root_inputs.network,
@@ -1463,7 +1477,7 @@ fn open_products_with_scoped(
             deferred: Default::default(),
             in_defer_scope: false,
         };
-        let entry = if matches!(purpose, OpenPurpose::Check(..))
+        let entry = if matches!(purpose, OpenPurpose::Check(..) | OpenPurpose::Graph(..))
             && root.file_name().is_some_and(|name| name == "main.omg")
         {
             acquired.entry_path()
@@ -1483,7 +1497,7 @@ fn open_products_with_scoped(
         let name = match returned.returned().declaration() {
             Some(package_compilation::build_declarations::BuildDeclaration::Workspace(_)) => {
                 match purpose {
-                    OpenPurpose::Check(..) => {
+                    OpenPurpose::Check(..) | OpenPurpose::Graph(..) => {
                         preparation.require_unlocked_anonymous()?;
                         return Ok(OpenedRoot::Catalog(
                             returned.settle_workspace_declaration()?,
@@ -1600,6 +1614,73 @@ fn open_products_with_scoped(
         }
         let step = timings.then(std::time::Instant::now);
         let root = resolved.root.settle_dependency(resolved.inputs)?;
+        if graph_only {
+            let graph_targets = decisions
+                .into_iter()
+                .map(|(target, decision)| {
+                    let result = decision.and_then(|accepted| {
+                        let inputs = loop {
+                            let sources = services::HandoffSources {
+                                profile,
+                                settled: &settled,
+                                settled_by_identity: &settled_by_identity,
+                                accepted,
+                                timings,
+                            };
+                            let mut dependencies = sources.deployment_products(&root, target);
+                            if accepted.is_none() {
+                                dependencies.check_handoffs = batch.cloned();
+                            }
+                            let resolved_inputs = sources
+                                .validate_dependencies(&root, target, &mut dependencies)
+                                .and_then(|()| {
+                                    sources.dependency_inputs(
+                                        &root,
+                                        DependencyPurpose::Product,
+                                        target,
+                                        &mut dependencies,
+                                    )
+                                });
+                            match resolved_inputs {
+                                Ok(inputs) => break inputs,
+                                Err(services::HandoffFailure::Compile(failure)) => {
+                                    return Err(error(failure.into()));
+                                }
+                                Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
+                                    let child = &mut settled[index];
+                                    let bundled_store_key =
+                                        child.bundled_store_key.ok_or_else(|| {
+                                            error("missing bundled Build context".to_owned().into())
+                                        })?;
+                                    let context = BundledBuildContext {
+                                        source: child.source.clone(),
+                                        bundled_store_key,
+                                        profile,
+                                        staged,
+                                        diagnostic_sink: root_inputs.diagnostic_sink,
+                                    };
+                                    child.build = materialize_bundled_live_build(
+                                        &context,
+                                        &child.build,
+                                        &mut session,
+                                    )
+                                    .map_err(|failure| error(failure.into()))?;
+                                }
+                            }
+                        };
+                        Ok(GraphProduct {
+                            inputs,
+                            dependency_validation: root.evaluated().dependency_validation.clone(),
+                        })
+                    });
+                    (target, result)
+                })
+                .collect();
+            if let Some(started) = step {
+                open_timings.add_completed(OPEN_DEPENDENCY_HANDOFF, started.elapsed().as_micros());
+            }
+            return Ok(OpenedRoot::Graph(ProjectGraph(graph_targets)));
+        }
         let mut owed = Vec::with_capacity(decisions.len());
         let products = decisions
             .into_iter()

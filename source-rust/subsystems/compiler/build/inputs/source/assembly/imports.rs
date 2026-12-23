@@ -39,7 +39,8 @@ pub(super) fn load_imports_with_preparse(
     catalogue: &mut source_compiler::CompilationSources,
     allow_preparse: bool,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    load_source_frontiers_with_preparse(
+    let _ = allow_preparse;
+    load_source_frontiers(
         source_storage,
         imports,
         SourceRouting::Compilation {
@@ -48,7 +49,6 @@ pub(super) fn load_imports_with_preparse(
         },
         timings,
         catalogue,
-        allow_preparse,
     )
 }
 
@@ -129,242 +129,6 @@ fn search_sorted<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
     }
 }
 
-pub(super) fn pre_parse_product_closure(
-    source_storage: &mut SourceStorage,
-    imports: &ImportQueue,
-    packages: &PackageCompilationInputs,
-    timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::CompilationSources,
-) {
-    use crate::build_declarations::DependencyPurpose;
-    use source_provenance::DependencyScope;
-
-    let initial = imports.pending_product_paths();
-    if initial.is_empty() {
-        return;
-    }
-    let core_files = source_storage.core_files.clone();
-    let build_library_files = source_storage.build_library_files.clone();
-    let entry_path = source_storage
-        .entry
-        .as_ref()
-        .map(|entry| entry.path.clone());
-
-    let mut scan_queue = ImportQueue::default();
-    for path in initial {
-        if core_files
-            .as_deref()
-            .is_some_and(|files| files.is_direct_file(&path))
-            || build_library_files
-                .as_deref()
-                .is_some_and(|files| files.is_direct_file(&path))
-        {
-            continue;
-        }
-        scan_queue.seed(path, DependencyScope::Product);
-    }
-
-    let mut expanded_owners: Vec<PathBuf> = Vec::new();
-    let mut discovered_units: Vec<source_admission::LoadedSource> = Vec::new();
-    const MAX_PREPARSE_FILES: usize = 8_192;
-
-    // Drain the token-scanned `use` closure first and batch operator-family
-    // inventory discovery across all newly reached owners in one parallel pass
-    // per outer iteration instead of one narrow batch per BFS wave.
-    loop {
-        let mut pending_opfam: Vec<(PathBuf, DependencyScope)> = Vec::new();
-        while let Some(frontier) = scan_queue.take_frontier() {
-            if discovered_units.len() >= MAX_PREPARSE_FILES {
-                break;
-            }
-            let frontier_paths: Vec<PathBuf> = frontier.into_iter().map(|(path, _)| path).collect();
-            let canonicalize_one = |path: PathBuf| -> Option<PathBuf> {
-                if core_files
-                    .as_deref()
-                    .is_some_and(|files| files.is_direct_file(&path))
-                    || build_library_files
-                        .as_deref()
-                        .is_some_and(|files| files.is_direct_file(&path))
-                {
-                    return None;
-                }
-                let canonical = source_storage.filesystem.canonicalize(&path).ok()?;
-                if source_storage
-                    .core_root()
-                    .is_some_and(|core| canonical.starts_with(core))
-                {
-                    return None;
-                }
-                if !source_storage.is_installed_source(&canonical) {
-                    let owner = packages.package_for_source(&canonical)?;
-                    if owner != packages.root() && packages.dependency_build_file(owner, &canonical)
-                    {
-                        return None;
-                    }
-                }
-                Some(canonical)
-            };
-            let canonical_paths: Vec<PathBuf> = frontier_paths
-                .into_iter()
-                .filter_map(canonicalize_one)
-                .collect();
-            if canonical_paths.is_empty() {
-                continue;
-            }
-            pending_opfam.extend(
-                canonical_paths
-                    .iter()
-                    .map(|path| (path.clone(), DependencyScope::Product)),
-            );
-
-            let filesystem = &source_storage.filesystem;
-            let package_filesystem = packages.source_filesystem();
-            let installed_roots = &source_storage.installed_roots;
-            let scan_one =
-                |path: &PathBuf| -> Option<(Option<source_admission::LoadedSource>, Vec<PathBuf>)> {
-                    let text = filesystem.read_to_string(path).ok()?;
-                    let mut next_paths = Vec::new();
-                    let mut scanned = Vec::new();
-                    let scan_ok = source_compiler::scan_use_imports(&text, &mut scanned);
-                    if scan_ok {
-                        let requester = packages.package_for_source(path);
-                        let purpose = requester.map_or(DependencyPurpose::Product, |owner| {
-                            packages
-                                .declaration_selection_purpose(owner, DependencyPurpose::Product)
-                        });
-                        let contract_root = installed_roots.root_for(path);
-                        for import in &scanned {
-                            if import.package.as_deref() == Some("omega") {
-                                continue;
-                            }
-                            let (target_pkg, search_root, foreign) =
-                                match (requester, import.package.as_deref()) {
-                                    (Some(owner), None) => {
-                                        let Some(root) = packages.package_root(owner) else {
-                                            continue;
-                                        };
-                                        (Some(owner), root, false)
-                                    }
-                                    (Some(owner), Some(alias)) => {
-                                        let Some(target) = packages
-                                            .dependency_target_for_purpose(owner, purpose, alias)
-                                        else {
-                                            continue;
-                                        };
-                                        let Some(root) = packages.package_root(target) else {
-                                            continue;
-                                        };
-                                        (Some(target), root, true)
-                                    }
-                                    (None, None) => {
-                                        let Some(root) = contract_root else {
-                                            continue;
-                                        };
-                                        (None, root, false)
-                                    }
-                                    (None, Some(_)) => continue,
-                                };
-                            let relative = std::path::Path::new(&import.path);
-                            let lookup_fs = if target_pkg.is_some() {
-                                package_filesystem
-                            } else {
-                                filesystem
-                            };
-                            let Ok(Some(resolved)) =
-                                crate::source::source_imports::resolve_captured_relative_file(
-                                    search_root,
-                                    relative,
-                                    lookup_fs,
-                                )
-                            else {
-                                continue;
-                            };
-                            if let Some(owner) = target_pkg
-                                && (packages.package_for_source(&resolved) != Some(owner)
-                                    || (foreign
-                                        && packages.dependency_build_file(owner, &resolved)))
-                            {
-                                continue;
-                            }
-                            next_paths.push(resolved);
-                        }
-                    }
-                    let is_entry = entry_path
-                        .as_deref()
-                        .is_some_and(|entry| entry == path.as_path());
-                    let loaded = if is_entry {
-                        None
-                    } else {
-                        let (_, _, origin) = source_storage.resolve_admit_metadata(
-                            path,
-                            DependencyScope::Product,
-                            None,
-                        );
-                        Some(source_admission::LoadedSource {
-                            source_id: source_text::SourceId(0),
-                            path: path.clone(),
-                            source: text,
-                            origin: Some(origin),
-                            scope: DependencyScope::Product,
-                        })
-                    };
-                    Some((loaded, next_paths))
-                };
-
-            let scanned_wave: Vec<_> = canonical_paths.iter().filter_map(scan_one).collect();
-
-            for (maybe_loaded, next_paths) in scanned_wave {
-                if let Some(loaded) = maybe_loaded {
-                    discovered_units.push(loaded);
-                }
-                for next_path in next_paths {
-                    if !imports.contains(&next_path, DependencyScope::Product) {
-                        scan_queue.seed(next_path, DependencyScope::Product);
-                    }
-                }
-            }
-        }
-        if pending_opfam.is_empty() || discovered_units.len() >= MAX_PREPARSE_FILES {
-            break;
-        }
-        let mut added_opfam = false;
-        if let Ok(opfam_paths) = source_storage.operator_family_sources_for_frontier(
-            &pending_opfam,
-            &mut expanded_owners,
-            catalogue,
-        ) {
-            for (op_path, scope) in opfam_paths {
-                if !imports.contains(&op_path, scope) && !scan_queue.contains(&op_path, scope) {
-                    scan_queue.seed(op_path, scope);
-                    added_opfam = true;
-                }
-            }
-        }
-        if !added_opfam {
-            break;
-        }
-    }
-
-    if discovered_units.len() >= 4 && discovered_units.len() <= MAX_PREPARSE_FILES {
-        // Schedule largest source files first (LPT) so one parallel parse batch
-        // across all workers avoids per-wave straggler tails.
-        discovered_units.sort_unstable_by(|left, right| {
-            right
-                .source
-                .len()
-                .cmp(&left.source.len())
-                .then_with(|| left.path.cmp(&right.path))
-        });
-        if let Ok(parsed_units) = catalogue.parsed_units(&discovered_units, timings) {
-            // Compute per-unit parse summaries in parallel across workers so
-            // subsequent frontier admission never walks expressions serially.
-            for unit in &parsed_units {
-                let _ = unit.declares_operator_family();
-            }
-        }
-    }
-}
-
 pub(super) fn load_source_frontiers(
     source_storage: &mut SourceStorage,
     imports: &mut ImportQueue,
@@ -372,25 +136,6 @@ pub(super) fn load_source_frontiers(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    load_source_frontiers_with_preparse(source_storage, imports, routing, timings, catalogue, true)
-}
-
-fn load_source_frontiers_with_preparse(
-    source_storage: &mut SourceStorage,
-    imports: &mut ImportQueue,
-    routing: SourceRouting<'_>,
-    timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::CompilationSources,
-    allow_preparse: bool,
-) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    if allow_preparse
-        && let SourceRouting::Compilation {
-            package_inputs: Some(packages),
-            phase: PackageImportPhase::FrozenView,
-        } = routing
-    {
-        pre_parse_product_closure(source_storage, imports, packages, timings, catalogue);
-    }
     let mut retained_requests = Vec::new();
     // All frontiers in this traversal share one Product view. Once a package's
     // operator homes enter this queue, later imports cannot enqueue them again.

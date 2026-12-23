@@ -1460,7 +1460,7 @@ impl HandoffSources<'_> {
 
     /// Recursively builds each package/purpose/target handoff once from the
     /// dependency's Build result and its own dependency handoffs.
-    fn dependency_inputs(
+    pub(super) fn dependency_inputs(
         &self,
         settled: &project_build::SettledDependency,
         purpose: DependencyPurpose,
