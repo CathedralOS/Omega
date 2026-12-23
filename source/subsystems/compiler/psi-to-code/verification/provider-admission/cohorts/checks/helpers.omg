@@ -10,7 +10,6 @@ public const HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT: u8 = 3u8;
 public const HELPER_ERR_BAD_SCOPE_COUNT: u8 = 4u8;
 public const HELPER_ERR_WRONG_ACK_APP: u8 = 5u8;
 public const HELPER_ERR_BAD_ENTRY_COUNT: u8 = 6u8;
-public const HELPER_ERR_CAPACITY: u8 = 7u8;
 
 const ROOT_LINEAR_DEDUP_LIMIT: u64 = 16u64;
 
@@ -20,11 +19,10 @@ public data HelperAnswer [copy] {
     status: u8;
 }
 
-public data BoundInterruptHelper [copy] {
-    machine_id: u64;
-    operation_id: u64;
-    kind: u8;
-    status: u8;
+public data CheckedHelpers [copy] {
+    case Ready(count: u64);
+    case Unordered;
+    case Capacity;
 }
 
 public data EntryKey [copy] {
@@ -770,39 +768,9 @@ machine check_group_scopes_and_entries(
     }
 }
 
-machine validate_helper_group_core(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
-    kind: u8,
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    scopes_sorted: bool8,
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    entries_sorted: bool8
-) -> u8 {
-    match kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME {
-        true -> HELPER_ERR_INSTALL_NOT_HELPER,
-        _ ->
-            match group.length == 0u64 {
-                true -> HELPER_ERR_NO_ASSOCIATION,
-                _ -> {
-                    let scan_status: u8 = scan_group_kind_and_order(group, kind, helper_site(group[0u64]), 0u64, false);
-                    match scan_status == ROOT_SCAN_STRICTLY_ASCENDING {
-                        true -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64),
-                        _ ->
-                            match scan_status == ROOT_SCAN_INVALID {
-                                true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                                _ ->
-                                    match group_has_dup_root_linear(group, 0u64) {
-                                        true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                                        _ -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64)
-                                    }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine validate_helper_group_core_into(
+// The caller partitions by operation site. Rust uses the same three root
+// checks: already ordered, small unsorted, and sort with scratch.
+machine validate_group(
     group: @[|co|::AdmittedInstalledInterruptHelper],
     kind: u8,
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
@@ -811,79 +779,34 @@ machine validate_helper_group_core_into(
     entries_sorted: bool8,
     root_scratch: @mutable [EntryKey]
 ) -> u8 {
-    match kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME {
-        true -> HELPER_ERR_INSTALL_NOT_HELPER,
-        _ ->
-            match group.length == 0u64 {
-                true -> HELPER_ERR_NO_ASSOCIATION,
-                _ -> {
-                    let scan_status: u8 = scan_group_kind_and_order(group, kind, helper_site(group[0u64]), 0u64, false);
-                    match scan_status == ROOT_SCAN_STRICTLY_ASCENDING {
-                        true -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64),
-                        _ ->
-                            match scan_status == ROOT_SCAN_INVALID {
-                                true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                                _ ->
-                                    match group.length <= ROOT_LINEAR_DEDUP_LIMIT {
-                                        true ->
-                                            match group_has_dup_root_linear(group, 0u64) {
-                                                true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                                                _ -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64)
-                                            },
-                                        _ ->
-                                            match group.length > root_scratch.length {
-                                                true -> HELPER_ERR_CAPACITY,
-                                                _ -> {
-                                                    let n: u64 = group.length;
-                                                    copy_helper_roots_loop(group, root_scratch, 0u64, n);
-                                                    sort_entry_keys_heapsort(root_scratch, n);
-                                                    match entry_keys_has_dup_sorted(@root_scratch[..], 1u64, n) {
-                                                        true -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
-                                                        _ ->
-                                                            check_group_scopes_and_entries(
-                                                                group,
-                                                                sorted_scopes,
-                                                                scopes_sorted,
-                                                                sorted_entries,
-                                                                entries_sorted,
-                                                                0u64
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-                }
+    match group.length == 0u64 {
+        true -> HELPER_ERR_NO_ASSOCIATION,
+        false -> {
+            let order: u8 = scan_group_kind_and_order(group, kind, helper_site(group[0u64]), 0u64, false);
+            match {
+                kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME -> HELPER_ERR_INSTALL_NOT_HELPER,
+                order == ROOT_SCAN_INVALID -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                order == ROOT_SCAN_UNSORTED && !unique_roots(group, root_scratch) -> HELPER_ERR_CHANGED_KIND_OR_DUP_ROOT,
+                _ -> check_group_scopes_and_entries(group, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, 0u64)
             }
+        }
     }
 }
 
-// Mirrors `PreparedHelperCohort::validate_group` over a contiguous group of helpers for one `OperationSite`.
-public machine validate_helper_group(
+machine unique_roots(
     group: @[|co|::AdmittedInstalledInterruptHelper],
-    kind: u8,
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
-) -> u8 {
-    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
-    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
-    validate_helper_group_core(group, kind, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted)
-}
-
-// Scratch-backed O(G log G) variant of `validate_helper_group`. Strictly ascending
-// and small (<= 16) unsorted groups use zero scratch; larger unsorted groups sort
-// root keys in `root_scratch` and refuse with `HELPER_ERR_CAPACITY` if undersized.
-public machine validate_helper_group_into(
-    group: @[|co|::AdmittedInstalledInterruptHelper],
-    kind: u8,
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    root_scratch: @mutable [EntryKey]
-) -> u8 {
-    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
-    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
-    validate_helper_group_core_into(group, kind, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, root_scratch)
+    scratch: @mutable [EntryKey]
+) -> bool8 {
+    let n: u64 = group.length;
+    match {
+        n <= ROOT_LINEAR_DEDUP_LIMIT -> !group_has_dup_root_linear(group, 0u64),
+        n > scratch.length -> false,
+        _ -> {
+            copy_helper_roots_loop(group, scratch, 0u64, n);
+            sort_entry_keys_heapsort(scratch, n);
+            !entry_keys_has_dup_sorted(@scratch[..], 1u64, n)
+        }
+    }
 }
 
 // Mirrors `require_answer`: binary search over `OperationSite`-sorted `HelperAnswer` rows.
@@ -956,141 +879,59 @@ machine find_helper_group_end(
     }
 }
 
-machine count_helper_groups(
+// Reserve one answer per site before writing anything. A large out-of-order
+// root group needs scratch only when the kind and adjacent roots are valid.
+machine fits(
     hs: @[|co|::AdmittedInstalledInterruptHelper],
     i: u64,
-    acc: u64
-) -> u64
-    requires i <= hs.length
-    requires acc <= i
-    terminates by hs.length - i {
-    transition i < hs.length {
-        true -> {
-            let site: |co|::OperationSite = helper_site(hs[i]);
-            let end: u64 = find_helper_group_end(hs, site, i + 1u64);
-            transition end > i && end <= hs.length && acc < hs.length && (hs.length - end) < (hs.length - i) {
-                true -> count_helper_groups(hs, end, acc + 1u64),
-                _ -> acc
-            }
-        },
-        _ -> acc
-    }
-}
-
-machine helper_groups_scratch_fits(
-    hs: @[|co|::AdmittedInstalledInterruptHelper],
-    i: u64,
+    remaining: u64,
     scratch_cap: u64
 ) -> bool8
     requires i <= hs.length
     terminates by hs.length - i {
     transition i < hs.length {
+        false -> true,
         true -> {
             let site: |co|::OperationSite = helper_site(hs[i]);
-            let kind: u8 = hs[i].kind;
             let end: u64 = find_helper_group_end(hs, site, i + 1u64);
-            transition end > i && end <= hs.length && (hs.length - end) < (hs.length - i) {
+            transition remaining > 0u64 && end > i && end <= hs.length && (hs.length - end) < (hs.length - i) {
+                false -> false,
                 true -> {
-                    let group_len: u64 = end - i;
-                    let needs_scratch: bool8 = group_len > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(@hs[i..end], kind, site, 0u64, false) == ROOT_SCAN_UNSORTED;
-                    match needs_scratch && group_len > scratch_cap {
+                    let n: u64 = end - i;
+                    match n > scratch_cap && n > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(@hs[i..end], hs[i].kind, site, 0u64, false) == ROOT_SCAN_UNSORTED {
                         true -> false,
-                        _ -> helper_groups_scratch_fits(hs, end, scratch_cap)
+                        false -> fits(hs, end, remaining - 1u64, scratch_cap)
                     }
-                },
-                _ -> false
+                }
             }
-        },
-        _ -> true
+        }
     }
 }
 
-// Mirrors `checked_helpers`: computes one `HelperAnswer` per unique `OperationSite` in `sorted_helpers`.
-// Verifies `sorted_scopes` and `sorted_entries` ordering once upfront (O(S + E + H log(S + E))).
-// Returns the number of answers written into `out`, or 0 without mutating `out` if
-// `sorted_helpers` is unsorted or unique group count exceeds `out.length`.
+// One answer per operation, including a refusal for every invalid association.
+// A valid empty cohort is distinct from failure to build the answer table.
 public machine checked_helpers(
-    sorted_helpers: @[|co|::AdmittedInstalledInterruptHelper],
-    sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    out: @mutable [HelperAnswer]
-) -> u64 {
-    match helpers_sorted_by_site(sorted_helpers) {
-        false -> 0u64,
-        true -> {
-            let group_count: u64 = count_helper_groups(sorted_helpers, 0u64, 0u64);
-            match group_count <= out.length {
-                false -> 0u64,
-                true -> {
-                    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
-                    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
-                    scan(sorted_helpers, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, out, 0u64, 0u64)
-                }
-            }
-        }
-    }
-
-    machine scan(
-        hs: @[|co|::AdmittedInstalledInterruptHelper],
-        scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-        scopes_sorted: bool8,
-        entries: @[|co|::AdmittedInstalledInterruptEntryView],
-        entries_sorted: bool8,
-        out: @mutable [HelperAnswer],
-        i: u64,
-        written: u64
-    ) -> u64
-        requires i <= hs.length
-        requires written <= out.length
-        terminates by hs.length - i {
-        transition i < hs.length {
-            true -> {
-                let site: |co|::OperationSite = helper_site(hs[i]);
-                let kind: u8 = hs[i].kind;
-                let end: u64 = find_helper_group_end(hs, site, i + 1u64);
-                transition end > i && end <= hs.length {
-                    true -> {
-                        let status: u8 = validate_helper_group_core(@hs[i..end], kind, scopes, scopes_sorted, entries, entries_sorted);
-                        transition written < out.length && (hs.length - end) < (hs.length - i) {
-                            true -> {
-                                out[written] = HelperAnswer { site: site, kind: kind, status: status };
-                                scan(hs, scopes, scopes_sorted, entries, entries_sorted, out, end, written + 1u64)
-                            },
-                            _ -> written
-                        }
-                    },
-                    _ -> written
-                }
-            },
-            _ -> written
-        }
-    }
-}
-
-// Unbounded O(S + E + H log(H + S + E)) variant of `checked_helpers` using caller-supplied
-// `root_scratch` for unsorted groups larger than 16 helpers. Returns 0 without mutating `out`
-// if `sorted_helpers` is unsorted, unique group count exceeds `out.length`, or an unsorted
-// group larger than 16 exceeds `root_scratch.length`.
-public machine checked_helpers_into(
     sorted_helpers: @[|co|::AdmittedInstalledInterruptHelper],
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
     root_scratch: @mutable [EntryKey],
     out: @mutable [HelperAnswer]
-) -> u64 {
-    match helpers_sorted_by_site(sorted_helpers) {
-        false -> 0u64,
-        true -> {
-            let group_count: u64 = count_helper_groups(sorted_helpers, 0u64, 0u64);
-            match group_count <= out.length && helper_groups_scratch_fits(sorted_helpers, 0u64, root_scratch.length) {
-                false -> 0u64,
-                true -> {
-                    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
-                    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
-                    scan(sorted_helpers, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, root_scratch, out, 0u64, 0u64)
-                }
-            }
-        }
+) -> CheckedHelpers {
+    match {
+        !helpers_sorted_by_site(sorted_helpers) -> CheckedHelpers::Unordered,
+        !fits(sorted_helpers, 0u64, out.length, root_scratch.length) -> CheckedHelpers::Capacity,
+        _ ->
+            scan(
+                sorted_helpers,
+                sorted_scopes,
+                scopes_sorted_by_site(sorted_scopes),
+                sorted_entries,
+                entries_sorted_by_key(sorted_entries),
+                root_scratch,
+                out,
+                0u64,
+                0u64
+            )
     }
 
     machine scan(
@@ -1103,7 +944,7 @@ public machine checked_helpers_into(
         out: @mutable [HelperAnswer],
         i: u64,
         written: u64
-    ) -> u64
+    ) -> CheckedHelpers
         requires i <= hs.length
         requires written <= out.length
         terminates by hs.length - i {
@@ -1114,19 +955,19 @@ public machine checked_helpers_into(
                 let end: u64 = find_helper_group_end(hs, site, i + 1u64);
                 transition end > i && end <= hs.length {
                     true -> {
-                        let status: u8 = validate_helper_group_core_into(@hs[i..end], kind, scopes, scopes_sorted, entries, entries_sorted, root_scratch);
+                        let status: u8 = validate_group(@hs[i..end], kind, scopes, scopes_sorted, entries, entries_sorted, root_scratch);
                         transition written < out.length && (hs.length - end) < (hs.length - i) {
                             true -> {
                                 out[written] = HelperAnswer { site: site, kind: kind, status: status };
                                 scan(hs, scopes, scopes_sorted, entries, entries_sorted, root_scratch, out, end, written + 1u64)
                             },
-                            _ -> written
+                            false -> CheckedHelpers::Capacity
                         }
                     },
-                    _ -> written
+                    false -> CheckedHelpers::Capacity
                 }
             },
-            _ -> written
+            false -> CheckedHelpers::Ready { count: written }
         }
     }
 }
