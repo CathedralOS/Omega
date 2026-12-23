@@ -563,9 +563,20 @@ machine tighten_from_linear_guards(
             match guard.machine_id == machine_idx && guard.carrier == |lowered_types|::TYPE_U64 {
                 true ->
                     match guard.predicate {
-                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } if equal && left_a.field == 0u32 && left_b.field == 0u32 && right.field == 0u32 && left_a.local != 0u32 && left_b.local != 0u32 ->
-                            apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const),
-                        _ -> {}
+                        |lpir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
+                            match equal && left_a.local != 0 && left_b.local != 0 && left_a.field == 0 && left_b.field == 0 && right.field == 0
+                                    && !left_a.is_length && !left_b.is_length && !right.is_length {
+                                true -> apply_linear_balance(states, left_a.local, left_b.local, right.local, right_const),
+                                false -> {}
+                            },
+                        |lpir|::ScalarGuard::Ordered { .. } -> {},
+                        |lpir|::ScalarGuard::Alternative { .. } -> {},
+                        |lpir|::ScalarGuard::Affine { .. } -> {},
+                        |lpir|::ScalarGuard::EmbeddedSum { .. } -> {},
+                        |lpir|::ScalarGuard::LengthBound { .. } -> {},
+                        |lpir|::ScalarGuard::DifferenceBound { .. } -> {},
+                        |lpir|::ScalarGuard::NotEqual { .. } -> {},
+                        |lpir|::ScalarGuard::NoWrap { .. } -> {}
                     },
                 false -> {}
             };
