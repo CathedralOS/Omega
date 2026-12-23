@@ -628,116 +628,43 @@ machine expected_memory_for_semantic(
 ) -> u8 {
     let temp_stack: bool8 = (architecture == ARCH_AARCH64 && semantic == SEM_CPU_FEATURE_PROBE) || (architecture == ARCH_X86_64 && (semantic == SEM_SYSTEM_REGISTER_READ
         || semantic == SEM_SYSTEM_REGISTER_WRITE || semantic == SEM_NEAREST_FLOAT_DIRECTED_ROUND));
-    match callback_writes {
-        true -> |ee|::MEM_PRIVATE_CALLBACK_MAT,
-        false ->
-            match table_call {
-                true -> |ee|::MEM_READ_POINTER,
-                false ->
-                    match temp_stack {
-                        true -> |ee|::MEM_TEMP_STACK_STORAGE,
-                        false ->
-                            match semantic == SEM_GDT_LOAD || semantic == SEM_FX_STATE_RESTORE || semantic == SEM_PRIV_INTERRUPT_RETURN_FULL || semantic == SEM_PRIV_SYSTEM_RETURN_FULL
-                                    || (semantic >= SEM_LOAD8 && semantic <= SEM_LOAD_PACKED7) || indexed_load_width(semantic) != 0 {
-                                true -> |ee|::MEM_READ_POINTER,
-                                false ->
-                                    match semantic == SEM_GDT_STORE || semantic == SEM_FX_STATE_SAVE || (semantic >= SEM_STORE && semantic <= SEM_STORE_INDEXED) {
-                                        true -> |ee|::MEM_WRITE_POINTER,
-                                        false ->
-                                            match semantic == SEM_INSTALLED_INTERRUPT_CPU_CHECK {
-                                                true -> |ee|::MEM_INSTALLED_INTERRUPT_CPU_CHECK,
-                                                false ->
-                                                    match semantic == SEM_INSTALLED_INTERRUPT_TASK_COMMIT {
-                                                        true -> |ee|::MEM_INSTALLED_INTERRUPT_TASK_COMMIT,
-                                                        false ->
-                                                            match semantic == SEM_INSTALLED_INTERRUPT_TABLE_PUB {
-                                                                true -> |ee|::MEM_INSTALLED_INTERRUPT_TABLE_PUB,
-                                                                false ->
-                                                                    match semantic == SEM_TASK_REGISTER_ACTIVATE {
-                                                                        true -> |ee|::MEM_TASK_REGISTER_ACTIVATE,
-                                                                        false ->
-                                                                            match semantic == SEM_CODE_SEGMENT_RELOAD || semantic == SEM_DATA_SEGMENT_RELOAD {
-                                                                                true -> |ee|::MEM_SEGMENT_DESCRIPTOR_RELOAD,
-                                                                                false -> expected_memory_rest(semantic)
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        callback_writes -> |ee|::MEM_PRIVATE_CALLBACK_MAT,
+        table_call -> |ee|::MEM_READ_POINTER,
+        temp_stack -> |ee|::MEM_TEMP_STACK_STORAGE,
+        semantic == SEM_GDT_LOAD || semantic == SEM_FX_STATE_RESTORE || semantic == SEM_PRIV_INTERRUPT_RETURN_FULL || semantic == SEM_PRIV_SYSTEM_RETURN_FULL || (semantic >= SEM_LOAD8 && semantic <= SEM_LOAD_PACKED7) || indexed_load_width(semantic) != 0 ->
+            |ee|::MEM_READ_POINTER,
+        semantic == SEM_GDT_STORE || semantic == SEM_FX_STATE_SAVE || (semantic >= SEM_STORE && semantic <= SEM_STORE_INDEXED) -> |ee|::MEM_WRITE_POINTER,
+        semantic == SEM_INSTALLED_INTERRUPT_CPU_CHECK -> |ee|::MEM_INSTALLED_INTERRUPT_CPU_CHECK,
+        semantic == SEM_INSTALLED_INTERRUPT_TASK_COMMIT -> |ee|::MEM_INSTALLED_INTERRUPT_TASK_COMMIT,
+        semantic == SEM_INSTALLED_INTERRUPT_TABLE_PUB -> |ee|::MEM_INSTALLED_INTERRUPT_TABLE_PUB,
+        semantic == SEM_TASK_REGISTER_ACTIVATE -> |ee|::MEM_TASK_REGISTER_ACTIVATE,
+        semantic == SEM_CODE_SEGMENT_RELOAD || semantic == SEM_DATA_SEGMENT_RELOAD -> |ee|::MEM_SEGMENT_DESCRIPTOR_RELOAD,
+        _ -> expected_memory_rest(semantic)
     }
 }
 
 machine expected_memory_rest(
     semantic: u16
 ) -> u8 {
-    match semantic == SEM_MEMORY_FENCE {
-        true -> |ee|::MEM_CATALOG_FENCE,
-        false ->
-            match semantic == SEM_ATOMIC_FENCE {
-                true -> |ee|::MEM_ATOMIC_FENCE,
-                false ->
-                    match semantic == SEM_HOSTED_WRITE_BYTE_I32 {
-                        true -> |ee|::MEM_HOSTED_WRITE_BYTE,
-                        false ->
-                            match semantic == SEM_SAVE_FLOATING_CONTROL || (semantic >= SEM_STORE8_FRAME && semantic <= SEM_PACKED_STORE_128_FRAME_PAIR) {
-                                true -> |ee|::MEM_WRITE_FRAME_STORAGE,
-                                false ->
-                                    match semantic == SEM_RESTORE_FLOATING_CONTROL || (semantic >= SEM_LOAD8_FRAME && semantic <= SEM_PACKED_LOAD_128_FRAME_PAIR) {
-                                        true -> |ee|::MEM_READ_FRAME_STORAGE,
-                                        false ->
-                                            match semantic == SEM_COPY_BYTES {
-                                                true -> |ee|::MEM_COPY_BYTES,
-                                                false ->
-                                                    match semantic == SEM_ZERO_BYTES {
-                                                        true -> |ee|::MEM_ZERO_BYTES,
-                                                        false ->
-                                                            match semantic == SEM_LOAD_ENCODED_SCALAR {
-                                                                true -> |ee|::MEM_READ_ENCODED_SCALAR,
-                                                                false ->
-                                                                    match semantic == SEM_STORE_ENCODED_SCALAR {
-                                                                        true -> |ee|::MEM_WRITE_ENCODED_SCALAR,
-                                                                        false ->
-                                                                            match semantic == SEM_SCAN_BYTE_SEQUENCE {
-                                                                                true -> |ee|::MEM_SCAN_BYTE_SEQUENCE,
-                                                                                false ->
-                                                                                    match semantic == SEM_COMPARE_BYTE_SEQUENCES {
-                                                                                        true -> |ee|::MEM_COMPARE_BYTE_SEQUENCES,
-                                                                                        false ->
-                                                                                            match semantic == SEM_PACKED_BINARY_16 {
-                                                                                                true -> |ee|::MEM_PACKED_BINARY_16,
-                                                                                                false ->
-                                                                                                    match semantic == SEM_PACKED_TERNARY_16 {
-                                                                                                        true -> |ee|::MEM_PACKED_TERNARY_16,
-                                                                                                        false ->
-                                                                                                            match semantic == SEM_PACKED_UNARY_16_TO_16 {
-                                                                                                                true -> |ee|::MEM_PACKED_UNARY_16_TO_16,
-                                                                                                                false ->
-                                                                                                                    match semantic == SEM_PACKED_LOAD_128 {
-                                                                                                                        true -> |ee|::MEM_PACKED_VECTOR_LOAD,
-                                                                                                                        false ->
-                                                                                                                            match semantic == SEM_PACKED_STORE_128 {
-                                                                                                                                true ->
-                                                                                                                                    |ee|::MEM_PACKED_VECTOR_STORE,
-                                                                                                                                false -> |ee|::MEM_NONE
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        semantic == SEM_MEMORY_FENCE -> |ee|::MEM_CATALOG_FENCE,
+        semantic == SEM_ATOMIC_FENCE -> |ee|::MEM_ATOMIC_FENCE,
+        semantic == SEM_HOSTED_WRITE_BYTE_I32 -> |ee|::MEM_HOSTED_WRITE_BYTE,
+        semantic == SEM_SAVE_FLOATING_CONTROL || (semantic >= SEM_STORE8_FRAME && semantic <= SEM_PACKED_STORE_128_FRAME_PAIR) -> |ee|::MEM_WRITE_FRAME_STORAGE,
+        semantic == SEM_RESTORE_FLOATING_CONTROL || (semantic >= SEM_LOAD8_FRAME && semantic <= SEM_PACKED_LOAD_128_FRAME_PAIR) -> |ee|::MEM_READ_FRAME_STORAGE,
+        semantic == SEM_COPY_BYTES -> |ee|::MEM_COPY_BYTES,
+        semantic == SEM_ZERO_BYTES -> |ee|::MEM_ZERO_BYTES,
+        semantic == SEM_LOAD_ENCODED_SCALAR -> |ee|::MEM_READ_ENCODED_SCALAR,
+        semantic == SEM_STORE_ENCODED_SCALAR -> |ee|::MEM_WRITE_ENCODED_SCALAR,
+        semantic == SEM_SCAN_BYTE_SEQUENCE -> |ee|::MEM_SCAN_BYTE_SEQUENCE,
+        semantic == SEM_COMPARE_BYTE_SEQUENCES -> |ee|::MEM_COMPARE_BYTE_SEQUENCES,
+        semantic == SEM_PACKED_BINARY_16 -> |ee|::MEM_PACKED_BINARY_16,
+        semantic == SEM_PACKED_TERNARY_16 -> |ee|::MEM_PACKED_TERNARY_16,
+        semantic == SEM_PACKED_UNARY_16_TO_16 -> |ee|::MEM_PACKED_UNARY_16_TO_16,
+        semantic == SEM_PACKED_LOAD_128 -> |ee|::MEM_PACKED_VECTOR_LOAD,
+        semantic == SEM_PACKED_STORE_128 -> |ee|::MEM_PACKED_VECTOR_STORE,
+        _ -> |ee|::MEM_NONE
     }
 }
 
@@ -1041,70 +968,49 @@ machine validate_encoded_memory_and_stack(
     let c: u8 = encoded.control.tag;
 
     // HostedExitProcessI32 & HostedWriteByteI32
-    match sem == SEM_HOSTED_EXIT_PROCESS_I32 {
-        true ->
+    match {
+        sem == SEM_HOSTED_EXIT_PROCESS_I32 ->
             m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_EXIT_RETURNED && c == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
                 && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
                 && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
-        false ->
-            match sem == SEM_HOSTED_WRITE_BYTE_I32 {
-                true ->
-                    m == |ee|::MEM_HOSTED_WRITE_BYTE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_WRITE_FAILURE && c == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP
-                        && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
-                        && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
-                false ->
-                    match sem == SEM_COPY_BYTES {
-                        true ->
-                            m == |ee|::MEM_COPY_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && encoded.memory.u16_2 == 2u16
-                                && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
-                                @encoded.external_operand_reads,
-                                encoded.read_count,
-                                0u64,
-                                3u64
-                            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 2u64) && positional_roster(
-                                constraint,
-                                3u64,
-                                5u64
-                            ) && implicit_roster_matches(encoded, constraint),
-                        false ->
-                            match sem == SEM_ZERO_BYTES {
-                                true ->
-                                    m == |ee|::MEM_ZERO_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED
-                                        && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
-                                        @encoded.external_operand_reads,
-                                        encoded.read_count,
-                                        0u64,
-                                        2u64
-                                    ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 2u64, 1u64) && positional_roster(
-                                        constraint,
-                                        2u64,
-                                        3u64
-                                    ) && implicit_roster_matches(encoded, constraint),
-                                false ->
-                                    match sem == SEM_LOAD_ENCODED_SCALAR {
-                                        true ->
-                                            m == |ee|::MEM_READ_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16
-                                                && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH
-                                                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
-                                                @encoded.external_operand_writes,
-                                                encoded.write_count,
-                                                2u64,
-                                                4u64
-                                            ) && encoded_scalar_constraint(constraint, 2u64),
-                                        false ->
-                                            match sem == SEM_STORE_ENCODED_SCALAR {
-                                                true ->
-                                                    m == |ee|::MEM_WRITE_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16
-                                                        && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH
-                                                        && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64)
-                                                        && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 3u64)
-                                                        && encoded_scalar_constraint(constraint, 3u64),
-                                                false -> validate_encoded_memory_general(architecture, constraint, declaration, encoded)
-                                            }
-                                    }
-                            }
-                    }
-            }
+        sem == SEM_HOSTED_WRITE_BYTE_I32 ->
+            m == |ee|::MEM_HOSTED_WRITE_BYTE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_WRITE_FAILURE && c == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP
+                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
+                && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
+        sem == SEM_COPY_BYTES ->
+            m == |ee|::MEM_COPY_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && encoded.memory.u16_2 == 2u16 && s == |ee|::STACK_UNCHANGED
+                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+                @encoded.external_operand_reads,
+                encoded.read_count,
+                0u64,
+                3u64
+            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 2u64) && positional_roster(constraint, 3u64, 5u64)
+                && implicit_roster_matches(encoded, constraint),
+        sem == SEM_ZERO_BYTES ->
+            m == |ee|::MEM_ZERO_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
+                @encoded.external_operand_writes,
+                encoded.write_count,
+                2u64,
+                1u64
+            ) && positional_roster(constraint, 2u64, 3u64) && implicit_roster_matches(encoded, constraint),
+        sem == SEM_LOAD_ENCODED_SCALAR ->
+            m == |ee|::MEM_READ_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
+                @encoded.external_operand_writes,
+                encoded.write_count,
+                2u64,
+                4u64
+            ) && encoded_scalar_constraint(constraint, 2u64),
+        sem == SEM_STORE_ENCODED_SCALAR ->
+            m == |ee|::MEM_WRITE_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED
+                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+                @encoded.external_operand_reads,
+                encoded.read_count,
+                0u64,
+                3u64
+            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 3u64) && encoded_scalar_constraint(constraint, 3u64),
+        _ -> validate_encoded_memory_general(architecture, constraint, declaration, encoded)
     }
 }
 
@@ -1141,88 +1047,49 @@ machine validate_non_indexed_memory(
     let tr: u8 = encoded.trap;
     let c: u8 = encoded.control.tag;
 
-    match m == |ee|::MEM_TEMP_STACK_STORAGE && s == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer
-            && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE {
-        true ->
+    match {
+        m == |ee|::MEM_TEMP_STACK_STORAGE && s == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE ->
             (architecture == ARCH_AARCH64 && sem == SEM_CPU_FEATURE_PROBE && encoded.stack.byte_count == AARCH64_CPU_PROBE_BYTES) || ((sem == SEM_SYSTEM_REGISTER_READ
                 || sem == SEM_SYSTEM_REGISTER_WRITE) && encoded.stack.byte_count == 8u16) || (sem == SEM_NEAREST_FLOAT_DIRECTED_ROUND && encoded.stack.byte_count == 16u16),
-        false ->
-            match m == |ee|::MEM_READ_ACTIVATION_STACK && s == |ee|::STACK_POP_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT {
-                true ->
-                    (sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT) && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count
-                        && encoded.stack.byte_count > 0u16,
-                false ->
-                    match m == |ee|::MEM_WRITE_RETURN_ADDRESS_BELOW_SP && s == |ee|::STACK_CALL_RETURN_LIFECYCLE && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT {
-                        true ->
-                            (sem >= SEM_CALL_SCALAR && sem <= SEM_NORMALIZED_FOREIGN_CALL && sem != SEM_TAIL_CALL) && encoded.memory.u16_0 == encoded.stack.stack_pointer
-                                && encoded.memory.u16_1 == encoded.stack.byte_count && encoded.stack.byte_count > 0u16,
-                        false ->
-                            match m == |ee|::MEM_READ_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_POINTER {
-                                true ->
-                                    u16_slice_contains(@encoded.external_operand_reads, encoded.read_count, encoded.memory.u16_0) && ((sem == SEM_LOAD8
-                                        && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16 && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32
-                                        && encoded.memory.u16_1 == 4u16) || (sem == SEM_LOAD64 && encoded.memory.u16_1 == 8u16) || (sem == SEM_LOAD64_PAIR
-                                        && encoded.memory.u16_1 == 16u16) || (sem == SEM_LOAD_PACKED3 && encoded.memory.u16_1 == 3u16) || (sem == SEM_LOAD_PACKED5
-                                        && encoded.memory.u16_1 == 5u16) || (sem == SEM_LOAD_PACKED6 && encoded.memory.u16_1 == 6u16) || (sem == SEM_LOAD_PACKED7
-                                        && encoded.memory.u16_1 == 7u16) || (sem == SEM_GDT_LOAD && encoded.memory.u16_1 == 10u16 && c == |ee|::CTRL_FALL_THROUGH)
-                                        || (sem == SEM_FX_STATE_RESTORE && encoded.memory.u16_1 == 512u16 && c == |ee|::CTRL_FALL_THROUGH)),
-                                false ->
-                                    match m == |ee|::MEM_WRITE_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                                            && declaration.memory == |ee|::MEM_WRITE_POINTER && encoded.memory.u16_0 == 0u16 {
-                                        true ->
-                                            (sem == SEM_STORE && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64)
-                                                && encoded.write_count == 0u64) || (sem == SEM_STORE_PACKED && u16_slice_is_iota(
-                                                @encoded.external_operand_reads,
-                                                encoded.read_count,
-                                                0u64,
-                                                2u64
-                                            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 2u64, 1u64)) || (sem == SEM_STORE64_PAIR
-                                                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64) && encoded.write_count == 0u64),
-                                        false ->
-                                            match m == |ee|::MEM_WRITE_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                                                    && declaration.memory == |ee|::MEM_WRITE_FRAME_STORAGE {
-                                                true ->
-                                                    (sem == SEM_SAVE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16))
-                                                        || (sem == SEM_STORE8_FRAME && encoded.memory.u16_1 == 1u16) || (sem == SEM_STORE16_FRAME
-                                                        && encoded.memory.u16_1 == 2u16) || (sem == SEM_STORE32_FRAME && encoded.memory.u16_1 == 4u16)
-                                                        || ((sem == SEM_STORE64 || sem == SEM_STORE_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16)
-                                                        || (sem == SEM_PACKED_STORE_128_FRAME && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_STORE_128_FRAME_PAIR
-                                                        && encoded.memory.u16_1 == 32u16),
-                                                false ->
-                                                    match m == |ee|::MEM_READ_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                                                            && declaration.memory == |ee|::MEM_READ_FRAME_STORAGE {
-                                                        true ->
-                                                            (sem == SEM_RESTORE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16))
-                                                                || (sem == SEM_LOAD8_FRAME && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16_FRAME
-                                                                && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32_FRAME && encoded.memory.u16_1 == 4u16)
-                                                                || ((sem == SEM_LOAD64_FRAME || sem == SEM_LOAD_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16)
-                                                                || (sem == SEM_PACKED_LOAD_128_FRAME && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_LOAD_128_FRAME_PAIR
-                                                                && encoded.memory.u16_1 == 32u16),
-                                                        false ->
-                                                            match m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_TRAPPING_INTEGER {
-                                                                true ->
-                                                                    has_policy_trap(sem) && declaration.memory == |ee|::MEM_NONE && declaration.trap == |ee|::TRAP_TRAPPING_INTEGER
-                                                                        && c == |ee|::CTRL_FALL_THROUGH_OR_TRAP,
-                                                                false ->
-                                                                    match (m == |ee|::MEM_CATALOG_FENCE && sem == SEM_MEMORY_FENCE) || (m == |ee|::MEM_ATOMIC_FENCE
-                                                                            && sem == SEM_ATOMIC_FENCE) {
-                                                                        true -> is_fence_encoded_effect(encoded, m) && constraint.operand_count == 0u64,
-                                                                        false ->
-                                                                            match m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && (tr == |ee|::TRAP_NEVER
-                                                                                    || tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT) && declaration.memory == |ee|::MEM_NONE {
-                                                                                // Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; never narrower.
-                                                                                true ->
-                                                                                    tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT || declaration.trap == |ee|::TRAP_NEVER,
-                                                                                false -> false
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+        m == |ee|::MEM_READ_ACTIVATION_STACK && s == |ee|::STACK_POP_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
+            (sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT) && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count
+                && encoded.stack.byte_count > 0u16,
+        m == |ee|::MEM_WRITE_RETURN_ADDRESS_BELOW_SP && s == |ee|::STACK_CALL_RETURN_LIFECYCLE && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
+            (sem >= SEM_CALL_SCALAR && sem <= SEM_NORMALIZED_FOREIGN_CALL && sem != SEM_TAIL_CALL) && encoded.memory.u16_0 == encoded.stack.stack_pointer
+                && encoded.memory.u16_1 == encoded.stack.byte_count && encoded.stack.byte_count > 0u16,
+        m == |ee|::MEM_READ_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_POINTER ->
+            u16_slice_contains(@encoded.external_operand_reads, encoded.read_count, encoded.memory.u16_0) && ((sem == SEM_LOAD8 && encoded.memory.u16_1 == 1u16)
+                || (sem == SEM_LOAD16 && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32 && encoded.memory.u16_1 == 4u16) || (sem == SEM_LOAD64
+                && encoded.memory.u16_1 == 8u16) || (sem == SEM_LOAD64_PAIR && encoded.memory.u16_1 == 16u16) || (sem == SEM_LOAD_PACKED3 && encoded.memory.u16_1 == 3u16)
+                || (sem == SEM_LOAD_PACKED5 && encoded.memory.u16_1 == 5u16) || (sem == SEM_LOAD_PACKED6 && encoded.memory.u16_1 == 6u16) || (sem == SEM_LOAD_PACKED7
+                && encoded.memory.u16_1 == 7u16) || (sem == SEM_GDT_LOAD && encoded.memory.u16_1 == 10u16 && c == |ee|::CTRL_FALL_THROUGH) || (sem == SEM_FX_STATE_RESTORE
+                && encoded.memory.u16_1 == 512u16 && c == |ee|::CTRL_FALL_THROUGH)),
+        m == |ee|::MEM_WRITE_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_POINTER && encoded.memory.u16_0 == 0u16 ->
+            (sem == SEM_STORE && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && encoded.write_count == 0u64)
+                || (sem == SEM_STORE_PACKED && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
+                @encoded.external_operand_writes,
+                encoded.write_count,
+                2u64,
+                1u64
+            )) || (sem == SEM_STORE64_PAIR && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64) && encoded.write_count == 0u64),
+        m == |ee|::MEM_WRITE_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_FRAME_STORAGE ->
+            (sem == SEM_SAVE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16)) || (sem == SEM_STORE8_FRAME && encoded.memory.u16_1 == 1u16)
+                || (sem == SEM_STORE16_FRAME && encoded.memory.u16_1 == 2u16) || (sem == SEM_STORE32_FRAME && encoded.memory.u16_1 == 4u16) || ((sem == SEM_STORE64
+                || sem == SEM_STORE_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16) || (sem == SEM_PACKED_STORE_128_FRAME && encoded.memory.u16_1 == 16u16)
+                || (sem == SEM_PACKED_STORE_128_FRAME_PAIR && encoded.memory.u16_1 == 32u16),
+        m == |ee|::MEM_READ_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_FRAME_STORAGE ->
+            (sem == SEM_RESTORE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16)) || (sem == SEM_LOAD8_FRAME
+                && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16_FRAME && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32_FRAME && encoded.memory.u16_1 == 4u16)
+                || ((sem == SEM_LOAD64_FRAME || sem == SEM_LOAD_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16) || (sem == SEM_PACKED_LOAD_128_FRAME
+                && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_LOAD_128_FRAME_PAIR && encoded.memory.u16_1 == 32u16),
+        m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_TRAPPING_INTEGER ->
+            has_policy_trap(sem) && declaration.memory == |ee|::MEM_NONE && declaration.trap == |ee|::TRAP_TRAPPING_INTEGER && c == |ee|::CTRL_FALL_THROUGH_OR_TRAP,
+        (m == |ee|::MEM_CATALOG_FENCE && sem == SEM_MEMORY_FENCE) || (m == |ee|::MEM_ATOMIC_FENCE && sem == SEM_ATOMIC_FENCE) ->
+            is_fence_encoded_effect(encoded, m) && constraint.operand_count == 0u64,
+        m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && (tr == |ee|::TRAP_NEVER || tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT) && declaration.memory == |ee|::MEM_NONE ->
+            // Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; never narrower.
+            tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT || declaration.trap == |ee|::TRAP_NEVER,
+        _ -> false
     }
 }
 
@@ -1235,8 +1102,8 @@ public machine validate_encoded_effects(
 ) -> bool8 {
     let sem: u16 = declaration.semantic;
     // Crash & PrivilegedCrash special short-circuit rules (encoded_effects.rs lines 42..130).
-    match sem == SEM_PRIVILEGED_CRASH {
-        true ->
+    match {
+        sem == SEM_PRIVILEGED_CRASH ->
             constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
                 @constraint.implicit_defs,
                 constraint.implicit_def_count,
@@ -1245,61 +1112,37 @@ public machine validate_encoded_effects(
             ) && constraint.clobber_count > 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64 && implicit_roster_matches(encoded, constraint)
                 && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
                 && encoded.control.tag == |ee|::CTRL_PRIVILEGED_STOP && applicability.tag == APP_ALWAYS,
-        false ->
-            match sem == SEM_CRASH {
-                true ->
-                    constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
-                        @constraint.implicit_defs,
-                        constraint.implicit_def_count,
-                        @constraint.implicit_uses,
-                        constraint.implicit_use_count
-                    ) && constraint.clobber_count == 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64 && implicit_roster_matches(
-                        encoded,
-                        constraint
-                    ) && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_EXPLICIT_CRASH
-                        && encoded.control.tag == |ee|::CTRL_CRASH && applicability.tag == APP_ALWAYS,
-                false ->
-                    match encoded_operands_match_constraint(constraint, sem, applicability, encoded) {
-                        false -> false,
-                        true -> {
-                            let trap_bijection_ok: bool8 = has_policy_trap(sem) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_TRAP) && (sem == SEM_INSTALLED_INTERRUPT_TASK_COMMIT) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_STOP)
-                                && has_policy_trap(sem) == (encoded.trap == |ee|::TRAP_TRAPPING_INTEGER);
-                            let ctrl_barrier_ok: bool8 = control_barrier_matches(sem, declaration.barrier, declaration.call_kind, encoded.control.tag);
-                            let ctrl_shape_ok: bool8 = match sem == SEM_CONDITIONAL_BRANCH {
-                                true -> encoded.control.tag == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH,
-                                false ->
-                                    match sem == SEM_JUMP {
-                                        true -> encoded.control.tag == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH,
-                                        false ->
-                                            match sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT {
-                                                true ->
-                                                    encoded.control.tag == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || encoded.control.tag == |ee|::CTRL_RETURN_INDIRECT_REGISTER,
-                                                false ->
-                                                    match sem == SEM_TAIL_CALL {
-                                                        true ->
-                                                            encoded.control.tag == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL && encoded.memory.tag == |ee|::MEM_NONE
-                                                                && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                                                                && constraint.operand_count <= CAT_MAX_OPERANDS && all_fixed_uses(constraint, 0u64),
-                                                        false ->
-                                                            match sem == SEM_SAVE_FLOATING_CONTROL || sem == SEM_RESTORE_FLOATING_CONTROL {
-                                                                true ->
-                                                                    constraint.operand_count == 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64
-                                                                        && implicit_roster_matches(encoded, constraint) && encoded.control.tag == |ee|::CTRL_FALL_THROUGH,
-                                                                false -> true
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            };
-                            trap_bijection_ok && ctrl_barrier_ok && ctrl_shape_ok && validate_encoded_memory_and_stack(
-                                architecture,
-                                constraint,
-                                declaration,
-                                encoded
-                            )
-                        }
-                    }
-            }
+        sem == SEM_CRASH ->
+            constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
+                @constraint.implicit_defs,
+                constraint.implicit_def_count,
+                @constraint.implicit_uses,
+                constraint.implicit_use_count
+            ) && constraint.clobber_count == 0u64 && encoded.read_count == 0u64 && encoded.write_count == 0u64 && implicit_roster_matches(encoded, constraint)
+                && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_EXPLICIT_CRASH
+                && encoded.control.tag == |ee|::CTRL_CRASH && applicability.tag == APP_ALWAYS,
+        !encoded_operands_match_constraint(constraint, sem, applicability, encoded) -> false,
+        _ -> {
+            let trap_bijection_ok: bool8 = has_policy_trap(sem) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_TRAP) && (sem == SEM_INSTALLED_INTERRUPT_TASK_COMMIT) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_STOP)
+                && has_policy_trap(sem) == (encoded.trap == |ee|::TRAP_TRAPPING_INTEGER);
+            let ctrl_barrier_ok: bool8 = control_barrier_matches(sem, declaration.barrier, declaration.call_kind, encoded.control.tag);
+            let ctrl_shape_ok: bool8 = match {
+                sem == SEM_CONDITIONAL_BRANCH -> encoded.control.tag == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH,
+                sem == SEM_JUMP -> encoded.control.tag == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH,
+                sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT ->
+                    encoded.control.tag == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || encoded.control.tag == |ee|::CTRL_RETURN_INDIRECT_REGISTER,
+                sem == SEM_TAIL_CALL ->
+                    encoded.control.tag == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL && encoded.memory.tag == |ee|::MEM_NONE && encoded.stack.tag == |ee|::STACK_UNCHANGED
+                        && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && constraint.operand_count <= CAT_MAX_OPERANDS && all_fixed_uses(
+                        constraint,
+                        0u64
+                    ),
+                _ ->
+                    !(sem == SEM_SAVE_FLOATING_CONTROL || sem == SEM_RESTORE_FLOATING_CONTROL) || (constraint.operand_count == 0u64 && encoded.read_count == 0u64
+                        && encoded.write_count == 0u64 && implicit_roster_matches(encoded, constraint) && encoded.control.tag == |ee|::CTRL_FALL_THROUGH)
+            };
+            trap_bijection_ok && ctrl_barrier_ok && ctrl_shape_ok && validate_encoded_memory_and_stack(architecture, constraint, declaration, encoded)
+        }
     }
 
     machine all_fixed_uses(
@@ -1325,37 +1168,22 @@ public machine validate_encoded_effects(
         call_kind: u8,
         ctrl: u8
     ) -> bool8 {
-        match ctrl == |ee|::CTRL_CRASH || ctrl == |ee|::CTRL_PRIVILEGED_STOP {
-            true -> false,
-            false ->
-                match ctrl == |ee|::CTRL_FALL_THROUGH_OR_TRAP || ctrl == |ee|::CTRL_FALL_THROUGH_OR_STOP || ctrl == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
-                        || ctrl == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP {
+        match {
+            ctrl == |ee|::CTRL_CRASH || ctrl == |ee|::CTRL_PRIVILEGED_STOP -> false,
+            ctrl == |ee|::CTRL_FALL_THROUGH_OR_TRAP || ctrl == |ee|::CTRL_FALL_THROUGH_OR_STOP || ctrl == |ee|::CTRL_HOSTED_EXIT_OR_TRAP || ctrl == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP ->
+                barrier == BARRIER_EXTERNAL_EFFECT,
+            ctrl == |ee|::CTRL_FALL_THROUGH ->
+                match touches_external_state(semantic) {
                     true -> barrier == BARRIER_EXTERNAL_EFFECT,
-                    false ->
-                        match ctrl == |ee|::CTRL_FALL_THROUGH {
-                            true ->
-                                match touches_external_state(semantic) {
-                                    true -> barrier == BARRIER_EXTERNAL_EFFECT,
-                                    false -> barrier == BARRIER_NONE
-                                },
-                            false ->
-                                match ctrl == |ee|::CTRL_DIRECT_RELATIVE_CALL || ctrl == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL || ctrl == |ee|::CTRL_INDIRECT_TABLE_CALL_OR_TRAP
-                                        || ctrl == |ee|::CTRL_INDIRECT_EXTERNAL_CALL {
-                                    true -> barrier == BARRIER_CALL,
-                                    false ->
-                                        match ctrl == |ee|::CTRL_SUPERVISOR_CALL {
-                                            true ->
-                                                semantic == SEM_NORMALIZED_FOREIGN_CALL && call_kind == CALL_SUPERVISOR_NORMAL_RETURN_V1 && barrier == BARRIER_CALL,
-                                            false ->
-                                                match ctrl == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH
-                                                        || ctrl == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || ctrl == |ee|::CTRL_RETURN_INDIRECT_REGISTER {
-                                                    true -> barrier == BARRIER_CONTROL_FLOW,
-                                                    false -> false
-                                                }
-                                        }
-                                }
-                        }
-                }
+                    false -> barrier == BARRIER_NONE
+                },
+            ctrl == |ee|::CTRL_DIRECT_RELATIVE_CALL || ctrl == |ee|::CTRL_DIRECT_RELATIVE_TAIL_CALL || ctrl == |ee|::CTRL_INDIRECT_TABLE_CALL_OR_TRAP || ctrl == |ee|::CTRL_INDIRECT_EXTERNAL_CALL ->
+                barrier == BARRIER_CALL,
+            ctrl == |ee|::CTRL_SUPERVISOR_CALL ->
+                semantic == SEM_NORMALIZED_FOREIGN_CALL && call_kind == CALL_SUPERVISOR_NORMAL_RETURN_V1 && barrier == BARRIER_CALL,
+            ctrl == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || ctrl == |ee|::CTRL_RETURN_INDIRECT_REGISTER ->
+                barrier == BARRIER_CONTROL_FLOW,
+            _ -> false
         }
     }
 }
@@ -1619,41 +1447,39 @@ public machine declaration_keys_for_semantic_slices(
     out_keys: @mutable [u32]
 ) -> KeyListSliceResult {
     mutable cursor: KeyListSliceResult = KeyListSliceResult { count: 0u64, overflowed: false };
-    match semantic == SEM_RETURN_SCALAR {
-        true -> {
+    match {
+        semantic == SEM_RETURN_SCALAR -> {
             push_raw_key_slice(out_keys, @mutable cursor, return_i64);
             append_raw_slice(return_float, out_keys, @mutable cursor);
+            cursor
         },
-        false ->
-            match semantic == SEM_INVOKE_NO_NORMAL {
-                true -> append_raw_slice(invoke_no_normal, out_keys, @mutable cursor),
-                false ->
-                    match semantic == SEM_CALL_AGGREGATE {
-                        true -> append_raw_slice(call_aggregate, out_keys, @mutable cursor),
-                        false ->
-                            match semantic == SEM_RETURN_AGGREGATE {
-                                true -> append_raw_slice(return_aggregate, out_keys, @mutable cursor),
-                                false ->
-                                    match semantic == SEM_CALL_UNIT || semantic == SEM_TAIL_CALL {
-                                        true -> {
-                                            append_raw_slice(call_unit, out_keys, @mutable cursor);
-                                            append_raw_slice(call_unit_mixed, out_keys, @mutable cursor);
-                                        },
-                                        false ->
-                                            match semantic == SEM_NORMALIZED_FOREIGN_CALL {
-                                                true -> append_raw_slice(call_normalized_foreign, out_keys, @mutable cursor),
-                                                false ->
-                                                    match semantic == SEM_CALL_SCALAR {
-                                                        true -> append_raw_slice(call_scalar, out_keys, @mutable cursor),
-                                                        false -> {}
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
-    cursor
+        semantic == SEM_INVOKE_NO_NORMAL -> {
+            append_raw_slice(invoke_no_normal, out_keys, @mutable cursor);
+            cursor
+        },
+        semantic == SEM_CALL_AGGREGATE -> {
+            append_raw_slice(call_aggregate, out_keys, @mutable cursor);
+            cursor
+        },
+        semantic == SEM_RETURN_AGGREGATE -> {
+            append_raw_slice(return_aggregate, out_keys, @mutable cursor);
+            cursor
+        },
+        semantic == SEM_CALL_UNIT || semantic == SEM_TAIL_CALL -> {
+            append_raw_slice(call_unit, out_keys, @mutable cursor);
+            append_raw_slice(call_unit_mixed, out_keys, @mutable cursor);
+            cursor
+        },
+        semantic == SEM_NORMALIZED_FOREIGN_CALL -> {
+            append_raw_slice(call_normalized_foreign, out_keys, @mutable cursor);
+            cursor
+        },
+        semantic == SEM_CALL_SCALAR -> {
+            append_raw_slice(call_scalar, out_keys, @mutable cursor);
+            cursor
+        },
+        _ -> cursor
+    }
 }
 
 public machine push_dedup_alias_key_slice(
