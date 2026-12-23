@@ -2638,7 +2638,8 @@ fn arrival_goal_inner<'a>(
     let prepared = if let Some(slots) = prepared_targets
         && let Some(slot) = slots.get_mut(target_slot)
     {
-        if slot.as_ref().is_none_or(|entry| entry.fact != fact) {
+        let cached_matches = matches!(slot.as_ref(), Some(entry) if entry.fact == fact);
+        if !cached_matches {
             let predicate = tables.propositions.get(fact).ok_or_else(|| {
                 refusal(
                     RefusalReason::ForeignIdentity,
