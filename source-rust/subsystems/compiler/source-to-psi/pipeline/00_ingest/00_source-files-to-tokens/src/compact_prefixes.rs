@@ -173,6 +173,99 @@ pub(super) const FAST_TOKEN_KIND_WITH_SPECIAL: [u8; 256] = {
     table
 };
 
+/// Direct 128-byte ASCII base `CompactTokenKind` table for AVX-512 `vpermi2b`.
+pub(super) const FAST_TOKEN_KIND_128: [u8; 128] = {
+    let mut table = [0u8; 128];
+    let mut index = 0;
+    while index < 128 {
+        table[index] = FAST_TOKEN_KIND_U8[index];
+        index += 1;
+    }
+    table
+};
+
+/// Direct 128-byte ASCII wide-token (`width >= 2`) `CompactTokenKind` table for AVX-512
+/// `vpermi2b`:
+/// - Unambiguous single-form 2-byte operators (`::`, `==`, `!=`, `>=`, `&&`, `||`) resolve
+///   directly to their final `CompactTokenKind` in SIMD with zero scalar fixup.
+/// - Special wide starters (`"`, `'0'..='9'`, `'/'`, `'.'`, `'<'`) set bit `7` (`0x80`) so
+///   `_mm512_movepi8_mask` extracts `special_fixup` directly from the same vector.
+/// - All other ASCII bytes map to their base `FAST_TOKEN_KIND_128` value (bit `7` clear).
+pub(super) const WIDE_FAST_KIND_128: [u8; 128] = {
+    let mut table = FAST_TOKEN_KIND_128;
+    table[b':' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::ColonColon);
+    table[b'=' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::EqualEqual);
+    table[b'!' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::ExclamationEqual);
+    table[b'>' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::GreaterEqual);
+    table[b'&' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::AndAnd);
+    table[b'|' as usize] = CompactTokenKind::encode_punctuation(PunctuationKind::PipePipe);
+    let mut index = 0;
+    while index < 128 {
+        if SPECIAL_WIDE_FIRST[index] != 0 {
+            table[index] |= 0x80;
+        }
+        index += 1;
+    }
+    table
+};
+
+/// 8-bit group mask per ASCII first byte for 2-byte `(first, second)` SIMD keyword and
+/// multi-operator prefiltering (`(FIRST_PREFIX_MASK_128[b0] & SECOND_PREFIX_MASK_128[b1]) != 0`).
+///
+/// Every token that passes this filter when `width >= 2` is either:
+/// - a lowercase identifier candidate (fallback kind is always `CompactTokenKind::IDENTIFIER`), or
+/// - a multi-form 2-byte operator starting with `+`, `-`, `*`, or `%` (always matches `PREFIXES`).
+///
+/// Thus the scalar fixup never needs to read `kinds[t]` (eliminating 64B->1B STLF stalls).
+pub(super) const FIRST_PREFIX_MASK_128: [u8; 128] = {
+    let mut table = [0u8; 128];
+    let mut keywords = KeywordKind::IN_CODE_ORDER;
+    while let [keyword, rest @ ..] = keywords {
+        let spelling = keyword.lexeme().as_bytes();
+        let bit = second_byte_group_bit(spelling[1]);
+        assert!(bit != 0, "every keyword second byte must belong to a group");
+        table[spelling[0] as usize] |= bit;
+        keywords = rest;
+    }
+    // Multi-form 2-byte operators (`+`, `-`, `*`, `%`) have disjoint non-letter second bytes.
+    table[b'+' as usize] = 0xFF;
+    table[b'-' as usize] = 0xFF;
+    table[b'*' as usize] = 0xFF;
+    table[b'%' as usize] = 0xFF;
+    table
+};
+
+/// Paired 8-bit group mask per ASCII second byte for `vptestmb` against `FIRST_PREFIX_MASK_128`.
+pub(super) const SECOND_PREFIX_MASK_128: [u8; 128] = {
+    let mut table = [0u8; 128];
+    let mut index = 0;
+    while index < 128 {
+        table[index] = second_byte_group_bit(index as u8);
+        index += 1;
+    }
+    // Valid second bytes for `+`, `-`, `*`, `%` multi-byte operators (`+%`, `+|`, `+!`, `+=`, `->`).
+    table[b'%' as usize] = 0xFF;
+    table[b'|' as usize] = 0xFF;
+    table[b'!' as usize] = 0xFF;
+    table[b'=' as usize] = 0xFF;
+    table[b'>' as usize] = 0xFF;
+    table
+};
+
+const fn second_byte_group_bit(byte: u8) -> u8 {
+    match byte {
+        b'a' => 1 << 0,
+        b'e' => 1 << 1,
+        b'f' | b'h' | b'w' => 1 << 2,
+        b'l' => 1 << 3,
+        b'o' => 1 << 4,
+        b'r' | b'i' => 1 << 5,
+        b's' => 1 << 6,
+        b't' | b'u' => 1 << 7,
+        _ => 0,
+    }
+}
+
 /// Branchless O(1) compact kind lookup for any non-special token (handles whitespace, 1-byte
 /// punctuation, identifiers, keywords, and all unambiguous 2-byte operators via `cmov`).
 #[inline(always)]
