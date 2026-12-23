@@ -501,6 +501,108 @@ public machine input_bound(
     ) || returned(program, facts, value, limit))
 }
 
+// Discharge a constant upper field postcondition (`ensures result.f <= k`) when
+// returning an immutable record parameter directly whose `requires` entry
+// `ParameterFieldBound` already proves `param.f <= k`.
+public machine constant_input_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    goal: |ir|::EnsuresFieldBound
+) -> bool8 {
+    let record: u32 = stable_record(program, facts, value);
+    let field_offset: u32 = goal.prefix_offsets[0];
+    let limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+        true -> program.param_field_bound_count,
+        false -> program.param_field_bounds.length
+    };
+    transition record == 0u32 || goal.owner >= program.machines.length || goal.prefix_depth != 1u64 || goal.has_index || goal.suffix_depth != 0u64
+            || goal.value_param != 0u32 || goal.value_param_is_length || goal.strict || goal.lower || !goal.upper || !u64_field(
+            program,
+            facts,
+            record,
+            field_offset +| 1u32
+        ) {
+        true -> false,
+        false ->
+            match |ir|::param_field_bound_index_ready(program) {
+                true ->
+                    scan_indexed(
+                        program,
+                        goal.owner,
+                        record,
+                        field_offset,
+                        goal.endpoint,
+                        |ir|::first_param_field_bound_for_owner(program, goal.owner),
+                        program.param_field_bounds.length
+                    ),
+                false -> scan_linear(program, goal.owner, record, field_offset, goal.endpoint, limit)
+            }
+    }
+
+    machine bound_covers(
+        cand: |ir|::ParameterFieldBound,
+        owner: u64,
+        record: u32,
+        field_offset: u32,
+        endpoint: u64
+    ) -> bool8 {
+        !cand.has_index && !cand.is_length && cand.owner == owner && cand.param_local == record && cand.depth == 1u64 && cand.offsets[0] == field_offset
+            && cand.upper && ((!cand.strict && cand.endpoint <= endpoint) || (cand.strict && cand.endpoint > 0u64 && cand.endpoint - 1u64 <= endpoint))
+    }
+
+    machine scan_indexed(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        record: u32,
+        field_offset: u32,
+        endpoint: u64,
+        slot_one_based: u64,
+        budget: u64
+    ) -> bool8
+        terminates by budget {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+            true -> false,
+            false -> {
+                transition bound_covers(program.param_field_bounds[slot_one_based - 1u64], owner, record, field_offset, endpoint) {
+                    true -> true,
+                    false ->
+                        scan_indexed(
+                            program,
+                            owner,
+                            record,
+                            field_offset,
+                            endpoint,
+                            |ir|::next_param_field_bound_for_owner(program, slot_one_based),
+                            budget - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        record: u32,
+        field_offset: u32,
+        endpoint: u64,
+        remaining: u64
+    ) -> bool8
+        requires remaining <= program.param_field_bounds.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                transition bound_covers(program.param_field_bounds[remaining - 1u64], owner, record, field_offset, endpoint) {
+                    true -> true,
+                    false -> scan_linear(program, owner, record, field_offset, endpoint, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine direct_upper(
     owner: u64,
     field: u32,
