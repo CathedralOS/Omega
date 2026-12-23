@@ -479,6 +479,114 @@ data ValWorkItem [copy] {
 
 // Canonicalize an SSA instruction value to a linear polynomial over stable
 // atoms (`VAL_ATOM_LOCAL`, `VAL_ATOM_VALUE`, `VAL_ATOM_SIZE_OF`, `VAL_ATOM_ALIGN_OF`, constants).
+machine immutable_base_key(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    val_id: u32
+) -> u64 {
+    let row: |ir|::LoweredInst = inst_of(program, val_id);
+    transition val_id == 0u32 {
+        true -> 0u64,
+        false ->
+            match row.op == |ir|::OP_LOAD_LOCAL {
+                true -> {
+                    let loc: u64 = row.arg_a as u64;
+                    transition loc == 0u64 || loc > program.locals.length || program.locals[loc - 1u64].is_mutable {
+                        true -> 0u64,
+                        false -> {
+                            let init: u32 = match !program.locals[loc - 1u64].is_param {
+                                true -> unique_local_store(program, machine_idx, row.arg_a),
+                                false -> 0u32
+                            };
+                            match init != 0u32 {
+                                true -> (init as u64) + 4294967296u64,
+                                false -> loc
+                            }
+                        }
+                    }
+                },
+                false -> (val_id as u64) + 4294967296u64
+            }
+    }
+}
+
+machine canonical_record_val(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    val_id: u32
+) -> u32 {
+    let row: |ir|::LoweredInst = inst_of(program, val_id);
+    let m_slot: u64 = (machine_idx as u64) -| 1u64;
+    let base_key: u64 = immutable_base_key(program, machine_idx, row.arg_a);
+    transition row.op != |ir|::OP_FIELD_READ || base_key == 0u64 || machine_idx == 0u32 || m_slot >= program.machines.length {
+        true -> val_id,
+        false -> {
+            let m: |ir|::LoweredMachine = program.machines[m_slot];
+            let b_start: u64 = m.block_start as u64;
+            let b_end: u64 = b_start +| (m.block_count as u64);
+            let found: u32 = scan_blocks(program, machine_idx, b_start, b_end, base_key, row.arg_b, row.imm_u64, val_id);
+            match found != 0u32 {
+                true -> found,
+                false -> val_id
+            }
+        }
+    }
+
+    machine scan_blocks(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        b_idx: u64,
+        b_end: u64,
+        base_key: u64,
+        field_off: u32,
+        variant: u64,
+        limit_val: u32
+    ) -> u32
+        terminates by b_end -| b_idx {
+        transition b_idx >= b_end || b_idx >= program.blocks.length {
+            true -> 0u32,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[b_idx];
+                let i_start: u64 = blk.inst_start as u64;
+                let i_end: u64 = i_start +| (blk.inst_count as u64);
+                let hit: u32 = scan_insts(program, machine_idx, i_start, i_end, base_key, field_off, variant, limit_val);
+                transition hit != 0u32 {
+                    true -> hit,
+                    false -> scan_blocks(program, machine_idx, b_idx + 1u64, b_end, base_key, field_off, variant, limit_val)
+                }
+            }
+        }
+    }
+
+    machine scan_insts(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        i_idx: u64,
+        i_end: u64,
+        base_key: u64,
+        field_off: u32,
+        variant: u64,
+        limit_val: u32
+    ) -> u32
+        terminates by i_end -| i_idx {
+        transition i_idx >= i_end || i_idx >= program.insts.length || i_idx >= (limit_val as u64) {
+            true -> 0u32,
+            false -> {
+                let cand: |ir|::LoweredInst = program.insts[i_idx];
+                let hit: bool8 = cand.op == |ir|::OP_FIELD_READ && cand.arg_b == field_off && cand.imm_u64 == variant && immutable_base_key(
+                    program,
+                    machine_idx,
+                    cand.arg_a
+                ) == base_key;
+                transition hit {
+                    true -> (i_idx + 1u64) as u32,
+                    false -> scan_insts(program, machine_idx, i_idx + 1u64, i_end, base_key, field_off, variant, limit_val)
+                }
+            }
+        }
+    }
+}
+
 machine value_to_poly(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -742,8 +850,9 @@ machine value_to_poly(
                         }
                     },
                     false -> {
-                        let atom_p: ValPoly = match safe_field != 0u32 && receiver != 0u32 {
-                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: receiver, field: safe_field }),
+                        let canon_recv: u32 = canonical_record_val(program, machine_idx, receiver);
+                        let atom_p: ValPoly = match safe_field != 0u32 && canon_recv != 0u32 {
+                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: canon_recv, field: safe_field }),
                             false -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: fallback_val, field: 0u32 })
                         };
                         work_loop(program, facts, verdict, machine_idx, stack, popped, add_signed_poly(acc, atom_p, negate), fuel)
@@ -873,11 +982,13 @@ machine instantiate_atom(
                             _ -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: loc, field: field_one_based })
                         }
                     },
-                    false ->
-                        match record_val != 0u32 {
-                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: record_val, field: field_one_based }),
+                    false -> {
+                        let canon_rec: u32 = canonical_record_val(program, machine_idx, record_val);
+                        match canon_rec != 0u32 {
+                            true -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_VALUE, id: canon_rec, field: field_one_based }),
                             false -> ValPoly { valid: false, .. }
                         }
+                    }
                 }
             }
         }
@@ -1007,7 +1118,8 @@ machine branch_proves_bool_field_true(
                     true -> unique_local_store(program, machine_idx, recv_inst.arg_a),
                     false -> 0u32
                 };
-                row.arg_a == record_val || recv_init == record_val
+                let canon_target: u32 = canonical_record_val(program, machine_idx, record_val);
+                row.arg_a == record_val || recv_init == record_val || canonical_record_val(program, machine_idx, row.arg_a) == canon_target
             },
             row.op == |ir|::OP_LOAD_LOCAL && depth > 0u64 -> {
                 let init_val: u32 = unique_local_store(program, machine_idx, row.arg_a);
@@ -1082,8 +1194,8 @@ machine branch_proves_bool_field_true(
                         let matched: bool8 = match {
                             is_positive && cur_op == |ir|::OP_NONE -> reads_target_field(program, machine_idx, cur_l, record_val, field_one_based, 3u64),
                             is_positive && cur_op == |ir|::OP_EQ ->
-                                (reads_target_field(program, machine_idx, cur_l, record_val, field_one_based, 3u64) && right_inst.op == |ir|::OP_CONST_BOOL
-                                    && right_inst.imm_u64 == 1u64) || (reads_target_field(program, machine_idx, cur_r, record_val, field_one_based, 3u64)
+                                (reads_target_field(program, machine_idx, cur_l, record_val, field_one_based, 3u64) && (cur_r == 0u32 || (right_inst.op == |ir|::OP_CONST_BOOL
+                                    && right_inst.imm_u64 == 1u64))) || (reads_target_field(program, machine_idx, cur_r, record_val, field_one_based, 3u64)
                                     && left_inst.op == |ir|::OP_CONST_BOOL && left_inst.imm_u64 == 1u64),
                             !is_positive && cur_op == |ir|::OP_EQ ->
                                 (reads_target_field(program, machine_idx, cur_l, record_val, field_one_based, 3u64) && right_inst.op == |ir|::OP_CONST_BOOL
@@ -2998,6 +3110,35 @@ public machine proves_record_init(
                 proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, poly, active)
             },
             _ -> false
+        }
+    }
+}
+
+// Prove `lhs_val <= rhs_val` from active `EmbedEquation`s and dominating branches.
+public machine proves_value_le(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_local_slot: u64,
+    lhs_val: u32,
+    rhs_val: u32
+) -> bool8 {
+    transition program.embed_equation_count == 0u64 && workspace.established_embed_count == 0u64 {
+        true -> false,
+        false -> {
+            let lhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, lhs_val, 5u64);
+            let rhs: ValPoly = value_to_poly(program, facts, verdict, machine_idx, rhs_val, 5u64);
+            let diff: ValPoly = val_poly_combine(lhs, rhs, -1i128);
+            transition !diff.valid {
+                true -> false,
+                false -> {
+                    mutable active: ActivePolySet;
+                    collect_active_polys(program, facts, verdict, workspace, machine_idx, block_local_slot, @mutable active);
+                    proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, diff, @mutable active)
+                }
+            }
         }
     }
 }
