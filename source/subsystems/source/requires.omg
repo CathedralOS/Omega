@@ -15,9 +15,6 @@ public const REQUIRES_OK: u8 = 0u8;
 public const REQUIRES_BUDGET_EXHAUSTED: u8 = 1u8;
 public const REQUIRES_INVALID_SPAN: u8 = 2u8;
 
-public const PENDING_SPAN_CAP: u64 = 64u64;
-public const DEFAULT_MAX_VISIT_GROUPS: u64 = 1024u64;
-
 public data RequiresProposition [copy] {
     kind: u8;
     subject_id: u64;
@@ -402,28 +399,4 @@ public machine literal_scalar_upper_bound_with_scratch(
                 }
             }
     }
-}
-
-// Read only unconditional conjuncts. An implication or one disjunct is
-// never evidence for a maximum.
-// Mirrors `requires.rs::literal_scalar_upper_bound_with`.
-public machine literal_scalar_upper_bound_with(
-    clauses: @[RequiresProposition],
-    root_start: u64,
-    root_len: u64,
-    subject_id: u64,
-    step_budget: u64
-) -> UpperBoundOutcome {
-    mutable pending: [ClauseSpan; 64];
-    literal_scalar_upper_bound_with_scratch(clauses, root_start, root_len, subject_id, step_budget, DEFAULT_MAX_VISIT_GROUPS, @mutable pending[..])
-}
-
-// Mirrors `requires.rs::literal_scalar_upper_bound`.
-public machine literal_scalar_upper_bound(
-    clauses: @[RequiresProposition],
-    root_start: u64,
-    root_len: u64,
-    subject_id: u64
-) -> UpperBoundOutcome {
-    literal_scalar_upper_bound_with(clauses, root_start, root_len, subject_id, 18446744073709551615u64)
 }
