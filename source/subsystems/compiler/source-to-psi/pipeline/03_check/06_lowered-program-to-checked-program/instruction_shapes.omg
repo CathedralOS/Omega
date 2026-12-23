@@ -774,12 +774,9 @@ machine branch_expr_byte_mask(
         true -> 0u8,
         false -> {
             let row: |lpir|::LoweredInst = program.insts[slot - 1u64];
-            match {
-                row.op == |lpir|::OP_BYTE_PREDICATE && (row.arg_b as u64) < |byte_pred|::PRED_COUNT && same_byte_view_subject(program, facts, row.arg_a, subject_id) ->
-                    |byte_pred|::pred_mask_bit(row.arg_b as u8),
-                row.op == |lpir|::OP_LOG_AND ->
-                    leaf_byte_predicate_mask(program, facts, row.arg_a, subject_id) | leaf_byte_predicate_mask(program, facts, row.arg_b, subject_id),
-                _ -> 0u8
+            match row.op == |lpir|::OP_LOG_AND {
+                true -> leaf_byte_predicate_mask(program, facts, row.arg_a, subject_id) | leaf_byte_predicate_mask(program, facts, row.arg_b, subject_id),
+                false -> leaf_byte_predicate_mask(program, facts, expr_id, subject_id)
             }
         }
     }
@@ -805,17 +802,24 @@ machine dominating_byte_mask(
             let added: u8 = match yes && !no {
                 false -> 0u8,
                 true ->
-                    match {
-                        branch.op == |lpir|::OP_BYTE_PREDICATE && branch.byte_predicate_mask != 0u8 && same_byte_view_subject(program, facts, branch.byte_predicate_subject, subject_id) ->
-                            branch.byte_predicate_mask,
-                        branch.op == |lpir|::OP_LOG_AND ->
+                    match branch.op == |lpir|::OP_LOG_AND {
+                        true ->
                             branch_expr_byte_mask(program, facts, branch.left_value, subject_id) | branch_expr_byte_mask(
                                 program,
                                 facts,
                                 branch.right_value,
                                 subject_id
                             ),
-                        _ -> 0u8
+                        false ->
+                            match branch.op == |lpir|::OP_BYTE_PREDICATE && branch.byte_predicate_mask != 0u8 && same_byte_view_subject(
+                                    program,
+                                    facts,
+                                    branch.byte_predicate_subject,
+                                    subject_id
+                                ) {
+                                true -> branch.byte_predicate_mask,
+                                false -> 0u8
+                            }
                     }
             };
             dominating_byte_mask(program, facts, workspace, block_local_slot, subject_id, slot + 1u64, acc_mask | added)
