@@ -6,6 +6,13 @@ use operation_evidence::provider_calls::InstalledProviderCallEvidence;
 use semantic_vocabulary::{BoundaryMachineId, InvocationSite, MachineId};
 use target_operations::{ExternalCompletionBinding, NativeCallOrigin, TargetControlTerminator};
 
+#[derive(Clone, Copy)]
+pub(crate) struct NumericExecutionRow {
+    pub boundary: BoundaryMachineId,
+    pub execution: target_operations::BoundaryExecutionBinding,
+    pub realization: target_operations::NearestIeeeFloatArithmeticRealization,
+}
+
 pub(crate) struct BoundaryOriginValidation {
     installed_calls: Vec<(
         (MachineId, InvocationSite, BoundaryMachineId),
@@ -60,9 +67,19 @@ impl BoundaryOriginValidation {
         &self,
         machine: MachineId,
         operation: &TargetUnitOperation,
-    ) -> Result<Option<BoundaryMachineId>, LegalizationError> {
-        if let TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } = operation {
-            return Ok(Some(*boundary));
+    ) -> Result<Option<NumericExecutionRow>, LegalizationError> {
+        if let TargetUnitOperation::NearestIeeeFloatArithmetic {
+            boundary,
+            execution,
+            realization,
+            ..
+        } = operation
+        {
+            return Ok(Some(NumericExecutionRow {
+                boundary: *boundary,
+                execution: *execution,
+                realization: *realization,
+            }));
         }
         let TargetUnitOperation::Call {
             psi_operation,
@@ -110,57 +127,62 @@ impl BoundaryOriginValidation {
         }
     }
 
+    pub(crate) fn check_block_terminator(
+        &self,
+        machine: MachineId,
+        block: &target_operations::TargetControlBlock,
+    ) -> Result<(), LegalizationError> {
+        if let TargetControlTerminator::ExternalCompletion {
+            psi_edge,
+            boundary,
+            binding: ExternalCompletionBinding::Checked { callee, origin, .. },
+            ..
+        } = &block.terminator
+        {
+            match origin {
+                NativeCallOrigin::Authored => {
+                    // External completions cross a module boundary, so they must trace back to a
+                    // selected provider.
+                    return Err(LegalizationError::custody().attributed(machine, None));
+                }
+                NativeCallOrigin::InstalledProvider {
+                    boundary: origin_boundary,
+                    provider,
+                    completion_claim_sources,
+                    completion_receipts,
+                } => {
+                    let key = (
+                        machine,
+                        InvocationSite::ExternalCompletion(*psi_edge),
+                        *boundary,
+                    );
+                    let expected = self
+                        .installed_calls
+                        .binary_search_by_key(&key, |(existing, _)| *existing)
+                        .ok()
+                        .map(|idx| &self.installed_calls[idx].1)
+                        .ok_or_else(|| LegalizationError::custody().attributed(machine, None))?;
+                    if *origin_boundary != *boundary
+                        || expected.provider != *provider
+                        || provider.boundary != *boundary
+                        || *callee != expected.provider.candidate
+                        || expected.completion_claim_sources != *completion_claim_sources
+                        || expected.completion_receipts != *completion_receipts
+                    {
+                        return Err(LegalizationError::custody().attributed(machine, None));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_terminators(
         &self,
         function: &target_operations::TargetFunction,
     ) -> Result<(), LegalizationError> {
         for block in &function.graph.blocks {
-            if let TargetControlTerminator::ExternalCompletion {
-                psi_edge,
-                boundary,
-                binding: ExternalCompletionBinding::Checked { callee, origin, .. },
-                ..
-            } = &block.terminator
-            {
-                match origin {
-                    NativeCallOrigin::Authored => {
-                        // External completions cross a module boundary, so they must trace back to a
-                        // selected provider.
-                        return Err(LegalizationError::custody().attributed(function.machine, None));
-                    }
-                    NativeCallOrigin::InstalledProvider {
-                        boundary: origin_boundary,
-                        provider,
-                        completion_claim_sources,
-                        completion_receipts,
-                    } => {
-                        let key = (
-                            function.machine,
-                            InvocationSite::ExternalCompletion(*psi_edge),
-                            *boundary,
-                        );
-                        let expected = self
-                            .installed_calls
-                            .binary_search_by_key(&key, |(existing, _)| *existing)
-                            .ok()
-                            .map(|idx| &self.installed_calls[idx].1)
-                            .ok_or_else(|| {
-                                LegalizationError::custody().attributed(function.machine, None)
-                            })?;
-                        if *origin_boundary != *boundary
-                            || expected.provider != *provider
-                            || provider.boundary != *boundary
-                            || *callee != expected.provider.candidate
-                            || expected.completion_claim_sources != *completion_claim_sources
-                            || expected.completion_receipts != *completion_receipts
-                        {
-                            return Err(
-                                LegalizationError::custody().attributed(function.machine, None)
-                            );
-                        }
-                    }
-                }
-            }
+            self.check_block_terminator(function.machine, block)?;
         }
         Ok(())
     }
@@ -200,48 +222,56 @@ pub(crate) fn validate_qualified_numeric_executions(
     declarations: &[terminal_psi::BoundaryMachineDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
 ) -> Result<(), LegalizationError> {
-    use semantic_vocabulary::BoundaryMachineId;
-    let scan_consumed = |function: &target_operations::TargetFunction| -> Vec<BoundaryMachineId> {
+    let scan_rows = |function: &target_operations::TargetFunction| -> Vec<NumericExecutionRow> {
         function
             .graph
             .operations()
             .filter_map(|operation| {
-                if let TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } = operation
+                if let TargetUnitOperation::NearestIeeeFloatArithmetic {
+                    boundary,
+                    execution,
+                    realization,
+                    ..
+                } = operation
                 {
-                    Some(*boundary)
+                    Some(NumericExecutionRow {
+                        boundary: *boundary,
+                        execution: *execution,
+                        realization: *realization,
+                    })
                 } else {
                     None
                 }
             })
             .collect()
     };
-    let consumed: Vec<_> = if worker_budget::current_workers() > 1 && native.functions.len() >= 2 {
+    let rows: Vec<_> = if worker_budget::current_workers() > 1 && native.functions.len() >= 2 {
         use worker_budget::prelude::*;
         native
             .functions
             .par_iter()
-            .map(scan_consumed)
+            .map(scan_rows)
             .collect::<Vec<_>>()
             .into_iter()
             .flatten()
             .collect()
     } else {
-        native.functions.iter().flat_map(scan_consumed).collect()
+        native.functions.iter().flat_map(scan_rows).collect()
     };
-    validate_qualified_numeric_executions_for(native, declarations, module, consumed)
+    validate_qualified_numeric_executions_with_rows(declarations, module, &rows)
 }
 
-pub(crate) fn validate_qualified_numeric_executions_for(
-    native: &TargetOperationPlan,
+pub(crate) fn validate_qualified_numeric_executions_with_rows(
     declarations: &[terminal_psi::BoundaryMachineDeclaration],
     module: Option<&terminal_psi::TerminalModule>,
-    mut consumed: Vec<semantic_vocabulary::BoundaryMachineId>,
+    rows: &[NumericExecutionRow],
 ) -> Result<(), LegalizationError> {
     use semantic_vocabulary::BoundaryMachineId;
     use target_operations::{BoundaryExecutionBinding, CompilerBuiltinExecution};
-    if consumed.is_empty() {
+    if rows.is_empty() {
         return Ok(());
     }
+    let mut consumed: Vec<BoundaryMachineId> = rows.iter().map(|row| row.boundary).collect();
     if consumed.len() > 1 {
         if !consumed.is_sorted() {
             consumed.sort_unstable();
@@ -310,30 +340,17 @@ pub(crate) fn validate_qualified_numeric_executions_for(
     if executions.is_empty() {
         return Ok(());
     }
-    for operation in native
-        .functions
-        .iter()
-        .flat_map(|function| function.graph.operations())
-    {
-        let TargetUnitOperation::NearestIeeeFloatArithmetic {
-            boundary,
-            realization,
-            execution,
-            ..
-        } = operation
-        else {
-            continue;
-        };
-        let Ok(index) = executions.binary_search_by_key(boundary, |(id, _)| *id) else {
+    for row in rows {
+        let Ok(index) = executions.binary_search_by_key(&row.boundary, |(id, _)| *id) else {
             continue;
         };
         let expected = executions[index].1;
         if expected
             != (CompilerBuiltinExecution::NearestIeeeFloatArithmetic {
-                operation: realization.operation,
-                format: realization.format,
+                operation: row.realization.operation,
+                format: row.realization.format,
             })
-            || *execution != BoundaryExecutionBinding::CompilerBuiltin(expected)
+            || row.execution != BoundaryExecutionBinding::CompilerBuiltin(expected)
         {
             return Err(LegalizationError::custody());
         }

@@ -525,7 +525,7 @@ fn adapt<'a>(
                 )
             })
             .map(|_| Vec::new()),
-        places: Vec::new(),
+        places: Vec::with_capacity(function.structural_places.len()),
         place_types: Default::default(),
         flow: Default::default(),
         case_constructors: Default::default(),

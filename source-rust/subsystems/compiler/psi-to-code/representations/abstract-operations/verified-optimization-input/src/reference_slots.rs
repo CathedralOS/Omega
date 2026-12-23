@@ -503,6 +503,7 @@ pub(super) fn catalog(
                 .iter()
                 .copied()
                 .chain(candidates.iter().map(|function| function.machine)),
+            Some(false),
         )
     } else {
         None

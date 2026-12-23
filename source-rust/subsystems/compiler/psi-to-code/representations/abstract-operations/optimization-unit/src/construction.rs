@@ -50,6 +50,7 @@ pub fn reconstruct_psi_optimization_unit_with_inputs(
         lowering_target,
         scalar_values,
         scope_provider_closure,
+        true,
     )?;
     unit.identity = recompute_psi_optimization_unit_identity(&unit);
     Ok(unit)
@@ -71,6 +72,7 @@ pub fn reconstruct_psi_optimization_unit_with_inputs_and_context(
         lowering_target,
         scalar_values,
         scope_provider_closure,
+        false,
     )
     .map_err(Ok)?;
     super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
@@ -96,6 +98,7 @@ pub fn reconstruct_psi_optimization_unit_with_inputs_and_context_taking(
         lowering_target,
         scalar_values,
         scope_provider_closure,
+        false,
     )
     .map_err(Ok)?;
     super::attach_verified_module_context(&mut unit, module).map_err(Err)?;
@@ -153,6 +156,7 @@ fn build_psi_optimization_unit_unhashed_taking(
     lowering_target: Option<&str>,
     scalar_values: Option<&[u8]>,
     scope_provider_closure: Option<[u8; 32]>,
+    include_structural_places: bool,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
     if let Some(pair) = plan
         .functions
@@ -170,7 +174,10 @@ fn build_psi_optimization_unit_unhashed_taking(
                 .par_iter_mut()
                 .map(|function| {
                     let digest = super::identity::unit_encoding::function_row_digest(function);
-                    let row = reconstruct_psi_optimization_function_seed_taking(function)?;
+                    let row = reconstruct_psi_optimization_function_seed_taking_inner(
+                        function,
+                        include_structural_places,
+                    )?;
                     Ok((row, digest))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -179,7 +186,10 @@ fn build_psi_optimization_unit_unhashed_taking(
                 .iter_mut()
                 .map(|function| {
                     let digest = super::identity::unit_encoding::function_row_digest(function);
-                    let row = reconstruct_psi_optimization_function_seed_taking(function)?;
+                    let row = reconstruct_psi_optimization_function_seed_taking_inner(
+                        function,
+                        include_structural_places,
+                    )?;
                     Ok((row, digest))
                 })
                 .collect::<Result<Vec<_>, _>>()?
@@ -229,6 +239,7 @@ fn build_psi_optimization_unit_unhashed(
     lowering_target: Option<&str>,
     scalar_values: Option<&[u8]>,
     scope_provider_closure: Option<[u8; 32]>,
+    include_structural_places: bool,
 ) -> Result<PsiOptimizationUnit, OptimizationUnitBuildError> {
     if let Some(pair) = plan
         .functions
@@ -240,14 +251,17 @@ fn build_psi_optimization_unit_unhashed(
         ));
     }
     // Fuse seed reconstruction and per-function content hashing into a single
-    // pass so each `AbstractFunction` is read once with parallel BLAKE3 hashing.
+    // pass so each `AbstractFunction` is read once with parallel hashing.
     let pairs: Vec<(PsiOptimizationFunction, [u8; 32])> =
         if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
             use worker_budget::prelude::*;
             plan.functions
                 .par_iter()
                 .map(|function| {
-                    let row = reconstruct_psi_optimization_function_seed(function)?;
+                    let row = reconstruct_psi_optimization_function_seed_inner(
+                        function,
+                        include_structural_places,
+                    )?;
                     let digest = super::identity::unit_encoding::function_row_digest(function);
                     Ok((row, digest))
                 })
@@ -256,7 +270,10 @@ fn build_psi_optimization_unit_unhashed(
             plan.functions
                 .iter()
                 .map(|function| {
-                    let row = reconstruct_psi_optimization_function_seed(function)?;
+                    let row = reconstruct_psi_optimization_function_seed_inner(
+                        function,
+                        include_structural_places,
+                    )?;
                     let digest = super::identity::unit_encoding::function_row_digest(function);
                     Ok((row, digest))
                 })
@@ -305,10 +322,19 @@ fn build_psi_optimization_unit_unhashed(
 pub fn reconstruct_psi_optimization_function_seed(
     function: &AbstractFunction,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    reconstruct_psi_optimization_function_seed_inner(function, true)
+}
+
+fn reconstruct_psi_optimization_function_seed_inner(
+    function: &AbstractFunction,
+    include_structural_places: bool,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
     if function.blocks.is_empty() {
         return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
     }
     let mut previous_block = None;
+    let mut block_structural_param_count = 0usize;
+    let mut operation_count = 0usize;
     for entry in &function.blocks {
         if previous_block.is_some_and(|previous| previous >= entry.block) {
             return Err(OptimizationUnitBuildError::UnorderedBlock(
@@ -317,6 +343,8 @@ pub fn reconstruct_psi_optimization_function_seed(
             ));
         }
         previous_block = Some(entry.block);
+        block_structural_param_count += entry.structural_parameters.len();
+        operation_count += entry.operations.len();
     }
 
     let parameters = function
@@ -335,44 +363,60 @@ pub fn reconstruct_psi_optimization_function_seed(
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut facts = Vec::new();
-    let mut structural_places = function
-        .structural_parameters
-        .iter()
-        .map(|parameter| StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        })
-        .chain(
-            function
-                .result
-                .structural()
-                .map(|result| StructuralPlaceDeclaration {
-                    id: result.place,
-                    kind: StructuralPlaceKind::Result,
-                }),
-        )
-        .collect::<Vec<_>>();
-    let mut declared_places = function
-        .structural_parameters
-        .iter()
-        .map(|parameter| parameter.place)
-        .chain(function.entry_claims.iter().map(|claim| claim.input))
-        .chain(function.result.structural().map(|result| result.place))
-        .collect::<Vec<_>>();
+    let result_count = usize::from(function.result.structural().is_some());
+    let mut structural_places = if include_structural_places {
+        let mut places = Vec::with_capacity(
+            function.structural_parameters.len() + result_count + block_structural_param_count,
+        );
+        places.extend(function.structural_parameters.iter().map(|parameter| {
+            StructuralPlaceDeclaration {
+                id: parameter.place,
+                kind: StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+            }
+        }));
+        if let Some(result) = function.result.structural() {
+            places.push(StructuralPlaceDeclaration {
+                id: result.place,
+                kind: StructuralPlaceKind::Result,
+            });
+        }
+        places
+    } else {
+        Vec::new()
+    };
+    let mut declared_places = Vec::with_capacity(
+        function.structural_parameters.len()
+            + function.entry_claims.len()
+            + result_count
+            + block_structural_param_count
+            + operation_count,
+    );
+    declared_places.extend(
+        function
+            .structural_parameters
+            .iter()
+            .map(|parameter| parameter.place),
+    );
+    declared_places.extend(function.entry_claims.iter().map(|claim| claim.input));
+    if let Some(result) = function.result.structural() {
+        declared_places.push(result.place);
+    }
     // Assign strictly sequential effect tokens across blocks and nodes in
     // linear order so each node's output token feeds the next node's input.
     let mut effect_token = 0u64;
     for entry in &function.blocks {
         for parameter in &entry.structural_parameters {
-            structural_places.push(StructuralPlaceDeclaration {
-                id: parameter.place,
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: entry.block,
-                    position: parameter.position,
-                },
-            });
+            if include_structural_places {
+                structural_places.push(StructuralPlaceDeclaration {
+                    id: parameter.place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: entry.block,
+                        position: parameter.position,
+                    },
+                });
+            }
             declared_places.push(parameter.place);
         }
     }
@@ -422,7 +466,9 @@ pub fn reconstruct_psi_optimization_function_seed(
             });
             let uses = InlineList::from_slice_cloned(&scratch_uses);
             collect_places(operation, &mut declared_places);
-            collect_operation_structural_places(operation, &mut structural_places);
+            if include_structural_places {
+                collect_operation_structural_places(operation, &mut structural_places);
+            }
             collect_fact(operation, &mut facts);
             let ownership = operation_ownership(operation);
             let successors = operation_edges(operation);
@@ -482,10 +528,19 @@ pub fn reconstruct_psi_optimization_function_seed(
 pub fn reconstruct_psi_optimization_function_seed_taking(
     function: &mut AbstractFunction,
 ) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
+    reconstruct_psi_optimization_function_seed_taking_inner(function, true)
+}
+
+fn reconstruct_psi_optimization_function_seed_taking_inner(
+    function: &mut AbstractFunction,
+    include_structural_places: bool,
+) -> Result<PsiOptimizationFunction, OptimizationUnitBuildError> {
     if function.blocks.is_empty() {
         return Err(OptimizationUnitBuildError::MissingBlocks(function.machine));
     }
     let mut previous_block = None;
+    let mut block_structural_param_count = 0usize;
+    let mut operation_count = 0usize;
     for entry in &function.blocks {
         if let Some(previous) = previous_block
             && entry.block <= previous
@@ -496,6 +551,8 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
             ));
         }
         previous_block = Some(entry.block);
+        block_structural_param_count += entry.structural_parameters.len();
+        operation_count += entry.operations.len();
     }
 
     let parameters = function
@@ -514,43 +571,59 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut facts = Vec::new();
-    let mut structural_places = function
-        .structural_parameters
-        .iter()
-        .map(|parameter| StructuralPlaceDeclaration {
-            id: parameter.place,
-            kind: StructuralPlaceKind::Parameter {
-                position: parameter.position,
-            },
-        })
-        .chain(
-            function
-                .result
-                .structural()
-                .map(|result| StructuralPlaceDeclaration {
-                    id: result.place,
-                    kind: StructuralPlaceKind::Result,
-                }),
-        )
-        .collect::<Vec<_>>();
-    let mut declared_places = function
-        .structural_parameters
-        .iter()
-        .map(|parameter| parameter.place)
-        .chain(function.entry_claims.iter().map(|claim| claim.input))
-        .chain(function.result.structural().map(|result| result.place))
-        .collect::<Vec<_>>();
+    let result_count = usize::from(function.result.structural().is_some());
+    let mut structural_places = if include_structural_places {
+        let mut places = Vec::with_capacity(
+            function.structural_parameters.len() + result_count + block_structural_param_count,
+        );
+        places.extend(function.structural_parameters.iter().map(|parameter| {
+            StructuralPlaceDeclaration {
+                id: parameter.place,
+                kind: StructuralPlaceKind::Parameter {
+                    position: parameter.position,
+                },
+            }
+        }));
+        if let Some(result) = function.result.structural() {
+            places.push(StructuralPlaceDeclaration {
+                id: result.place,
+                kind: StructuralPlaceKind::Result,
+            });
+        }
+        places
+    } else {
+        Vec::new()
+    };
+    let mut declared_places = Vec::with_capacity(
+        function.structural_parameters.len()
+            + function.entry_claims.len()
+            + result_count
+            + block_structural_param_count
+            + operation_count,
+    );
+    declared_places.extend(
+        function
+            .structural_parameters
+            .iter()
+            .map(|parameter| parameter.place),
+    );
+    declared_places.extend(function.entry_claims.iter().map(|claim| claim.input));
+    if let Some(result) = function.result.structural() {
+        declared_places.push(result.place);
+    }
     let mut effect_token = 0u64;
     let source_blocks = std::mem::take(&mut function.blocks);
     for entry in &source_blocks {
         for parameter in &entry.structural_parameters {
-            structural_places.push(StructuralPlaceDeclaration {
-                id: parameter.place,
-                kind: StructuralPlaceKind::BlockParameter {
-                    block: entry.block,
-                    position: parameter.position,
-                },
-            });
+            if include_structural_places {
+                structural_places.push(StructuralPlaceDeclaration {
+                    id: parameter.place,
+                    kind: StructuralPlaceKind::BlockParameter {
+                        block: entry.block,
+                        position: parameter.position,
+                    },
+                });
+            }
             declared_places.push(parameter.place);
         }
     }
@@ -601,7 +674,9 @@ pub fn reconstruct_psi_optimization_function_seed_taking(
             });
             let uses = InlineList::from_slice_cloned(&scratch_uses);
             collect_places(&operation, &mut declared_places);
-            collect_operation_structural_places(&operation, &mut structural_places);
+            if include_structural_places {
+                collect_operation_structural_places(&operation, &mut structural_places);
+            }
             collect_fact(&operation, &mut facts);
             let ownership = operation_ownership(&operation);
             let successors = operation_edges(&operation);

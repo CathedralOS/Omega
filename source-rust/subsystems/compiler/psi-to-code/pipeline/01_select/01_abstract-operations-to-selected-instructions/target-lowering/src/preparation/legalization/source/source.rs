@@ -29,8 +29,18 @@ mod result_transfer;
 
 pub(crate) mod scalar_graph;
 
-type ProjectedFunctionWithScalarSubstitutions =
-    (LegalizedScalarFunction, Vec<InvariantScalarParameter>);
+#[derive(Clone, Copy)]
+pub(crate) struct RosterValidation<'a> {
+    pub interrupts: &'a crate::preparation::installed_interrupts::TargetInterruptAuthorization<'a>,
+    pub boundary_origins:
+        &'a crate::preparation::legalization::scalar_graph::call_origin::BoundaryOriginValidation,
+}
+
+type ProjectedFunctionWithScalarSubstitutions = (
+    LegalizedScalarFunction,
+    Vec<InvariantScalarParameter>,
+    Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+);
 
 pub(crate) struct SourceFunctionRosters {
     pub scalar_functions: Vec<LegalizedScalarFunction>, // One per `TargetFunction`, in the same order as `target.functions`.
@@ -111,6 +121,7 @@ fn project_function_borrowed(
     geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
     function: &target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
+    validation: Option<RosterValidation<'_>>,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
     let geometry = geometries
         .get(
@@ -122,10 +133,27 @@ fn project_function_borrowed(
         evidence.accepted_obligation_facts,
         target.inlined_origins_for(function.machine),
     );
+    let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.graph.blocks.len());
     for block in &function.graph.blocks {
+        if let Some(checks) = validation {
+            checks
+                .boundary_origins
+                .check_block_terminator(function.machine, block)?;
+        }
         let mut instructions = Vec::with_capacity(block.operations.len());
         for row in &block.operations {
+            if let Some(checks) = validation {
+                checks
+                    .interrupts
+                    .check_operation(function.machine, &row.kind)?;
+                if let Some(numeric) = checks
+                    .boundary_origins
+                    .check_operation(function.machine, &row.kind)?
+                {
+                    numeric_rows.push(numeric);
+                }
+            }
             if matches!(
                 row.kind,
                 target_operations::TargetUnitOperation::CleanupCall { .. }
@@ -200,7 +228,7 @@ fn project_function_borrowed(
     } else {
         Vec::new()
     };
-    Ok((legalized, eliminated))
+    Ok((legalized, eliminated, numeric_rows))
 }
 
 fn project_function_taking(
@@ -210,6 +238,7 @@ fn project_function_taking(
     geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
     function: &mut target_operations::TargetFunction,
     eliminate_invariant_block_parameters: bool,
+    validation: Option<RosterValidation<'_>>,
 ) -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
     let geometry = geometries
         .get(
@@ -221,10 +250,27 @@ fn project_function_taking(
         evidence.accepted_obligation_facts,
         target_meta.inlined_origins_for(function.machine),
     );
+    let mut numeric_rows = Vec::new();
     let mut blocks = Vec::with_capacity(function.graph.blocks.len());
     for block in &mut function.graph.blocks {
+        if let Some(checks) = validation {
+            checks
+                .boundary_origins
+                .check_block_terminator(function.machine, block)?;
+        }
         let mut instructions = Vec::with_capacity(block.operations.len());
         for row in &mut block.operations {
+            if let Some(checks) = validation {
+                checks
+                    .interrupts
+                    .check_operation(function.machine, &row.kind)?;
+                if let Some(numeric) = checks
+                    .boundary_origins
+                    .check_operation(function.machine, &row.kind)?
+                {
+                    numeric_rows.push(numeric);
+                }
+            }
             if matches!(
                 row.kind,
                 target_operations::TargetUnitOperation::CleanupCall { .. }
@@ -402,7 +448,7 @@ fn project_function_taking(
     } else {
         Vec::new()
     };
-    Ok((legalized, eliminated))
+    Ok((legalized, eliminated, numeric_rows))
 }
 
 /// Ordinary legalization consumes only target execution and immutable judgments.
@@ -412,6 +458,29 @@ pub(crate) fn derive_target_function_rosters(
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<SourceFunctionRosters, LegalizationError> {
+    derive_target_function_rosters_validated(
+        target,
+        evidence,
+        types,
+        eliminate_invariant_block_parameters,
+        None,
+    )
+    .map(|(rosters, _)| rosters)
+}
+
+pub(crate) fn derive_target_function_rosters_validated(
+    target: &TargetOperationPlan,
+    evidence: crate::preparation::PreparationEvidence<'_>,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+    validation: Option<RosterValidation<'_>>,
+) -> Result<
+    (
+        SourceFunctionRosters,
+        Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+    ),
+    LegalizationError,
+> {
     let catalogs = collect_unique_catalogs(&target.functions);
     let _ = build_geometries_from(&catalogs, target.target)?;
     let projected = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
@@ -440,6 +509,7 @@ pub(crate) fn derive_target_function_rosters(
                         geometries,
                         &target.functions[index],
                         eliminate_invariant_block_parameters,
+                        validation,
                     )?;
                     Ok::<_, LegalizationError>((index, row))
                 },
@@ -467,6 +537,7 @@ pub(crate) fn derive_target_function_rosters(
                     &geometries,
                     function,
                     eliminate_invariant_block_parameters,
+                    validation,
                 )
             })
             .collect::<Result<Vec<_>, LegalizationError>>()?
@@ -474,16 +545,23 @@ pub(crate) fn derive_target_function_rosters(
     finalize_rosters(projected)
 }
 
-/// Same projection as [`derive_target_function_rosters`], but moves large
+/// Same projection as [`derive_target_function_rosters_validated`], but moves large
 /// `StructuralOperationResult` metadata vectors and block structural parameter
 /// lists out of `target.functions` when the caller will drop `target` without
 /// retaining an audit archive.
-pub(crate) fn derive_target_function_rosters_taking(
+pub(crate) fn derive_target_function_rosters_taking_validated(
     target: &mut TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
-) -> Result<SourceFunctionRosters, LegalizationError> {
+    validation: Option<RosterValidation<'_>>,
+) -> Result<
+    (
+        SourceFunctionRosters,
+        Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+    ),
+    LegalizationError,
+> {
     let function_count = target.functions.len();
     let mut owned_functions = std::mem::take(&mut target.functions);
     let result = {
@@ -521,6 +599,7 @@ pub(crate) fn derive_target_function_rosters_taking(
                             geometries,
                             &mut function,
                             eliminate_invariant_block_parameters,
+                            validation,
                         )?;
                         Ok::<_, LegalizationError>((index, function, projected))
                     },
@@ -552,6 +631,7 @@ pub(crate) fn derive_target_function_rosters_taking(
                     &geometries,
                     function,
                     eliminate_invariant_block_parameters,
+                    validation,
                 )?);
             }
             finalize_rosters(projected)
@@ -563,18 +643,29 @@ pub(crate) fn derive_target_function_rosters_taking(
 
 fn finalize_rosters(
     projected: Vec<ProjectedFunctionWithScalarSubstitutions>,
-) -> Result<SourceFunctionRosters, LegalizationError> {
+) -> Result<
+    (
+        SourceFunctionRosters,
+        Vec<crate::preparation::legalization::scalar_graph::call_origin::NumericExecutionRow>,
+    ),
+    LegalizationError,
+> {
     let mut invariant_scalar_parameters = Vec::new();
+    let mut numeric_rows = Vec::new();
     let scalar_functions = projected
         .into_iter()
-        .map(|(function, eliminated)| {
+        .map(|(function, eliminated, numeric)| {
             invariant_scalar_parameters.extend(eliminated);
+            numeric_rows.extend(numeric);
             function
         })
         .collect();
     invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
-    Ok(SourceFunctionRosters {
-        scalar_functions,
-        invariant_scalar_parameters,
-    })
+    Ok((
+        SourceFunctionRosters {
+            scalar_functions,
+            invariant_scalar_parameters,
+        },
+        numeric_rows,
+    ))
 }
