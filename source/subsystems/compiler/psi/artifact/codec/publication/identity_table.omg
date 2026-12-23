@@ -20,8 +20,12 @@ machine identity_bucket(
     requires offset <= text.length
     terminates by text.length - offset {
     transition offset == text.length {
-        true -> value,
-        false -> identity_bucket(text, offset + 1, (value *| 37u64 +| (text[offset] as u64)) % |canon|::CANONICAL_MAX_IDENTITIES)
+        true ->
+            match (|canon|::CANONICAL_MAX_IDENTITIES & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64)) == 0u64 {
+                true -> value & (|canon|::CANONICAL_MAX_IDENTITIES - 1u64),
+                false -> value % |canon|::CANONICAL_MAX_IDENTITIES
+            },
+        false -> identity_bucket(text, offset + 1, value *| 37u64 +| (text[offset] as u64))
     }
 }
 

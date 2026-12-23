@@ -4,6 +4,7 @@
 
 use error.omg as err;
 use wire.omg as w;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const CP_EXPR_INTERVAL_SET: u8 = 1u8;
 public const CP_EXPR_COUNTED_QUANTITY: u8 = 2u8;
@@ -97,12 +98,30 @@ public machine cp_table_push_string(
     )
         requires base <= dst.length && src.length <= dst.length - base && i <= src.length
         terminates by src.length - i {
-        transition i < src.length {
-            true -> {
-                dst[base + i] = src[i];
-                copy_bytes(dst, base, src, i + 1u64)
-            },
-            _ -> {}
+        copy_words_loop(@mutable dst[base + i..base + src.length], @src[i..src.length], 0u64);
+
+        machine copy_words_loop(
+            destination: @mutable [u8],
+            source: @[u8],
+            offset: u64
+        )
+            requires destination.length == source.length && offset <= source.length
+            terminates by source.length - offset {
+            transition {
+                source.length - offset >= 8u64 -> {
+                    |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                    copy_words_loop(destination, source, offset + 8u64)
+                },
+                source.length - offset >= 4u64 -> {
+                    |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                    copy_words_loop(destination, source, offset + 4u64)
+                },
+                offset < source.length -> {
+                    destination[offset] = source[offset];
+                    copy_words_loop(destination, source, offset + 1u64)
+                },
+                _ -> {}
+            }
         }
     }
 }

@@ -3,6 +3,8 @@
 // canonical scalar decoding, zero-initialized padding, changing-field proof
 // obligations, and exact 84-byte OMEGARAM observation framing.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public const MAX_ENTRY_RAM_BYTES: u64 = 65536u64;
 public const OBSERVATION_HEADER_LEN: u64 = 84u64;
 public const MAX_INTEGER_BYTE_WIDTH: u64 = 16u64;
@@ -355,14 +357,21 @@ public machine observation_header_matches(
         requires idx <= OBSERVATION_HEADER_LEN, expected.length == OBSERVATION_HEADER_LEN, pos <= bytes.length
         reaches none
         terminates by OBSERVATION_HEADER_LEN - idx {
-        transition idx < OBSERVATION_HEADER_LEN && pos < bytes.length {
-            false -> (idx == OBSERVATION_HEADER_LEN),
-            true -> {
-                transition bytes[pos] == expected[idx] {
-                    false -> false,
-                    true -> compare_bytes(expected, bytes, pos + 1u64, idx + 1u64)
-                }
-            }
+        transition {
+            idx == OBSERVATION_HEADER_LEN -> true,
+            OBSERVATION_HEADER_LEN - idx >= 8u64 && bytes.length - pos >= 8u64 ->
+                match |byte_obs|::load_u64_le(bytes, pos) == |byte_obs|::load_u64_le(expected, idx) {
+                    true -> compare_bytes(expected, bytes, pos + 8u64, idx + 8u64),
+                    false -> false
+                },
+            OBSERVATION_HEADER_LEN - idx >= 4u64 && bytes.length - pos >= 4u64 ->
+                match |byte_obs|::load_u32_le(bytes, pos) == |byte_obs|::load_u32_le(expected, idx) {
+                    true -> compare_bytes(expected, bytes, pos + 4u64, idx + 4u64),
+                    false -> false
+                },
+            pos >= bytes.length -> false,
+            bytes[pos] != expected[idx] -> false,
+            _ -> compare_bytes(expected, bytes, pos + 1u64, idx + 1u64)
         }
     }
 }

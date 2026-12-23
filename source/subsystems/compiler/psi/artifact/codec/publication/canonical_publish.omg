@@ -2036,18 +2036,19 @@ machine intern_storage_type(
             let row: PublishedStructuralTypeSpec = input.structural_types[slot];
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
+            let kind: bool8 = match element == 0 {
+                true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
+                false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
+            };
             transition {
                 start > input.name_pool.length || size > input.name_pool.length - start -> 0,
-                |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
-                    let kind: bool8 = match element == 0 {
-                        true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
-                        false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
-                    };
-                    transition kind && row.id == slot + 1 && !row.owns_linear_claim && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
-                        true -> row.id,
-                        false -> 0
-                    }
-                },
+                size != description.length -> intern_storage_type(input, description, scalar, element, length, slot + 1),
+                !kind || row.id != slot + 1 || row.owns_linear_claim || row.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED ->
+                    match |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) {
+                        true -> 0,
+                        false -> intern_storage_type(input, description, scalar, element, length, slot + 1)
+                    },
+                |publication_lists|::bytes_equal(@input.name_pool[start..start + size], description, 0) -> row.id,
                 _ -> intern_storage_type(input, description, scalar, element, length, slot + 1)
             }
         }
