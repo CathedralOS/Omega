@@ -201,6 +201,7 @@ impl ImportQueue {
         self.register(Cow::Borrowed(path), scope, true);
     }
 
+    #[cfg(test)]
     pub fn pending_product_paths(&self) -> Vec<PathBuf> {
         self.pending
             .iter()

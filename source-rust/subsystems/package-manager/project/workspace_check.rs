@@ -37,6 +37,75 @@ pub fn discover_check_root(directory: &Path) -> Result<PathBuf, String> {
     selected.ok_or_else(|| format!("no enclosing build.omg for {}", directory.display()))
 }
 
+/// Package dependency closure for one target without parsing Product `.omg` files.
+pub struct GraphProduct {
+    pub inputs: package_compilation::PackageCompilationInputs,
+    pub dependency_validation: Vec<project_build::build_execution::DependencyValidationSubject>,
+}
+
+/// Per-target dependency graph results for one Build root.
+pub struct ProjectGraph(pub Vec<(TargetProfile, Result<GraphProduct, Vec<Diagnostic>>)>);
+
+/// One Build root and its resolved package dependency graph across the requested targets.
+pub struct GraphSubject {
+    pub entry: PathBuf,
+    pub targets: Result<ProjectGraph, Vec<Diagnostic>>,
+}
+
+/// Evaluate a Build root and resolve its package dependency closures without parsing
+/// Product `.omg` source files (used by `omega packages graph`).
+pub fn open_graph_subjects<'a>(
+    root: &Path,
+    profiles: &'a [TargetProfile],
+    offline: bool,
+    timings: bool,
+    directory: &'a Path,
+    inputs: super::RootBuildInputs,
+    write_log: &'a dyn Fn(&[u8]) -> std::io::Result<()>,
+) -> Result<Vec<GraphSubject>, Vec<Diagnostic>> {
+    let opened = open_products_with(
+        ProjectInput::File(root),
+        profiles,
+        offline,
+        timings,
+        directory,
+        inputs,
+        OpenPurpose::Graph(write_log, None),
+    )?;
+    match opened {
+        OpenedRoot::Graph(graph) => Ok(vec![GraphSubject {
+            entry: root.to_path_buf(),
+            targets: Ok(graph),
+        }]),
+        OpenedRoot::Product(products, _) => {
+            let mut entries = Vec::with_capacity(profiles.len());
+            for &target in profiles {
+                let result = products.settle_rechecks(target).and_then(|_| {
+                    let product = products.select(target)?;
+                    let inputs = product.package_inputs().cloned().ok_or_else(|| {
+                        vec![Diagnostic::error("no package inputs").with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        )]
+                    })?;
+                    Ok(GraphProduct {
+                        inputs,
+                        dependency_validation: product.evaluated().dependency_validation.clone(),
+                    })
+                });
+                entries.push((target, result));
+            }
+            Ok(vec![GraphSubject {
+                entry: root.to_path_buf(),
+                targets: Ok(ProjectGraph(entries)),
+            }])
+        }
+        OpenedRoot::Catalog(_) => Err(vec![
+            Diagnostic::error("a workspace catalog has no single package graph")
+                .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+        ]),
+    }
+}
+
 /// One validation subject and the outcome of opening its Product for the requested targets.
 pub struct CheckSubject {
     pub entry: PathBuf, // Concrete `build.omg` or entry path for this subject.
@@ -108,6 +177,14 @@ pub(super) fn check_subjects<'a>(
         }
     }
     let (single, workspace) = match opened {
+        OpenedRoot::Graph(_) => {
+            return Err(vec![
+                Diagnostic::error("graph-only opening cannot serve check subjects")
+                    .with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    ),
+            ]);
+        }
         OpenedRoot::Product(products, _) => (
             Some(CheckSubject {
                 entry: root.to_owned(),
