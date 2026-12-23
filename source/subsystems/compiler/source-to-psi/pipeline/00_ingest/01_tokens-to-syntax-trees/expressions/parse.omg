@@ -1147,37 +1147,6 @@ machine fast_match_close_leaf(
 
 // Non-recursive leaf helpers extracted from `fast_operand` and `fast_value`
 // so every machine stays flat (`<= 48` leading spaces) and checks quickly.
-machine fast_identifier_operand_leaf(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    limit: u64,
-    source_id: u32,
-    generation: u32,
-    table: @mutable |values|::ExpressionTable,
-    stack: @mutable ExpressionStack,
-    pos: u64,
-    tok_start_u32: u32,
-    tok_end_u32: u32,
-    depth: u64
-) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let start_offset: u64 = tok_start_u32 as u64;
-    let end_offset: u64 = tok_end_u32 as u64;
-    let maybe_unary_word: bool8 = match end_offset > start_offset && end_offset <= source.length {
-        false -> false,
-        true -> {
-            let byte_length: u64 = end_offset - start_offset;
-            let first_byte: u8 = source[start_offset];
-            (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8) || ((byte_length == 7u64
-                || byte_length == 8u64) && first_byte == 115u8)
-        }
-    };
-    transition maybe_unary_word {
-        true -> fast_unary_word_leaf(source, stream, limit, stack, pos, depth),
-        false -> fast_plain_identifier_leaf(stream, limit, source_id, generation, table, stack, pos, start_offset, end_offset, depth)
-    }
-}
-
 machine fast_unary_word_leaf(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -2506,13 +2475,18 @@ machine fast_operand(
     transition remaining == 0u64 {
         true -> FAST_INCOMPLETE,
         false -> {
-            let tok_start_u32: u32 = match pos < limit {
+            let in_bounds: bool8 = pos < limit;
+            let tok_start_u32: u32 = match in_bounds {
                 true -> stream.starts[pos],
                 false -> stream.source_len
             };
-            let tok_end_u32: u32 = match pos < limit {
+            let tok_end_u32: u32 = match in_bounds {
                 true -> stream.starts[pos + 1u64],
                 false -> stream.source_len
+            };
+            let code: u8 = match in_bounds {
+                true -> stream.kinds[pos],
+                false -> |tokens|::TAG_INVALID
             };
             match depth < stack.starts.length {
                 true -> {
@@ -2520,26 +2494,24 @@ machine fast_operand(
                 },
                 false -> {}
             };
-            let code: u8 = match pos < limit {
-                true -> stream.kinds[pos],
-                false -> |tokens|::TAG_INVALID
-            };
             transition {
                 // Fast path 1: identifier, 2-segment `Foo::Bar`, unary word, or struct literal.
                 code == |tokens|::KIND_IDENTIFIER -> {
-                    let id_status: u8 = fast_identifier_operand_leaf(
-                        source,
-                        stream,
-                        limit,
-                        source_id,
-                        generation,
-                        table,
-                        stack,
-                        pos,
-                        tok_start_u32,
-                        tok_end_u32,
-                        depth
-                    );
+                    let start_offset: u64 = tok_start_u32 as u64;
+                    let end_offset: u64 = tok_end_u32 as u64;
+                    let maybe_unary_word: bool8 = match end_offset > start_offset && end_offset <= source.length {
+                        false -> false,
+                        true -> {
+                            let byte_length: u64 = end_offset - start_offset;
+                            let first_byte: u8 = source[start_offset];
+                            (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8)
+                                || ((byte_length == 7u64 || byte_length == 8u64) && first_byte == 115u8)
+                        }
+                    };
+                    let id_status: u8 = match maybe_unary_word {
+                        true -> fast_unary_word_leaf(source, stream, limit, stack, pos, depth),
+                        false -> fast_plain_identifier_leaf(stream, limit, source_id, generation, table, stack, pos, start_offset, end_offset, depth)
+                    };
                     transition {
                         id_status == FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                             fast_value(
