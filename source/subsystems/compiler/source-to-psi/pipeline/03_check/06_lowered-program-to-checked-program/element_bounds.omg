@@ -125,7 +125,7 @@ machine array_element_interval_at(
                             false -> |cverdict|::Interval { .. }
                         }
                     },
-                    inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
+                    inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP || inst.op == |lpir|::OP_BYTE_WORD_WRITE ->
                         |cverdict|::Interval { .. },
                     _ -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
                 }

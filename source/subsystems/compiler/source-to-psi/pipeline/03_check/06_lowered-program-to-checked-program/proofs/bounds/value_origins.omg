@@ -45,7 +45,7 @@ public machine reaching_local_store_value(
         let cand: |lpir|::LoweredInst = program.insts[cursor];
         transition {
             cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> cand.arg_b,
-            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_INDEX_WRITE ->
+            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_INDEX_WRITE || cand.op == |lpir|::OP_BYTE_WORD_WRITE ->
                 |lpir|::VALUE_NONE,
             cursor > start -> scan_store(program, start, cursor - 1u64, local_id),
             _ -> |lpir|::VALUE_NONE

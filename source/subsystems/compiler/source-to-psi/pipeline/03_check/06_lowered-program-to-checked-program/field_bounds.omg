@@ -120,7 +120,8 @@ machine reaching_local_field_value(
                     _ -> |lpir|::VALUE_NONE
                 }
             },
-            cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL -> |lpir|::VALUE_NONE,
+            cand.op == |lpir|::OP_BORROW || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_BYTE_WORD_WRITE ->
+                |lpir|::VALUE_NONE,
             cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
             _ -> |lpir|::VALUE_NONE
         }
@@ -275,8 +276,8 @@ machine ref_param_unmodified_in_entry_block(
         let safe_call: bool8 = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_preserves_parameter(program, facts, cand, param_local);
         let mutating: bool8 = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
             || (cand.op == |lpir|::OP_CALL && !safe_call) || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
-            || cand.op == |lpir|::OP_ATOMIC_OP || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local) || (cand.op == |lpir|::OP_BORROW
-            && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED);
+            || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local)
+            || (cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED);
         transition {
             mutating -> false,
             cursor > start -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),

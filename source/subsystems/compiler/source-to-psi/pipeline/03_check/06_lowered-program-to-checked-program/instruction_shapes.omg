@@ -88,6 +88,47 @@ machine valid_atomic_op_shape(
     }
 }
 
+// A byte word is an unaligned access into a slice, not an element of
+// a word array. Derive the span from the checked result or source value.
+machine byte_word_width(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    inst: |lpir|::LoweredInst
+) -> u64 {
+    let read: bool8 = inst.op == |lpir|::OP_BYTE_WORD_READ;
+    let source: u64 = inst.arg_a as u64;
+    let index: u64 = inst.arg_b as u64;
+    let value: u64 = inst.imm_u64;
+    transition {
+        source == 0 || source > program.insts.length || index == 0 || index > program.insts.length -> 0,
+        program.insts[index - 1].type_id != |lowered_types|::TYPE_U64 -> 0,
+        read && value != 0 -> 0,
+        !read && (inst.op != |lpir|::OP_BYTE_WORD_WRITE || inst.type_id != |lowered_types|::TYPE_UNIT || value == 0 || value > program.insts.length) -> 0,
+        _ -> {
+            let loan: u32 = program.insts[source - 1].type_id;
+            let view: u32 = |lowered_types|::reference_carrier(@facts.pool, loan);
+            let access: u32 = match read {
+                true -> |lowered_types|::REF_ACCESS_SHARED,
+                false -> |lowered_types|::REF_ACCESS_MUTABLE
+            };
+            let word: u32 = match {
+                read -> inst.type_id,
+                value > 0 && value <= program.insts.length -> program.insts[value - 1].type_id,
+                _ -> |lowered_types|::TYPE_NONE
+            };
+            transition {
+                |lowered_types|::type_kind(@facts.pool, loan) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, loan) != access ->
+                    0,
+                |lowered_types|::type_kind(@facts.pool, view) != |lowered_types|::TY_KIND_SLICE || |lowered_types|::type_data_a(@facts.pool, view) != |lowered_types|::TYPE_U8 ->
+                    0,
+                word == |lowered_types|::TYPE_U32 -> 4,
+                word == |lowered_types|::TYPE_U64 -> 8,
+                _ -> 0
+            }
+        }
+    }
+}
+
 machine reference_access(
     raw_access: u32
 ) -> u64 {
