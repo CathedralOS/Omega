@@ -467,7 +467,6 @@ pub(crate) fn derive_target_function_rosters_validated(
     LegalizationError,
 > {
     let catalogs = collect_unique_catalogs(&target.functions);
-    let _ = build_geometries_from(&catalogs, target.target)?;
     let projected = {
         let geometries = build_geometries_from(&catalogs, target.target)?;
         target
@@ -510,7 +509,6 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
     let mut owned_functions = std::mem::take(&mut target.functions);
     let result = {
         let catalogs = collect_unique_catalogs(&owned_functions);
-        let _ = build_geometries_from(&catalogs, target.target)?;
         {
             let geometries = build_geometries_from(&catalogs, target.target)?;
             let mut projected = Vec::with_capacity(function_count);

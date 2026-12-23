@@ -185,6 +185,8 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
     let stored_reference_effects = verified_input
         .map(|facts| facts.reference_slots().clone())
         .unwrap_or_default();
+    let empty_borrowed_sources: super::control_flow::references::BorrowedSources =
+        std::sync::Arc::new(DenseIdMap::new());
     let lower_one = |types: &StructuralTypeLookup<'_>,
                      (function, optimized): (
         &abstract_operations::AbstractFunction,
@@ -205,8 +207,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             &plan.callables,
             borrowed_reference_sources
                 .get(&function.machine)
-                .cloned()
-                .unwrap_or_default(),
+                .map_or_else(|| std::sync::Arc::clone(&empty_borrowed_sources), std::sync::Arc::clone),
             &stored_reference_effects,
             &scalar_abis,
             types,
