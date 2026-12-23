@@ -39,6 +39,8 @@ mod simd;
 #[cfg(target_arch = "x86_64")]
 mod simd_avx2_pass2;
 mod simd_compact;
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+mod simd_neon_pass2;
 
 pub use bitmask_index::{
     BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
