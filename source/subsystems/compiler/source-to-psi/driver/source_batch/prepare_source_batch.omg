@@ -440,6 +440,7 @@ machine take_body(
         },
         _ -> {
             prepared.bodies[id - 1] = |pside|::BodyDemand::Prepared;
+            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_BODIES;
             prepared.pending_bodies = prepared.pending_bodies - 1;
             prepared.prepared_bodies = prepared.prepared_bodies + 1;
             true

@@ -350,6 +350,7 @@ public data PreparedSyntaxSideTable {
     closed_count: u32;
     closed_call_indexed_count: u32;
     closed_call_epoch: u16;
+    sym_dirty: u32;
     aggregate_operand_count: u64;
     refusal: PrepareRefusal;
     metrics: PreparedMetrics;
@@ -710,25 +711,79 @@ machine clear_all_symbol_columns(
     clear_sym_flags(prepared);
 }
 
+public const SYM_DIRTY_CONST_EVAL_STATE: u32 = 1u32 << 0u32;
+public const SYM_DIRTY_FLAGS: u32 = 1u32 << 1u32;
+public const SYM_DIRTY_BODIES: u32 = 1u32 << 2u32;
+public const SYM_DIRTY_FIELD_OFFSET: u32 = 1u32 << 3u32;
+public const SYM_DIRTY_FIELD_COUNT: u32 = 1u32 << 4u32;
+public const SYM_DIRTY_PARAM_COUNT: u32 = 1u32 << 5u32;
+public const SYM_DIRTY_RUNTIME_FORMALS: u32 = 1u32 << 6u32;
+public const SYM_DIRTY_RUNTIME_VALUE_BINDER: u32 = 1u32 << 7u32;
+public const SYM_DIRTY_GENERIC_PARAM_COUNT: u32 = 1u32 << 8u32;
+public const SYM_DIRTY_FORWARDED_CALLBACK: u32 = 1u32 << 9u32;
+public const SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT: u32 = 1u32 << 10u32;
+public const SYM_DIRTY_LIFETIME_PARAM_COUNT: u32 = 1u32 << 11u32;
+public const SYM_DIRTY_CONST: u32 = 1u32 << 12u32;
+
 machine clear_prepared_symbol_prefix(
     prepared: @mutable PreparedSyntaxSideTable,
     symbol_index: u64,
     symbol_limit: u64
 )
     requires symbol_limit <= MAX_PREPARED_SYMS && symbol_index <= symbol_limit {
-    clear_u8_prefix(@mutable prepared.const_eval_state[..], symbol_index, symbol_limit);
-    clear_u8_prefix(@mutable prepared.sym_flags[..], symbol_index, symbol_limit);
-    clear_bodies_prefix(@mutable prepared.bodies[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_field_offset[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_field_count[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_param_count[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.runtime_formals[..], symbol_index, symbol_limit);
-    clear_u8_prefix(@mutable prepared.runtime_value_binder[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_generic_param_count[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.forwarded_callback[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_enclosing_generic_param_count[..], symbol_index, symbol_limit);
-    clear_u32_prefix(@mutable prepared.sym_lifetime_param_count[..], symbol_index, symbol_limit);
-    clear_sym_const_prefix(@mutable prepared.sym_const[..], symbol_index, symbol_limit);
+    let dirty: u32 = prepared.sym_dirty;
+    match (dirty & SYM_DIRTY_CONST_EVAL_STATE) != 0u32 {
+        true -> clear_u8_prefix(@mutable prepared.const_eval_state[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_FLAGS) != 0u32 {
+        true -> clear_u8_prefix(@mutable prepared.sym_flags[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_BODIES) != 0u32 {
+        true -> clear_bodies_prefix(@mutable prepared.bodies[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_FIELD_OFFSET) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_field_offset[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_FIELD_COUNT) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_field_count[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_PARAM_COUNT) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_param_count[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_RUNTIME_FORMALS) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.runtime_formals[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_RUNTIME_VALUE_BINDER) != 0u32 {
+        true -> clear_u8_prefix(@mutable prepared.runtime_value_binder[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_GENERIC_PARAM_COUNT) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_generic_param_count[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_FORWARDED_CALLBACK) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.forwarded_callback[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_enclosing_generic_param_count[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_LIFETIME_PARAM_COUNT) != 0u32 {
+        true -> clear_u32_prefix(@mutable prepared.sym_lifetime_param_count[..], symbol_index, symbol_limit),
+        false -> {}
+    };
+    match (dirty & SYM_DIRTY_CONST) != 0u32 {
+        true -> clear_sym_const_prefix(@mutable prepared.sym_const[..], symbol_index, symbol_limit),
+        false -> {}
+    };
 
     machine clear_u8_prefix(
         column: @mutable [u8],
@@ -737,12 +792,19 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
+        transition {
+            limit >= 4u64 && index <= limit - 4u64 -> {
+                column[index] = 0u8;
+                column[index + 1u64] = 0u8;
+                column[index + 2u64] = 0u8;
+                column[index + 3u64] = 0u8;
+                clear_u8_prefix(column, index + 4u64, limit)
+            },
+            index < limit -> {
                 column[index] = 0u8;
                 clear_u8_prefix(column, index + 1u64, limit)
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -753,12 +815,19 @@ machine clear_prepared_symbol_prefix(
     )
         requires limit <= column.length && index <= limit
         terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
+        transition {
+            limit >= 4u64 && index <= limit - 4u64 -> {
+                column[index] = 0u32;
+                column[index + 1u64] = 0u32;
+                column[index + 2u64] = 0u32;
+                column[index + 3u64] = 0u32;
+                clear_u32_prefix(column, index + 4u64, limit)
+            },
+            index < limit -> {
                 column[index] = 0u32;
                 clear_u32_prefix(column, index + 1u64, limit)
-            }
+            },
+            _ -> {}
         }
     }
 
@@ -956,6 +1025,7 @@ machine init_prepared_side_table_with_extent(
         }
     };
     |record_layouts|::reset(@mutable prepared.record_plans);
+    prepared.sym_dirty = 0u32;
     prepared.aggregate_operand_count = 0;
     prepared.pending_bodies = 0;
     prepared.prepared_bodies = 0;
@@ -1693,6 +1763,7 @@ public machine set_sym_const(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_const[slot] = value;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_CONST;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1728,6 +1799,7 @@ public machine set_const_eval_state(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.const_eval_state[slot] = state;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_CONST_EVAL_STATE;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1763,6 +1835,7 @@ public machine set_sym_flag_bits(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_flags[slot] = prepared.sym_flags[slot] | flag_bits;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_FLAGS;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1807,6 +1880,7 @@ public machine set_sym_param_count(
                 true -> {
                     prepared.sym_param_count[slot] = param_count;
                     prepared.sym_flags[slot] = prepared.sym_flags[slot] | SYM_FLAG_PARAM_COUNT_KNOWN;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_PARAM_COUNT | SYM_DIRTY_FLAGS;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1859,6 +1933,7 @@ public machine set_sym_generic_param_count(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_generic_param_count[slot] = generic_param_count;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_GENERIC_PARAM_COUNT;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1894,6 +1969,7 @@ public machine set_sym_enclosing_generic_param_count(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_enclosing_generic_param_count[slot] = enclosing_generic_param_count;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_ENCLOSING_GENERIC_PARAM_COUNT;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }
@@ -1929,6 +2005,7 @@ public machine set_sym_lifetime_param_count(
             transition slot < MAX_PREPARED_SYMS {
                 true -> {
                     prepared.sym_lifetime_param_count[slot] = lifetime_param_count;
+                    prepared.sym_dirty = prepared.sym_dirty | SYM_DIRTY_LIFETIME_PARAM_COUNT;
                 },
                 false -> record_refusal(prepared, PREP_REFUSAL_CAPACITY, 0u64, 0u64, sym_id)
             }

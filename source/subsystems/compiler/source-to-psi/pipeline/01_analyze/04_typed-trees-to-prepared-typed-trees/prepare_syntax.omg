@@ -530,6 +530,7 @@ public machine prepare_data_layout(
                                     match data_slot < prepared.sym_field_count.length {
                                         true -> {
                                             prepared.sym_field_count[data_slot] = field_count;
+                                            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_COUNT;
                                         },
                                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, data_sym)
                                     };
@@ -569,6 +570,7 @@ public machine prepare_data_layout(
                         match owner > 0 && owner as u64 <= prepared.sym_field_count.length {
                             true -> {
                                 prepared.sym_field_count[(owner - 1) as u64] = payload.count;
+                                prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_COUNT;
                                 assign_payload(tables, resolved, owner, payload.start.arena_index, payload.count, prepared);
                             },
                             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
@@ -619,6 +621,7 @@ public machine prepare_data_layout(
         transition symbol > 0 && symbol as u64 <= prepared.sym_field_offset.length {
             true -> {
                 prepared.sym_field_offset[(symbol - 1) as u64] = position;
+                prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FIELD_OFFSET;
             },
             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner)
         }
@@ -814,6 +817,7 @@ machine static_arity(
             match all_values {
                 true -> {
                     prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
+                    prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_RUNTIME_FORMALS;
                     0
                 },
                 false -> parameters.count
@@ -843,6 +847,7 @@ machine static_arity(
                         match binder > 0u32 && (binder as u64) <= prepared.runtime_value_binder.length {
                             true -> {
                                 prepared.runtime_value_binder[(binder - 1u32) as u64] = 1u8;
+                                prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
                             },
                             false -> {}
                         };
@@ -938,6 +943,7 @@ public machine prepare_machine_spec(
                     match declaration.generics.type_parameters.count == 1 && symbol_slot < prepared.forwarded_callback.length {
                         true -> {
                             prepared.forwarded_callback[symbol_slot] = forwarded_callback(tables, resolved, machine_sym, declaration.statements);
+                            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FORWARDED_CALLBACK;
                         },
                         false -> {}
                     };
@@ -5680,6 +5686,7 @@ machine request_body(
     match |pside|::needs_call(resolved, symbol) && body > 0 && body <= prepared.bodies.length && prepared.bodies[body - 1] in |pside|::BodyDemand::Unselected {
         true -> {
             prepared.bodies[body - 1] = |pside|::BodyDemand::Pending;
+            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_BODIES;
             prepared.pending_bodies = prepared.pending_bodies +| 1;
         },
         false -> {}
