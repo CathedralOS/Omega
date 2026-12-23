@@ -1009,8 +1009,8 @@ impl<'a> Prover<'a> {
         let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
             return None;
         };
-        let parts = parts.clone();
-        let refuted = self.unit_disjunction_refutations(&parts);
+        let parts_len = parts.len();
+        let refuted = self.unit_disjunction_refutations_at(index, parts_len);
         if !self.steps_exhausted {
             if self.unit_disjunction_state.len() <= index {
                 self.unit_disjunction_state.resize(index + 1, 0);
@@ -1020,27 +1020,34 @@ impl<'a> Prover<'a> {
         refuted
     }
 
-    fn unit_disjunction_refutations(
+    fn unit_disjunction_refutations_at(
         &mut self,
-        parts: &[Proposition],
+        index: usize,
+        parts_len: usize,
     ) -> Option<Vec<Option<ProofNode>>> {
         let was_refuting = std::mem::replace(&mut self.refuting, true);
         let mut surviving = 0usize;
-        let mut refuted = Vec::with_capacity(parts.len());
+        let mut refuted = Vec::with_capacity(parts_len);
         let mut unit = true;
-        for part in parts {
+        for arm_index in 0..parts_len {
             if self.steps_exhausted {
                 unit = false;
                 break;
             }
+            let Proposition::Disjunction(parts) = self.facts[index].proposition() else {
+                unit = false;
+                break;
+            };
+            let arm_ref = &parts[arm_index];
             // Each returned `Falsehood` proof is reused directly as a
             // `DisjunctionElimination` branch in `prove_alternatives_with_refutations`,
             // so it must bump `scoped_depth` to match the kernel's branch assumption slot.
-            if can_refute_assumption(part)
-                && let Some(absurd) = self.refute_branch_assumption(part, &Proposition::Falsehood)
-            {
-                refuted.push(Some(absurd));
-                continue;
+            if can_refute_assumption(arm_ref) {
+                let arm = arm_ref.clone();
+                if let Some(absurd) = self.refute_branch_assumption(&arm, &Proposition::Falsehood) {
+                    refuted.push(Some(absurd));
+                    continue;
+                }
             }
             refuted.push(None);
             surviving += 1;
