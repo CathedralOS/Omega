@@ -353,10 +353,8 @@ fn check_calls(bytes: &[u8]) {
                 assert_eq!(placed.blocks.len(), 1);
                 assert_eq!(placed.blocks[0].block, selected.entry_block);
                 let bindings = &placed.blocks[0].instructions;
-                let sites = expected
-                    .trace(profile, program, selected, bindings)
-                    .unwrap();
-                expected.challenge_trace(profile, program, selected, bindings);
+                let sites = expected.trace(target, program, selected, bindings).unwrap();
+                expected.challenge_trace(target, program, selected, bindings);
                 observed = Some((selected.clone(), sites, program.identity));
             },
         );
