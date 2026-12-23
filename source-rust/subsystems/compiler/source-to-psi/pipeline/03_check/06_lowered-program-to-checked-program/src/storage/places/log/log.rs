@@ -591,7 +591,8 @@ impl<'a> Storage<'a> {
                         ));
                     }
                 }
-                rows.insert(0, (root, Stored::Case(*result_case)));
+                rows.push((root, Stored::Case(*result_case)));
+                rows.rotate_right(1);
             }
             OperationKind::EstablishStructuralCase {
                 result_case,
@@ -618,7 +619,8 @@ impl<'a> Storage<'a> {
                         ));
                     }
                 }
-                rows.insert(0, (root, Stored::Case(*result_case)));
+                rows.push((root, Stored::Case(*result_case)));
+                rows.rotate_right(1);
             }
             OperationKind::EstablishZeroedStructural {} => {
                 let at = fresh()?;
