@@ -1660,6 +1660,134 @@ machine main() -> u64 {
 }
 
 #[test]
+fn product_driver_observes_ungranted_and_granted_boundary_claim_advisories() {
+    let build_text = "machine build() {}\n";
+    let product_text = "\
+boundary machine claimed_axiom(value: u64) -> u64
+    ensures result == value;
+
+boundary machine plain_boundary(value: u64) -> u64;
+
+machine main() -> u64 {
+    0
+}
+";
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let build_id = sources
+        .add_checked_instance(
+            "claim_advisory/build.omg".into(),
+            build_text,
+            "claim_advisory".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let product_id = sources
+        .add_checked_instance(
+            "claim_advisory/main.omg".into(),
+            product_text,
+            "claim_advisory".into(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let parsed =
+        crate::ParsedStageSources::parse(Arc::new(sources), vec![build_id, product_id], Vec::new())
+            .expect("parse sources for boundary claim advisory test");
+
+    // Negative twin: without a Build grant, `claimed_axiom` emits a standing boundary-claim warning,
+    // while `plain_boundary` (no `ensures` fact) does not.
+    let mut ungranted_usage = crate::DeclarationUsageAdvisories::default();
+    let _ = crate::driver::publish_stage(
+        crate::StageSource {
+            parsed: Box::new(parsed.clone()),
+            product: standalone_product_inputs(),
+        },
+        crate::compile_product::ProductEntry::BuildBindings,
+        None,
+        Some(&mut ungranted_usage),
+        &mut crate::CompileTimings::default(),
+        None,
+    )
+    .expect("ungranted own-package boundary claim should publish with a standing warning");
+    let ungranted_warnings = ungranted_usage.warnings();
+    assert!(
+        ungranted_warnings
+            .iter()
+            .any(|diag| diag.message.contains("boundary claim `claimed_axiom`")),
+        "expected boundary claim warning for ungranted claimed_axiom: {ungranted_warnings:?}"
+    );
+    assert!(
+        !ungranted_warnings
+            .iter()
+            .any(|diag| diag.message.contains("boundary claim `plain_boundary`")),
+        "plain_boundary without ensures must not emit a boundary claim warning: {ungranted_warnings:?}"
+    );
+
+    // Positive twin: once Build grants `BoundaryAcceptance` for `claimed_axiom`,
+    // the product driver suppresses the standing boundary-claim warning.
+    let build_file = parsed
+        .files
+        .get(build_id)
+        .expect("build source present")
+        .clone();
+    let grant_span = source_text::SourceSpan::new(build_id, source_text::Span::new(8, 13));
+    let grant_request = Arc::new(crate::declaration_selection::ProductDeclarationRequest {
+        operation: crate::declaration_selection::BuildOperation::BoundaryAcceptance,
+        operands: vec![crate::declaration_selection::ProductDeclarationOperand {
+            path: "claimed_axiom".to_owned(),
+            source_span: grant_span,
+            application: None,
+        }]
+        .into_boxed_slice(),
+        source_span: grant_span,
+    });
+    let declared = [grant_request.clone()];
+    let executed = [crate::declaration_selection::ExecutedProductSelection {
+        request: grant_request,
+        test_group: None,
+        static_environment: None,
+        target: None,
+        selecting_machine: Some(grant_span),
+        composition: None,
+    }];
+    let activation = source_admission::RetainedDeclaration::from_source_occurrence(
+        build_file,
+        grant_span.span,
+        symbols::SymbolKind::Machine,
+    );
+    let mut granted_product = standalone_product_inputs();
+    granted_product.policy.activation = Some(&activation);
+    granted_product.policy.declared = &declared;
+    granted_product.policy.executed = &executed;
+
+    let mut granted_usage = crate::DeclarationUsageAdvisories::default();
+    let _ = crate::driver::publish_stage(
+        crate::StageSource {
+            parsed: Box::new(parsed),
+            product: granted_product,
+        },
+        crate::compile_product::ProductEntry::BuildBindings,
+        None,
+        Some(&mut granted_usage),
+        &mut crate::CompileTimings::default(),
+        None,
+    )
+    .expect("Build-granted boundary claim should publish cleanly");
+    let granted_warnings = granted_usage.warnings();
+    assert!(
+        !granted_warnings
+            .iter()
+            .any(|diag| diag.message.contains("boundary claim `claimed_axiom`")),
+        "granted claimed_axiom must not emit a boundary claim warning: {granted_warnings:?}"
+    );
+}
+
+#[test]
 fn overloaded_boundary_and_sum_payload_qualification_foreign_identity_fixes() {
     let root = repo_root();
     let library_root = root.join("source/library");

@@ -351,11 +351,9 @@ impl DeclarationUsageAdvisories {
     }
 
     /// Observe admission claims (bodyless boundary machines authoring an
-    /// `ensures` fact) in `subjects` for `purpose` directly from frozen
-    /// `SyntaxTrees` + Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`]
-    /// without touching legacy `TypedTrees`.
-    // @Incomplete: wire into the side-table product driver for boundary-claim advisories.
-    #[allow(dead_code)]
+    /// `ensures` fact) in `subjects` for `purpose` from frozen `SyntaxTrees`
+    /// and Stage 02 [`symbol_resolved_trees::side_table::ResolvedSideTable`].
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe_claims_side_tables(
         &mut self,
         syntax: &syntax_trees::SyntaxTrees,
