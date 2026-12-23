@@ -48,43 +48,87 @@ pub(crate) fn index_installed_provider_calls(
     Ok(installed_by_call)
 }
 
-pub(crate) fn index_boundary_calls(plan: &AbstractOperationPlan) -> BoundaryCallsByKey<'_> {
-    let entries = plan
-        .functions
-        .iter()
-        .flat_map(|function| {
-            function
-                .operations()
-                .filter_map(move |operation| {
-                    #[allow(
-                        clippy::wildcard_enum_match_arm,
-                        reason = "subset filter over full 104-variant AbstractOperation catalog for boundary/external calls"
-                    )]
-                    match operation {
-                        AbstractOperation::BoundaryCall {
-                            psi_operation,
-                            boundary,
-                            ..
-                        } => Some((
-                            (function.machine, (*psi_operation).into(), *boundary),
-                            operation,
-                        )),
-                        AbstractOperation::ExternalCompletion {
-                            psi_edge, boundary, ..
-                        } => Some((
-                            (
-                                function.machine,
-                                InvocationSite::ExternalCompletion(*psi_edge),
-                                *boundary,
-                            ),
-                            operation,
-                        )),
-                        _ => None,
-                    }
-                })
-        })
-        .collect();
-    SortedMap::from_unsorted(entries)
+pub(crate) fn scan_fma_and_boundary_calls(
+    plan: &AbstractOperationPlan,
+) -> (
+    Option<semantic_vocabulary::OperationId>,
+    BoundaryCallsByKey<'_>,
+) {
+    fn scan_function(
+        function: &abstract_operations::AbstractFunction,
+    ) -> (
+        Option<semantic_vocabulary::OperationId>,
+        Vec<(BoundaryCallKey, &AbstractOperation)>,
+    ) {
+        let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
+        let mut local_calls = Vec::new();
+        for operation in function.operations() {
+            #[allow(
+                clippy::wildcard_enum_match_arm,
+                reason = "subset filter over full 104-variant AbstractOperation catalog for boundary/external calls and FMA rejection"
+            )]
+            match operation {
+                AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { psi_operation, .. } => {
+                    earliest_fma = Some(match earliest_fma {
+                        Some(current) => current.min(*psi_operation),
+                        None => *psi_operation,
+                    });
+                }
+                AbstractOperation::BoundaryCall {
+                    psi_operation,
+                    boundary,
+                    ..
+                } => local_calls.push((
+                    (function.machine, (*psi_operation).into(), *boundary),
+                    operation,
+                )),
+                AbstractOperation::ExternalCompletion {
+                    psi_edge, boundary, ..
+                } => local_calls.push((
+                    (
+                        function.machine,
+                        InvocationSite::ExternalCompletion(*psi_edge),
+                        *boundary,
+                    ),
+                    operation,
+                )),
+                _ => {}
+            }
+        }
+        (earliest_fma, local_calls)
+    }
+    let (earliest_fma, entries) =
+        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            let results = plan
+                .functions
+                .par_iter()
+                .map(scan_function)
+                .collect::<Vec<_>>();
+            let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
+            let mut entries = Vec::new();
+            for (function_fma, local_calls) in results {
+                earliest_fma = match (earliest_fma, function_fma) {
+                    (Some(left), Some(right)) => Some(left.min(right)),
+                    (left, right) => left.or(right),
+                };
+                entries.extend(local_calls);
+            }
+            (earliest_fma, entries)
+        } else {
+            let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
+            let mut entries = Vec::new();
+            for function in &plan.functions {
+                let (function_fma, local_calls) = scan_function(function);
+                earliest_fma = match (earliest_fma, function_fma) {
+                    (Some(left), Some(right)) => Some(left.min(right)),
+                    (left, right) => left.or(right),
+                };
+                entries.extend(local_calls);
+            }
+            (earliest_fma, entries)
+        };
+    (earliest_fma, SortedMap::from_unsorted(entries))
 }
 
 pub(crate) fn validate_installed_provider_calls(
