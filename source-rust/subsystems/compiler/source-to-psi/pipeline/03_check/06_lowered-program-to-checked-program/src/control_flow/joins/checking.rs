@@ -178,6 +178,7 @@ pub(crate) fn check<'a>(
     let mut group_by_target = Vec::new();
     let mut weakened = Vec::new();
     let mut changed_since = 0;
+    let mut prior_pool: Option<crate::KnowledgeIndexPool> = None;
     let save_verdicts = reuse && decided.is_none();
     let mut saved_verdicts: Option<Vec<Option<(usize, SavedJoinVerdict)>>> =
         save_verdicts.then(|| (0..machine.plan.obligations.len()).map(|_| None).collect());
@@ -388,11 +389,17 @@ pub(crate) fn check<'a>(
         };
 
         let mut shared_pool: Option<crate::KnowledgeIndexPool> = None;
-        let parallel_threshold = if machine.allow_nested_parallel || tables.knowledge.len() >= 512 {
-            PARALLEL_JOIN_THRESHOLD
-        } else {
-            NESTED_PARALLEL_JOIN_THRESHOLD
-        };
+        let reusing_hints = release_proofs
+            && matches!(
+                machine.proof_hints,
+                Some(crate::discharge::MachineProofHints::Reuse { .. })
+            );
+        let parallel_threshold =
+            if machine.allow_nested_parallel || (!reusing_hints && tables.knowledge.len() >= 512) {
+                PARALLEL_JOIN_THRESHOLD
+            } else {
+                NESTED_PARALLEL_JOIN_THRESHOLD
+            };
         if worker_budget::current_workers() > 1 && parallel_items.len() >= parallel_threshold {
             enum JoinWorkUnit<T> {
                 Single(T),
@@ -444,7 +451,11 @@ pub(crate) fn check<'a>(
             let proof_hints = machine.proof_hints;
             let verified_goals = machine.verified_goals;
             let verified_arrivals = &machine.plan.verified_arrivals;
-            let pool = shared_pool.insert(crate::KnowledgeIndexPool::new(graph, tables)?);
+            let pool = shared_pool.insert(crate::KnowledgeIndexPool::new_reusing(
+                prior_pool.take(),
+                graph,
+                tables,
+            )?);
             type ItemOutcome = (
                 usize,
                 usize,
@@ -721,6 +732,9 @@ pub(crate) fn check<'a>(
                     &mut will_weaken,
                 )?;
             }
+        }
+        if let Some(pool) = shared_pool.take() {
+            prior_pool = Some(pool);
         }
         changed_since = weakened.len();
         for (target, row) in failed {

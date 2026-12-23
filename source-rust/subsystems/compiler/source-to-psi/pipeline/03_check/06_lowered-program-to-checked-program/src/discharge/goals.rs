@@ -52,7 +52,7 @@ const PASS_ONE_HINT_MIN_DURATION: std::time::Duration = std::time::Duration::fro
 /// Minimum Pass 1 duration (search + verify) to record a lightweight proof-free
 /// verified certificate for non-sealed obligations and join arrivals.
 const PASS_ONE_VERIFIED_CERT_MIN_DURATION: std::time::Duration =
-    std::time::Duration::from_micros(50);
+    std::time::Duration::from_micros(20);
 
 /// How an obligation's proof evidence is retained and cached across Pass 1 -> Pass 2.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,7 +80,7 @@ struct VerifiedGoalEntry {
 
 const VERIFIED_GOAL_SHARDS: usize = 16;
 const VERIFIED_GOAL_SHARD_CAP: usize = 128;
-const VERIFIED_GOAL_RECORD_MIN_DURATION: std::time::Duration = std::time::Duration::from_micros(30);
+const VERIFIED_GOAL_RECORD_MIN_DURATION: std::time::Duration = std::time::Duration::from_micros(15);
 
 /// Per-machine cache of kernel-verified `(goal, used_assumptions, used_axioms)`
 /// judgments sharing the machine's single immutable `PropositionContext`.
@@ -772,6 +772,18 @@ fn boolean_condition_entailed_by_alias(
     else {
         return false;
     };
+    let has_matching_boolean = hypotheses.assumptions.iter().any(|&assumption| {
+        matches!(
+            assumption,
+            Proposition::Equal(
+                semantic_vocabulary::ScalarTerm::Value { scalar_type, .. },
+                semantic_vocabulary::ScalarTerm::Boolean(value),
+            ) if scalar_type == target_type && value == holds
+        )
+    });
+    if !has_matching_boolean {
+        return false;
+    }
     for &assumption in &hypotheses.assumptions {
         let Proposition::Equal(
             semantic_vocabulary::ScalarTerm::Value {
@@ -815,7 +827,7 @@ fn all_propositions_admitted_in_hypotheses(
     needed_propositions: &[Proposition],
     needed_hashes: &[u64],
     hypotheses: &Hypotheses<&Proposition>,
-    extra_axioms: &[Proposition],
+    goal_for_observation_axioms: Option<&Proposition>,
     allow_boolean_alias: bool,
     collect_retained: bool,
 ) -> Option<(Vec<Proposition>, Vec<Proposition>)> {
@@ -828,6 +840,7 @@ fn all_propositions_admitted_in_hypotheses(
         Vec::new()
     };
     let mut in_axioms = Vec::new();
+    let mut observation_axioms: Option<std::borrow::Cow<'_, [Proposition]>> = None;
     for (needed, &needed_hash) in needed_propositions.iter().zip(needed_hashes) {
         if proposition_present_in_bucket(
             knowledge,
@@ -845,7 +858,14 @@ fn all_propositions_admitted_in_hypotheses(
             needed_hash,
             &hypotheses.axioms,
             &hypotheses.axiom_rows,
-        ) || extra_axioms.contains(needed)
+        ) {
+            if collect_retained {
+                in_axioms.push(needed.clone());
+            }
+        } else if let Some(goal) = goal_for_observation_axioms
+            && observation_axioms
+                .get_or_insert_with(|| formed_observation_axioms(goal, &[][..]))
+                .contains(needed)
         {
             if collect_retained {
                 in_axioms.push(needed.clone());
@@ -1316,21 +1336,16 @@ pub(crate) fn decide_indexed_with_arrivals(
                     &hint.used_assumptions,
                     &hint.used_assumption_hashes,
                     hypotheses,
-                    &[],
+                    None,
                     !retain_verified,
                     retain_verified,
                 )?;
-            let goal_axioms = if hint.used_axioms.is_empty() {
-                std::borrow::Cow::Borrowed(&[][..])
-            } else {
-                formed_observation_axioms(goal, &[][..])
-            };
             let (more_assumptions, more_axioms) = all_propositions_admitted_in_hypotheses(
                 Some(knowledge),
                 &hint.used_axioms,
                 &hint.used_axiom_hashes,
                 hypotheses,
-                &goal_axioms,
+                Some(goal),
                 false,
                 retain_verified,
             )?;
@@ -1744,17 +1759,12 @@ pub(crate) fn decide_indexed_discharged(
              hypotheses: &Hypotheses<&Proposition>|
              -> Option<(Discharged, Option<terminal_codec::ObligationEvidenceSeal>)> {
                 if let Some(maybe_seal) = reusable_verified_or_seal {
-                    let goal_axioms = if hint.used_axioms.is_empty() {
-                        std::borrow::Cow::Borrowed(&[][..])
-                    } else {
-                        formed_observation_axioms(&goal, &[][..])
-                    };
                     if all_propositions_admitted_in_hypotheses(
                         Some(knowledge),
                         &hint.used_assumptions,
                         &hint.used_assumption_hashes,
                         hypotheses,
-                        &[],
+                        None,
                         true,
                         false,
                     )
@@ -1764,7 +1774,7 @@ pub(crate) fn decide_indexed_discharged(
                             &hint.used_axioms,
                             &hint.used_axiom_hashes,
                             hypotheses,
-                            &goal_axioms,
+                            Some(&goal),
                             false,
                             false,
                         )

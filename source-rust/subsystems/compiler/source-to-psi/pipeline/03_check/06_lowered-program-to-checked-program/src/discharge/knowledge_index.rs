@@ -200,6 +200,22 @@ impl KnowledgeIndexPool {
         })
     }
 
+    pub(crate) fn new_reusing(
+        previous: Option<Self>,
+        graph: &Graph,
+        tables: &MachineTables,
+    ) -> Checked<Self> {
+        let prev_shared = previous.and_then(|pool| std::sync::Arc::try_unwrap(pool.shared).ok());
+        Ok(Self {
+            shared: std::sync::Arc::new(SharedKnowledgeIndex::new_reusing(
+                prev_shared,
+                graph,
+                tables,
+            )?),
+            idle: std::sync::Mutex::new(Vec::new()),
+        })
+    }
+
     pub(crate) fn from_index(index: KnowledgeIndex) -> Self {
         let shared = std::sync::Arc::clone(&index.shared);
         Self {
