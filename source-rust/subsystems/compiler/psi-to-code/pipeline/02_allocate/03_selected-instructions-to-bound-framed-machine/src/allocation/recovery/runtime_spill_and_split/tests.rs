@@ -11159,6 +11159,235 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
 }
 
 #[test]
+fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
+    use crate::allocation::ValidatedRuntimeSplit;
+    use crate::allocation::rewrites::runtime_spill::{
+        derive_runtime_spill, rewrite::apply_runtime_spills_batch,
+    };
+    use selected_instructions::calls::normalized_foreign::{
+        ForeignCallTransport, ScalarArgumentTransport,
+    };
+    use semantic_vocabulary::{BoundaryMachineId, ValueId};
+    use target_vocabulary::{
+        NativeBindingExecution, NormalizedForeignCallBinding, NormalizedForeignCallMechanism,
+        TargetBoundaryResult, TargetUnitScalarArgumentSource, TargetUnitScalarCallArgument,
+        TargetUnitScalarHomeRequirement,
+    };
+
+    let target = target::TargetProfile::WindowsX64;
+    let env = baseline_target_register_environment(target.native_target()).unwrap();
+    let keys = env.selected_keys_ref();
+    let class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let shape = calling_conventions::ValueShape {
+        class: calling_conventions::ValueClass::Integer,
+        byte_size: 8,
+        alignment: 8,
+    };
+    let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+        calling_conventions::CallingPolicy::native_for_target(target.native_target()),
+        &calling_conventions::CallSignature {
+            parameters: vec![shape; 2],
+            result: None,
+        },
+    )
+    .unwrap()
+    .plan()
+    .clone();
+    let locator = target::normalize_foreign_locator(
+        target::ForeignLocatorCandidate::PeByName {
+            library: b"fixture.dll".to_vec(),
+            export: b"take_pair".to_vec(),
+        },
+        target,
+    )
+    .unwrap();
+    let mut body = Body {
+        environment: &env,
+        instructions: Vec::new(),
+    };
+    let mut registers = Vec::new();
+    let mut arguments = Vec::new();
+    let mut transports = Vec::new();
+    for index in 0..2u32 {
+        let source_value = ValueId::new(u64::from(index) + 1).unwrap();
+        let def = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(11),
+            },
+            keys.materialize_i64,
+            &[index * 2],
+        );
+        let copy = body.push(
+            SelectedInstructionKind::CopyI64,
+            keys.copy_i64,
+            &[index * 2, index * 2 + 1],
+        );
+        for instruction in [def, copy] {
+            registers.push(VirtualRegister {
+                id: VirtualRegisterId(instruction.0),
+                scalar_type: unsigned(64),
+                class,
+                origin: VirtualRegisterOrigin::InstructionResult {
+                    instruction,
+                    source_value,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            });
+        }
+        arguments.push(TargetUnitScalarCallArgument {
+            parameter_index: index,
+            source: TargetUnitScalarArgumentSource::Home(TargetUnitScalarHomeRequirement {
+                defining_operation: OperationId::new(u64::from(index) + 1).unwrap(),
+                source_value,
+                scalar_type: unsigned(64),
+                shape,
+            }),
+            placement: plan.call.parameters[index as usize].clone(),
+        });
+        transports.push(ScalarArgumentTransport::Register(copy));
+    }
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    let call = target_vocabulary::LegalizedNormalizedForeignCall {
+        suspension_crossing: None,
+        boundary,
+        provider_execution: target_vocabulary::ExternalExecutionBinding::NativeBinding(
+            NativeBindingExecution::from_commitments([1; 32], [2; 32], [3; 32]).unwrap(),
+        ),
+        binding: NormalizedForeignCallBinding {
+            boundary_entry_plan: plan,
+            mechanism: NormalizedForeignCallMechanism::BuildImport {
+                stack: target_vocabulary::NativeBindingStack::Hosted,
+                locator,
+                receipt: [1; 32],
+                requirement_identity: "Foreign::take_pair".to_owned(),
+            },
+        },
+        scalar_arguments: arguments,
+        structural_arguments: Vec::new(),
+        structural_indices: Vec::new(),
+        descriptor_input: None,
+        result: TargetBoundaryResult::Unit,
+        callbacks: Vec::new(),
+    };
+    let constraint = keys
+        .call_normalized_foreign
+        .iter()
+        .find_map(|key| {
+            selected_instructions::calls::constraints::instantiate_foreign_call_constraint(
+                &call,
+                env.constraint(*key)?,
+                env.physical(),
+                |reg| env.fixed_register_view(reg),
+            )
+        })
+        .unwrap();
+    let instruction = SelectedInstructionId(4);
+    body.instructions
+        .push(crate::allocation::rewrites::instruction(
+            instruction,
+            SelectedInstructionKind::NormalizedForeignCall {
+                boundary,
+                ordinal: 0,
+            },
+            &constraint,
+            &[VirtualRegisterId(1), VirtualRegisterId(3)],
+        ));
+    let mut selected = program(&env, Vec::new(), registers, body, Vec::new());
+    Arc::make_mut(&mut selected.plan).functions[0]
+        .normalized_foreign_calls
+        .push(selected_instructions::SelectedNormalizedForeignCall {
+            instruction,
+            transport: ForeignCallTransport {
+                scalar_arguments: transports,
+                ..Default::default()
+            },
+            invocation_site: OperationId::new(3).unwrap().into(),
+            call,
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        });
+    let victim = VirtualRegisterId(1);
+    let dom = dominance(&selected);
+    let split =
+        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()).unwrap();
+    let spill = spill_selected_runtime_value(&selected, 0, victim, &env, budget(), &dom).unwrap();
+    let batch = apply_runtime_spills_batch(
+        selected.selected_plan().clone(),
+        0,
+        [victim, VirtualRegisterId(3)]
+            .into_iter()
+            .map(|reg| {
+                (
+                    reg,
+                    derive_runtime_spill(
+                        &selected,
+                        0,
+                        reg,
+                        &env,
+                        RuntimeSpillSpanPolicy::UnitWriteBounded,
+                        budget(),
+                        &dom,
+                    )
+                    .unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut stale = Vec::new();
+    for (kind, plan) in [
+        ("split", split.selected_plan()),
+        ("spill", spill.selected_plan()),
+        ("batch", &batch),
+    ] {
+        let function = &plan.functions[0];
+        let record = &function.normalized_foreign_calls[0];
+        let consumer = function.blocks[0]
+            .instructions
+            .iter()
+            .find(|op| op.id == instruction)
+            .unwrap();
+        assert_ne!(consumer.operands[0].virtual_register, victim, "{kind}");
+        for (index, operand) in consumer.operands.iter().enumerate() {
+            let VirtualRegisterOrigin::InstructionResult {
+                instruction: producer,
+                source_value,
+            } = function
+                .virtual_register(operand.virtual_register)
+                .unwrap()
+                .origin
+            else {
+                panic!("missing {kind} argument producer");
+            };
+            assert_eq!(
+                source_value,
+                record.call.scalar_arguments[index].source_value()
+            );
+            let recorded = record.transport.scalar_arguments[index];
+            if recorded != ScalarArgumentTransport::Register(producer) {
+                stale.push((kind, index, recorded, producer));
+            }
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "stale foreign argument producers: {stale:?}"
+    );
+
+    // A fresh copy must not certify an already mismatched input.
+    let record = &mut Arc::make_mut(&mut selected.plan).functions[0].normalized_foreign_calls[0];
+    record.transport.scalar_arguments[0] = record.transport.scalar_arguments[1];
+    assert!(matches!(
+        ValidatedRuntimeSplit::before_fixed_use(&selected, 0, victim, &env, budget()),
+        Err(crate::allocation::RuntimeSplitError::SourceMismatch)
+    ));
+}
+
+#[test]
 fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef_conflict() {
     use crate::allocation::{RuntimeSplitError, ValidatedRuntimeSplit};
     use semantic_vocabulary::{IntegerValue, ValueId};

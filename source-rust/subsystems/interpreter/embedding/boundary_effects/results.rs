@@ -554,18 +554,18 @@ impl TerminalExecution<'_> {
                 }
                 let atom_place = crate::boundary::values::StructuralRuntimePlace::from(&value);
                 let atom_identity = value.opaque_identity;
-                let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
-                    self.account.as_ref(),
-                    [(declaration.place, value)],
-                )?;
-                self.structural_values.validate_append(&staged_value)?;
-                self.structural_host_atoms.insert(
+                let needed_cells =
+                    1 + usize::from(!self.structural_host_atoms.contains_key(&atom_place));
+                let mut budget = self.reserve_cell_budget(needed_cells)?;
+                self.structural_host_atoms.insert_funded(
                     atom_place,
                     crate::storage::structural_storage::HostStructuralPayload::Opaque(
                         atom_identity,
                     ),
+                    &mut budget,
                 )?;
-                self.structural_values.append(&mut staged_value)?;
+                self.structural_values
+                    .insert_funded(declaration.place, value, &mut budget)?;
                 self.track_affine_result(declaration);
             }
             (

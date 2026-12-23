@@ -137,23 +137,42 @@ impl<'input> SideTableTyper<'input> {
         }
         // Fixed-point passes over constants so multi-hop derived constants
         // (`const A = 16; const B = A * 2; const C = (B as u64) * 3;`) fold across files.
-        for _ in 0..8 {
-            let mut made_progress = false;
-            for &item_handle in &self.ast.roots.items {
-                if let Item::Const(constant) = self.ast.items.item(item_handle)
+        let mut unresolved_consts: Vec<(ItemHandle, SymbolId)> = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .filter_map(|item_handle| {
+                if let Item::Const(_) = self.ast.items.item(item_handle)
                     && let Some(symbol) = self.resolved.item_symbol(self.dense_index, item_handle)
                     && self.const_value_for_symbol(symbol).is_none()
+                {
+                    Some((item_handle, symbol))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for _ in 0..8 {
+            if unresolved_consts.is_empty() {
+                break;
+            }
+            let mut made_progress = false;
+            unresolved_consts.retain(|&(item_handle, symbol)| {
+                if let Item::Const(constant) = self.ast.items.item(item_handle)
                     && let Some(value) = self.eval_const_u64(constant.value(), 0)
                 {
                     self.const_values_by_symbol[symbol.zero_based_index()] = Some(value);
                     made_progress = true;
+                    return false;
                 }
-            }
+                true
+            });
             if !made_progress {
                 break;
             }
         }
-
         // Pass 1.5: lower all type aliases first so cross-file generic aliases
         // (e.g. `CLayout<Record>`, `Chosen<u64>`, `CompactFieldMeasure<Payload>`) have their
         // generic parameters and expanded types registered before any machine/data uses them.
@@ -459,9 +478,8 @@ impl<'input> SideTableTyper<'input> {
                 .resolved
                 .expression_symbol(self.dense_index, handle)
                 .is_some_and(|sym| {
-                    self.generic_params.iter().any(|entry| {
-                        entry.owner_symbol == alias_symbol.raw() && entry.param_symbol == Some(sym)
-                    })
+                    self.generic_params
+                        .is_owner_param_symbol(alias_symbol.raw(), sym.raw())
                 }),
             ExpressionNode::Call(call) => {
                 self.ast
@@ -524,9 +542,8 @@ impl<'input> SideTableTyper<'input> {
                 .resolved
                 .type_symbol(self.dense_index, handle)
                 .is_some_and(|sym| {
-                    self.generic_params.iter().any(|entry| {
-                        entry.owner_symbol == alias_symbol.raw() && entry.param_symbol == Some(sym)
-                    })
+                    self.generic_params
+                        .is_owner_param_symbol(alias_symbol.raw(), sym.raw())
                 }),
             TypeReferenceNode::ConstExpression(expr) => {
                 self.expression_references_active_generic_param(*expr, alias_symbol)
@@ -797,14 +814,10 @@ impl<'input> SideTableTyper<'input> {
         let lowered = self.lower_type_reference(expansion_reference, span);
         self.active_alias_stack.pop();
         if self.refusal_messages.len() > first_message
-            && let Some(name) = self.ast.roots.items.iter().find_map(|&handle| {
-                let Item::TypeAlias(alias) = self.ast.items.item(handle) else {
-                    return None;
-                };
-                (self.resolved.item_symbol(self.dense_index, handle)?.raw() == symbol_id)
-                    .then(|| alias.name.as_str(self.ast))
-            })
+            && let Some(Item::TypeAlias(alias)) =
+                SymbolId::new(symbol_id).and_then(|sym| self.root_declaration(sym))
         {
+            let name = alias.name.as_str(self.ast);
             for message in &mut self.refusal_messages[first_message..] {
                 message.push_str(&format!(" in the alias expansion of `{name}`"));
             }
@@ -819,20 +832,10 @@ impl<'input> SideTableTyper<'input> {
         lowered_args: &[u32],
         span: SourceSpan,
     ) -> Option<TypeId> {
-        if let Some(params) = self.ast.roots.items.iter().find_map(|&item_handle| {
-            if self
-                .resolved
-                .item_symbol(self.dense_index, item_handle)
-                .map(SymbolId::raw)
-                != Some(owner_symbol_id)
-            {
-                return None;
-            }
-            let Item::TypeAlias(alias) = self.ast.items.item(item_handle) else {
-                return None;
-            };
-            Some(self.ast.items.type_parameters(alias.type_parameters))
-        }) {
+        if let Some(Item::TypeAlias(alias)) =
+            SymbolId::new(owner_symbol_id).and_then(|sym| self.root_declaration(sym))
+        {
+            let params = self.ast.items.type_parameters(alias.type_parameters);
             for (ordinal, &arg_raw) in lowered_args.iter().enumerate() {
                 if let Some(param) = params.get(ordinal)
                     && param.bounds.multiplicity != language_core::Multiplicity::Affine
@@ -877,8 +880,8 @@ impl<'input> SideTableTyper<'input> {
 
         let const_bindings: Vec<(SymbolId, u64)> = self
             .generic_params
-            .iter()
-            .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
+            .for_owner(owner_symbol_id)
+            .filter(|entry| entry.is_const)
             .filter_map(|entry| {
                 let arg_raw = *lowered_args.get(entry.param_index as usize)?;
                 let arg_ty = TypeId::new(arg_raw)?;
@@ -946,47 +949,38 @@ impl<'input> SideTableTyper<'input> {
         };
         match row.kind {
             TypeKind::GenericParam | TypeKind::Data => {
-                let is_existential_witness = self.generic_params.iter().any(|entry| {
-                    entry.public_index.is_none()
-                        && (entry
-                            .param_symbol
-                            .is_some_and(|sym| sym.raw() == row.data_first)
-                            || ((entry
-                                .owner_symbol
-                                .wrapping_mul(1024)
-                                .wrapping_add(entry.param_index + 1)
-                                | 0x4000_0000)
-                                == row.data_first))
-                }) || self.ast.roots.items.iter().any(|&item| {
-                    let Item::Data(data) = self.ast.items.item(item) else {
-                        return false;
-                    };
-                    let owner_raw = self
-                        .resolved
-                        .item_symbol(self.dense_index, item)
-                        .map_or(0, SymbolId::raw);
-                    self.ast
-                        .items
-                        .type_parameters(data.type_parameters)
-                        .iter()
-                        .enumerate()
-                        .any(|(idx, param)| {
-                            matches!(
-                                param.kind,
-                                syntax_trees::item::TypeParameterKind::SomeType
-                                    | syntax_trees::item::TypeParameterKind::Implementation
-                            ) && (self
+                let is_existential_witness =
+                    self.generic_params.is_witness_or_synthetic(row.data_first)
+                        || self.ast.roots.items.iter().any(|&item| {
+                            let Item::Data(data) = self.ast.items.item(item) else {
+                                return false;
+                            };
+                            let owner_raw = self
                                 .resolved
-                                .parameter_symbol(param.name.source_span())
-                                .is_some_and(|sym| sym.raw() == row.data_first)
-                                || (owner_raw != 0
-                                    && ((owner_raw
-                                        .wrapping_mul(1024)
-                                        .wrapping_add(idx as u32 + 1)
-                                        | 0x4000_0000)
-                                        == row.data_first)))
-                        })
-                });
+                                .item_symbol(self.dense_index, item)
+                                .map_or(0, SymbolId::raw);
+                            self.ast
+                                .items
+                                .type_parameters(data.type_parameters)
+                                .iter()
+                                .enumerate()
+                                .any(|(idx, param)| {
+                                    matches!(
+                                        param.kind,
+                                        syntax_trees::item::TypeParameterKind::SomeType
+                                            | syntax_trees::item::TypeParameterKind::Implementation
+                                    ) && (self
+                                        .resolved
+                                        .parameter_symbol(param.name.source_span())
+                                        .is_some_and(|sym| sym.raw() == row.data_first)
+                                        || (owner_raw != 0
+                                            && ((owner_raw
+                                                .wrapping_mul(1024)
+                                                .wrapping_add(idx as u32 + 1)
+                                                | 0x4000_0000)
+                                                == row.data_first)))
+                                })
+                        });
                 is_existential_witness
                     && !self.active_generic_params.iter().any(|active| {
                         active
@@ -1684,11 +1678,7 @@ impl<'input> SideTableTyper<'input> {
         };
         if e_row.kind == TypeKind::GenericParam && a_row.kind == TypeKind::GenericParam {
             let is_owned_gp = |sym_raw: u32, owner: u32| -> bool {
-                sym_raw == owner
-                    || self.generic_params.iter().any(|gp| {
-                        gp.owner_symbol == owner
-                            && gp.param_symbol.map(SymbolId::raw) == Some(sym_raw)
-                    })
+                sym_raw == owner || self.generic_params.is_owner_param_symbol(owner, sym_raw)
             };
             if is_owned_gp(e_row.data_first, expected_owner)
                 && is_owned_gp(a_row.data_first, actual_owner)

@@ -511,11 +511,11 @@
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/checks/helpers.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/fixed_activations/fixed_activations.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
-64 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
+60 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 18 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 41 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
-49 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
+39 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/callbacks/callback_roots.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/direct-boundaries/bindings.omg
@@ -704,7 +704,6 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/assembly/assembly_contracts.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg
 4 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg
-1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/clauses/clauses.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/patterns/match_arms.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/declarations/assembly/clobbers.omg

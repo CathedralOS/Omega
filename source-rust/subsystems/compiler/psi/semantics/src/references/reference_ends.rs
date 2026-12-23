@@ -1502,6 +1502,17 @@ pub fn dead_tail_cutoff(
     build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
 }
 
+/// Like [`dead_tail_cutoff`], reusing a prebuilt `StructuralTypeIndex`.
+pub fn dead_tail_cutoff_indexed(
+    module: &TerminalModule,
+    type_index: &StructuralTypeIndex<'_>,
+    machine: &terminal_psi::TerminalMachine,
+    flow: &FlatIdMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
+    predecessors: &FlowPredecessors<'_>,
+) -> DeadTailCutoff {
+    build_dead_tail_cutoff(module, Some(type_index), machine, flow, predecessors, &[])
+}
+
 fn build_dead_tail_cutoff(
     module: &TerminalModule,
     type_index: Option<&StructuralTypeIndex<'_>>,

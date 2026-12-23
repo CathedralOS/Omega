@@ -1,10 +1,12 @@
 //! In-process deduplication of captured dependency Product declarations within
-//! one invocation. Source binding, Product selection, and independent dependency
-//! checks run directly on every cold build with zero disk persistence.
+//! one invocation using direct structural key equality. Source binding, Product
+//! selection, and independent dependency checks run directly on every cold build
+//! with zero disk persistence.
 
 use crate::build_evaluation_result::{ComputedBuildConfig, bundled_record::write_handoff_policy};
-use record_storage::{Record, RecordLimits, RecordWriter};
-use source_compiler::{compiler_binary_identity, core_artifact_digest};
+use record_storage::{RecordLimits, RecordWriter};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 thread_local! {
     static HANDOFF_BYTES: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
@@ -26,8 +28,58 @@ fn recycle(mut bytes: Vec<u8>) {
     }
 }
 
-const DECLARATION_CAPTURE_KEY_DOMAIN: &[u8] = b"omega-retained-handoff-declarations-v1";
 const RETAINED_DECLARATION_TABLE_CAPACITY: usize = 64;
+
+#[derive(Clone, Debug, Eq)]
+struct CanonicalSourceKey {
+    path: PathBuf,
+    package_root: PathBuf,
+    package_identity: Option<semantic_vocabulary::PackageKeyIdentity>,
+    origin: source_admission::SourceOrigin,
+    resolution_stratum: source_admission::SourceResolutionStratum,
+    dependency_scope: source_provenance::DependencyScope,
+    source: Arc<str>,
+}
+
+impl PartialEq for CanonicalSourceKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.package_identity == other.package_identity
+            && self.origin == other.origin
+            && self.resolution_stratum == other.resolution_stratum
+            && self.dependency_scope == other.dependency_scope
+            && self.path == other.path
+            && self.package_root == other.package_root
+            && (Arc::ptr_eq(&self.source, &other.source) || self.source == other.source)
+    }
+}
+
+impl CanonicalSourceKey {
+    fn from_file(file: &source_admission::SourceFile) -> Self {
+        Self {
+            path: file.path.clone(),
+            package_root: file.package_root.clone(),
+            package_identity: file.package_identity,
+            origin: file.origin,
+            resolution_stratum: file.resolution_stratum,
+            dependency_scope: file.dependency_scope,
+            source: Arc::clone(&file.source),
+        }
+    }
+}
+
+/// SourceId-offset-independent and purpose-independent structural key committing
+/// to every input read by `PackageHandoffDeclarations::capture`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DeclarationCaptureKey {
+    package: semantic_vocabulary::PackageKeyIdentity,
+    target_name: &'static str,
+    build_target_name: &'static str,
+    selected_files: Vec<CanonicalSourceKey>,
+    roots: Vec<source_text::SourceId>,
+    imports: Vec<source_compiler::representations::source_symbols::SourceScopedTopLevelBinding>,
+    policy_record: Vec<u8>,
+    authors: Vec<(source_text::SourceId, CanonicalSourceKey)>,
+}
 
 #[derive(Clone)]
 struct RetainedDeclarationSnapshot {
@@ -58,30 +110,15 @@ impl RetainedDeclarationSnapshot {
 }
 
 fn retained_declaration_table()
--> &'static std::sync::Mutex<Vec<([u8; 32], RetainedDeclarationSnapshot)>> {
+-> &'static std::sync::Mutex<Vec<(DeclarationCaptureKey, RetainedDeclarationSnapshot)>> {
     static TABLE: std::sync::OnceLock<
-        std::sync::Mutex<Vec<([u8; 32], RetainedDeclarationSnapshot)>>,
+        std::sync::Mutex<Vec<(DeclarationCaptureKey, RetainedDeclarationSnapshot)>>,
     > = std::sync::OnceLock::new();
     TABLE.get_or_init(|| std::sync::Mutex::new(Vec::new()))
 }
 
-fn write_canonical_source_file(
-    file: &source_admission::SourceFile,
-    content_digest: [u8; 32],
-    output: &mut RecordWriter,
-) -> Option<()> {
-    file.path.write(output).ok()?;
-    file.package_root.write(output).ok()?;
-    file.package_identity.write(output).ok()?;
-    file.origin.write(output).ok()?;
-    file.resolution_stratum.write(output).ok()?;
-    file.dependency_scope.write(output).ok()?;
-    output.extend(&content_digest).ok()?;
-    Some(())
-}
-
-/// Computes a SourceId-offset-independent and purpose-independent cryptographic
-/// key committing to every input read by `PackageHandoffDeclarations::capture`.
+/// Builds a SourceId-offset-independent and purpose-independent structural key
+/// committing directly to every input read by `PackageHandoffDeclarations::capture`.
 pub(super) fn declaration_capture_key(
     parsed: &source_compiler::ParsedStageSources,
     package: semantic_vocabulary::PackageKeyIdentity,
@@ -89,47 +126,28 @@ pub(super) fn declaration_capture_key(
     build_profile: target::TargetProfile,
     build: &ComputedBuildConfig,
     authors: &source_compiler::representations::source_inputs::SourceMap,
-) -> Option<[u8; 32]> {
+) -> Option<DeclarationCaptureKey> {
     let files = &parsed.files;
     let total_files = files.len();
     let mut dense_by_source_id: Vec<Option<source_text::SourceId>> = vec![None; total_files];
 
-    let mut writer = handoff_writer();
-    package.write(&mut writer).ok()?;
-    target_profile
-        .target_name()
-        .to_owned()
-        .write(&mut writer)
-        .ok()?;
-    build_profile
-        .target_name()
-        .to_owned()
-        .write(&mut writer)
-        .ok()?;
-
-    // Bind every selected file in deterministic order, normalized to dense
-    // selected-file indices so independent catalogues with different SourceId
-    // prefixes share the same declaration-capture key.
-    let selected_len = files.selected_files().count();
-    writer.sequence(selected_len).ok()?;
+    let mut selected_files = Vec::new();
     for (selected_index, file) in files.selected_files().enumerate() {
         let slot = file.source_id.0;
         if slot >= total_files {
-            recycle(writer.finish());
             return None;
         }
         dense_by_source_id[slot] = Some(source_text::SourceId(selected_index));
-        let digest = files.content_digest(file.source_id)?;
-        write_canonical_source_file(file, digest, &mut writer)?;
+        selected_files.push(CanonicalSourceKey::from_file(file));
     }
 
-    writer.sequence(parsed.roots.len()).ok()?;
+    let mut roots = Vec::with_capacity(parsed.roots.len());
     for &root in &parsed.roots {
         let normalized = dense_by_source_id.get(root.0).copied().flatten()?;
-        normalized.write(&mut writer).ok()?;
+        roots.push(normalized);
     }
 
-    writer.sequence(parsed.imports.len()).ok()?;
+    let mut imports = Vec::with_capacity(parsed.imports.len());
     for binding in &parsed.imports {
         let mut normalized = binding.clone();
         let all_mapped = std::cell::Cell::new(true);
@@ -141,51 +159,60 @@ pub(super) fn declaration_capture_key(
             }
         });
         if !all_mapped.get() {
-            recycle(writer.finish());
             return None;
         }
-        normalized.write(&mut writer).ok()?;
+        imports.push(normalized);
     }
 
-    // Bind every Build selection policy and native formation input.
-    write_handoff_policy(build, &mut writer).ok()?;
-
-    // Bind every selected author source (keeping author SourceIds because
-    // operand SourceSpans inside `build` reference `authors` by SourceId).
-    writer.sequence(authors.selected_files().count()).ok()?;
-    for author_file in authors.selected_files() {
-        author_file.source_id.write(&mut writer).ok()?;
-        let digest = authors.content_digest(author_file.source_id)?;
-        write_canonical_source_file(author_file, digest, &mut writer)?;
+    let mut writer = handoff_writer();
+    if write_handoff_policy(build, &mut writer).is_err() {
+        recycle(writer.finish());
+        return None;
     }
+    let policy_bytes = writer.finish();
+    let policy_record = policy_bytes.clone();
+    recycle(policy_bytes);
 
-    let bytes = writer.finish();
-    let key = core_artifact_digest(
-        DECLARATION_CAPTURE_KEY_DOMAIN,
-        &[compiler_binary_identity().as_bytes(), &bytes],
-    );
-    recycle(bytes);
-    Some(key)
+    let authors_list = authors
+        .selected_files()
+        .map(|author_file| {
+            (
+                author_file.source_id,
+                CanonicalSourceKey::from_file(author_file),
+            )
+        })
+        .collect();
+
+    Some(DeclarationCaptureKey {
+        package,
+        target_name: target_profile.target_name(),
+        build_target_name: build_profile.target_name(),
+        selected_files,
+        roots,
+        imports,
+        policy_record,
+        authors: authors_list,
+    })
 }
 
 pub(super) fn lookup_retained_declarations(
-    key: [u8; 32],
+    key: &DeclarationCaptureKey,
 ) -> Option<source_compiler::PackageHandoffDeclarations> {
     let table = retained_declaration_table().lock().ok()?;
     table
         .iter()
-        .find(|(existing_key, _)| *existing_key == key)
+        .find(|(existing_key, _)| existing_key == key)
         .map(|(_, snapshot)| snapshot.clone().into_captured())
 }
 
 pub(super) fn record_retained_declarations(
-    key: [u8; 32],
+    key: DeclarationCaptureKey,
     declarations: &source_compiler::PackageHandoffDeclarations,
 ) {
     let Ok(mut table) = retained_declaration_table().lock() else {
         return;
     };
-    if table.iter().any(|(existing_key, _)| *existing_key == key) {
+    if table.iter().any(|(existing_key, _)| existing_key == &key) {
         return;
     }
     if table.len() >= RETAINED_DECLARATION_TABLE_CAPACITY {
@@ -304,8 +331,8 @@ mod tests {
             intents: Vec::new(),
             deferred_services: vec![("demo".to_owned(), [9; 32])],
         };
-        record_retained_declarations(base, &sample);
-        let restored = lookup_retained_declarations(base).expect("recorded declarations");
+        record_retained_declarations(base.clone(), &sample);
+        let restored = lookup_retained_declarations(&base).expect("recorded declarations");
         assert_eq!(restored.deferred_services, sample.deferred_services);
     }
 }

@@ -292,7 +292,6 @@
 7 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/control_flow/if-convert/if_convert.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/encoded-scalar-specialization/encoded_scalar_specialization.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/scalar-float-promotion/scalar_float_promotion.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/fixed-view-copy-recovery/fixed_view_copy.omg
 2 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/constraints/consecutive_tuples.omg
@@ -446,7 +445,7 @@
 9 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts/model/cohort_model.omg
 3 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
-10 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
+9 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 6 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 4 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/access_lifecycles/access_lifecycles.omg
 19 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg

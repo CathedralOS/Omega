@@ -1,43 +1,15 @@
-// Support module for `build_evaluation_result` providing bounded `record_storage`
-// serialization and deserialization for bundled `EvaluatedBuild` records.
-// @Volatile: variant discriminant tags (`0u8`, `1u8`, `2u8`) and field order
-// must stay paired between each `write_*` and `read_*` function in this file.
-
-use super::{
-    BuildConstants, BuildSubjectValidation, ComputedBuildConfig, DependencyValidationSubject,
-    EvaluatedBuild, ExecutedBuildEntry,
-};
-use build_consent::RestrictedBuildRequest;
-use build_consent::build_output::PackageGeneratedSource;
-use build_model::contracts::BuildEvaluationUsage;
-use build_model::receipts::{DependencyPreparations, NativeBuildEvaluation};
-use language_core::core_vocabulary::UnsafeAtomSet;
-use numeric_literals::EvaluatedConstant;
-use package_compilation::BuildObservationSummary;
-use package_compilation::build_declarations::{
-    BuildDeclaration, BuildEntryPath, DependencyPurpose,
-};
+// Evaluated Build contributes to the handoff and review identities.
+// No evaluated Build is restored from these bytes.
+use super::{BuildSubjectValidation, ComputedBuildConfig, EvaluatedBuild};
 use package_compilation::bundled_record::{
-    read_commitment, read_compilation_inputs, read_evaluated_build_settings, read_option_with,
-    read_retained_declaration, read_retained_provider_selection, read_vec_with, write_commitment,
-    write_compilation_inputs, write_evaluated_build_settings, write_option_with,
+    write_commitment, write_compilation_inputs, write_evaluated_build_settings, write_option_with,
     write_retained_declaration, write_retained_provider_selection, write_slice_with,
 };
-use package_compilation::optimization_requests::OptimizationReportRequest;
-use record_storage::{Record, RecordError, RecordReader, RecordWriter};
-use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
-use semantic_vocabulary::{ForeignExportCandidate, NativeBindingLocator};
-use source_compiler::representations::ConstantRead;
-use source_declarations::declaration_selection::product_operands::ProductStaticEnvironment;
+use record_storage::{Record, RecordError, RecordWriter};
 use source_declarations::declaration_selection::{
-    DescribedProductEntry, EnumExclusionRequest, ExecutedEnumExclusion, ExecutedNativeBinding,
-    ExecutedNativeExport, ExecutedProductSelection, NativeBindingFormation,
-    ProductDeclarationRequest, ProductEntryBinding, RootBindingSelection, TestEnginePolicy,
-    TestEngineSelection, TestExpectations, TestFileExpectation, TestGroupConfiguration,
-    TestInvocationInputs, TestTargetEngines,
+    ExecutedProductSelection, ProductEntryBinding, RootBindingSelection, TestEnginePolicy,
+    TestFileExpectation, TestGroupConfiguration,
 };
-use source_text::SourceSpan;
-use std::sync::Arc;
 
 fn write_test_engine_policy(
     policy: TestEnginePolicy,
@@ -49,17 +21,6 @@ fn write_test_engine_policy(
         TestEnginePolicy::Disabled => 2,
     };
     tag.write(output)
-}
-
-fn read_test_engine_policy<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<TestEnginePolicy, RecordError> {
-    match u8::read(input)? {
-        0 => Ok(TestEnginePolicy::IfAvailable),
-        1 => Ok(TestEnginePolicy::Required),
-        2 => Ok(TestEnginePolicy::Disabled),
-        _ => Err(input.error("unknown TestEnginePolicy variant")),
-    }
 }
 
 fn valid_test_group_tags(tags: &[String]) -> bool {
@@ -110,88 +71,6 @@ fn write_test_group_config(
     })
 }
 
-fn read_test_group_config<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<TestGroupConfiguration, RecordError> {
-    input.record(|input| {
-        let disabled = bool::read(input)?;
-        let tags = Vec::<String>::read(input)?;
-        if !valid_test_group_tags(&tags) {
-            return Err(input.error("invalid test group tag"));
-        }
-        let providers = read_vec_with(input, read_executed_product_selection)?;
-        let private_filesystem = bool::read(input)?;
-        let stdin = Option::<Arc<[u8]>>::read(input)?;
-        let input_files = normalize_sorted_path_entries(Vec::<(Vec<u8>, Arc<[u8]>)>::read(input)?);
-        let stdout = Option::<Arc<[u8]>>::read(input)?;
-        let stderr = Option::<Arc<[u8]>>::read(input)?;
-        let expected_files = input.record(|input| {
-            let len = usize::read(input)?;
-            let mut expected_files = Vec::with_capacity(len.min(64));
-            for _ in 0..len {
-                let (path, exp) = input.record(|input| {
-                    let path = Vec::<u8>::read(input)?;
-                    let exp = match u8::read(input)? {
-                        0 => TestFileExpectation::Observe,
-                        1 => TestFileExpectation::Missing,
-                        2 => TestFileExpectation::Bytes(Arc::<[u8]>::read(input)?),
-                        _ => return Err(input.error("unknown TestFileExpectation variant")),
-                    };
-                    Ok((path, exp))
-                })?;
-                expected_files.push((path, exp));
-            }
-            Ok(normalize_sorted_path_entries(expected_files))
-        })?;
-        let engines = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(TestTargetEngines {
-                    target: ProductTarget::read(input)?,
-                    selection: TestEngineSelection {
-                        psi: read_test_engine_policy(input)?,
-                        native: read_test_engine_policy(input)?,
-                    },
-                })
-            })
-        })?;
-        Ok(TestGroupConfiguration {
-            disabled,
-            tags,
-            providers,
-            inputs: TestInvocationInputs {
-                private_filesystem,
-                stdin,
-                files: input_files,
-            },
-            expected: TestExpectations {
-                stdout,
-                stderr,
-                files: expected_files,
-            },
-            engines,
-        })
-    })
-}
-
-fn normalize_sorted_path_entries<V>(mut entries: Vec<(Vec<u8>, V)>) -> Vec<(Vec<u8>, V)> {
-    if entries.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-        return entries;
-    }
-    // Preserve `BTreeMap::insert` last-wins semantics if a record carried duplicate keys.
-    entries.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut compacted: Vec<(Vec<u8>, V)> = Vec::with_capacity(entries.len());
-    for (path, value) in entries {
-        if let Some(last) = compacted.last_mut()
-            && last.0 == path
-        {
-            last.1 = value;
-        } else {
-            compacted.push((path, value));
-        }
-    }
-    compacted
-}
-
 fn write_executed_product_selection(
     sel: &ExecutedProductSelection,
     output: &mut RecordWriter,
@@ -203,21 +82,6 @@ fn write_executed_product_selection(
         sel.request.write(output)?;
         sel.selecting_machine.write(output)?;
         sel.composition.write(output)
-    })
-}
-
-fn read_executed_product_selection<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ExecutedProductSelection, RecordError> {
-    input.record(|input| {
-        Ok(ExecutedProductSelection {
-            test_group: read_option_with(input, read_test_group_config)?,
-            static_environment: Option::<Arc<ProductStaticEnvironment>>::read(input)?,
-            target: Option::<ProductTarget>::read(input)?,
-            request: Arc::<ProductDeclarationRequest>::read(input)?,
-            selecting_machine: Option::<SourceSpan>::read(input)?,
-            composition: Option::<CompositionMode>::read(input)?,
-        })
     })
 }
 
@@ -241,40 +105,6 @@ fn write_root_binding(
             }
         }
     })
-}
-
-fn read_root_binding<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ProductEntryBinding, RecordError> {
-    input.record(|input| {
-        let source_span = SourceSpan::read(input)?;
-        let slot = String::read(input)?;
-        let implementation = match u8::read(input)? {
-            0 => RootBindingSelection::AuthoredPath(String::read(input)?),
-            1 => RootBindingSelection::Described(DescribedProductEntry {
-                declaration: read_retained_declaration(input)?,
-                machine_name: String::read(input)?,
-                slot: String::read(input)?,
-            }),
-            _ => return Err(input.error("unknown RootBindingSelection variant")),
-        };
-        Ok(ProductEntryBinding {
-            source_span,
-            slot,
-            implementation,
-        })
-    })
-}
-
-/// The capture depends on executed policy and its declaration anchors, but
-/// resource accounting always belongs to the current Build invocation.
-pub(crate) fn write_handoff_policy(
-    computed: &ComputedBuildConfig,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    let mut policy = computed.clone();
-    policy.evaluation_usage = None;
-    write_computed_config(&policy, output)
 }
 
 fn write_computed_config(
@@ -335,92 +165,6 @@ fn write_computed_config(
     })
 }
 
-fn read_computed_config<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ComputedBuildConfig, RecordError> {
-    input.record(|input| {
-        let enabled_unsafe_atoms = UnsafeAtomSet::read(input)?;
-        let dependency_preparations = Arc::<DependencyPreparations>::read(input)?;
-        let settings = read_evaluated_build_settings(input)?;
-        let native_binding_evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
-        let root_binding_requests = read_vec_with(input, read_root_binding)?;
-        let declared_product_selections = Vec::<Arc<ProductDeclarationRequest>>::read(input)?;
-        let product_selection_requests = read_vec_with(input, read_executed_product_selection)?;
-        let native_formations = Vec::<NativeBindingFormation>::read(input)?;
-        let native_binding_requests = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(ExecutedNativeBinding {
-                    request: Arc::<ProductDeclarationRequest>::read(input)?,
-                    target: ProductTarget::read(input)?,
-                    locator: NativeBindingLocator::read(input)?,
-                    selecting_machine: SourceSpan::read(input)?,
-                })
-            })
-        })?;
-        let native_export_requests = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(ExecutedNativeExport {
-                    request: Arc::<ProductDeclarationRequest>::read(input)?,
-                    target: ProductTarget::read(input)?,
-                    locator: ForeignExportCandidate::read(input)?,
-                    selecting_machine: SourceSpan::read(input)?,
-                })
-            })
-        })?;
-        let behavior_exclusion_requests = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(ExecutedEnumExclusion {
-                    request: EnumExclusionRequest::read(input)?,
-                    code: u64::read(input)?,
-                    selecting_machine: SourceSpan::read(input)?,
-                })
-            })
-        })?;
-        let project_declaration = Option::<BuildDeclaration>::read(input)?;
-        let optimization_report_request = OptimizationReportRequest::read(input)?;
-        let evaluation_usage = Option::<BuildEvaluationUsage>::read(input)?;
-        let observation_summary = Option::<BuildObservationSummary>::read(input)?;
-        let executed_entry = read_option_with(input, |input| {
-            input.record(|input| {
-                Ok(ExecutedBuildEntry {
-                    declaration: read_retained_declaration(input)?,
-                    callable_identity: String::read(input)?,
-                })
-            })
-        })?;
-        let generated_sources = Vec::<PackageGeneratedSource>::read(input)?;
-        let entry_schema = package_compilation::build_declarations::CheckedEntrySchema::check(
-            project_declaration.as_ref(),
-            &root_binding_requests,
-            &product_selection_requests,
-            &native_binding_requests,
-            &native_export_requests,
-        )
-        .map_err(|reason| input.error(reason))?;
-        Ok(ComputedBuildConfig {
-            entry_schema,
-            enabled_unsafe_atoms,
-            accepted_builds: Vec::new(),
-            dependency_preparations,
-            settings,
-            native_binding_evaluation,
-            root_binding_requests,
-            declared_product_selections,
-            product_selection_requests,
-            native_formations,
-            native_binding_requests,
-            native_export_requests,
-            behavior_exclusion_requests,
-            project_declaration,
-            optimization_report_request,
-            evaluation_usage,
-            observation_summary,
-            executed_entry,
-            generated_sources,
-        })
-    })
-}
-
 pub fn write_evaluated_build(
     evaluated: &EvaluatedBuild,
     output: &mut RecordWriter,
@@ -477,74 +221,17 @@ pub fn write_evaluated_build(
     })
 }
 
-pub fn read_evaluated_build<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<EvaluatedBuild, RecordError> {
-    input.record(|input| {
-        let preparations = read_vec_with(input, |input| {
-            input.record(|input| {
-                let path = BuildEntryPath::read(input)?;
-                let cfg = Arc::new(read_computed_config(input)?);
-                Ok((path, cfg))
-            })
-        })?;
-        let configuration = Arc::new(read_computed_config(input)?);
-        let restricted_build_requests = Vec::<RestrictedBuildRequest>::read(input)?;
-        let base_source_consumption_commitment = read_option_with(input, read_commitment)?;
-        let folded_under_providers = bool::read(input)?;
-        let read = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(ConstantRead {
-                    name: String::read(input)?,
-                    declaration: read_option_with(input, read_retained_declaration)?,
-                    value: Option::<EvaluatedConstant>::read(input)?,
-                })
-            })
-        })?;
-        let overrides = read_vec_with(input, read_retained_provider_selection)?;
-        let defaults = read_vec_with(input, read_retained_provider_selection)?;
-        let interpreter_providers =
-            source_compiler::compile_product::interpreted_provider_selections_from_parts(
-                overrides, defaults,
-            );
-        let subject_validation = match u8::read(input)? {
-            0 => BuildSubjectValidation::EntryOnly,
-            1 => BuildSubjectValidation::NeedsOwnerCheck,
-            2 => BuildSubjectValidation::Checked,
-            _ => return Err(input.error("unknown BuildSubjectValidation variant")),
-        };
-        let dependency_validation = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(DependencyValidationSubject {
-                    purpose: DependencyPurpose::read(input)?,
-                    inputs: read_compilation_inputs(input)?,
-                    configuration: Arc::new(read_computed_config(input)?),
-                })
-            })
-        })?;
-        Ok(EvaluatedBuild {
-            preparations,
-            configuration,
-            restricted_build_requests,
-            base_source_consumption_commitment,
-            constants: BuildConstants {
-                folded_under_providers,
-                read,
-            },
-            interpreter_providers,
-            subject_validation,
-            dependency_validation,
-            source_completion_accounting: Default::default(),
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use semantic_vocabulary::source_selections::ProductTarget;
+    use source_declarations::declaration_selection::{
+        TestEngineSelection, TestExpectations, TestInvocationInputs, TestTargetEngines,
+    };
+    use std::sync::Arc;
 
     #[test]
-    fn test_group_config_streams_file_expectations_and_engines_round_trip() {
+    fn test_group_identity_includes_files_tags_and_engine_policies() {
         let expected_files = vec![
             (
                 b"exact.bin".to_vec(),
@@ -586,7 +273,7 @@ mod tests {
                 }
                 let mut writer = RecordWriter::new(limits);
                 write_test_group_config(&config, &mut writer).unwrap();
-                let mut bytes = writer.finish();
+                let bytes = writer.finish();
                 assert_eq!(bytes[0], u8::from(disabled));
                 let prefix: &[u8] = if tagged {
                     b"\x02\x04unit\x07streams"
@@ -594,20 +281,22 @@ mod tests {
                     b"\x00"
                 };
                 assert!(bytes[1..].starts_with(prefix));
-                let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
-                assert_eq!(read_test_group_config(&mut reader).unwrap(), config);
-                reader.finish().unwrap();
+                // Shared with BuildEvaluationResultTests in the Omega compiler.
+                let files = b"\x03\x09exact.bin\x02\x07payload\x08gone.txt\x01\x07obs.txt\x00";
+                assert!(bytes.windows(files.len()).any(|field| field == files));
 
-                if tagged {
-                    let mut invalid = bytes.clone();
-                    invalid[3] = 0;
-                    let mut reader = RecordReader::<()>::new(&invalid, limits).unwrap();
-                    assert!(read_test_group_config(&mut reader).is_err());
-                }
-                bytes[0] |= 2;
-                let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
-                assert!(read_test_group_config(&mut reader).is_err());
+                config.engines[0].selection.native = TestEnginePolicy::Required;
+                let mut changed = RecordWriter::new(limits);
+                write_test_group_config(&config, &mut changed).unwrap();
+                assert_ne!(bytes, changed.finish());
             }
+        }
+
+        for tag in ["", "bad\0tag"] {
+            let mut invalid = original.clone();
+            invalid.tags.push(tag.into());
+            let mut writer = RecordWriter::new(limits);
+            assert!(write_test_group_config(&invalid, &mut writer).is_err());
         }
     }
 }

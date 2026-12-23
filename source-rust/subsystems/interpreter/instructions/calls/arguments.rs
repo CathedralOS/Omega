@@ -13,7 +13,7 @@ use terminal_psi::{StructuralAccess, StructuralArgument, StructuralParameterDecl
 
 pub(crate) struct StructuralCallArguments {
     pub(crate) local_identity_cursor: Option<u64>, // Snapshot cursor committed only once the call actually enters.
-    pub(crate) descriptor_parameters: Vec<StructuralParameterDeclaration>, // Subset of formals bound in `values` (excludes owned `scalar_arrays`).
+    pub(crate) descriptor_parameters: Option<Vec<StructuralParameterDeclaration>>, // `None` means all callee formals are in `values` (`scalar_arrays` is empty); `Some` holds the non-scalar-array subset.
     pub(crate) values: RuntimeRows<PlaceId, TerminalStructuralValue>,
     pub(crate) aggregate_backings:
         RuntimeRows<PlaceId, crate::storage::reference::AggregateBacking>,
@@ -31,25 +31,41 @@ impl StructuralCallArguments {
         &self,
         parameters: &[StructuralParameterDeclaration],
     ) -> Result<(), TerminalInterpretError> {
-        if self.values.len() + self.scalar_arrays.len() != parameters.len()
-            || self.descriptor_parameters.len() != self.values.len()
-        {
+        if self.values.len() + self.scalar_arrays.len() != parameters.len() {
             return Err(malformed());
         }
-        let mut descriptors = self.descriptor_parameters.iter();
-        for parameter in parameters {
-            let opaque = self.values.contains_key(&parameter.place);
-            let arrays = self.scalar_arrays.contains_key(&parameter.place);
-            if usize::from(opaque) + usize::from(arrays) != 1
-                || (opaque && descriptors.next() != Some(parameter))
-            {
-                return Err(malformed());
+        match &self.descriptor_parameters {
+            None => {
+                if !self.scalar_arrays.is_empty() {
+                    return Err(malformed());
+                }
+                for parameter in parameters {
+                    if !self.values.contains_key(&parameter.place) {
+                        return Err(malformed());
+                    }
+                }
+                Ok(())
+            }
+            Some(descriptor_parameters) => {
+                if descriptor_parameters.len() != self.values.len() {
+                    return Err(malformed());
+                }
+                let mut descriptors = descriptor_parameters.iter();
+                for parameter in parameters {
+                    let opaque = self.values.contains_key(&parameter.place);
+                    let arrays = self.scalar_arrays.contains_key(&parameter.place);
+                    if usize::from(opaque) + usize::from(arrays) != 1
+                        || (opaque && descriptors.next() != Some(parameter))
+                    {
+                        return Err(malformed());
+                    }
+                }
+                if descriptors.next().is_some() {
+                    return Err(malformed());
+                }
+                Ok(())
             }
         }
-        if descriptors.next().is_some() {
-            return Err(malformed());
-        }
-        Ok(())
     }
 }
 
@@ -82,7 +98,7 @@ impl TerminalExecution<'_> {
         if arguments.is_empty() {
             return Ok(StructuralCallArguments {
                 local_identity_cursor: self.local_structural_identities.cursor(),
-                descriptor_parameters: Vec::new(),
+                descriptor_parameters: None,
                 values: RuntimeRows::new(self.account.as_ref()),
                 aggregate_backings: RuntimeRows::new(self.account.as_ref()),
                 byte_sequences: RuntimeRows::new(self.account.as_ref()),
@@ -92,34 +108,75 @@ impl TerminalExecution<'_> {
             });
         }
         let types = self.structural_types();
-        let mut opaque_parameters = Vec::new();
-        let mut opaque_arguments = Vec::new();
-        let mut opened_owners = Vec::new();
-        for (index, (parameter, argument)) in machine
-            .structural_parameters
-            .iter()
-            .zip(arguments)
-            .enumerate()
-        {
-            if parameter.access == StructuralAccess::Owned
+        let has_owned_scalar_array = machine.structural_parameters.iter().any(|parameter| {
+            parameter.access == StructuralAccess::Owned
                 && types
                     .scalar_array_leaf_shape(parameter.structural_type)
                     .is_some()
+        });
+        let mut owned_opaque_parameters = Vec::new();
+        let mut owned_opaque_arguments = Vec::new();
+        let mut opened_owners = Vec::new();
+        if has_owned_scalar_array {
+            owned_opaque_parameters.reserve(arguments.len());
+            owned_opaque_arguments.reserve(arguments.len());
+            for (index, (parameter, argument)) in machine
+                .structural_parameters
+                .iter()
+                .zip(arguments)
+                .enumerate()
             {
-                let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
-                scalar_arrays.publish(parameter.place, value)?;
-            } else {
-                if let Some((operation, contract)) = opened
-                    && !matches!(
-                        argument.path.last(),
-                        Some(terminal_psi::StructuralPathSegment::Referent)
-                    )
-                    && let Some(public_type) = self.program.package_sites()?.invocation_argument(
-                        self.current_machine,
-                        operation.id,
-                        index,
-                    )
+                if parameter.access == StructuralAccess::Owned
+                    && types
+                        .scalar_array_leaf_shape(parameter.structural_type)
+                        .is_some()
                 {
+                    let value = self.prepare_scalar_array_argument(machine, parameter, argument)?;
+                    scalar_arrays.publish(parameter.place, value)?;
+                } else {
+                    if let Some((operation, contract)) = opened
+                        && !matches!(
+                            argument.path.last(),
+                            Some(terminal_psi::StructuralPathSegment::Referent)
+                        )
+                        && let Some(public_type) = self
+                            .program
+                            .package_sites()?
+                            .invocation_argument(self.current_machine, operation.id, index)
+                    {
+                        let public = contract
+                            .structural_parameters
+                            .get(index)
+                            .ok_or_else(malformed)?;
+                        if public.structural_type != public_type
+                            || public.access != argument.access
+                            || argument.access != parameter.access
+                            || (parameter.access == StructuralAccess::Owned
+                                && !argument.path.is_empty())
+                        {
+                            return Err(malformed());
+                        }
+                        opened_owners.push((owned_opaque_parameters.len(), public));
+                    }
+                    owned_opaque_parameters.push(parameter.clone());
+                    owned_opaque_arguments.push(argument.clone());
+                }
+            }
+        } else if let Some((operation, contract)) = opened {
+            for (index, (parameter, argument)) in machine
+                .structural_parameters
+                .iter()
+                .zip(arguments)
+                .enumerate()
+            {
+                if !matches!(
+                    argument.path.last(),
+                    Some(terminal_psi::StructuralPathSegment::Referent)
+                ) && let Some(public_type) = self.program.package_sites()?.invocation_argument(
+                    self.current_machine,
+                    operation.id,
+                    index,
+                ) {
                     let public = contract
                         .structural_parameters
                         .get(index)
@@ -132,16 +189,22 @@ impl TerminalExecution<'_> {
                     {
                         return Err(malformed());
                     }
-                    opened_owners.push((opaque_parameters.len(), public));
+                    opened_owners.push((index, public));
                 }
-                opaque_parameters.push(parameter.clone());
-                opaque_arguments.push(argument.clone());
             }
         }
+        let (opaque_parameters, opaque_arguments): (
+            &[terminal_psi::StructuralParameterDeclaration],
+            &[StructuralArgument],
+        ) = if has_owned_scalar_array {
+            (&owned_opaque_parameters, &owned_opaque_arguments)
+        } else {
+            (&machine.structural_parameters, arguments)
+        };
         if opaque_parameters.is_empty() {
             return Ok(StructuralCallArguments {
                 local_identity_cursor: self.local_structural_identities.cursor(),
-                descriptor_parameters: Vec::new(),
+                descriptor_parameters: Some(Vec::new()),
                 values: RuntimeRows::new(self.account.as_ref()),
                 aggregate_backings: RuntimeRows::new(self.account.as_ref()),
                 byte_sequences: RuntimeRows::new(self.account.as_ref()),
@@ -150,9 +213,9 @@ impl TerminalExecution<'_> {
                 element_views: RuntimeRows::new(self.account.as_ref()),
             });
         }
-        let provenance = self.structural_argument_provenance(&opaque_arguments)?;
+        let provenance = self.structural_argument_provenance(opaque_arguments)?;
         let mut boundary = self
-            .prepare_boundary_arguments(&opaque_parameters, &opaque_arguments)
+            .prepare_boundary_arguments(opaque_parameters, opaque_arguments)
             .map_err(|error| error.in_argument_preparation("resolve argument carriers"))?;
         // The dispatch already proved that the stored descriptor instantiates
         // this exact opening. Change only the public names on the owned value.
@@ -173,14 +236,15 @@ impl TerminalExecution<'_> {
         }
         let mut prepared = boundary
             .into_call_arguments(
-                &opaque_parameters,
+                opaque_parameters,
                 self,
                 Some(StructuralArgumentSources {
-                    arguments: &opaque_arguments,
+                    arguments: opaque_arguments,
                     provenance: &provenance,
                 }),
             )
             .map_err(|error| error.in_argument_preparation("admit argument carriers"))?;
+        prepared.descriptor_parameters = has_owned_scalar_array.then_some(owned_opaque_parameters);
         prepared.scalar_arrays = scalar_arrays;
         Ok(prepared)
     }

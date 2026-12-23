@@ -333,6 +333,30 @@ public machine input_bound(
     ) || returned(program, facts, value, limit))
 }
 
+machine direct_upper(
+    owner: u64,
+    field: u32,
+    bound: |ir|::EnsuresFieldBound
+) -> bool8 {
+    bound.owner == owner && bound.param_local == 0 && bound.result_peer == 0 && bound.prefix_depth == 1 && bound.prefix_offsets[0] == field && !bound.has_index
+        && bound.suffix_depth == 0 && bound.upper
+}
+
+// Use the inclusive endpoint throughout the checker, including for
+// strict upper bounds. An empty unsigned interval supplies no proof.
+public machine constant_field_upper(
+    owner: u64,
+    field: u32,
+    bound: |ir|::EnsuresFieldBound
+) -> |checks|::Interval {
+    match {
+        !direct_upper(owner, field, bound) || bound.value_param != 0 || bound.value_param_is_length -> |checks|::Interval { .. },
+        !bound.strict -> |checks|::unsigned_interval(0, bound.endpoint),
+        bound.endpoint > 0 -> |checks|::unsigned_interval(0, bound.endpoint - 1),
+        _ -> |checks|::Interval { .. }
+    }
+}
+
 // A direct result field can be bounded by a parameter of its producer.
 // Return the actual SSA argument for this particular call, never a local
 // from the producer. The field here is a zero-based declaration offset.
@@ -344,8 +368,7 @@ public machine result_bound_argument(
     bound: |ir|::EnsuresFieldBound
 ) -> u32 {
     transition {
-        bound.result_peer != 0 || bound.owner != owner || bound.param_local != 0 || bound.prefix_depth != 1 || bound.prefix_offsets[0] != field || bound.has_index || bound.suffix_depth != 0 || !bound.upper || bound.lower || bound.strict ->
-            0,
+        !direct_upper(owner, field, bound) || bound.lower || bound.strict -> 0,
         owner >= program.machines.length || owner >= (program.machine_count as u64) || program.residual_ensures[owner] -> 0,
         _ -> {
             let callee: |ir|::LoweredMachine = program.machines[owner];

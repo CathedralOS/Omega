@@ -2879,7 +2879,7 @@ impl FastBorrowedValue {
 
 impl TerminalExecution<'_> {
     #[inline]
-    fn reserve_cell_budget(
+    pub(crate) fn reserve_cell_budget(
         &self,
         cells: usize,
     ) -> Result<Option<build_model::accounting::EvaluationStorageLease>, TerminalInterpretError>

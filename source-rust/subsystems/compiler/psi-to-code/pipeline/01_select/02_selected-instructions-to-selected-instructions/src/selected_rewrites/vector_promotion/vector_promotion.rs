@@ -224,6 +224,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             X86TargetFeature::Avx512bw,
             X86TargetFeature::Avx512dq,
             X86TargetFeature::Avx2,
+            X86TargetFeature::Avx,
         ],
     );
     let contexts = || contracts.map(|program| MachineContexts::new(program, environment));
@@ -2783,7 +2784,11 @@ fn promote_function(
                 .succs(block_idx)
                 .iter()
                 .any(|&(_, succ_idx)| flags_live_on_entry[succ_idx]);
-        let mut out = ctx.promote_block_body(block, flags_live_at_term)?;
+        let mut out = ctx.promote_block_body(
+            block,
+            flags_live_at_term,
+            machine.x86_features_at_block(block.id),
+        )?;
 
         let target_slot = linear_forward_target[block_idx];
         if target_slot == NO_INDEX {

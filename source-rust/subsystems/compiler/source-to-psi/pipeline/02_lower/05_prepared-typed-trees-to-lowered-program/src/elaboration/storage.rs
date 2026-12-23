@@ -21,8 +21,9 @@ pub(super) fn finish_storage(
     finished_slots: &[bool],
     spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
     spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    keep_retained_analyses: bool,
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     elaboration.with_provisional_provider_candidates(|elaboration| {
         finish_storage_inner(
             diagnostic,
@@ -32,6 +33,7 @@ pub(super) fn finish_storage(
             finished_slots,
             spliced_origins,
             spliced_contract_updates,
+            keep_retained_analyses,
             parallel,
         )
     })
@@ -46,8 +48,9 @@ fn finish_storage_inner(
     finished_slots: &[bool],
     spliced_origins: &[(MachineId, semantic_vocabulary::OperationId, u32, u32)],
     spliced_contract_updates: &[((terminal_psi::TerminalIdentityIndex, [u8; 32]), [u8; 32])],
+    keep_retained_analyses: bool,
     parallel: bool,
-) -> Checked<()> {
+) -> Checked<Option<terminal_semantics::ReusableModuleAnalyses>> {
     let mut unsupported: Vec<Refusal> = Vec::new();
     let names = &elaboration.names;
     let module = &mut elaboration.module;
@@ -178,10 +181,33 @@ fn finish_storage_inner(
         body.operations()
             .any(|operation| matches!(operation.kind, terminal_psi::OperationKind::BorrowAt { .. }))
     });
-    let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
+    let type_has_borrowed_storage: Vec<bool> = {
         let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
             &module.types.structural_types,
         );
+        module
+            .types
+            .structural_types
+            .iter()
+            .map(|decl| type_index.has_borrowed_storage(decl.id))
+            .collect()
+    };
+    let structural_types_dense = module
+        .types
+        .structural_types
+        .iter()
+        .enumerate()
+        .all(|(slot, decl)| usize::try_from(decl.id.get() - 1).ok() == Some(slot));
+    let type_id_has_borrowed = |ty: semantic_vocabulary::StructuralTypeId| -> bool {
+        if !structural_types_dense {
+            return true;
+        }
+        usize::try_from(ty.get() - 1)
+            .ok()
+            .and_then(|slot| type_has_borrowed_storage.get(slot))
+            != Some(&false)
+    };
+    let machine_has_borrowed_storage: IdTable<MachineId, bool> = {
         let mut table = IdTable::default();
         for machine in &module.machines {
             let has_borrowed = machine
@@ -200,7 +226,7 @@ fn finish_storage_inner(
                                 .map(|result| result.structural_type)
                         }))
                 }))
-                .any(|ty| type_index.has_borrowed_storage(ty));
+                .any(type_id_has_borrowed);
             table.push(has_borrowed);
         }
         table
@@ -262,8 +288,12 @@ fn finish_storage_inner(
                     }
                     match plan? {
                         Ok(plan) => {
-                            let (mut outcome, changed_rosters) =
-                                install_storage_plan_outcome(machine, &plan)?;
+                            let (mut outcome, changed_rosters) = install_storage_plan_outcome(
+                                machine,
+                                &plan,
+                                module_tracks_native_addresses,
+                                &type_id_has_borrowed,
+                            )?;
                             let has_borrowed =
                                 machine_has_borrowed_storage.get(machine.id) != Some(&false);
                             if outcome == lower::machine_order::ApplyOutcome::AffectsCallers {
@@ -445,15 +475,20 @@ fn finish_storage_inner(
         };
         Ok(())
     };
-    if parallel && let Some(reusable) = retained_analyses {
-        let _ = std::thread::Builder::new()
-            .name(String::from("psi-drop-analyses"))
-            .spawn(move || drop(reusable));
+    let returned_analyses = if keep_retained_analyses {
+        retained_analyses
     } else {
-        drop(retained_analyses);
-    }
+        if parallel && let Some(reusable) = retained_analyses {
+            let _ = std::thread::Builder::new()
+                .name(String::from("psi-drop-analyses"))
+                .spawn(move || drop(reusable));
+        } else {
+            drop(retained_analyses);
+        }
+        None
+    };
     finish_tail(module)?;
-    Ok(())
+    Ok(returned_analyses)
 }
 
 /// The storage plan of `machine`: `Ok(Err(_))` when its ownership walk
@@ -556,37 +591,80 @@ fn storage_plan(
 fn install_storage_plan_outcome(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    module_tracks_native_addresses: bool,
+    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
 ) -> Checked<(lower::machine_order::ApplyOutcome, bool)> {
-    let (any_changed, rosters_changed, invoke_owned_changed) =
-        install_storage_plan_detail(machine, plan)?;
-    // `StoreStructuralField::disposition` is never read by `ModuleAnalyses`
-    // (descriptor rows, callee summaries, call fences, or reference ends), so
-    // disposition-only edits commit back to `module.machines` while leaving
-    // cached analyses warm.
+    let (any_changed, successor_borrowed_rosters_changed, invoke_owned_changed) =
+        install_storage_plan_detail(
+            machine,
+            plan,
+            module_tracks_native_addresses,
+            type_id_has_borrowed,
+        )?;
+    // `StoreStructuralField::disposition`, non-`InvokeOwned` cleanup actions on
+    // non-successor exit/return/crash edges, and non-`InvokeOwned` cleanup
+    // actions on successor edges whose discarded roots cannot carry borrowed
+    // storage (when the module tracks no native addresses) cannot alter any
+    // borrowed-storage descriptor slot, call fence, or reference-end candidate.
+    // Those edits commit back to `module.machines` while leaving
+    // `ModuleAnalyses` warm and require no follow-up reference-end re-scan.
     let outcome = if invoke_owned_changed {
         lower::machine_order::ApplyOutcome::AffectsCallers
-    } else if rosters_changed {
+    } else if successor_borrowed_rosters_changed {
         lower::machine_order::ApplyOutcome::LocalOnly
     } else if any_changed {
         lower::machine_order::ApplyOutcome::AnalysisInvariant
     } else {
         lower::machine_order::ApplyOutcome::Unchanged
     };
-    Ok((outcome, rosters_changed))
+    Ok((outcome, successor_borrowed_rosters_changed))
 }
 
-/// Returns `(any_changed, rosters_changed, invoke_owned_changed)`.
-/// Only `InvokeOwned` cleanup actions are read by descriptor replay
-/// (`adapt_cleanup_rosters`) and call fences (`CallFences`); store dispositions
-/// and non-invoking `DiscardRoot` / `RetireHome` actions are local-only.
+/// Returns `(any_changed, successor_borrowed_rosters_changed, invoke_owned_changed)`.
+/// Only `InvokeOwned` cleanup actions (and any roster edit on an edge that
+/// already holds an `InvokeOwned`, which could shift its action ordinal) are
+/// read by `adapt_cleanup_rosters` and `CallFences`; only successor-edge
+/// rosters whose discarded root can carry borrowed storage (or any successor
+/// edit when native addresses are tracked) can expose new reference-end
+/// candidates or alter borrowed-storage descriptor dataflow.
 fn install_storage_plan_detail(
     machine: &mut terminal_psi::TerminalMachine,
     plan: &terminal_semantics::plain_affine::Plan,
+    module_tracks_native_addresses: bool,
+    type_id_has_borrowed: &impl Fn(semantic_vocabulary::StructuralTypeId) -> bool,
 ) -> Checked<(bool, bool, bool)> {
     let has_scheduled_roots = plan.scheduled_roots != arena::IdSet::new();
     if plan.stores.is_empty() && plan.cleanup.is_empty() && !has_scheduled_roots {
         return Ok((false, false, false));
     }
+    let place_borrowed_flags: Vec<(semantic_vocabulary::PlaceId, bool)> =
+        if module_tracks_native_addresses {
+            Vec::new()
+        } else {
+            machine
+                .structural_places
+                .iter()
+                .map(|decl| {
+                    (
+                        decl.id,
+                        machine
+                            .structural_place_type(decl.id)
+                            .is_none_or(type_id_has_borrowed),
+                    )
+                })
+                .collect()
+        };
+    let place_has_borrowed = |place: semantic_vocabulary::PlaceId| -> bool {
+        if module_tracks_native_addresses {
+            return true;
+        }
+        usize::try_from(place.get() - 1)
+            .ok()
+            .and_then(|slot| place_borrowed_flags.get(slot))
+            .filter(|&&(id, _)| id == place)
+            .or_else(|| place_borrowed_flags.iter().find(|&&(id, _)| id == place))
+            .is_none_or(|&(_, flag)| flag)
+    };
     // Receiving storage may be intact or exactly vacated by a preceding
     // move. Install the mode reconstructed from the final ownership
     // frontier; source syntax alone cannot distinguish them. The checker
@@ -595,6 +673,7 @@ fn install_storage_plan_detail(
     let update_rosters = has_scheduled_roots || !plan.cleanup.is_empty();
     let mut stores_changed = false;
     let mut rosters_changed = false;
+    let mut successor_borrowed_rosters_changed = false;
     let mut invoke_owned_changed = false;
     for block in &mut machine.blocks {
         if update_stores {
@@ -612,6 +691,11 @@ fn install_storage_plan_detail(
             }
         }
         if update_rosters {
+            let successor_edges: Vec<semantic_vocabulary::EdgeId> = block
+                .terminator
+                .successor_edge_iter()
+                .map(|(edge, _)| edge)
+                .collect();
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 let scheduled = plan
                     .cleanup
@@ -620,15 +704,24 @@ fn install_storage_plan_detail(
                 if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
                     continue;
                 }
+                let is_successor_edge = successor_edges.contains(&edge);
+                let had_invoke_owned = actions.iter().any(|action| {
+                    matches!(
+                        action,
+                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                    )
+                });
+                let mut edge_changed = false;
+                let mut edge_borrowed_changed = false;
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
                     actions.retain(|action| {
                         if plan.scheduled_roots.contains(action.place()) {
-                            if matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                            ) {
-                                invoke_owned_changed = true;
+                            if is_successor_edge
+                                && !edge_borrowed_changed
+                                && place_has_borrowed(action.place())
+                            {
+                                edge_borrowed_changed = true;
                             }
                             false
                         } else {
@@ -636,29 +729,41 @@ fn install_storage_plan_detail(
                         }
                     });
                     if actions.len() != before {
-                        rosters_changed = true;
+                        edge_changed = true;
                     }
                 }
                 if !scheduled.is_empty() {
-                    if !invoke_owned_changed
-                        && scheduled.iter().any(|action| {
-                            matches!(
-                                action,
-                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                            )
-                        })
-                    {
-                        invoke_owned_changed = true;
+                    for action in scheduled {
+                        if matches!(
+                            action,
+                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                        ) {
+                            invoke_owned_changed = true;
+                        } else if is_successor_edge
+                            && !edge_borrowed_changed
+                            && place_has_borrowed(action.place())
+                        {
+                            edge_borrowed_changed = true;
+                        }
                     }
                     actions.extend(scheduled.iter().cloned());
+                    edge_changed = true;
+                }
+                if edge_changed {
                     rosters_changed = true;
+                    if had_invoke_owned {
+                        invoke_owned_changed = true;
+                    }
+                    if edge_borrowed_changed {
+                        successor_borrowed_rosters_changed = true;
+                    }
                 }
             }
         }
     }
     Ok((
         stores_changed || rosters_changed,
-        rosters_changed,
+        successor_borrowed_rosters_changed,
         invoke_owned_changed,
     ))
 }

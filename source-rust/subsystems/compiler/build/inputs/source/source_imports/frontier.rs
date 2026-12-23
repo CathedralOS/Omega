@@ -583,6 +583,9 @@ impl SourceStorage {
                 matched_indices.push(index);
             }
             if let Some(parent) = parent {
+                if matched_indices.len() > 1 && !matched_indices.is_sorted() {
+                    matched_indices.sort_unstable();
+                }
                 let parent_canonical = parent.canonical_absolute_path();
                 let sorted_lineage = &self.package_root_index.sorted_by_lineage;
                 let lineage_start = sorted_lineage.partition_point(|&index| {
@@ -607,7 +610,7 @@ impl SourceStorage {
                     };
                     if relative.as_os_str().is_empty()
                         || owner.root == root
-                        || matched_indices.contains(&index)
+                        || matched_indices.binary_search(&index).is_ok()
                         || parent.source_context() != child.source_context()
                     {
                         continue;
@@ -722,7 +725,7 @@ impl SourceStorage {
             )>,
         }
 
-        let mut owner_preps: Vec<OwnerPrep> = Vec::new();
+        let mut unique_roots: Vec<PathBuf> = Vec::new();
         let mut prep_by_root: Vec<(PathBuf, usize)> = Vec::new();
         let mut path_prep_indices: Vec<Option<usize>> = Vec::with_capacity(frontier.len());
 
@@ -745,63 +748,72 @@ impl SourceStorage {
                 path_prep_indices.push(None);
                 continue;
             }
-            let prep_index = match search_sorted_by(&prep_by_root, |(existing, _)| {
-                existing.cmp(&root)
-            }) {
-                Ok(found) => prep_by_root[found].1,
-                Err(insert_at) => {
-                    let owner_index = if self.package_root_index.indexed_len
-                        == self.package_roots.len()
-                        && self.package_root_index.all_clean
-                    {
-                        let root_bytes = root.as_os_str().as_encoded_bytes();
-                        is_indexable_path(root_bytes)
-                            .then(|| {
-                                self.package_root_index
-                                    .lookup_exact(&self.package_roots, root_bytes)
-                            })
-                            .flatten()
-                    } else {
-                        self.package_roots
-                            .iter()
-                            .position(|owner| owner.root == root)
-                    };
-                    let nested = self.nested_package_roots(&root);
-                    let has_local_inventory = owner_index
-                        .is_some_and(|index| self.package_roots[index].logical_inventory.is_some());
-                    let (combined_excluded, exclusive_mount) = if !has_local_inventory {
-                        let build_files: &[PathBuf] = owner_index
-                            .map(|index| self.package_roots[index].build_files.as_slice())
-                            .unwrap_or(&[]);
-                        let combined =
-                            super::logical::build_combined_excluded(&nested, build_files);
-                        let mount = self
-                            .filesystem
-                            .exclusive_captured_mount_excluding(&root, &combined)
-                            .ok()
-                            .flatten();
-                        (combined, mount)
-                    } else {
-                        (Vec::new(), None)
-                    };
-                    let idx = owner_preps.len();
-                    prep_by_root.insert(insert_at, (root.clone(), idx));
-                    owner_preps.push(OwnerPrep {
-                        root,
-                        owner_index,
-                        nested,
-                        combined_excluded,
-                        exclusive_mount,
-                    });
-                    idx
-                }
-            };
+            let prep_index =
+                match search_sorted_by(&prep_by_root, |(existing, _)| existing.cmp(&root)) {
+                    Ok(found) => prep_by_root[found].1,
+                    Err(insert_at) => {
+                        let root_slot = unique_roots.len();
+                        prep_by_root.insert(insert_at, (root.clone(), root_slot));
+                        unique_roots.push(root);
+                        root_slot
+                    }
+                };
             path_prep_indices.push(Some(prep_index));
         }
 
-        if owner_preps.is_empty() {
+        if unique_roots.is_empty() {
             return Ok(Vec::new());
         }
+
+        let build_owner_prep = |root: PathBuf| -> OwnerPrep {
+            let owner_index = if self.package_root_index.indexed_len == self.package_roots.len()
+                && self.package_root_index.all_clean
+            {
+                let root_bytes = root.as_os_str().as_encoded_bytes();
+                is_indexable_path(root_bytes)
+                    .then(|| {
+                        self.package_root_index
+                            .lookup_exact(&self.package_roots, root_bytes)
+                    })
+                    .flatten()
+            } else {
+                self.package_roots
+                    .iter()
+                    .position(|owner| owner.root == root)
+            };
+            let nested = self.nested_package_roots(&root);
+            let has_local_inventory = owner_index
+                .is_some_and(|index| self.package_roots[index].logical_inventory.is_some());
+            let (combined_excluded, exclusive_mount) = if !has_local_inventory {
+                let build_files: &[PathBuf] = owner_index
+                    .map(|index| self.package_roots[index].build_files.as_slice())
+                    .unwrap_or(&[]);
+                let combined = super::logical::build_combined_excluded(&nested, build_files);
+                let mount = self
+                    .filesystem
+                    .exclusive_captured_mount_excluding(&root, &combined)
+                    .ok()
+                    .flatten();
+                (combined, mount)
+            } else {
+                (Vec::new(), None)
+            };
+            OwnerPrep {
+                root,
+                owner_index,
+                nested,
+                combined_excluded,
+                exclusive_mount,
+            }
+        };
+
+        let owner_preps: Vec<OwnerPrep> =
+            if unique_roots.len() >= 16 && worker_budget::current_workers() > 1 {
+                use worker_budget::prelude::*;
+                unique_roots.into_par_iter().map(build_owner_prep).collect()
+            } else {
+                unique_roots.into_iter().map(build_owner_prep).collect()
+            };
 
         // Batch-populate missing shared inventories for all unexpanded owners in
         // one parallel pass when more than one owner needs discovery.
@@ -1842,57 +1854,62 @@ pub(crate) fn validate_package_source_frontier(
     let toolchain_root = super::bundled_core_root()?;
     let core_files = source_storage.core_files.as_deref();
     let build_library_files = source_storage.build_library_files.as_deref();
-    let mut validated = Vec::with_capacity(frontier.len());
-    let mut diagnostics = Vec::new();
-
-    for (source, scope) in frontier {
+    let validate_one = |(source, scope): (PathBuf, source_provenance::DependencyScope)| {
         if core_files.is_some_and(|files| files.is_direct_file(&source))
             || build_library_files.is_some_and(|files| files.is_direct_file(&source))
         {
-            validated.push((source, scope));
-            continue;
+            return Ok((source, scope));
         }
         let canonical = match source_storage.filesystem.canonicalize(&source) {
             Ok(canonical) => canonical,
             Err(error) => {
-                diagnostics.push(
-                    Diagnostic::error(format!(
-                        "failed to canonicalize package source {} before loading: {error}",
-                        source.display()
-                    ))
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-                );
-                continue;
+                return Err(Diagnostic::error(format!(
+                    "failed to canonicalize package source {} before loading: {error}",
+                    source.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid));
             }
         };
         if canonical.starts_with(&toolchain_root) || source_storage.is_installed_source(&canonical)
         {
-            validated.push((canonical, scope));
-            continue;
+            return Ok((canonical, scope));
         }
-
         let Some(owner) = package_inputs.package_for_source(&canonical) else {
-            diagnostics.push(
-                Diagnostic::error(format!(
-                    "package source {} escapes every reconciled source root",
-                    canonical.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            );
-            continue;
+            return Err(Diagnostic::error(format!(
+                "package source {} escapes every reconciled source root",
+                canonical.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid));
         };
         if owner != package_inputs.root() && package_inputs.dependency_build_file(owner, &canonical)
         {
-            diagnostics.push(
-                Diagnostic::error(format!(
-                    "dependency build file {} may not join the compiled program",
-                    canonical.display()
-                ))
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
-            );
-            continue;
+            return Err(Diagnostic::error(format!(
+                "dependency build file {} may not join the compiled program",
+                canonical.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid));
         }
-        validated.push((canonical, scope));
+        Ok((canonical, scope))
+    };
+
+    let mut validated = Vec::with_capacity(frontier.len());
+    let mut diagnostics = Vec::new();
+    if frontier.len() >= 16 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let outcomes: Vec<_> = frontier.into_par_iter().map(validate_one).collect();
+        for outcome in outcomes {
+            match outcome {
+                Ok(entry) => validated.push(entry),
+                Err(diagnostic) => diagnostics.push(diagnostic),
+            }
+        }
+    } else {
+        for item in frontier {
+            match validate_one(item) {
+                Ok(entry) => validated.push(entry),
+                Err(diagnostic) => diagnostics.push(diagnostic),
+            }
+        }
     }
 
     if diagnostics.is_empty() {

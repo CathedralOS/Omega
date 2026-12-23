@@ -108,6 +108,37 @@ data ClauseContext [copy] {
     stack_site: |input|::ParserCursor;
 }
 
+// Both scanners carry the same signature state across a service clause.
+machine after_clause(
+    context: ClauseContext,
+    kind: |syntax|::ClauseKind,
+    cursor: |input|::ParserCursor
+) -> ClauseContext {
+    mutable following: ClauseContext = context;
+    transition kind {
+        |syntax|::ClauseKind::Blocks -> {
+            following.saw_blocks = true;
+            following
+        },
+        |syntax|::ClauseKind::Suspends -> {
+            following.saw_suspends = true;
+            following
+        },
+        |syntax|::ClauseKind::Stack -> {
+            following.stack_site = cursor;
+            following
+        },
+        |syntax|::ClauseKind::TerminatesQuestion -> context,
+        |syntax|::ClauseKind::TerminatesBy -> context,
+        |syntax|::ClauseKind::ReachesNone -> context,
+        |syntax|::ClauseKind::Reaches -> context,
+        |syntax|::ClauseKind::Invokes -> context,
+        |syntax|::ClauseKind::Requires -> context,
+        |syntax|::ClauseKind::Ensures -> context,
+        |syntax|::ClauseKind::Crashes { .. } -> context
+    }
+}
+
 public machine parse_machine_clauses(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -332,19 +363,7 @@ machine scan_without_services(
                                                 }
                                             };
                                             page.used = index + 1u32;
-                                            mutable following: ClauseContext = context;
-                                            match kind {
-                                                |syntax|::ClauseKind::Blocks -> {
-                                                    following.saw_blocks = true;
-                                                },
-                                                |syntax|::ClauseKind::Suspends -> {
-                                                    following.saw_suspends = true;
-                                                },
-                                                |syntax|::ClauseKind::Stack -> {
-                                                    following.stack_site = cursor;
-                                                },
-                                                _ -> {}
-                                            };
+                                            let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan_without_services(source, stream, next, item, page, table, stack, following, index + 1u32)
                                         }
                                     }
@@ -506,19 +525,7 @@ machine scan(
                                                 }
                                             };
                                             page.used = index + 1u32;
-                                            mutable following: ClauseContext = context;
-                                            match kind {
-                                                |syntax|::ClauseKind::Blocks -> {
-                                                    following.saw_blocks = true;
-                                                },
-                                                |syntax|::ClauseKind::Suspends -> {
-                                                    following.saw_suspends = true;
-                                                },
-                                                |syntax|::ClauseKind::Stack -> {
-                                                    following.stack_site = cursor;
-                                                },
-                                                _ -> {}
-                                            };
+                                            let following: ClauseContext = after_clause(context, kind, cursor);
                                             scan(source, stream, next, item, page, table, stack, following, index + 1u32, pending)
                                         }
                                     }

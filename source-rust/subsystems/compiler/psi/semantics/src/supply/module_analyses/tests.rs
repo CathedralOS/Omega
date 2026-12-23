@@ -489,3 +489,47 @@ fn the_bundle_can_be_shared_between_threads() {
         }
     });
 }
+
+#[test]
+fn seeded_borrowed_storage_semantics_reuses_rows_and_summaries_and_fails_closed() {
+    let module = module();
+    let leaf_slot = module.machine_position(id(LEAF)).unwrap();
+
+    let first = ModuleAnalyses::new(&module).unwrap();
+    let rows = first
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(ROOT)])
+        .unwrap();
+    let mut analysis = first.analysis(DescriptorSlotKind::BorrowedStorage, &rows);
+    let _ = analysis.flow_arc(id(ROOT)).unwrap();
+    analysis.publish_summary(id(LEAF));
+    assert!(first.holds_summary(id(LEAF)));
+
+    let mut detached = first.into_reusable();
+    assert!(
+        detached
+            .take_borrowed_storage_semantics(leaf_slot, id(ROOT))
+            .is_none(),
+        "mismatched machine identity must fail closed"
+    );
+    let semantics = detached
+        .take_borrowed_storage_semantics(leaf_slot, id(LEAF))
+        .expect("adapted borrowed-storage slot must extract");
+
+    let second = ModuleAnalyses::new(&module).unwrap();
+    second.seed_borrowed_storage_semantics(&[(leaf_slot, semantics.clone())]);
+    assert!(second.holds_summary(id(LEAF)));
+    let seeded_rows = second
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(ROOT)])
+        .unwrap();
+    assert_eq!(
+        seeded_rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![id(LEAF), id(ROOT), id(SELECTING)]
+    );
+
+    // Mismatched slot/identity must not populate summaries.
+    let mismatched = ModuleAnalyses::new(&module).unwrap();
+    let root_slot = module.machine_position(id(ROOT)).unwrap();
+    mismatched.seed_borrowed_storage_semantics(&[(root_slot, semantics)]);
+    assert!(!mismatched.holds_summary(id(LEAF)));
+    assert!(!mismatched.holds_summary(id(ROOT)));
+}

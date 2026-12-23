@@ -594,8 +594,7 @@ impl SourceHost<'_, '_> {
                     reservation,
                 } => {
                     if let Some(key) = store_key
-                        && super::bundled_store::load_record(key, child.source_capture().tree())
-                            .is_some()
+                        && super::bundled_store::load_record(key).is_some()
                     {
                         // Verified entry is now retained in memory for `restore_bundled_into_host`.
                         return PreparedTarget::Skipped;

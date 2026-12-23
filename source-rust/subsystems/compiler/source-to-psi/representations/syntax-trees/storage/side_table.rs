@@ -533,6 +533,13 @@ impl DenseSentinelTable {
         Self::new(index.len())
     }
 
+    /// Resizes this table in place, zero-filling any newly added slots while
+    /// reusing existing heap capacity across recycled Build prelude tables.
+    #[inline]
+    pub fn resize(&mut self, len: usize) {
+        self.slots.resize(len, Self::NONE);
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.slots.len()

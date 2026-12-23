@@ -79,6 +79,23 @@ impl<Key: Ord, Value> RuntimeRows<Key, Value> {
         }
     }
 
+    pub(crate) const fn new_detached() -> Self {
+        Self {
+            rows: BTreeMap::new(),
+            lease: None,
+            account: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn attach_account(&mut self, account: Option<&EvaluationInvocationAccount>) {
+        if self.account.is_none()
+            && let Some(account) = account
+        {
+            self.account = Some(account.clone());
+        }
+    }
+
     pub(crate) fn from_rows(
         account: Option<&EvaluationInvocationAccount>,
         rows: impl IntoIterator<Item = (Key, Value)>,

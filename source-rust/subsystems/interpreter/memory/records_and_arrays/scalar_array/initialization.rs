@@ -113,6 +113,17 @@ impl ArrayInitialization {
         }
     }
 
+    pub(crate) const fn new_detached() -> Self {
+        Self {
+            rows: RuntimeRows::new_detached(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn attach_account(&mut self, account: Option<&EvaluationInvocationAccount>) {
+        self.rows.attach_account(account);
+    }
+
     pub(crate) fn establish(
         &mut self,
         types: &ProgramDeclarations<'_, StructuralTypeDeclaration>,
@@ -311,6 +322,13 @@ impl ArrayInitialization {
             state.initialized && state.value == InitialValue::ZeroedElements
         }) || crate::storage::structural_storage::cells(&self.rows, root)
             .any(|(_, state)| state.initialized && state.value == InitialValue::ZeroedElements)
+    }
+
+    pub(crate) fn is_uniform_zeroed_subtree(&self, root: &StructuralRuntimePlace) -> bool {
+        self.containing(root, false).is_some_and(|(_, state)| {
+            state.initialized && state.value == InitialValue::ZeroedElements
+        }) && crate::storage::structural_storage::cells(&self.rows, root)
+            .all(|(_, state)| state.initialized && state.value == InitialValue::ZeroedElements)
     }
 
     fn containing(

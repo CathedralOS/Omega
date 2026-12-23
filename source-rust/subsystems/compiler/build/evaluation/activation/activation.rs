@@ -1008,27 +1008,67 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Returned) {
             return Err("Build completion requires its normal interpreter return".into());
         }
-        let (settings, optimization_report) = crate::build_settings::extract(
-            &self.instance,
-            &self
-                .host
-                .accepted
-                .closure()
-                .elaboration()
-                .build_record_names,
-            summary_receiver_for(self.instance.program().module())?,
-            None,
-        )?;
-        let destination = project::destination(
-            &self.instance,
-            terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
-            &self.requests,
-            &self.host.requests,
-        )?;
-        let successor_directory =
-            project::successor_directory(&self.instance, &self.host.filesystem)?;
-        let successor_directories =
-            project::successor_directories(&self.instance, &self.host.filesystem)?;
+        let (
+            settings,
+            optimization_report,
+            destination,
+            successor_directory,
+            successor_directories,
+        ) = {
+            let receiver = summary_receiver_for(self.instance.program().module())?;
+            let plan = self
+                .instance
+                .program()
+                .structural_type(receiver.structural_type)
+                .ok_or_else(|| "Build entry lost its structural declaration".to_owned())?;
+            let cursor = self
+                .instance
+                .observation_cursor(
+                    terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
+                )
+                .map_err(|error| format!("Build field readback: {error:?}"))?;
+            let mut walker = cursor.direct_walker(receiver.structural_type);
+            let (settings, optimization_report) = crate::build_settings::extract_with_cursor(
+                &self.instance,
+                &self
+                    .host
+                    .accepted
+                    .closure()
+                    .elaboration()
+                    .build_record_names,
+                plan,
+                &cursor,
+                walker.as_mut(),
+            )?;
+            let destination = project::destination_with_cursor(
+                &self.instance,
+                plan,
+                &cursor,
+                walker.as_mut(),
+                terminal_interpreter::TerminalObservationRoot::ReturnedArgument(0),
+                &self.requests,
+                &self.host.requests,
+            )?;
+            let successor_directory = project::successor_directory_with_cursor(
+                &self.instance,
+                plan,
+                &cursor,
+                walker.as_mut(),
+                &self.host.filesystem,
+            )?;
+            let successor_directories = project::successor_directories_with_plan(
+                &self.instance,
+                plan,
+                &self.host.filesystem,
+            )?;
+            (
+                settings,
+                optimization_report,
+                destination,
+                successor_directory,
+                successor_directories,
+            )
+        };
         if !successor_directories.is_empty()
             && !matches!(destination, Some(project::Destination::Successor(_)))
         {

@@ -6,11 +6,10 @@ use crate::declaration_selection::ProductDeclarationRequest;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
-use symbols::SymbolHandle;
 use syntax_trees::item::Item;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`AdmittedProductDeclarations`] keyed by Stage 02 [`SymbolId`]s.
+/// Product service declarations keyed by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedProductDeclarations {
     pub service_audits: Vec<SymbolId>, // Deduplicated Stage 02 symbols of executed `ServiceAudit` boundary traits.
@@ -195,14 +194,6 @@ pub fn admit_from_side_tables(
         service_descriptions,
     })
 }
-
-#[derive(Default)]
-pub struct AdmittedProductDeclarations {
-    pub service_audits: Vec<SymbolHandle>,
-}
-
-// Reuse both buffers across authored paths. Reach IDs can include sparse
-// derived IDs, so keep just the discovered handles in sorted order.
 
 fn refuse(
     request: &ProductDeclarationRequest,

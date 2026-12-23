@@ -48,7 +48,7 @@ use syntax_trees::item::{
 };
 use syntax_trees::statement::{StatementNode, TransitionGuardNode};
 use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
-use syntax_trees::visit::{visit_expression_tree, visit_machine_expressions};
+use syntax_trees::visit::visit_expression_tree;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
@@ -308,16 +308,7 @@ fn prepare_indexed(
     }
 
     // Pass 2.5: Prepare domain schemas and fold constant expressions inside domain predicates.
-    let mut folds = FoldIndex::new(dense_index.table_counts().expression_count);
-    prepare_domain_predicates(
-        syntax,
-        dense_index,
-        resolved,
-        typed,
-        &index,
-        &mut prepared,
-        &mut folds,
-    );
+    prepare_domain_predicates(syntax, dense_index, resolved, typed, &index, &mut prepared);
 
     // Pass 3: Seed monomorphic machines and explicit specialization requests, then close
     // generic call sites on a flat worklist without cloning SyntaxTrees.
@@ -356,11 +347,20 @@ fn prepare_indexed(
                 .push((ty.raw(), value, argument));
         }
     }
-    for record in &index.machines {
-        if resolved
+    let deferred_symbols: Vec<u32> = if resolved.deferred_body_symbols.is_empty() {
+        Vec::new()
+    } else {
+        let mut symbols: Vec<u32> = resolved
             .deferred_body_symbols
             .iter()
-            .any(|sym| sym.raw() == record.symbol_id)
+            .map(|sym| sym.raw())
+            .collect();
+        symbols.sort_unstable();
+        symbols
+    };
+    for machine_pos in 0..index.machines.len() {
+        let record = index.machines[machine_pos];
+        if !deferred_symbols.is_empty() && deferred_symbols.binary_search(&record.symbol_id).is_ok()
         {
             continue;
         }
@@ -371,7 +371,7 @@ fn prepare_indexed(
                 record.body_source,
                 MachineBodySource::ConformanceMember { .. }
             )
-            && let Some(machine) = index.machine_syntax(syntax, *record)
+            && let Some(machine) = index.machine_syntax(syntax, record)
             && let Some(values) = finite_arguments(
                 syntax,
                 syntax.items.type_parameters(machine.type_parameters),
@@ -403,15 +403,13 @@ fn prepare_indexed(
         // Value parameters travel as ordinary trailing formals. A provider
         // with no static parameters also needs its nested calls closed.
         let runtime_only = record.generic_param_count > 0
-            && index
-                .machine_syntax(syntax, *record)
-                .is_some_and(|machine| {
-                    let parameters = syntax.items.type_parameters(machine.type_parameters);
-                    parameters.len() == record.generic_param_count
-                        && parameters.iter().all(|parameter| {
-                            matches!(parameter.kind, TypeParameterKind::Value { .. })
-                        })
-                });
+            && index.machine_syntax(syntax, record).is_some_and(|machine| {
+                let parameters = syntax.items.type_parameters(machine.type_parameters);
+                parameters.len() == record.generic_param_count
+                    && parameters
+                        .iter()
+                        .all(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
+            });
         if (record.generic_param_count == 0 || runtime_only)
             && record.enclosing_generic_param_count == 0
             && !record.is_bodyless
@@ -423,6 +421,9 @@ fn prepare_indexed(
                 0,
             )
         {
+            if record.generic_param_count == 0 {
+                index.machines[machine_pos].monomorphic_spec_id = Some(spec_id);
+            }
             worklist.push(spec_id);
         }
     }
@@ -730,7 +731,8 @@ fn prepare_indexed(
         &mut index,
         &mut prepared,
         &mut worklist,
-        &mut folds,
+        0,
+        0,
     );
 
     view_policies::settle(

@@ -271,6 +271,35 @@ wire_record! {
     }
 }
 
+fn estimate_machine_bytes(machine: &terminal_psi::TerminalMachine) -> usize {
+    let block_count = machine.blocks.len();
+    let op_count: usize = machine
+        .blocks
+        .iter()
+        .map(|block| block.operations.len())
+        .sum();
+    128usize
+        .saturating_add(block_count.saturating_mul(96))
+        .saturating_add(op_count.saturating_mul(160))
+}
+
+fn estimate_module_bytes(module: &TerminalModule) -> usize {
+    let identity_bytes: usize = module
+        .identities
+        .entries()
+        .iter()
+        .fold(4usize, |total, entry| {
+            total.saturating_add(4).saturating_add(entry.len())
+        });
+    let machine_bytes: usize = module.machines.iter().fold(0usize, |total, machine| {
+        total.saturating_add(estimate_machine_bytes(machine))
+    });
+    256usize
+        .saturating_add(identity_bytes)
+        .saturating_add(module.types.structural_types.len().saturating_mul(64))
+        .saturating_add(machine_bytes)
+}
+
 struct ParallelMachines;
 impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
     fn write(
@@ -285,7 +314,10 @@ impl Field<Vec<terminal_psi::TerminalMachine>> for ParallelMachines {
             let encoded: Vec<(Vec<u8>, psi_declaration_encoding::EncodedIntegerTypes)> = values
                 .par_chunks(chunk_size)
                 .map(|chunk| {
-                    let mut local = Writer::default();
+                    let capacity: usize = chunk.iter().fold(0usize, |total, machine| {
+                        total.saturating_add(estimate_machine_bytes(machine))
+                    });
+                    let mut local = Writer::with_capacity(capacity);
                     for machine in chunk {
                         Machine::write(&mut local, machine)?;
                     }
@@ -451,7 +483,7 @@ pub fn encode_raw(module: &TerminalModule) -> Result<Vec<u8>, CodecError> {
 pub(crate) fn encode_raw_closed(
     module: &TerminalModule,
 ) -> Result<(Vec<u8>, crate::ClosedTypeCatalog), CodecError> {
-    let mut writer = Writer::default();
+    let mut writer = Writer::with_capacity(estimate_module_bytes(module));
     writer.bytes(MAGIC);
     writer.u16(FORMAT_MARKER);
     Module::write(&mut writer, module)?;

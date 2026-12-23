@@ -327,13 +327,17 @@ pub fn terminal_psi_identity(module: &TerminalModule) -> Result<TerminalPsiIdent
 }
 
 pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> SemanticFingerprint {
+    SemanticFingerprint::from_bytes(domain_fingerprint_bytes(FINGERPRINT_DOMAIN, bytes))
+}
+
+pub(crate) fn domain_fingerprint_bytes(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
     const PARALLEL_THRESHOLD: usize = 256 * 1024;
     const BATCH_CHUNKS: usize = 256;
 
     let byte_len =
-        u64::try_from(bytes.len()).expect("terminal-Psi bytes fit the u64 digest domain");
+        u64::try_from(bytes.len()).expect("domain-fingerprinted bytes fit the u64 digest domain");
     let byte_len_encoded = byte_len.to_le_bytes();
-    let prefix_len = FINGERPRINT_DOMAIN.len() + byte_len_encoded.len();
+    let prefix_len = domain.len() + byte_len_encoded.len();
 
     if bytes.len() >= PARALLEL_THRESHOLD
         && prefix_len < ::wire::crypto::blake3::CHUNK_LEN_BYTES
@@ -346,7 +350,7 @@ pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> SemanticFingerprint {
         if aligned_bytes.len() > chunk_len {
             let full_chunk_count = (aligned_bytes.len() - 1) / chunk_len;
             let mut hasher = ::wire::crypto::blake3::Hasher::new();
-            hasher.update(FINGERPRINT_DOMAIN);
+            hasher.update(domain);
             hasher.update(&byte_len_encoded);
             hasher.update(&bytes[..first_chunk_tail_len]);
 
@@ -366,14 +370,14 @@ pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> SemanticFingerprint {
                 });
             hasher.add_full_chunk_chaining_values(&chaining_values);
             hasher.update(&aligned_bytes[full_chunk_count * chunk_len..]);
-            return SemanticFingerprint::from_bytes(hasher.finalize().into());
+            return hasher.finalize().into();
         }
     }
 
-    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(FINGERPRINT_DOMAIN);
+    let mut digest = crate::digest_encoder::DomainDigestEncoder::new(domain);
     digest.raw(&byte_len_encoded);
     digest.raw(bytes);
-    SemanticFingerprint::from_bytes(digest.finish())
+    digest.finish()
 }
 
 #[cfg(test)]

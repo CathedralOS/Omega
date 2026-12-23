@@ -19,7 +19,27 @@ pub(super) fn load_imports(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    load_source_frontiers(
+    load_imports_with_preparse(
+        source_storage,
+        imports,
+        package_inputs,
+        phase,
+        timings,
+        catalogue,
+        true,
+    )
+}
+
+pub(super) fn load_imports_with_preparse(
+    source_storage: &mut SourceStorage,
+    imports: &mut ImportQueue,
+    package_inputs: Option<&PackageCompilationInputs>,
+    phase: PackageImportPhase,
+    timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
+    allow_preparse: bool,
+) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
+    load_source_frontiers_with_preparse(
         source_storage,
         imports,
         SourceRouting::Compilation {
@@ -28,6 +48,7 @@ pub(super) fn load_imports(
         },
         timings,
         catalogue,
+        allow_preparse,
     )
 }
 
@@ -108,7 +129,7 @@ fn search_sorted<T: Ord>(slice: &[T], target: &T) -> Result<usize, usize> {
     }
 }
 
-fn pre_parse_product_closure(
+pub(super) fn pre_parse_product_closure(
     source_storage: &mut SourceStorage,
     imports: &ImportQueue,
     packages: &PackageCompilationInputs,
@@ -148,172 +169,191 @@ fn pre_parse_product_closure(
     let mut discovered_units: Vec<source_admission::LoadedSource> = Vec::new();
     const MAX_PREPARSE_FILES: usize = 8_192;
 
-    while let Some(frontier) = scan_queue.take_frontier() {
-        if discovered_units.len() >= MAX_PREPARSE_FILES {
-            break;
-        }
-        let frontier_paths: Vec<PathBuf> = frontier.into_iter().map(|(path, _)| path).collect();
-        let canonical_paths: Vec<PathBuf> = frontier_paths
-            .into_iter()
-            .filter_map(|path| {
-                if core_files
-                    .as_deref()
-                    .is_some_and(|files| files.is_direct_file(&path))
-                    || build_library_files
+    // Drain the token-scanned `use` closure first and batch operator-family
+    // inventory discovery across all newly reached owners in one parallel pass
+    // per outer iteration instead of one narrow batch per BFS wave.
+    loop {
+        let mut pending_opfam: Vec<(PathBuf, DependencyScope)> = Vec::new();
+        while let Some(frontier) = scan_queue.take_frontier() {
+            if discovered_units.len() >= MAX_PREPARSE_FILES {
+                break;
+            }
+            let frontier_paths: Vec<PathBuf> = frontier.into_iter().map(|(path, _)| path).collect();
+            let canonical_paths: Vec<PathBuf> = frontier_paths
+                .into_iter()
+                .filter_map(|path| {
+                    if core_files
                         .as_deref()
                         .is_some_and(|files| files.is_direct_file(&path))
-                {
-                    return None;
-                }
-                let canonical = source_storage.filesystem.canonicalize(&path).ok()?;
-                if source_storage
-                    .core_root()
-                    .is_some_and(|core| canonical.starts_with(core))
-                {
-                    return None;
-                }
-                if !source_storage.is_installed_source(&canonical) {
-                    let owner = packages.package_for_source(&canonical)?;
-                    if owner != packages.root() && packages.dependency_build_file(owner, &canonical)
+                        || build_library_files
+                            .as_deref()
+                            .is_some_and(|files| files.is_direct_file(&path))
                     {
                         return None;
                     }
+                    let canonical = source_storage.filesystem.canonicalize(&path).ok()?;
+                    if source_storage
+                        .core_root()
+                        .is_some_and(|core| canonical.starts_with(core))
+                    {
+                        return None;
+                    }
+                    if !source_storage.is_installed_source(&canonical) {
+                        let owner = packages.package_for_source(&canonical)?;
+                        if owner != packages.root()
+                            && packages.dependency_build_file(owner, &canonical)
+                        {
+                            return None;
+                        }
+                    }
+                    Some(canonical)
+                })
+                .collect();
+            if canonical_paths.is_empty() {
+                continue;
+            }
+            pending_opfam.extend(
+                canonical_paths
+                    .iter()
+                    .map(|path| (path.clone(), DependencyScope::Product)),
+            );
+
+            let filesystem = &source_storage.filesystem;
+            let package_filesystem = packages.source_filesystem();
+            let installed_roots = &source_storage.installed_roots;
+            let scan_one =
+                |path: &PathBuf| -> Option<(Option<source_admission::LoadedSource>, Vec<PathBuf>)> {
+                    let text = filesystem.read_to_string(path).ok()?;
+                    thread_local! {
+                        static SCAN_SCRATCH: std::cell::RefCell<source_syntax::tokens::TokenScratch> =
+                            std::cell::RefCell::new(source_syntax::tokens::TokenScratch::default());
+                    }
+                    let mut next_paths = Vec::new();
+                    let mut scanned = Vec::new();
+                    let scan_ok = SCAN_SCRATCH.with(|cell| {
+                        let mut scratch = cell.borrow_mut();
+                        source_syntax::scan_use_imports_reusing(&text, &mut scratch, &mut scanned)
+                    });
+                    if scan_ok {
+                        let requester = packages.package_for_source(path);
+                        let purpose = requester.map_or(DependencyPurpose::Product, |owner| {
+                            packages
+                                .declaration_selection_purpose(owner, DependencyPurpose::Product)
+                        });
+                        let contract_root = installed_roots.root_for(path);
+                        for import in &scanned {
+                            if import.package.as_deref() == Some("omega") {
+                                continue;
+                            }
+                            let (target_pkg, search_root, foreign) =
+                                match (requester, import.package.as_deref()) {
+                                    (Some(owner), None) => {
+                                        let Some(root) = packages.package_root(owner) else {
+                                            continue;
+                                        };
+                                        (Some(owner), root, false)
+                                    }
+                                    (Some(owner), Some(alias)) => {
+                                        let Some(target) = packages
+                                            .dependency_target_for_purpose(owner, purpose, alias)
+                                        else {
+                                            continue;
+                                        };
+                                        let Some(root) = packages.package_root(target) else {
+                                            continue;
+                                        };
+                                        (Some(target), root, true)
+                                    }
+                                    (None, None) => {
+                                        let Some(root) = contract_root else {
+                                            continue;
+                                        };
+                                        (None, root, false)
+                                    }
+                                    (None, Some(_)) => continue,
+                                };
+                            let relative = std::path::Path::new(&import.path);
+                            let lookup_fs = if target_pkg.is_some() {
+                                package_filesystem
+                            } else {
+                                filesystem
+                            };
+                            let Ok(Some(resolved)) =
+                                crate::source::source_imports::resolve_captured_relative_file(
+                                    search_root,
+                                    relative,
+                                    lookup_fs,
+                                )
+                            else {
+                                continue;
+                            };
+                            if let Some(owner) = target_pkg
+                                && (packages.package_for_source(&resolved) != Some(owner)
+                                    || (foreign
+                                        && packages.dependency_build_file(owner, &resolved)))
+                            {
+                                continue;
+                            }
+                            next_paths.push(resolved);
+                        }
+                    }
+                    let is_entry = entry_path
+                        .as_deref()
+                        .is_some_and(|entry| entry == path.as_path());
+                    let loaded = if is_entry {
+                        None
+                    } else {
+                        let (_, _, origin) = source_storage.resolve_admit_metadata(
+                            path,
+                            DependencyScope::Product,
+                            None,
+                        );
+                        Some(source_admission::LoadedSource {
+                            source_id: source_text::SourceId(0),
+                            path: path.clone(),
+                            source: text,
+                            origin: Some(origin),
+                            scope: DependencyScope::Product,
+                        })
+                    };
+                    Some((loaded, next_paths))
+                };
+
+            let scanned_wave: Vec<_> = if canonical_paths.len() >= 4 {
+                canonical_paths.par_iter().filter_map(scan_one).collect()
+            } else {
+                canonical_paths.iter().filter_map(scan_one).collect()
+            };
+
+            for (maybe_loaded, next_paths) in scanned_wave {
+                if let Some(loaded) = maybe_loaded {
+                    discovered_units.push(loaded);
                 }
-                Some(canonical)
-            })
-            .collect();
-        if canonical_paths.is_empty() {
-            continue;
+                for next_path in next_paths {
+                    if !imports.contains(&next_path, DependencyScope::Product) {
+                        scan_queue.seed(next_path, DependencyScope::Product);
+                    }
+                }
+            }
         }
-        let opfam_frontier: Vec<(PathBuf, DependencyScope)> = canonical_paths
-            .iter()
-            .map(|path| (path.clone(), DependencyScope::Product))
-            .collect();
+        if pending_opfam.is_empty() || discovered_units.len() >= MAX_PREPARSE_FILES {
+            break;
+        }
+        let mut added_opfam = false;
         if let Ok(opfam_paths) = source_storage.operator_family_sources_for_frontier(
-            &opfam_frontier,
+            &pending_opfam,
             &mut expanded_owners,
             catalogue,
         ) {
             for (op_path, scope) in opfam_paths {
-                if !imports.contains(&op_path, scope) {
+                if !imports.contains(&op_path, scope) && !scan_queue.contains(&op_path, scope) {
                     scan_queue.seed(op_path, scope);
+                    added_opfam = true;
                 }
             }
         }
-
-        let filesystem = &source_storage.filesystem;
-        let package_filesystem = packages.source_filesystem();
-        let installed_roots = &source_storage.installed_roots;
-        let scan_one =
-            |path: &PathBuf| -> Option<(Option<source_admission::LoadedSource>, Vec<PathBuf>)> {
-                let text = filesystem.read_to_string(path).ok()?;
-                thread_local! {
-                    static SCAN_SCRATCH: std::cell::RefCell<source_syntax::tokens::TokenScratch> =
-                        std::cell::RefCell::new(source_syntax::tokens::TokenScratch::default());
-                }
-                let mut next_paths = Vec::new();
-                let mut scanned = Vec::new();
-                let scan_ok = SCAN_SCRATCH.with(|cell| {
-                    let mut scratch = cell.borrow_mut();
-                    source_syntax::scan_use_imports_reusing(&text, &mut scratch, &mut scanned)
-                });
-                if scan_ok {
-                    let requester = packages.package_for_source(path);
-                    let purpose = requester.map_or(DependencyPurpose::Product, |owner| {
-                        packages.declaration_selection_purpose(owner, DependencyPurpose::Product)
-                    });
-                    let contract_root = installed_roots.root_for(path);
-                    for import in &scanned {
-                        if import.package.as_deref() == Some("omega") {
-                            continue;
-                        }
-                        let (target_pkg, search_root, foreign) =
-                            match (requester, import.package.as_deref()) {
-                                (Some(owner), None) => {
-                                    let Some(root) = packages.package_root(owner) else {
-                                        continue;
-                                    };
-                                    (Some(owner), root, false)
-                                }
-                                (Some(owner), Some(alias)) => {
-                                    let Some(target) = packages
-                                        .dependency_target_for_purpose(owner, purpose, alias)
-                                    else {
-                                        continue;
-                                    };
-                                    let Some(root) = packages.package_root(target) else {
-                                        continue;
-                                    };
-                                    (Some(target), root, true)
-                                }
-                                (None, None) => {
-                                    let Some(root) = contract_root else {
-                                        continue;
-                                    };
-                                    (None, root, false)
-                                }
-                                (None, Some(_)) => continue,
-                            };
-                        let relative = std::path::Path::new(&import.path);
-                        let lookup_fs = if target_pkg.is_some() {
-                            package_filesystem
-                        } else {
-                            filesystem
-                        };
-                        let Ok(Some(resolved)) =
-                            crate::source::source_imports::resolve_captured_relative_file(
-                                search_root,
-                                relative,
-                                lookup_fs,
-                            )
-                        else {
-                            continue;
-                        };
-                        if let Some(owner) = target_pkg
-                            && (packages.package_for_source(&resolved) != Some(owner)
-                                || (foreign && packages.dependency_build_file(owner, &resolved)))
-                        {
-                            continue;
-                        }
-                        next_paths.push(resolved);
-                    }
-                }
-                let is_entry = entry_path
-                    .as_deref()
-                    .is_some_and(|entry| entry == path.as_path());
-                let loaded = if is_entry {
-                    None
-                } else {
-                    let (_, _, origin) =
-                        source_storage.resolve_admit_metadata(path, DependencyScope::Product, None);
-                    Some(source_admission::LoadedSource {
-                        source_id: source_text::SourceId(0),
-                        path: path.clone(),
-                        source: text,
-                        origin: Some(origin),
-                        scope: DependencyScope::Product,
-                    })
-                };
-                Some((loaded, next_paths))
-            };
-
-        let scanned_wave: Vec<_> = if canonical_paths.len() >= 4 {
-            canonical_paths.par_iter().filter_map(scan_one).collect()
-        } else {
-            canonical_paths.iter().filter_map(scan_one).collect()
-        };
-
-        for (maybe_loaded, next_paths) in scanned_wave {
-            if let Some(loaded) = maybe_loaded
-                && catalogue.lookup_cached_parse(&loaded).is_none()
-            {
-                discovered_units.push(loaded);
-            }
-            for next_path in next_paths {
-                if !imports.contains(&next_path, DependencyScope::Product) {
-                    scan_queue.seed(next_path, DependencyScope::Product);
-                }
-            }
+        if !added_opfam {
+            break;
         }
     }
 
@@ -327,7 +367,13 @@ fn pre_parse_product_closure(
                 .cmp(&left.source.len())
                 .then_with(|| left.path.cmp(&right.path))
         });
-        let _ = catalogue.parsed_units(&discovered_units, timings);
+        if let Ok(parsed_units) = catalogue.parsed_units(&discovered_units, timings) {
+            // Compute per-unit parse summaries in parallel across workers so
+            // subsequent frontier admission never walks expressions serially.
+            parsed_units.par_iter().for_each(|unit| {
+                let _ = unit.declares_operator_family();
+            });
+        }
     }
 }
 
@@ -338,7 +384,19 @@ pub(super) fn load_source_frontiers(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    if worker_budget::current_workers() > 1
+    load_source_frontiers_with_preparse(source_storage, imports, routing, timings, catalogue, true)
+}
+
+fn load_source_frontiers_with_preparse(
+    source_storage: &mut SourceStorage,
+    imports: &mut ImportQueue,
+    routing: SourceRouting<'_>,
+    timings: &mut CompileTimings,
+    catalogue: &mut source_compiler::CompilationSources,
+    allow_preparse: bool,
+) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
+    if allow_preparse
+        && worker_budget::current_workers() > 1
         && let SourceRouting::Compilation {
             package_inputs: Some(packages),
             phase: PackageImportPhase::FrozenView,
@@ -392,30 +450,37 @@ pub(super) fn load_source_frontiers(
             source_storage.build_library_files.as_deref(),
             timings,
         )?;
-        let prepared_metadata: Vec<_> = loaded
-            .into_iter()
-            .map(|contents| {
-                let (package_root, package_identity, origin) =
-                    source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
-                (contents, package_root, package_identity, origin)
-            })
-            .collect();
-        if prepared_metadata.len() >= 16 && worker_budget::current_workers() > 1 {
+        let prepared_metadata: Vec<_> = if loaded.len() >= 4 && worker_budget::current_workers() > 1
+        {
             use worker_budget::prelude::*;
             let admission = &catalogue.admission;
-            prepared_metadata.par_iter().for_each(
-                |(contents, package_root, package_identity, origin)| {
+            let storage_ref = &*source_storage;
+            loaded
+                .into_par_iter()
+                .map(|contents| {
+                    let (package_root, package_identity, origin) =
+                        storage_ref.resolve_admit_metadata(&contents.path, contents.scope, None);
                     admission.prepare_file_fact(
                         &contents.path,
                         &contents.source,
-                        package_root,
-                        *package_identity,
-                        *origin,
+                        &package_root,
+                        package_identity,
+                        origin,
                         SourceResolutionStratum::Base,
                     );
-                },
-            );
-        }
+                    (contents, package_root, package_identity, origin)
+                })
+                .collect()
+        } else {
+            loaded
+                .into_iter()
+                .map(|contents| {
+                    let (package_root, package_identity, origin) =
+                        source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
+                    (contents, package_root, package_identity, origin)
+                })
+                .collect()
+        };
         let admitted = prepared_metadata
             .into_iter()
             .map(|(contents, package_root, package_identity, origin)| {
@@ -751,7 +816,6 @@ fn collect_parsed_units(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<Option<std::sync::Arc<source_compiler::RetainedSourceParse>>>, Vec<Diagnostic>> {
-    crate::core_artifact_store::ensure_registered();
     // Most installed frontiers repeat across siblings. Avoid locking the
     // shared parser table for every batch once this mount knows every unit.
     if (storage.core_files.is_some() || storage.build_library_files.is_some())
@@ -801,8 +865,6 @@ fn collect_parsed_units(
             && entry.path == file.path
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
-        } else if let Some(unit) = catalogue.lookup_cached_parse(file) {
-            *slot = Some(unit);
         } else {
             missing_positions.push(index);
             missing_files.push(file.clone());

@@ -1,3 +1,5 @@
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as bm;
+use {compiler_foundation}/language-core/machine/native_arch.omg as arch;
 use {provider_admission_callback_entries}/callback_entries.omg as ce;
 use pre_install.omg as cfg;
 use static_interrupts.omg as si;
@@ -205,19 +207,19 @@ machine make_valid_admit_input(
     // Boundaries: 100 = Install, 200 = ReadVector, 300 = registrar (non-si)
     inp.boundaries[0] = |si|::BoundaryDecl {
         boundary_id: 100,
-        static_interrupt_op: |si|::SI_OP_INSTALL,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[1] = |si|::BoundaryDecl {
         boundary_id: 200,
-        static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptContext,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[2] = |si|::BoundaryDecl {
         boundary_id: 300,
-        static_interrupt_op: |si|::SI_OP_NONE,
+        execution: |bm|::CheckedBoundaryExecution::Provider,
         policy_allowed: true,
         in_catalog: true
     };
@@ -263,12 +265,12 @@ machine make_valid_admit_input(
     inp.helpers[0] = |si|::AdmittedHelperRow {
         machine_id: 2,
         operation_id: 30,
-        kind: |si|::SI_OP_READ_VECTOR
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     inp.helpers[1] = |si|::AdmittedHelperRow {
         machine_id: 2,
         operation_id: 30,
-        kind: |si|::SI_OP_READ_VECTOR
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     inp.helpers_len = 2;
 
@@ -430,48 +432,48 @@ machine make_valid_settle_input(
     inp.helpers[0] = |si|::AdmittedHelperRow {
         machine_id: 3,
         operation_id: 30,
-        kind: |si|::SI_OP_END_OF_INTERRUPT
+        kind: |arch|::STATIC_INT_FINISH_COMPLETION
     };
     inp.helpers[1] = |si|::AdmittedHelperRow {
         machine_id: 2,
         operation_id: 20,
-        kind: |si|::SI_OP_READ_VECTOR
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     inp.helpers[2] = |si|::AdmittedHelperRow {
         machine_id: 2,
         operation_id: 20,
-        kind: |si|::SI_OP_READ_VECTOR
+        kind: |arch|::STATIC_INT_CONTEXT
     };
     inp.helpers_len = 3;
 
     // Unsorted boundaries
     inp.boundaries[0] = |si|::BoundaryDecl {
         boundary_id: 201,
-        static_interrupt_op: |si|::SI_OP_END_OF_INTERRUPT,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[1] = |si|::BoundaryDecl {
         boundary_id: 100,
-        static_interrupt_op: |si|::SI_OP_INSTALL,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[2] = |si|::BoundaryDecl {
         boundary_id: 200,
-        static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptContext,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[3] = |si|::BoundaryDecl {
         boundary_id: 101,
-        static_interrupt_op: |si|::SI_OP_INSTALL,
+        execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
         policy_allowed: true,
         in_catalog: true
     };
     inp.boundaries[4] = |si|::BoundaryDecl {
         boundary_id: 300,
-        static_interrupt_op: |si|::SI_OP_NONE,
+        execution: |bm|::CheckedBoundaryExecution::Provider,
         policy_allowed: true,
         in_catalog: true
     };
@@ -651,7 +653,7 @@ public machine test_admit_paths()
     mutable dup_admit_bound: AdmitFixture = make_valid_admit_input();
     dup_admit_bound.boundaries[3] = |si|::BoundaryDecl {
         boundary_id: 200,
-        static_interrupt_op: |si|::SI_OP_NONE,
+        execution: |bm|::CheckedBoundaryExecution::Provider,
         policy_allowed: true,
         in_catalog: true
     };
@@ -659,7 +661,7 @@ public machine test_admit_paths()
     require_true(admit(@dup_admit_bound, @mutable applications[..], @mutable placements[..]).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
 
     mutable bad_admit_helper_kind: AdmitFixture = make_valid_admit_input();
-    bad_admit_helper_kind.helpers[0].kind = |si|::SI_OP_INSTALL;
+    bad_admit_helper_kind.helpers[0].kind = |arch|::STATIC_INT_INSTALL;
     require_true(admit(@bad_admit_helper_kind, @mutable applications[..], @mutable placements[..]).status == |si|::SI_ERR_INVALID_KIND);
 }
 
@@ -675,9 +677,9 @@ public machine test_settle_paths()
     let s_ok: |si|::SettleSummary = settle(@valid, @mutable executions[..]);
     require_true(s_ok.status == |si|::SI_OK);
     require_true(s_ok.settlement_count == 3);
-    require_true(executions[0].boundary_id == 100 && executions[0].operation_kind == |si|::SI_OP_INSTALL);
-    require_true(executions[1].boundary_id == 200 && executions[1].operation_kind == |si|::SI_OP_READ_VECTOR);
-    require_true(executions[2].boundary_id == 201 && executions[2].operation_kind == |si|::SI_OP_END_OF_INTERRUPT);
+    require_true(executions[0].boundary_id == 100 && executions[0].operation_kind == |arch|::STATIC_INT_INSTALL);
+    require_true(executions[1].boundary_id == 200 && executions[1].operation_kind == |arch|::STATIC_INT_CONTEXT);
+    require_true(executions[2].boundary_id == 201 && executions[2].operation_kind == |arch|::STATIC_INT_FINISH_COMPLETION);
 
     // 2. Zero-static-interrupt-boundary fast path skips scanning plan ops
     mutable no_si: SettleFixture;
@@ -685,7 +687,7 @@ public machine test_settle_paths()
     no_si.cohort_psi = 55;
     no_si.boundaries[0] = |si|::BoundaryDecl {
         boundary_id: 1,
-        static_interrupt_op: |si|::SI_OP_NONE,
+        execution: |bm|::CheckedBoundaryExecution::Provider,
         policy_allowed: true,
         in_catalog: true
     };
@@ -711,7 +713,7 @@ public machine test_settle_paths()
     require_true(settle(@dup_scope, @mutable executions[..]).status == |si|::SI_ERR_DUPLICATE_SCOPE);
 
     mutable conflict_helper: SettleFixture = make_valid_settle_input();
-    conflict_helper.helpers[2].kind = |si|::SI_OP_ENABLE;
+    conflict_helper.helpers[2].kind = |arch|::STATIC_INT_ARRIVAL_FRAME;
     require_true(settle(@conflict_helper, @mutable executions[..]).status == |si|::SI_ERR_CONFLICTING_HELPER_KIND);
 
     mutable dup_bound: SettleFixture = make_valid_settle_input();
@@ -733,7 +735,7 @@ public machine test_settle_paths()
     require_true(settle(@no_helper, @mutable executions[..]).status == |si|::SI_ERR_NO_ADMITTED_HELPER);
 
     mutable bad_helper_k: SettleFixture = make_valid_settle_input();
-    bad_helper_k.helpers[0].kind = |si|::SI_OP_ENABLE;
+    bad_helper_k.helpers[0].kind = |arch|::STATIC_INT_ARRIVAL_FRAME;
     require_true(settle(@bad_helper_k, @mutable executions[..]).status == |si|::SI_ERR_HELPER_KIND_CHANGED);
 
     // 5. Policy refusal and catalog absence (error results keep settlement_count == 0)
@@ -753,7 +755,7 @@ public machine test_settle_paths()
     require_true(admit(@bad_admit_op_kind, @mutable applications[..], @mutable placements[..]).status == |si|::SI_ERR_INVALID_KIND);
 
     mutable bad_admit_si_op: AdmitFixture = make_valid_admit_input();
-    bad_admit_si_op.boundaries[2].static_interrupt_op = 9;
+    bad_admit_si_op.helpers[0].kind = 9u8;
     require_true(admit(@bad_admit_si_op, @mutable applications[..], @mutable placements[..]).status == |si|::SI_ERR_INVALID_KIND);
 
     mutable bad_settle_op_kind: SettleFixture = make_valid_settle_input();
@@ -761,11 +763,11 @@ public machine test_settle_paths()
     require_true(settle(@bad_settle_op_kind, @mutable executions[..]).status == |si|::SI_ERR_INVALID_KIND);
 
     mutable bad_settle_si_op: SettleFixture = make_valid_settle_input();
-    bad_settle_si_op.boundaries[4].static_interrupt_op = 9;
+    bad_settle_si_op.helpers[0].kind = 9u8;
     require_true(settle(@bad_settle_si_op, @mutable executions[..]).status == |si|::SI_ERR_INVALID_KIND);
 
     mutable bad_settle_helper_kind: SettleFixture = make_valid_settle_input();
-    bad_settle_helper_kind.helpers[0].kind = |si|::SI_OP_NONE;
+    bad_settle_helper_kind.helpers[0].kind = |arch|::STATIC_INT_INSTALL;
     require_true(settle(@bad_settle_helper_kind, @mutable executions[..]).status == |si|::SI_ERR_INVALID_KIND);
 
     let full: SettleFixture = make_valid_settle_input();
@@ -871,21 +873,21 @@ machine fill_si_fixture(
     transition i < 48 {
         true -> {
             let b_id: u64 = 1000 + i * 10;
-            let op_kind: u64 = match i < 12 {
-                true -> |si|::SI_OP_NONE,
+            let execution: |bm|::CheckedBoundaryExecution = match i < 12 {
+                true -> |bm|::CheckedBoundaryExecution::Provider,
                 _ ->
                     match i < 36 {
-                        true -> |si|::SI_OP_INSTALL,
+                        true -> |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
                         _ ->
                             match i % 2 == 0 {
-                                true -> |si|::SI_OP_READ_VECTOR,
-                                _ -> |si|::SI_OP_END_OF_INTERRUPT
+                                true -> |bm|::CheckedBoundaryExecution::StaticInterruptContext,
+                                _ -> |bm|::CheckedBoundaryExecution::StaticInterruptFinishCompletion
                             }
                     }
             };
             bounds[i] = |si|::BoundaryDecl {
                 boundary_id: b_id,
-                static_interrupt_op: op_kind,
+                execution: execution,
                 policy_allowed: true,
                 in_catalog: true
             };
@@ -913,9 +915,9 @@ machine fill_si_fixture(
             match i >= 36 {
                 true -> {
                     let h_slot: u64 = (i - 36) * 2;
-                    let h_kind: u64 = match i % 2 == 0 {
-                        true -> |si|::SI_OP_READ_VECTOR,
-                        _ -> |si|::SI_OP_END_OF_INTERRUPT
+                    let h_kind: u8 = match i % 2 == 0 {
+                        true -> |arch|::STATIC_INT_CONTEXT,
+                        _ -> |arch|::STATIC_INT_FINISH_COMPLETION
                     };
                     helpers[h_slot] = |si|::AdmittedHelperRow { machine_id: site_m, operation_id: site_op, kind: h_kind };
                     helpers[h_slot + 1] = |si|::AdmittedHelperRow { machine_id: site_m, operation_id: site_op + 1, kind: h_kind };
@@ -1025,12 +1027,12 @@ machine verify_settlements(
     transition i < 36 {
         true -> {
             let expected_b: u64 = 1000 + (i + 12) * 10;
-            let expected_k: u64 = match i < 24 {
-                true -> |si|::SI_OP_INSTALL,
+            let expected_k: u8 = match i < 24 {
+                true -> |arch|::STATIC_INT_INSTALL,
                 _ ->
                     match (i + 12) % 2 == 0 {
-                        true -> |si|::SI_OP_READ_VECTOR,
-                        _ -> |si|::SI_OP_END_OF_INTERRUPT
+                        true -> |arch|::STATIC_INT_CONTEXT,
+                        _ -> |arch|::STATIC_INT_FINISH_COMPLETION
                     }
             };
             match execs[i].boundary_id == expected_b && execs[i].operation_kind == expected_k {
@@ -1050,7 +1052,7 @@ machine clear_si_ops(
     terminates by 48 - i {
     transition i < 48 {
         true -> {
-            bounds[i].static_interrupt_op = |si|::SI_OP_NONE;
+            bounds[i].execution = |bm|::CheckedBoundaryExecution::Provider;
             clear_si_ops(bounds, i + 1)
         },
         _ -> {}
@@ -1297,7 +1299,7 @@ public machine test_helper_associations_and_settle()
     mutable conflict_helpers: [|si|::AdmittedHelperRow; 24] = rev_helpers;
     conflict_helpers[1].machine_id = conflict_helpers[0].machine_id;
     conflict_helpers[1].operation_id = conflict_helpers[0].operation_id;
-    conflict_helpers[1].kind = |si|::SI_OP_ENABLE;
+    conflict_helpers[1].kind = |arch|::STATIC_INT_ARRIVAL_FRAME;
     require_true(|si|::settle_static_interrupts(
         777,
         777,
@@ -1328,7 +1330,7 @@ public machine test_helper_associations_and_settle()
     ).status == |si|::SI_ERR_SCOPE_BOUNDARY_CHANGED);
 
     mutable changed_helpers: [|si|::AdmittedHelperRow; 24] = helpers;
-    changed_helpers[4].kind = |si|::SI_OP_ENABLE;
+    changed_helpers[4].kind = |arch|::STATIC_INT_ARRIVAL_FRAME;
     require_true(|si|::settle_static_interrupts(
         777,
         777,
@@ -2000,13 +2002,13 @@ public machine test_admit_static_interrupts()
 
                 dest_bounds[entry_index * 2u64] = |si|::BoundaryDecl {
                     boundary_id: installer_boundary,
-                    static_interrupt_op: |si|::SI_OP_INSTALL,
+                    execution: |bm|::CheckedBoundaryExecution::StaticInterruptInstall,
                     policy_allowed: true,
                     in_catalog: true
                 };
                 dest_bounds[entry_index * 2u64 + 1u64] = |si|::BoundaryDecl {
                     boundary_id: helper_boundary,
-                    static_interrupt_op: |si|::SI_OP_READ_VECTOR,
+                    execution: |bm|::CheckedBoundaryExecution::StaticInterruptContext,
                     policy_allowed: true,
                     in_catalog: true
                 };
@@ -2030,7 +2032,7 @@ public machine test_admit_static_interrupts()
                 dest_helpers[entry_index] = |si|::AdmittedHelperRow {
                     machine_id: machine_id,
                     operation_id: helper_op_id,
-                    kind: |si|::SI_OP_READ_VECTOR
+                    kind: |arch|::STATIC_INT_CONTEXT
                 };
 
                 dest_regs[entry_index] = |si|::CheckedRegistration {

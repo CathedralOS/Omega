@@ -45,21 +45,23 @@ pub(super) fn layout_type_operand<'a>(
     (operand.const_literal.is_none() && operand.evidence_projection.is_none()).then_some(operand)
 }
 
+#[inline]
 pub(super) fn is_builtin_atomic_type_name(name: &str) -> bool {
-    matches!(
-        name,
-        "Atomic"
-            | "AtomicBool"
-            | "AtomicU8"
-            | "AtomicU16"
-            | "AtomicU32"
-            | "AtomicU64"
-            | "AtomicU128"
-            | "AtomicI8"
-            | "AtomicI16"
-            | "AtomicI32"
-            | "AtomicI64"
-    )
+    name.starts_with("Atomic")
+        && matches!(
+            name,
+            "Atomic"
+                | "AtomicBool"
+                | "AtomicU8"
+                | "AtomicU16"
+                | "AtomicU32"
+                | "AtomicU64"
+                | "AtomicU128"
+                | "AtomicI8"
+                | "AtomicI16"
+                | "AtomicI32"
+                | "AtomicI64"
+        )
 }
 
 #[inline]
@@ -1280,7 +1282,6 @@ pub(super) fn prepare_domain_predicates(
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     prepared: &mut PreparedSideTable,
-    folds: &mut FoldIndex,
 ) {
     for &item_handle in &syntax.roots.items {
         let Item::Domain(domain) = syntax.items.item(item_handle) else {
@@ -1317,7 +1318,7 @@ pub(super) fn prepare_domain_predicates(
                 ProofFact::Membership(membership) => membership.value,
             };
             visit_expression_tree(syntax, root_expr, &mut |expr| {
-                let _ = evaluate_const_expression_in_env_tracked(
+                let _ = evaluate_const_expression_in_env(
                     IndexedPreparationInputs {
                         syntax,
                         dense_index,
@@ -1332,7 +1333,6 @@ pub(super) fn prepare_domain_predicates(
                         owner_symbol_id: domain_symbol_id,
                         spec_const_env: &[],
                     },
-                    Some(folds),
                 );
             });
             prepared.metrics.domain_checks_count =

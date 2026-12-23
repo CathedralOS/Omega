@@ -246,6 +246,19 @@ impl SettledDependency {
         source.start_speculative_build_recheck(evaluated, Some(inputs))
     }
 
+    /// Populate shared operator-family inventories and parsed syntax units for
+    /// this Product's base closure concurrently with dependency handoff waves.
+    pub fn prepare_product_syntax_closure(
+        &self,
+        inputs: &PackageCompilationInputs,
+    ) -> Option<artifacts::compile_timings::CompileTimings> {
+        if self.require_own_graph(inputs).is_err() {
+            return None;
+        }
+        let source = self.source.as_ref()?.clone();
+        source.prepare_product_syntax_closure(&self.evaluated, inputs)
+    }
+
     /// Like [`Self::open_pending`], adopting `speculative` when its canonical
     /// `Build`-scope fingerprint matches the opened Product byte-for-byte.
     pub fn open_pending_with_speculative_recheck(
@@ -253,6 +266,7 @@ impl SettledDependency {
         inputs: PackageCompilationInputs,
         scope: DependencyCheck,
         speculative: Option<SpeculativeBuildRecheck>,
+        prepared_timings: Option<artifacts::compile_timings::CompileTimings>,
     ) -> Result<PendingProduct, CompileFailure> {
         self.require_own_graph(&inputs)?;
         let mut evaluated = self.evaluated.clone();
@@ -268,7 +282,12 @@ impl SettledDependency {
             .as_ref()
             .ok_or_else(|| refusal("restored bundled Build has no live planning source".into()))?
             .clone();
-        source.open_pending_with_speculative(evaluated, Some(&inputs), speculative)
+        source.open_pending_with_speculative(
+            evaluated,
+            Some(&inputs),
+            speculative,
+            prepared_timings,
+        )
     }
 
     /// Opens the Product while an idle worker rechecks this Build on the Product's

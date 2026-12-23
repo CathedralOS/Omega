@@ -104,7 +104,10 @@ impl TerminalInstance<'_, '_> {
             return self.begin_discard();
         };
         if let Some(pending) = custody.abandoned.as_deref() {
-            let outcome = adapter_for(self.bindings.get_mut(&pending.site.boundary))
+            let outcome = pending
+                .site()
+                .map_err(|_| TerminalEffectRejection::new("abandoned effect has no boundary site"))
+                .and_then(|site| adapter_for(self.bindings.get_mut(&site.boundary)))
                 .and_then(|adapter| adapter.settle_abandoned_effect(pending.effect()));
             custody.observe(outcome);
         }
@@ -138,7 +141,10 @@ impl TerminalInstance<'_, '_> {
             provider_refusal: None,
         };
         if let Some(pending) = custody.abandoned.as_deref() {
-            let outcome = adapter_for(self.bindings.get_mut(&pending.site.boundary))
+            let outcome = pending
+                .site()
+                .map_err(|_| TerminalEffectRejection::new("abandoned effect has no boundary site"))
+                .and_then(|site| adapter_for(self.bindings.get_mut(&site.boundary)))
                 .and_then(|adapter| adapter.request_effect_cancellation(pending.effect()));
             custody.observe(outcome);
         }

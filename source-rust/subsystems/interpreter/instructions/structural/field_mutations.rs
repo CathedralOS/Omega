@@ -745,11 +745,10 @@ impl TerminalExecution<'_> {
             }
         }
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
-        let mut result_row =
-            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
-        self.structural_values.validate_append(&result_row)?;
+        let mut budget = self.reserve_cell_budget(1)?;
         storage.publish(self)?;
-        self.structural_values.append(&mut result_row)?;
+        self.structural_values
+            .insert_funded(result.place, value, &mut budget)?;
         retirement.commit(self)?;
         self.local_structural_identities
             .commit_cursor(identity_cursor);

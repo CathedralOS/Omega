@@ -590,7 +590,7 @@ impl<T: Default> PagedArenaSet<T> {
 
     /// Handle zero answers with the shared default; any other handle must
     /// resolve on its page (see `refuse_unresolved` in `arena.rs`).
-    #[inline]
+    #[inline(always)]
     #[track_caller]
     pub fn get(&self, handle: Handle<T>) -> &T {
         if !handle.is_valid() {
@@ -875,7 +875,7 @@ impl<T: Default> PagedArenaSet<T> {
         &mut self.additional_pages[page_index].1
     }
 
-    #[inline]
+    #[inline(always)]
     fn page(&self, handle: Handle<T>) -> Option<&Arena<T>> {
         self.page_for_generation(handle.generation())
     }
@@ -885,7 +885,7 @@ impl<T: Default> PagedArenaSet<T> {
         self.page_for_generation_mut(handle.generation())
     }
 
-    #[inline]
+    #[inline(always)]
     fn page_for_generation(&self, generation: u32) -> Option<&Arena<T>> {
         if generation == self.first_generation {
             return Some(&self.first_page);
@@ -910,13 +910,11 @@ impl<T: Default> PagedArenaSet<T> {
         Some(&mut self.additional_pages[page_index].1)
     }
 
-    #[inline]
+    #[inline(always)]
     fn page_index_for_generation(&self, generation: u32) -> Option<usize> {
         let generation_offset = generation.checked_sub(self.page_base)?;
-        let one_based_page_index = *self
-            .page_positions
-            .get(usize::try_from(generation_offset).ok()?)?;
-        usize::try_from(one_based_page_index).ok()?.checked_sub(1)
+        let one_based_page_index = *self.page_positions.get(generation_offset as usize)?;
+        (one_based_page_index as usize).checked_sub(1)
     }
 
     fn remember_page_index(&mut self, generation: u32, page_index: usize) {

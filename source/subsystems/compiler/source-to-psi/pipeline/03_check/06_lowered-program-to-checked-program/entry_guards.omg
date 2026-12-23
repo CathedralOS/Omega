@@ -2052,6 +2052,9 @@ machine no_wrap_call_holds(
 }
 
 data LinearArg [copy] {
+    // A missing base can mean a literal or an expression we cannot
+    // decompose. Only the former has a known offset from zero.
+    exact: bool8;
     has_local: bool8;
     local: u32;
     offset: i128;
@@ -2069,7 +2072,7 @@ machine decompose_linear_arg(
     let zero_iv: |checks|::Interval = |checks|::unsigned_interval(0u64, 0u64);
     let id: u64 = value as u64;
     transition {
-        value == 0u32 -> LinearArg { range: zero_iv, .. },
+        value == 0u32 -> LinearArg { exact: true, range: zero_iv, .. },
         id >(program.inst_count as u64) || id > program.insts.length -> LinearArg { .. },
         _ -> {
             let iv: |checks|::Interval = match id <= verdict.ranges.length && verdict.ranges[id - 1u64].known {
@@ -2093,6 +2096,7 @@ machine decompose_linear_arg(
         terminates by depth {
         let id: u64 = value as u64;
         let fallback: LinearArg = LinearArg {
+            exact: fb_local != 0u32,
             has_local: fb_local != 0u32,
             local: fb_local,
             offset: fb_offset,
@@ -2104,7 +2108,9 @@ machine decompose_linear_arg(
                 let row: |ir|::LoweredInst = program.insts[id - 1u64];
                 let stable: u32 = |bounds|::stable_local(program, value);
                 transition {
-                    row.op == |ir|::OP_CONST_UINT -> LinearArg {
+                    row.op == |ir|::OP_CONST_UINT ->
+                        LinearArg {
+                            exact: true,
                             has_local: false,
                             local: 0u32,
                             offset: acc_offset +% (row.imm_u64 as i128),
@@ -2123,6 +2129,7 @@ machine decompose_linear_arg(
                         transition init != 0u32 && init != value {
                             true -> step(program, verdict, init, acc_offset, next_fb_local, next_fb_offset, top_range, depth - 1u64),
                             false -> LinearArg {
+                                    exact: true,
                                     has_local: true,
                                     local: stable,
                                     offset: acc_offset,
@@ -2304,17 +2311,18 @@ machine linear_relation_call_holds(
             let r: LinearArg = decompose_linear_arg(program, facts, verdict, r_val);
             let offsets_safe: bool8 = a.offset >= -LIN_OFFSET_LIMIT && a.offset <= LIN_OFFSET_LIMIT && b.offset >= -LIN_OFFSET_LIMIT && b.offset <= LIN_OFFSET_LIMIT
                 && r.offset >= -LIN_OFFSET_LIMIT && r.offset <= LIN_OFFSET_LIMIT;
-            transition !offsets_safe {
-                true -> false,
-                false -> {
+            let interval_le_ok: bool8 = !equal && a.range.known && b.range.known && r.range.known && a.range.maximum <= LIN_OFFSET_LIMIT && b.range.maximum <= LIN_OFFSET_LIMIT
+                && r.range.minimum >= 0i128 && (a.range.maximum +% b.range.maximum) <= (r.range.minimum +% (right_const as i128));
+            transition {
+                interval_le_ok -> true,
+                !a.exact || !b.exact || !r.exact || !offsets_safe -> false,
+                _ -> {
                     let lhs_c: i128 = a.offset +% b.offset;
                     let rhs_c: i128 = r.offset +% (right_const as i128);
                     let pure_const_ok: bool8 = !a.has_local && !b.has_local && !r.has_local && match equal {
                         true -> lhs_c == rhs_c,
                         false -> lhs_c <= rhs_c
                     };
-                    let interval_le_ok: bool8 = !equal && a.range.known && b.range.known && r.range.known && a.range.maximum <= LIN_OFFSET_LIMIT
-                        && b.range.maximum <= LIN_OFFSET_LIMIT && r.range.minimum >= 0i128 && (a.range.maximum +% b.range.maximum) <= (r.range.minimum +% (right_const as i128));
                     let same_var_a_ok: bool8 = a.has_local && !b.has_local && r.has_local && a.local == r.local && match equal {
                         true -> lhs_c == rhs_c,
                         false -> lhs_c <= rhs_c
@@ -2333,7 +2341,7 @@ machine linear_relation_call_holds(
                         positive,
                         negative
                     )) || (rhs_c >= lhs_c -% 1i128 && caller_orders_locals(program, caller_machine_idx, a.local, r.local, true, branches, positive, negative)));
-                    pure_const_ok || interval_le_ok || same_var_a_ok || same_var_b_ok || order_le_ok || caller_linear_guard_entails(
+                    pure_const_ok || same_var_a_ok || same_var_b_ok || order_le_ok || caller_linear_guard_entails(
                         program,
                         caller_machine_idx,
                         a,

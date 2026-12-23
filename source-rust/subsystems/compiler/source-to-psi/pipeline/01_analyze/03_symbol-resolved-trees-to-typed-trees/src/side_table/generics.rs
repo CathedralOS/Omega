@@ -28,7 +28,9 @@ pub(super) struct GenericParamEntry {
 pub(super) struct GenericParameters {
     entries: Vec<GenericParamEntry>,
     by_owner: arena::FlatFnvMap<u32, Vec<usize>>,
+    by_symbol: arena::FlatFnvMap<u32, usize>,
     witnesses: Vec<usize>,
+    value_params: Vec<usize>,
 }
 
 impl GenericParameters {
@@ -36,6 +38,12 @@ impl GenericParameters {
         let index = self.entries.len();
         if entry.public_index.is_none() {
             self.witnesses.push(index);
+        }
+        if entry.is_value_param {
+            self.value_params.push(index);
+        }
+        if let Some(symbol) = entry.param_symbol {
+            self.by_symbol.insert(symbol.raw(), index);
         }
         if let Some(indices) = self.by_owner.get_mut(entry.owner_symbol) {
             indices.push(index);
@@ -45,6 +53,17 @@ impl GenericParameters {
         self.entries.push(entry);
     }
 
+    #[inline]
+    pub(super) fn owner_indices(&self, owner: u32) -> &[usize] {
+        self.by_owner.get(owner).map_or(&[], Vec::as_slice)
+    }
+
+    #[inline]
+    pub(super) fn owner_count(&self, owner: u32) -> usize {
+        self.by_owner.get(owner).map_or(0, Vec::len)
+    }
+
+    #[inline]
     pub(super) fn for_owner(&self, owner: u32) -> impl Iterator<Item = &GenericParamEntry> + Clone {
         self.by_owner
             .get(owner)
@@ -53,10 +72,123 @@ impl GenericParameters {
             .map(|&index| &self.entries[index])
     }
 
+    #[inline]
+    pub(super) fn param_by_index(
+        &self,
+        owner: u32,
+        param_index: u32,
+    ) -> Option<&GenericParamEntry> {
+        self.for_owner(owner)
+            .find(|entry| entry.param_index == param_index)
+    }
+
+    #[inline]
+    pub(super) fn param_index_for(&self, owner: u32, param_index: u32) -> Option<usize> {
+        self.owner_indices(owner)
+            .iter()
+            .copied()
+            .find(|&index| self.entries[index].param_index == param_index)
+    }
+
+    #[inline]
+    pub(super) fn get_mut_by_owner_and_index(
+        &mut self,
+        owner: u32,
+        param_index: u32,
+    ) -> Option<&mut GenericParamEntry> {
+        let index = self.param_index_for(owner, param_index)?;
+        Some(&mut self.entries[index])
+    }
+
+    #[inline]
+    pub(super) fn is_const_param(&self, owner: u32, param_index: u32) -> bool {
+        self.for_owner(owner)
+            .any(|entry| entry.param_index == param_index && entry.is_const)
+    }
+
+    #[inline]
+    pub(super) fn is_owner_param_symbol(&self, owner: u32, param_symbol_raw: u32) -> bool {
+        self.for_owner(owner)
+            .any(|entry| entry.param_symbol.map(SymbolId::raw) == Some(param_symbol_raw))
+    }
+
+    #[inline]
+    pub(super) fn by_param_symbol(&self, symbol: SymbolId) -> Option<&GenericParamEntry> {
+        self.by_param_symbol_raw(symbol.raw())
+    }
+
+    #[inline]
+    pub(super) fn by_param_symbol_raw(&self, symbol_raw: u32) -> Option<&GenericParamEntry> {
+        let &index = self.by_symbol.get(symbol_raw)?;
+        self.entries.get(index)
+    }
+
+    #[inline]
+    pub(super) fn has_public_param(&self, owner: u32) -> bool {
+        self.for_owner(owner)
+            .any(|entry| entry.public_index.is_some())
+    }
+
+    #[inline]
+    pub(super) fn is_witness_at(&self, owner: u32, position: u32) -> bool {
+        self.for_owner(owner)
+            .any(|entry| entry.param_index == position && entry.public_index.is_none())
+    }
+
+    #[inline]
     pub(super) fn is_witness(&self, symbol: SymbolId) -> bool {
         self.witnesses
             .iter()
             .any(|&index| self.entries[index].param_symbol == Some(symbol))
+    }
+
+    #[inline]
+    pub(super) fn is_witness_or_synthetic(&self, symbol_raw: u32) -> bool {
+        self.witnesses.iter().any(|&index| {
+            let entry = &self.entries[index];
+            entry
+                .param_symbol
+                .is_some_and(|sym| sym.raw() == symbol_raw)
+                || ((entry
+                    .owner_symbol
+                    .wrapping_mul(1024)
+                    .wrapping_add(entry.param_index + 1)
+                    | 0x4000_0000)
+                    == symbol_raw)
+        })
+    }
+
+    #[inline]
+    pub(super) fn is_value_param_symbol(&self, symbol: SymbolId) -> bool {
+        self.value_params
+            .iter()
+            .any(|&index| self.entries[index].param_symbol == Some(symbol))
+    }
+
+    /// Returns the canonical parameter symbol for `(owner, param_index)`, backfilling
+    /// any unset entry with `symbol` and keeping `by_symbol` synchronized.
+    pub(super) fn backfill_param_symbol(
+        &mut self,
+        owner: u32,
+        param_index: u32,
+        symbol: SymbolId,
+    ) -> SymbolId {
+        let mut canonical = symbol;
+        let Some(indices) = self.by_owner.get(owner) else {
+            return canonical;
+        };
+        for &index in indices {
+            let entry = &mut self.entries[index];
+            if entry.param_index == param_index {
+                if let Some(existing) = entry.param_symbol {
+                    canonical = existing;
+                } else {
+                    entry.param_symbol = Some(symbol);
+                    self.by_symbol.insert(symbol.raw(), index);
+                }
+            }
+        }
+        canonical
     }
 }
 
@@ -420,7 +552,7 @@ fn substitute_arguments<T>(
 /// against `actual`.
 pub(super) fn infer_generic_bindings(
     pool: &mut TypePool,
-    generic_params: &[GenericParamEntry],
+    generic_params: &GenericParameters,
     owner_symbol: u32,
     formal: TypeId,
     actual: TypeId,
@@ -439,7 +571,7 @@ pub(super) fn infer_generic_bindings(
 
 fn infer_generic_bindings_bounded(
     pool: &mut TypePool,
-    generic_params: &[GenericParamEntry],
+    generic_params: &GenericParameters,
     owner_symbol: u32,
     formal: TypeId,
     actual: TypeId,
@@ -455,10 +587,7 @@ fn infer_generic_bindings_bounded(
     match formal_row.kind {
         TypeKind::GenericParam => {
             let param_sym = formal_row.data_first;
-            let belongs_to_owner = generic_params.iter().any(|entry| {
-                entry.owner_symbol == owner_symbol
-                    && entry.param_symbol.map(SymbolId::raw) == Some(param_sym)
-            });
+            let belongs_to_owner = generic_params.is_owner_param_symbol(owner_symbol, param_sym);
             if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == param_sym) {
                 bindings.push((param_sym, actual));
             }
@@ -499,10 +628,8 @@ fn infer_generic_bindings_bounded(
             if let FixedArrayExtent::ConstParameter { symbol_slot } = pool.array_extent(formal)
                 && let FixedArrayExtent::Literal(length) = pool.array_extent(actual)
             {
-                let belongs_to_owner = generic_params.iter().any(|entry| {
-                    entry.owner_symbol == owner_symbol
-                        && entry.param_symbol.map(SymbolId::raw) == Some(symbol_slot)
-                });
+                let belongs_to_owner =
+                    generic_params.is_owner_param_symbol(owner_symbol, symbol_slot);
                 if belongs_to_owner && !bindings.iter().any(|&(sym, _)| sym == symbol_slot) {
                     let extent_type = pool.intern_const_u64(length);
                     bindings.push((symbol_slot, extent_type));

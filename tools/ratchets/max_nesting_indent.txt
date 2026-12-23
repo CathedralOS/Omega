@@ -66,7 +66,6 @@
 88 source/subsystems/compiler/build/evaluation/host/requests/dependency_options.omg
 88 source/subsystems/compiler/build/evaluation/host/results/filesystem/file_result.omg
 72 source/subsystems/compiler/build/evaluation/host/results/programs/program_installation.omg
-68 source/subsystems/compiler/build/evaluation/result/bundled_record_codec.omg
 68 source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/prelude_sources.omg
 56 source/subsystems/compiler/build/inputs/build_execution/build-observations/completed_outputs.omg
 52 source/subsystems/compiler/build/inputs/build_execution/build-observations/observations.omg
@@ -339,10 +338,8 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/mul_div_model.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/range_and_shift.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/scalar/strength-reduce/analysis/shifted_word_and_flags.omg
-68 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/slot-analysis/slot_analysis.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/aarch64_bitops_pack.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/packed-inst-promotion/packed_inst_promotion.omg
-52 source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/vectors/vec256-promotion/vec256_promotion.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_bound_frame.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline/allocate_pipeline.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/cold-call-split/cold_call_split.omg
@@ -698,7 +695,6 @@
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 108 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/call_validation/call_validation.omg
 96 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation/provider_installation_and_bindings/provider_installation_and_bindings.omg
-56 source/subsystems/compiler/psi-to-code/verification/provider-admission/installation_and_bindings.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/task_stack_and_entries.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
 56 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/boundary.omg
@@ -1044,7 +1040,6 @@
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_contracts.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/entries/entry_targets_and_contracts/entry_shapes.omg
 52 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/authored_requests/authored_requests.omg
-76 source/subsystems/compiler/source-to-psi/driver/compile_product/policy/opaque_representations_and_root_grants/root_grants.omg
 60 source/subsystems/compiler/source-to-psi/driver/compile_product/providers/provider_declarations/provider_form_and_record.omg
 52 source/subsystems/compiler/source-to-psi/driver/core_store/interface_summary_store.omg
 60 source/subsystems/compiler/source-to-psi/driver/declaration_usage_and_native_exports/declaration_usage.omg
@@ -1066,7 +1061,6 @@
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/clauses/clauses.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings/machines_and_math_bindings.omg
-52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/types/references.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_classification/initializer_evaluation_and_dependencies.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_classification/scalar_and_literal_classification.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/constants/constants_normalization/custody/custody_reconciliation_and_payload.omg

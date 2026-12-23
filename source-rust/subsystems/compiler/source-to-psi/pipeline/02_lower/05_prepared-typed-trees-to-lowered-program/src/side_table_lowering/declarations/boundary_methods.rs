@@ -12,6 +12,31 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     request: Option<(SymbolId, BuildRequestOperation)>,
     description: Option<language_core::build_operations::BuildOperation>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
+    register_boundary_trait_method_with_owner(
+        context,
+        bootstrap_machine,
+        trait_name,
+        method_name,
+        sig_handle,
+        type_args,
+        request,
+        description,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    trait_name: &str,
+    method_name: &str,
+    sig_handle: syntax_trees::item::StateSignatureHandle,
+    type_args: &[u32],
+    request: Option<(SymbolId, BuildRequestOperation)>,
+    description: Option<language_core::build_operations::BuildOperation>,
+    owner_trait: Option<(syntax_trees::item::ItemHandle, bool)>,
+) -> Option<semantic_vocabulary::BoundaryMachineId> {
     use language_core::bundled_files::BuildCompanionFile;
     use terminal_check_tables::program::{
         BuildProtocolOperation, TerminalBuildFilesystemOperation as Filesystem,
@@ -174,18 +199,29 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     } else {
         None
     };
+    let resolved_owner: Option<(
+        syntax_trees::item::ItemHandle,
+        &syntax_trees::item::TraitDefinition,
+        Option<bool>,
+    )> = match owner_trait {
+        Some((handle, has_overloads)) => match context.syntax.items.item(handle) {
+            Item::Trait(trait_def) => Some((handle, trait_def, Some(has_overloads))),
+            _ => None,
+        },
+        None => context.syntax.root_item_handles().iter().find_map(|&item| {
+            let Item::Trait(trait_def) = context.syntax.items.item(item) else {
+                return None;
+            };
+            context
+                .syntax
+                .items
+                .state_signatures(trait_def.machines)
+                .contains(&sig_handle)
+                .then_some((item, trait_def, None))
+        }),
+    };
     let mut param_names: Vec<&str> = Vec::new();
-    if let Some(trait_def) = context.syntax.root_item_handles().iter().find_map(|&item| {
-        let Item::Trait(trait_def) = context.syntax.items.item(item) else {
-            return None;
-        };
-        context
-            .syntax
-            .items
-            .state_signatures(trait_def.machines)
-            .contains(&sig_handle)
-            .then_some(trait_def)
-    }) {
+    if let Some((_, trait_def, _)) = resolved_owner {
         param_names.extend(
             context
                 .syntax
@@ -268,16 +304,8 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         }
         file.logical_filename().ok()
     });
-    let overloaded_identity = context.syntax.root_item_handles().iter().find_map(|&item| {
-        let Item::Trait(trait_def) = context.syntax.items.item(item) else {
-            return None;
-        };
-        if !context
-            .syntax
-            .items
-            .state_signatures(trait_def.machines)
-            .contains(&sig_handle)
-        {
+    let overloaded_identity = resolved_owner.and_then(|(item, trait_def, known_overloads)| {
+        if known_overloads == Some(false) {
             return None;
         }
         let overload_count = context
