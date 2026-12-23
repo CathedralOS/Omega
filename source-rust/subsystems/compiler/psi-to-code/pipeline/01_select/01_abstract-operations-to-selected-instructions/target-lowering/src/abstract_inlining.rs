@@ -49,6 +49,79 @@ enum InlineMode {
     FullAcyclic,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct CalleeInlineFacts {
+    op_count: Option<usize>,
+    is_simd_or_bitop: Option<bool>,
+    sound: Option<bool>,
+}
+
+impl CalleeInlineFacts {
+    fn op_count(&mut self, callee: &AbstractFunction) -> usize {
+        *self
+            .op_count
+            .get_or_insert_with(|| function_op_count(callee))
+    }
+
+    fn is_simd_or_bitop(&mut self, callee: &AbstractFunction) -> bool {
+        *self
+            .is_simd_or_bitop
+            .get_or_insert_with(|| is_simd_or_bitop_function(callee))
+    }
+
+    fn within_budget(
+        &mut self,
+        callee: &AbstractFunction,
+        call_sites: usize,
+        mode: InlineMode,
+        caller_ops: usize,
+    ) -> bool {
+        let ops = self.op_count(callee);
+        let blocks = callee.blocks.len();
+        if caller_ops + ops > CALLER_MAX_OPS {
+            return false;
+        }
+        match mode {
+            InlineMode::Off => false,
+            InlineMode::SimdLeavesOnly => {
+                ops <= SIMD_LEAF_MAX_OPS
+                    && blocks <= SIMD_LEAF_MAX_BLOCKS
+                    && self.is_simd_or_bitop(callee)
+            }
+            InlineMode::FullAcyclic => {
+                if ops <= SIMD_LEAF_MAX_OPS
+                    && blocks <= SIMD_LEAF_MAX_BLOCKS
+                    && self.is_simd_or_bitop(callee)
+                {
+                    return true;
+                }
+                if blocks == 1 && ops <= TINY_WRAPPER_MAX_OPS {
+                    return true;
+                }
+                if call_sites <= 1
+                    && ops <= SINGLE_SITE_CALLEE_MAX_OPS
+                    && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS
+                {
+                    return true;
+                }
+                ops <= GENERAL_CALLEE_MAX_OPS && blocks <= GENERAL_CALLEE_MAX_BLOCKS
+            }
+        }
+    }
+
+    fn is_sound(
+        &mut self,
+        callee: &AbstractFunction,
+        lowering_facts: &AdmittedLoweringFacts,
+        excluded_machines: &DenseIdMap<MachineId, ()>,
+    ) -> bool {
+        *self.sound.get_or_insert_with(|| {
+            !excluded_machines.contains_key(&callee.machine)
+                && callee_is_sound_to_inline(callee, lowering_facts)
+        })
+    }
+}
+
 pub(crate) fn inline_acyclic_calls(
     plan: &mut AbstractOperationPlan,
     unit: &mut PsiOptimizationUnit,
@@ -70,6 +143,23 @@ pub(crate) fn inline_acyclic_calls(
     let mut machine_index: DenseIdMap<MachineId, usize> = DenseIdMap::new();
     for (index, function) in plan.functions.iter().enumerate() {
         machine_index.insert(function.machine, index);
+    }
+
+    // Index crypto-round and installed-interrupt machines once so callee
+    // soundness checks stay O(1) instead of rescanning the full module per site.
+    let mut excluded_machines: DenseIdMap<MachineId, ()> = DenseIdMap::new();
+    for machine in &lowering_facts.module().machines {
+        if machine
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.crypto_round)
+            .is_some()
+        {
+            excluded_machines.insert(machine.id, ());
+        }
+    }
+    for entry in lowering_facts.installed_interrupts().entries() {
+        excluded_machines.insert(entry.machine, ());
     }
 
     // Build direct call graph and per-callee call-site counts.
@@ -95,6 +185,8 @@ pub(crate) fn inline_acyclic_calls(
     let bottom_up_order: Vec<usize> = sccs.into_iter().flatten().collect();
 
     let structural_types = plan.structural_types.as_slice();
+    let mut callee_facts: Vec<CalleeInlineFacts> =
+        vec![CalleeInlineFacts::default(); machine_count];
     let mut modified_machines: Vec<MachineId> = Vec::new();
 
     for caller_idx in bottom_up_order {
@@ -102,13 +194,14 @@ pub(crate) fn inline_acyclic_calls(
         if lowering_facts.assembly_call_plan(caller_machine).is_some() {
             continue;
         }
-        let mut caller_ops = function_op_count(&plan.functions[caller_idx]);
+        let mut caller_ops = callee_facts[caller_idx].op_count(&plan.functions[caller_idx]);
         if caller_ops > CALLER_MAX_OPS {
             continue;
         }
 
         let mut changed = false;
         let mut guard_rounds = 0usize;
+        let caller_has_probe = function_has_cpu_feature_probe(&plan.functions[caller_idx]);
         loop {
             guard_rounds += 1;
             if guard_rounds > 256 || caller_ops > CALLER_MAX_OPS {
@@ -117,9 +210,12 @@ pub(crate) fn inline_acyclic_calls(
             let next_site = find_next_inline_site(
                 &plan.functions,
                 caller_idx,
+                caller_has_probe,
                 &machine_index,
                 &is_cyclic,
                 &call_site_counts,
+                &mut callee_facts,
+                &excluded_machines,
                 lowering_facts,
                 structural_types,
                 mode,
@@ -154,6 +250,7 @@ pub(crate) fn inline_acyclic_calls(
             }
             caller_mut.inlined_origins.sort_and_dedup();
             caller_mut.place_facts = compute_function_place_facts(caller_mut, structural_types);
+            callee_facts[caller_idx] = CalleeInlineFacts::default();
             modified_machines.push(caller_machine);
         }
     }
@@ -502,16 +599,6 @@ fn callee_is_sound_to_inline(
     if lowering_facts.assembly_call_plan(callee.machine).is_some() {
         return false;
     }
-    if lowering_facts.module().machines.iter().any(|machine| {
-        machine.id == callee.machine
-            && machine
-                .declaration
-                .as_ref()
-                .and_then(|declaration| declaration.crypto_round)
-                .is_some()
-    }) {
-        return false;
-    }
     if !callee.entry_claims.is_empty() || !callee.block_entry_claims.is_empty() {
         return false;
     }
@@ -519,14 +606,6 @@ fn callee_is_sound_to_inline(
         return false;
     }
     if function_has_cpu_feature_probe(callee) {
-        return false;
-    }
-    if lowering_facts
-        .installed_interrupts()
-        .entries()
-        .iter()
-        .any(|entry| entry.machine == callee.machine)
-    {
         return false;
     }
     for block in &callee.blocks {
@@ -752,56 +831,23 @@ fn callee_is_sound_to_inline(
     true
 }
 
-fn callee_within_budget(
-    callee: &AbstractFunction,
-    call_sites: usize,
-    mode: InlineMode,
-    caller_ops: usize,
-) -> bool {
-    let ops = function_op_count(callee);
-    let blocks = callee.blocks.len();
-    if caller_ops + ops > CALLER_MAX_OPS {
-        return false;
-    }
-    let is_simd = is_simd_or_bitop_function(callee);
-    match mode {
-        InlineMode::Off => false,
-        InlineMode::SimdLeavesOnly => {
-            is_simd && ops <= SIMD_LEAF_MAX_OPS && blocks <= SIMD_LEAF_MAX_BLOCKS
-        }
-        InlineMode::FullAcyclic => {
-            if is_simd && ops <= SIMD_LEAF_MAX_OPS && blocks <= SIMD_LEAF_MAX_BLOCKS {
-                return true;
-            }
-            if blocks == 1 && ops <= TINY_WRAPPER_MAX_OPS {
-                return true;
-            }
-            if call_sites <= 1
-                && ops <= SINGLE_SITE_CALLEE_MAX_OPS
-                && blocks <= SINGLE_SITE_CALLEE_MAX_BLOCKS
-            {
-                return true;
-            }
-            ops <= GENERAL_CALLEE_MAX_OPS && blocks <= GENERAL_CALLEE_MAX_BLOCKS
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn find_next_inline_site(
     functions: &[AbstractFunction],
     caller_idx: usize,
+    caller_has_probe: bool,
     machine_index: &DenseIdMap<MachineId, usize>,
     is_cyclic: &[bool],
     call_site_counts: &[usize],
+    callee_facts: &mut [CalleeInlineFacts],
+    excluded_machines: &DenseIdMap<MachineId, ()>,
     lowering_facts: &AdmittedLoweringFacts,
     structural_types: &[StructuralTypeDeclaration],
     mode: InlineMode,
     caller_ops: usize,
 ) -> Option<(usize, usize, usize)> {
     let caller = &functions[caller_idx];
-    let caller_has_probe = function_has_cpu_feature_probe(caller);
-    let caller_roots = collect_caller_window_roots(caller);
+    let mut caller_roots: Option<DenseIdMap<PlaceId, StructuralWindowRoot>> = None;
     for (block_idx, block) in caller.blocks.iter().enumerate() {
         for (op_idx, operation) in block.operations.iter().enumerate() {
             #[allow(
@@ -849,7 +895,8 @@ fn find_next_inline_site(
                 continue;
             }
             let callee = &functions[callee_idx];
-            if caller_has_probe && !is_simd_or_bitop_function(callee) {
+            let facts = &mut callee_facts[callee_idx];
+            if caller_has_probe && !facts.is_simd_or_bitop(callee) {
                 continue;
             }
             if scalar_args.len() != callee.parameters.len()
@@ -857,17 +904,18 @@ fn find_next_inline_site(
             {
                 continue;
             }
-            if !callee_within_budget(callee, call_site_counts[callee_idx], mode, caller_ops) {
+            if !facts.within_budget(callee, call_site_counts[callee_idx], mode, caller_ops) {
                 continue;
             }
-            if !callee_is_sound_to_inline(callee, lowering_facts) {
+            if !facts.is_sound(callee, lowering_facts, excluded_machines) {
                 continue;
             }
+            let roots = caller_roots.get_or_insert_with(|| collect_caller_window_roots(caller));
             if !call_site_arguments_compatible(
                 callee,
                 structural_args,
                 call_result_multiplicity,
-                &caller_roots,
+                roots,
                 structural_types,
             ) {
                 continue;
