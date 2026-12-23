@@ -399,15 +399,15 @@ fn is_trivially_satisfiable_branch(
                     && proposition.any_value_id(|value| value == target)
             })
     };
-    let condition_value = match seed_proposition {
+    let (condition_value, expected_bool) = match seed_proposition {
         Proposition::Equal(
             semantic_vocabulary::ScalarTerm::Value { id, .. },
-            semantic_vocabulary::ScalarTerm::Boolean(_),
+            semantic_vocabulary::ScalarTerm::Boolean(expected),
         )
         | Proposition::Equal(
-            semantic_vocabulary::ScalarTerm::Boolean(_),
+            semantic_vocabulary::ScalarTerm::Boolean(expected),
             semantic_vocabulary::ScalarTerm::Value { id, .. },
-        ) => *id,
+        ) => (*id, *expected),
         Proposition::Equal(
             semantic_vocabulary::ScalarTerm::Value {
                 id,
@@ -555,8 +555,9 @@ fn is_trivially_satisfiable_branch(
             }
             _ => false,
         },
-        ScalarTerm::IntegerLessThan { left, right, .. }
-        | ScalarTerm::IntegerLessOrEqual { left, right, .. } => {
+        op @ (ScalarTerm::IntegerLessThan { left, right, .. }
+        | ScalarTerm::IntegerLessOrEqual { left, right, .. }) => {
+            let strict = matches!(op, ScalarTerm::IntegerLessThan { .. });
             match (left.as_ref(), right.as_ref()) {
                 (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
                     *left_id != *right_id
@@ -564,6 +565,68 @@ fn is_trivially_satisfiable_branch(
                         && *right_id != condition_value
                         && is_unconstrained(*left_id)
                         && is_unconstrained(*right_id)
+                }
+                (
+                    ScalarTerm::Value {
+                        id: operand_id,
+                        scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+                    },
+                    ScalarTerm::Integer {
+                        scalar_type: literal_type,
+                        value: literal,
+                    },
+                ) if value_type == literal_type
+                    && *operand_id != condition_value
+                    && is_unconstrained(*operand_id) =>
+                {
+                    let (Some(min), Some(max)) =
+                        (value_type.minimum_value(), value_type.maximum_value())
+                    else {
+                        return false;
+                    };
+                    let (Some(cmp_min), Some(cmp_max)) = (
+                        value_type.compare(*literal, min),
+                        value_type.compare(*literal, max),
+                    ) else {
+                        return false;
+                    };
+                    match (strict, expected_bool) {
+                        (true, true) => cmp_min == std::cmp::Ordering::Greater,
+                        (true, false) => cmp_max != std::cmp::Ordering::Greater,
+                        (false, true) => cmp_min != std::cmp::Ordering::Less,
+                        (false, false) => cmp_max == std::cmp::Ordering::Less,
+                    }
+                }
+                (
+                    ScalarTerm::Integer {
+                        scalar_type: literal_type,
+                        value: literal,
+                    },
+                    ScalarTerm::Value {
+                        id: operand_id,
+                        scalar_type: semantic_vocabulary::ScalarType::Integer(value_type),
+                    },
+                ) if value_type == literal_type
+                    && *operand_id != condition_value
+                    && is_unconstrained(*operand_id) =>
+                {
+                    let (Some(min), Some(max)) =
+                        (value_type.minimum_value(), value_type.maximum_value())
+                    else {
+                        return false;
+                    };
+                    let (Some(cmp_min), Some(cmp_max)) = (
+                        value_type.compare(*literal, min),
+                        value_type.compare(*literal, max),
+                    ) else {
+                        return false;
+                    };
+                    match (strict, expected_bool) {
+                        (true, true) => cmp_max == std::cmp::Ordering::Less,
+                        (true, false) => cmp_min != std::cmp::Ordering::Less,
+                        (false, true) => cmp_max != std::cmp::Ordering::Greater,
+                        (false, false) => cmp_min == std::cmp::Ordering::Greater,
+                    }
                 }
                 _ => false,
             }
