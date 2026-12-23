@@ -46,53 +46,6 @@ pub(crate) fn install(
     Option<terminal_semantics::ReusableModuleAnalyses>,
     Vec<(MachineId, semantic_vocabulary::OperationId, u32, u32)>,
 )> {
-    let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-    let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
-    let defaults = if parallel && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        module
-            .machines
-            .par_iter()
-            .enumerate()
-            .with_max_len(1)
-            .map(|(slot, machine)| {
-                if is_finished(slot) {
-                    return Ok(None);
-                }
-                let required = build_defaults(module, machine, &type_index)?;
-                let needs_borrowed = required.needs_borrowed_storage();
-                let has_borrowed_read = required.has_borrowed_read_source();
-                Ok(Some((required, needs_borrowed, has_borrowed_read)))
-            })
-            .collect::<Checked<Vec<_>>>()?
-    } else {
-        module
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(slot, machine)| {
-                if is_finished(slot) {
-                    return Ok(None);
-                }
-                let required = build_defaults(module, machine, &type_index)?;
-                let needs_borrowed = required.needs_borrowed_storage();
-                let has_borrowed_read = required.has_borrowed_read_source();
-                Ok(Some((required, needs_borrowed, has_borrowed_read)))
-            })
-            .collect::<Checked<Vec<_>>>()?
-    };
-    let roots = module
-        .machines
-        .iter()
-        .zip(&defaults)
-        .filter(|(_, entry)| {
-            entry
-                .as_ref()
-                .is_some_and(|(_, needs_borrowed, has_borrowed_read)| {
-                    *needs_borrowed || *has_borrowed_read
-                })
-        })
-        .map(|(machine, _)| machine.id);
     let no_graph = |error: terminal_semantics::descriptor_results::DescriptorGraphError| {
         if matches!(
             error,
@@ -116,17 +69,66 @@ pub(crate) fn install(
         refused.detail = format!("{}: {}", refused.detail, error.in_module(module));
         refused
     };
-    // This pass edits no machine, so one bundle serves every analysis. Each
-    // machine replays from its own analysis over the bundle's rows, and every
-    // analysis takes the callee summaries another one already completed.
+    // Rebind the warm `ModuleAnalyses` bundle first so `default_obligations`
+    // reuses its pre-built `StructuralTypeIndex` and `type_defaults` instead
+    // of rebuilding them on every pass. This pass edits no machine, so one
+    // bundle serves every analysis.
     let analyses = match carried {
         Some(reusable) => ModuleAnalyses::from_reusable(module, reusable, dirty),
         None => ModuleAnalyses::new(module),
     }
     .map_err(no_graph)?
     .with_nominal_calls(nominal_calls);
+    let type_index = analyses.types();
+    let is_finished = |slot: usize| finished_slots.get(slot).copied().unwrap_or(false);
+    let defaults = if parallel && module.machines.len() >= 2 {
+        use worker_budget::prelude::*;
+        module
+            .machines
+            .par_iter()
+            .enumerate()
+            .with_max_len(1)
+            .map(|(slot, machine)| {
+                if is_finished(slot) {
+                    return Ok(None);
+                }
+                let required = build_defaults(module, machine, type_index)?;
+                let needs_borrowed = required.needs_borrowed_storage();
+                let has_borrowed_read = required.has_borrowed_read_source();
+                Ok(Some((required, needs_borrowed, has_borrowed_read)))
+            })
+            .collect::<Checked<Vec<_>>>()?
+    } else {
+        module
+            .machines
+            .iter()
+            .enumerate()
+            .map(|(slot, machine)| {
+                if is_finished(slot) {
+                    return Ok(None);
+                }
+                let required = build_defaults(module, machine, type_index)?;
+                let needs_borrowed = required.needs_borrowed_storage();
+                let has_borrowed_read = required.has_borrowed_read_source();
+                Ok(Some((required, needs_borrowed, has_borrowed_read)))
+            })
+            .collect::<Checked<Vec<_>>>()?
+    };
+    let roots: Vec<MachineId> = module
+        .machines
+        .iter()
+        .zip(&defaults)
+        .filter(|(_, entry)| {
+            entry
+                .as_ref()
+                .is_some_and(|(_, needs_borrowed, has_borrowed_read)| {
+                    *needs_borrowed || *has_borrowed_read
+                })
+        })
+        .map(|(machine, _)| machine.id)
+        .collect();
     let graph = analyses
-        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots)
+        .descriptor_closure(DescriptorSlotKind::BorrowedStorage, roots.iter().copied())
         .map_err(no_graph)?;
     let install_machine =
         |machine: &terminal_psi::TerminalMachine,

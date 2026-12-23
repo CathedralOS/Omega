@@ -343,6 +343,8 @@ pub(crate) fn scan_unit_bitmask_into(
 #[derive(Clone, Copy)]
 pub(super) enum NonTriviaScan {
     SplitRadix,
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    Neon,
     #[cfg(target_arch = "x86_64")]
     X86(simd::X86SimdTier),
 }
@@ -358,8 +360,15 @@ pub fn index_unit_non_trivia_bitmask_reusing<'source>(
     } else {
         NonTriviaScan::X86(simd::resolve_x86_simd_tier())
     };
-    #[cfg(not(target_arch = "x86_64"))]
-    let scan = NonTriviaScan::SplitRadix;
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let scan = NonTriviaScan::Neon;
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_endian = "little"),
+        target_arch = "x86_64"
+    )))]
+    let scan = compile_error!(
+        "source-lexer requires aarch64 (NEON) or x86_64 SIMD; silent scalar fallbacks are forbidden"
+    );
     index_unit_non_trivia_bitmask_with_scan(source, scan, scratch)
 }
 
@@ -387,6 +396,10 @@ pub(super) fn index_unit_non_trivia_bitmask_with_scan<'source>(
     }
     let accelerated = match scan {
         NonTriviaScan::SplitRadix => None,
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        NonTriviaScan::Neon => {
+            scan_bitmask_and_non_trivia_into_buf_with_tier(source, starts_masks, non_trivia_masks)?
+        }
         #[cfg(target_arch = "x86_64")]
         NonTriviaScan::X86(tier) => scan_bitmask_and_non_trivia_into_buf_with_tier(
             source,
@@ -949,10 +962,13 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    all(target_arch = "aarch64", target_endian = "little"),
+    target_arch = "x86_64"
+))]
 fn scan_bitmask_and_non_trivia_into_buf_with_tier(
     source: &str,
-    x86_tier: simd::X86SimdTier,
+    #[cfg(target_arch = "x86_64")] x86_tier: simd::X86SimdTier,
     starts_masks: &mut Vec<u64>,
     non_trivia_masks: &mut Vec<u64>,
 ) -> Result<Option<(usize, usize)>, LexError> {
@@ -982,6 +998,15 @@ fn scan_bitmask_and_non_trivia_into_buf_with_tier(
         }
 
         if pending_end <= state.chunk_idx * 64 {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            let split_radix = simd::scan_fast_run_aarch64_with_non_trivia(
+                source,
+                full_chunks,
+                starts_masks,
+                non_trivia_masks,
+                &mut state,
+            );
+            #[cfg(target_arch = "x86_64")]
             let split_radix = simd::scan_run_x86_64_with_non_trivia(
                 x86_tier,
                 source,

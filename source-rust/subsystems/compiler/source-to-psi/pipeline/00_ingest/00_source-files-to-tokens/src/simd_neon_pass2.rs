@@ -372,9 +372,10 @@ unsafe fn gather_4_dispatch(
 /// and special fixup masks.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn classify_block_neon_16_leaf(
+unsafe fn classify_block_neon_16_leaf<const HAS_ENDS: bool>(
     bytes_ptr: *const u8,
     starts_ptr: *const u32,
+    ends_ptr: *const u32,
     kinds_ptr: *mut u8,
     block_start: usize,
     group_count: usize,
@@ -391,6 +392,11 @@ unsafe fn classify_block_neon_16_leaf(
         let mask_7 = vdupq_n_u8(7);
 
         let mut sp = starts_ptr.add(block_start);
+        let mut ep = if HAS_ENDS {
+            ends_ptr.add(block_start)
+        } else {
+            std::ptr::null()
+        };
         let mut kp = kinds_ptr.add(block_start);
         let mut group_index = 0usize;
 
@@ -399,12 +405,28 @@ unsafe fn classify_block_neon_16_leaf(
             let s1 = vld1q_u32(sp.add(4));
             let s2 = vld1q_u32(sp.add(8));
             let s3 = vld1q_u32(sp.add(12));
-            let s4 = vdupq_n_u32(*sp.add(16));
 
-            let len0 = vsubq_u32(vextq_u32::<1>(s0, s1), s0);
-            let len1 = vsubq_u32(vextq_u32::<1>(s1, s2), s1);
-            let len2 = vsubq_u32(vextq_u32::<1>(s2, s3), s2);
-            let len3 = vsubq_u32(vextq_u32::<1>(s3, s4), s3);
+            let (len0, len1, len2, len3) = if HAS_ENDS {
+                let e0 = vld1q_u32(ep);
+                let e1 = vld1q_u32(ep.add(4));
+                let e2 = vld1q_u32(ep.add(8));
+                let e3 = vld1q_u32(ep.add(12));
+                ep = ep.add(16);
+                (
+                    vsubq_u32(e0, s0),
+                    vsubq_u32(e1, s1),
+                    vsubq_u32(e2, s2),
+                    vsubq_u32(e3, s3),
+                )
+            } else {
+                let s4 = vdupq_n_u32(*sp.add(16));
+                (
+                    vsubq_u32(vextq_u32::<1>(s0, s1), s0),
+                    vsubq_u32(vextq_u32::<1>(s1, s2), s1),
+                    vsubq_u32(vextq_u32::<1>(s2, s3), s2),
+                    vsubq_u32(vextq_u32::<1>(s3, s4), s3),
+                )
+            };
 
             let v0 = gather_4_dispatch(bytes_ptr, table_ptr, sp);
             let v1 = gather_4_dispatch(bytes_ptr, table_ptr, sp.add(4));
@@ -465,9 +487,142 @@ unsafe fn classify_block_neon_16_leaf(
 ///
 /// # Safety
 /// - `starts.len() > token_count`.
+#[inline(always)]
+unsafe fn find_next_boundary_u32(
+    starts_masks_ptr: *const u64,
+    mask_count: usize,
+    mut chunk_idx: usize,
+    source_len: usize,
+) -> u32 {
+    unsafe {
+        while chunk_idx < mask_count {
+            let mask = *starts_masks_ptr.add(chunk_idx);
+            if mask != 0 {
+                return ((chunk_idx << 6) + mask.trailing_zeros() as usize).min(source_len) as u32;
+            }
+            chunk_idx += 1;
+        }
+        source_len as u32
+    }
+}
+
+/// Fused AArch64 Pass 2a compaction of `non_trivia_masks` into `starts` (plus trailing
+/// `source_len` sentinel) and exact exclusive token ends into `ends`, followed by NEON
+/// Pass 2b 16-wide token kind classification.
+///
+/// # Safety
+/// - NEON is mandatory on AArch64.
+/// - `starts_masks` and `non_trivia_masks` must have matching lengths covering `bytes.len()`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn compact_and_fill_non_trivia_with_ends_neon(
+    bytes: &[u8],
+    starts_masks: &[u64],
+    non_trivia_masks: &[u64],
+    non_trivia_count: usize,
+    starts: &mut Vec<u32>,
+    ends: &mut Vec<u32>,
+    kinds: &mut Vec<u8>,
+    resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
+    resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
+) -> usize {
+    let source_len = bytes.len();
+    starts.clear();
+    ends.clear();
+    starts.reserve(non_trivia_count + 1);
+    ends.reserve(non_trivia_count);
+    if non_trivia_count == 0 {
+        starts.push(source_len as u32);
+        kinds.clear();
+        kinds.reserve(8);
+        return 0;
+    }
+
+    let mask_count = non_trivia_masks.len().min(starts_masks.len());
+    unsafe {
+        let starts_masks_ptr = starts_masks.as_ptr();
+        let nt_masks_ptr = non_trivia_masks.as_ptr();
+        let mut starts_out = starts.as_mut_ptr();
+        let mut ends_out = ends.as_mut_ptr();
+
+        let mut chunk_idx = 0usize;
+        while chunk_idx < mask_count {
+            let nt_mask = *nt_masks_ptr.add(chunk_idx);
+            if nt_mask != 0 {
+                let s_mask = *starts_masks_ptr.add(chunk_idx);
+                let chunk_base = (chunk_idx << 6) as u32;
+                // Peel the highest set bit so every earlier bit has a guaranteed subsequent
+                // boundary inside `s_mask` (zero branch in the inner loop).
+                let last_bit = 63 - nt_mask.leading_zeros() as usize;
+                let mut rem = nt_mask ^ (1u64 << last_bit);
+                while rem != 0 {
+                    let bit = rem.trailing_zeros() as usize;
+                    rem &= rem - 1;
+                    let start = chunk_base + bit as u32;
+                    let after = (s_mask >> bit) >> 1;
+                    *starts_out = start;
+                    *ends_out = start + 1 + after.trailing_zeros();
+                    starts_out = starts_out.add(1);
+                    ends_out = ends_out.add(1);
+                }
+                let last_start = chunk_base + last_bit as u32;
+                let last_after = (s_mask >> last_bit) >> 1;
+                let last_end = if last_after != 0 {
+                    last_start + 1 + last_after.trailing_zeros()
+                } else {
+                    find_next_boundary_u32(starts_masks_ptr, mask_count, chunk_idx + 1, source_len)
+                };
+                *starts_out = last_start;
+                *ends_out = last_end;
+                starts_out = starts_out.add(1);
+                ends_out = ends_out.add(1);
+            }
+            chunk_idx += 1;
+        }
+
+        let written = starts_out.offset_from(starts.as_mut_ptr()) as usize;
+        debug_assert_eq!(written, non_trivia_count);
+        *starts_out = source_len as u32;
+        starts.set_len(written + 1);
+        ends.set_len(written);
+
+        fill_kinds_neon_inner::<true>(
+            bytes,
+            starts,
+            ends.as_ptr(),
+            written,
+            kinds,
+            resolve_fast,
+            resolve_special,
+        )
+    }
+}
+
 pub(crate) unsafe fn fill_kinds_neon(
     bytes: &[u8],
     starts: &[u32],
+    token_count: usize,
+    kinds: &mut Vec<u8>,
+    resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
+    resolve_special: impl FnMut(usize, usize, usize, u8) -> u8,
+) -> usize {
+    unsafe {
+        fill_kinds_neon_inner::<false>(
+            bytes,
+            starts,
+            std::ptr::null(),
+            token_count,
+            kinds,
+            resolve_fast,
+            resolve_special,
+        )
+    }
+}
+
+#[inline(always)]
+unsafe fn fill_kinds_neon_inner<const HAS_ENDS: bool>(
+    bytes: &[u8],
+    starts: &[u32],
+    ends_ptr: *const u32,
     token_count: usize,
     kinds: &mut Vec<u8>,
     resolve_fast: impl Fn(u64, usize, usize, u8) -> u8,
@@ -514,9 +669,10 @@ pub(crate) unsafe fn fill_kinds_neon(
                 pad += 1;
             }
 
-            classify_block_neon_16_leaf(
+            classify_block_neon_16_leaf::<HAS_ENDS>(
                 bytes_ptr,
                 starts_ptr,
+                ends_ptr,
                 kinds_ptr,
                 block_start,
                 group_count,
@@ -540,9 +696,17 @@ pub(crate) unsafe fn fill_kinds_neon(
                             let t0 = word_base + i0;
                             let t1 = word_base + i1;
                             let s0 = *starts_ptr.add(t0) as usize;
-                            let e0 = *starts_ptr.add(t0 + 1) as usize;
+                            let e0 = if HAS_ENDS {
+                                *ends_ptr.add(t0)
+                            } else {
+                                *starts_ptr.add(t0 + 1)
+                            } as usize;
                             let s1 = *starts_ptr.add(t1) as usize;
-                            let e1 = *starts_ptr.add(t1 + 1) as usize;
+                            let e1 = if HAS_ENDS {
+                                *ends_ptr.add(t1)
+                            } else {
+                                *starts_ptr.add(t1 + 1)
+                            } as usize;
                             let w0 =
                                 std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>()).to_le();
                             let w1 =
@@ -555,7 +719,11 @@ pub(crate) unsafe fn fill_kinds_neon(
                             bits = 0;
                             let t0 = word_base + i0;
                             let s0 = *starts_ptr.add(t0) as usize;
-                            let e0 = *starts_ptr.add(t0 + 1) as usize;
+                            let e0 = if HAS_ENDS {
+                                *ends_ptr.add(t0)
+                            } else {
+                                *starts_ptr.add(t0 + 1)
+                            } as usize;
                             let w0 =
                                 std::ptr::read_unaligned(bytes_ptr.add(s0).cast::<u64>()).to_le();
                             *kinds_ptr.add(t0) =
@@ -578,7 +746,11 @@ pub(crate) unsafe fn fill_kinds_neon(
                         bits &= bits - 1;
                         let tok_idx = word_base + local_idx;
                         let s = *starts_ptr.add(tok_idx) as usize;
-                        let e = *starts_ptr.add(tok_idx + 1) as usize;
+                        let e = if HAS_ENDS {
+                            *ends_ptr.add(tok_idx)
+                        } else {
+                            *starts_ptr.add(tok_idx + 1)
+                        } as usize;
                         let first = *bytes_ptr.add(s);
                         *kinds_ptr.add(tok_idx) = resolve_special_fast(
                             bytes_ptr,
@@ -600,7 +772,11 @@ pub(crate) unsafe fn fill_kinds_neon(
         let mut token_index = block_start;
         while token_index < fast_count {
             let start = *starts_ptr.add(token_index) as usize;
-            let end = *starts_ptr.add(token_index + 1) as usize;
+            let end = if HAS_ENDS {
+                *ends_ptr.add(token_index)
+            } else {
+                *starts_ptr.add(token_index + 1)
+            } as usize;
             let width = end - start;
             let first = *bytes_ptr.add(start);
             let entry = *table_ptr.add(first as usize);

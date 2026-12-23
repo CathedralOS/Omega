@@ -83,17 +83,19 @@ fn derive_write_frames(
     unreadable: &dyn Fn(DescriptorGraphError) -> Result<(), WriteFrameError>,
 ) -> Result<IdTable<MachineId, terminal_psi::PublishedWriteFrame>, WriteFrameError> {
     let mut frames = IdTable::default();
-    let mut any_included = false;
-    for machine in &module.machines {
+    let mut included_slots = Vec::new();
+    for (slot, machine) in module.machines.iter().enumerate() {
         if frames.push(None) != machine.id {
             return Err(WriteFrameError::at(
                 machine.id,
                 "write-frame machines are not at their declared positions",
             ));
         }
-        any_included |= include(machine);
+        if include(machine) {
+            included_slots.push(slot);
+        }
     }
-    if !any_included {
+    if included_slots.is_empty() {
         return Ok(frames);
     }
     let can_reuse_shared_rows = analyses.is_some_and(|analyses| {
@@ -103,7 +105,11 @@ fn derive_write_frames(
     });
     let shared_rows = if can_reuse_shared_rows {
         let analyses = analyses.expect("shared-row guard checked analyses");
-        Some(analyses.borrowed_storage_write_frame_rows(unreadable)?)
+        if included_slots.len() < module.machines.len() {
+            Some(analyses.borrowed_storage_write_frame_rows_for(&included_slots, unreadable)?)
+        } else {
+            Some(analyses.borrowed_storage_write_frame_rows(unreadable)?)
+        }
     } else {
         None
     };

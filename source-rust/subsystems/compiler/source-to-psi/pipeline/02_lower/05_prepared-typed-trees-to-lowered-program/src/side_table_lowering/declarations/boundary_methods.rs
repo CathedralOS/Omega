@@ -35,7 +35,11 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
     type_args: &[u32],
     request: Option<(SymbolId, BuildRequestOperation)>,
     description: Option<language_core::build_operations::BuildOperation>,
-    owner_trait: Option<(syntax_trees::item::ItemHandle, bool)>,
+    owner_trait: Option<(
+        syntax_trees::item::ItemHandle,
+        bool,
+        Option<Option<terminal_check_tables::program::BuildProtocolOperation>>,
+    )>,
 ) -> Option<semantic_vocabulary::BoundaryMachineId> {
     use language_core::bundled_files::BuildCompanionFile;
     use terminal_check_tables::program::{
@@ -199,12 +203,13 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
     } else {
         None
     };
+    let known_installed_protocol = owner_trait.and_then(|(_, _, protocol)| protocol);
     let resolved_owner: Option<(
         syntax_trees::item::ItemHandle,
         &syntax_trees::item::TraitDefinition,
         Option<bool>,
     )> = match owner_trait {
-        Some((handle, has_overloads)) => match context.syntax.items.item(handle) {
+        Some((handle, has_overloads, _)) => match context.syntax.items.item(handle) {
             Item::Trait(trait_def) => Some((handle, trait_def, Some(has_overloads))),
             _ => None,
         },
@@ -385,9 +390,8 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
             .declaration
             .state
             .clone_from(entry);
-    } else if let Some(sources) = context.sources
-        && let Ok(nominal) = nominal_source(
-            sources,
+    } else if context.sources.is_some()
+        && let Ok(nominal) = context.nominal_source(
             source,
             &format!("{trait_name}::{method_name}"),
             bootstrap_machine,
@@ -406,16 +410,25 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method_with_owner(
             .boundary_display_names
             .push((boundary_id, display_name));
     }
-    if context
-        .resolved
-        .build_prelude_members
-        .iter()
-        .any(|&(handle, _)| handle == sig_handle)
-        && let Some(operation) = terminal_check_tables::program::BuildProtocolOperation::installed(
-            trait_name,
-            method_name,
-        )
-    {
+    let installed_protocol = match known_installed_protocol {
+        Some(protocol) => protocol,
+        None => {
+            if context
+                .resolved
+                .build_prelude_members
+                .iter()
+                .any(|&(handle, _)| handle == sig_handle)
+            {
+                terminal_check_tables::program::BuildProtocolOperation::installed(
+                    trait_name,
+                    method_name,
+                )
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(operation) = installed_protocol {
         context.build_protocols.push((boundary_id, operation));
     } else if let Some(operation) = filesystem {
         context

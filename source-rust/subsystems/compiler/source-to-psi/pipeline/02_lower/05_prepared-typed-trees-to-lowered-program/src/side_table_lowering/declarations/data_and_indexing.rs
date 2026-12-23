@@ -192,7 +192,9 @@ pub(in super::super) fn index_item_tree(
                 .dense_index
                 .item_index(item_handle)
                 .expect("indexed syntax item");
-            context.enclosing_parameters[slot] = enclosing;
+            if let Some(span) = enclosing {
+                context.enclosing_parameters.insert(slot, span);
+            }
             if in_conformance_member {
                 nested_in_conformance.push(item_handle);
             }
@@ -327,8 +329,8 @@ pub(in crate::side_table_lowering) fn needs_static_arguments(
 pub(in crate::side_table_lowering) struct NominalSource {
     pub(in crate::side_table_lowering) crypto_round: Option<terminal_psi::CheckedCryptoRound>,
     pub(in crate::side_table_lowering) package: Option<semantic_vocabulary::PackageKeyIdentity>, // None for toolchain sources.
-    owner: String, // Encoded `OwnerForm::Package` or `OwnerForm::ToolchainSource` atom.
-    pub(in crate::side_table_lowering) path: String, // `<logical_filename>::<declaration_name>`.
+    pub(in crate::side_table_lowering) owner: String, // Encoded `OwnerForm::Package` or `OwnerForm::ToolchainSource` atom.
+    pub(in crate::side_table_lowering) path: String,  // `<logical_filename>::<declaration_name>`.
 }
 
 impl NominalSource {
@@ -361,12 +363,15 @@ impl NominalSource {
     }
 }
 
-pub(in crate::side_table_lowering) fn nominal_source(
+pub(in crate::side_table_lowering) fn resolve_nominal_source_owner(
     sources: &source_symbol_table::source_inputs::SourceMap,
     source: source_text::SourceId,
-    name: &str,
     machine: MachineId,
-) -> Checked<NominalSource> {
+) -> Checked<(
+    Option<semantic_vocabulary::PackageKeyIdentity>,
+    String,
+    String,
+)> {
     use application_identity::type_identity::{encoding::byte_atom, vocabulary::OwnerForm};
     let missing = || {
         refuse(
@@ -409,6 +414,16 @@ pub(in crate::side_table_lowering) fn nominal_source(
             )
         }
     };
+    Ok((package, owner, filename))
+}
+
+pub(in crate::side_table_lowering) fn nominal_source(
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    source: source_text::SourceId,
+    name: &str,
+    machine: MachineId,
+) -> Checked<NominalSource> {
+    let (package, owner, filename) = resolve_nominal_source_owner(sources, source, machine)?;
     let path = format!("{filename}::{name}");
     Ok(NominalSource {
         crypto_round: None,
@@ -432,23 +447,30 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         let Some(symbol) = context.resolved.item_symbol(context.dense_index, handle) else {
             continue;
         };
-        let Some(record) = context
-            .record_for_symbol(symbol.raw())
-            .and_then(|id| context.records.get_mut(id))
-        else {
+        let Some(record_id) = context.record_for_symbol(symbol.raw()) else {
             continue;
         };
+        if context.records.get(record_id).is_none() {
+            continue;
+        }
         let source = definition.name.source_span().source_id;
-        let nominal = nominal_source(
-            sources,
-            source,
-            definition.name.as_str(context.syntax),
-            machine,
-        );
+        let nominal = if context.sources.is_some() {
+            context.nominal_source(source, definition.name.as_str(context.syntax), machine)
+        } else {
+            nominal_source(
+                sources,
+                source,
+                definition.name.as_str(context.syntax),
+                machine,
+            )
+        };
         let identity = match nominal {
             Ok(nominal) => nominal.identity(None),
             Err(error) if definition.access_policy.is_some() => return Err(error),
             Err(_) => continue,
+        };
+        let Some(record) = context.records.get_mut(record_id) else {
+            continue;
         };
         if let Some(cleanup) = &mut record.cleanup {
             cleanup.declaration_identity = identity.clone();

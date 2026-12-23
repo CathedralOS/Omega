@@ -699,7 +699,21 @@ public machine admits(
                 )))
             },
             |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } ->
-                no_wrap_call_holds(program, facts, verdict, caller_machine_idx, call, base, length, strict_u64, branches, positive, negative),
+                no_wrap_call_holds(
+                    program,
+                    facts,
+                    verdict,
+                    workspace,
+                    block_local,
+                    caller_machine_idx,
+                    call,
+                    base,
+                    length,
+                    strict_u64,
+                    branches,
+                    positive,
+                    negative
+                ),
             |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } ->
                 linear_relation_call_holds(
                     program,
@@ -2046,10 +2060,149 @@ machine no_wrap_by_branch(
     }
 }
 
+public machine record_call_ensures_no_wrap(
+    program: @|ir|::LoweredProgram,
+    callee_id: u32,
+    call: |ir|::LoweredInst,
+    block_slot: u64,
+    workspace: @mutable |flow|::MachineCheckWorkspace
+) {
+    let limit: u64 = match program.ensures_guard_count <= |ir|::MAX_ENSURES_GUARDS {
+        true -> program.ensures_guard_count,
+        false -> |ir|::MAX_ENSURES_GUARDS
+    };
+    scan(program, callee_id, call, block_slot, 0u64, limit, workspace);
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        callee_id: u32,
+        call: |ir|::LoweredInst,
+        block_slot: u64,
+        index: u64,
+        limit: u64,
+        workspace: @mutable |flow|::MachineCheckWorkspace
+    )
+        requires index <= limit && limit <= |ir|::MAX_ENSURES_GUARDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> {},
+            false -> {
+                let guard: |ir|::EntryGuard = program.ensures_guards[index];
+                match guard.machine_id == callee_id {
+                    false -> {},
+                    true ->
+                        match guard.predicate {
+                            |ir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> {
+                                let base_arg: u32 = actual(program, call, base);
+                                let length_arg: u32 = actual(program, call, length);
+                                let base_raw: u32 = unwrap_u64_address_cast(program, base_arg);
+                                let length_raw: u32 = unwrap_u64_address_cast(program, length_arg);
+                                let count: u64 = workspace.established_no_wrap_count;
+                                match base.field == 0u32 && length.field == 0u32 && base_raw != 0u32 && length_raw != 0u32 && count < |flow|::MAX_ESTABLISHED_NO_WRAP {
+                                    true -> {
+                                        workspace.established_no_wraps[count] = |flow|::EstablishedNoWrap {
+                                            block_slot: block_slot,
+                                            left_value: base_raw,
+                                            left_local: stable_or_param_local(program, base_raw),
+                                            right_value: length_raw,
+                                            right_local: stable_or_param_local(program, length_raw),
+                                            strict_u64: strict_u64
+                                        };
+                                        workspace.established_no_wrap_count = count + 1u64;
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            |ir|::ScalarGuard::Ordered { .. } -> {},
+                            |ir|::ScalarGuard::Alternative { .. } -> {},
+                            |ir|::ScalarGuard::Affine { .. } -> {},
+                            |ir|::ScalarGuard::EmbeddedSum { .. } -> {},
+                            |ir|::ScalarGuard::LengthBound { .. } -> {},
+                            |ir|::ScalarGuard::DifferenceBound { .. } -> {},
+                            |ir|::ScalarGuard::NotEqual { .. } -> {},
+                            |ir|::ScalarGuard::LinearRelation { .. } -> {}
+                        }
+                };
+                scan(program, callee_id, call, block_slot, index + 1u64, limit, workspace)
+            }
+        }
+    }
+}
+
+public machine established_no_wrap_fits_sum(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    block_local_slot: u64,
+    first_val: u32,
+    second_val: u32,
+    strict_u64: bool8
+) -> bool8 {
+    let first_raw: u32 = unwrap_u64_address_cast(program, first_val);
+    let second_raw: u32 = unwrap_u64_address_cast(program, second_val);
+    let first_local: u32 = stable_or_param_local(program, first_raw);
+    let second_local: u32 = stable_or_param_local(program, second_raw);
+    let count: u64 = match workspace.established_no_wrap_count <= |flow|::MAX_ESTABLISHED_NO_WRAP {
+        true -> workspace.established_no_wrap_count,
+        false -> |flow|::MAX_ESTABLISHED_NO_WRAP
+    };
+    transition block_local_slot >= workspace.dominators.length || first_raw == 0u32 || second_raw == 0u32 {
+        true -> false,
+        false -> scan_facts(workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, count)
+    }
+
+    machine matches_operand(
+        fact_value: u32,
+        fact_local: u32,
+        query_value: u32,
+        query_local: u32
+    ) -> bool8 {
+        fact_value == query_value || (fact_local != 0u32 && fact_local == query_local)
+    }
+
+    machine scan_facts(
+        workspace: @|flow|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        first_raw: u32,
+        first_local: u32,
+        second_raw: u32,
+        second_local: u32,
+        strict_u64: bool8,
+        remaining: u64
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && remaining <= |flow|::MAX_ESTABLISHED_NO_WRAP
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let fact: |flow|::EstablishedNoWrap = workspace.established_no_wraps[remaining - 1u64];
+                let dominates: bool8 = |bounds|::has_block(@workspace.dominators[block_local_slot].blocks, fact.block_slot);
+                let pair_direct: bool8 = matches_operand(fact.left_value, fact.left_local, first_raw, first_local) && matches_operand(
+                    fact.right_value,
+                    fact.right_local,
+                    second_raw,
+                    second_local
+                );
+                let pair_swapped: bool8 = matches_operand(fact.left_value, fact.left_local, second_raw, second_local) && matches_operand(
+                    fact.right_value,
+                    fact.right_local,
+                    first_raw,
+                    first_local
+                );
+                transition (!strict_u64 || fact.strict_u64) && dominates && (pair_direct || pair_swapped) {
+                    true -> true,
+                    false -> scan_facts(workspace, block_local_slot, first_raw, first_local, second_raw, second_local, strict_u64, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine no_wrap_call_holds(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    workspace: @|flow|::MachineCheckWorkspace,
+    block_local_slot: u64,
     caller_machine_idx: u32,
     call: |ir|::LoweredInst,
     base: |ir|::GuardSubject,
@@ -2072,7 +2225,7 @@ machine no_wrap_call_holds(
         base_raw,
         len_raw,
         strict_u64
-    ) || no_wrap_by_branch(program, facts, verdict, base_raw, base_local, len_raw, len_local, branches, positive, positive.limit, true) || no_wrap_by_branch(
+    ) || established_no_wrap_fits_sum(program, workspace, block_local_slot, base_raw, len_raw, strict_u64) || no_wrap_by_branch(
         program,
         facts,
         verdict,
@@ -2081,10 +2234,10 @@ machine no_wrap_call_holds(
         len_raw,
         len_local,
         branches,
-        negative,
-        negative.limit,
-        false
-    ))
+        positive,
+        positive.limit,
+        true
+    ) || no_wrap_by_branch(program, facts, verdict, base_raw, base_local, len_raw, len_local, branches, negative, negative.limit, false))
 }
 
 data LinearArg [copy] {

@@ -538,7 +538,7 @@ fn hash_owner_args(owner: u32, args: &[CanonicalGenericArg]) -> u64 {
 }
 
 /// Flat CSR storage for materialized generic data instances with O(1) FNV-1a indices.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct DataInstanceTable {
     entries: Vec<DataInstanceEntry>,
     args: Vec<CanonicalGenericArg>, // Backing pool sliced by `DataInstanceEntry::{args_start, args_len}`.
@@ -649,8 +649,8 @@ impl DataInstanceTable {
 }
 
 /// Flat CSR storage for nominal domain application index arguments.
-#[derive(Debug, Default)]
-struct NominalIndexTable {
+#[derive(Debug, Clone, Default)]
+pub(super) struct NominalIndexTable {
     spans: Vec<(u32, u32)>,
     args: Vec<CanonicalGenericArg>,
 }
@@ -952,22 +952,25 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) callback_dependencies: super::declarations::CallbackDependencies,
     pub(super) defaults: &'a [TraitDefault],
 
-    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to lowered `StructuralTypeId`.
-    symbol_to_record: Vec<Option<StructuralTypeId>>,
-    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to monomorphic `MachineId`.
-    symbol_to_machine: Vec<Option<MachineId>>,
-    /// Indexed during the declaration walk. None means outside a generic scope.
+    /// Sparse FNV map from 1-based `SymbolId` to lowered `StructuralTypeId` (`None` = unbound).
+    symbol_to_record: FlatFnvMap<u32, Option<StructuralTypeId>>,
+    /// Sparse FNV map from 1-based `SymbolId` to monomorphic `MachineId`.
+    symbol_to_machine: FlatFnvMap<u32, MachineId>,
+    /// Indexed during the declaration walk. Absent means outside a generic scope.
     pub(super) enclosing_parameters:
-        Vec<Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>>,
+        FlatFnvMap<usize, arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    /// Immutable prelude fallback for `enclosing_parameters` (zero-copy when snapshotted).
+    prelude_enclosing_parameters:
+        Option<&'a FlatFnvMap<usize, arena::HandleSpan<syntax_trees::item::TypeParameter>>>,
     conformance_method_symbol_to_machine: FlatFnvMap<u32, MachineId>,
-    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to `BoundaryMachineId`.
-    symbol_to_boundary: Vec<Option<BoundaryMachineId>>,
+    /// Sparse FNV map from 1-based `SymbolId` to `BoundaryMachineId`.
+    symbol_to_boundary: FlatFnvMap<u32, BoundaryMachineId>,
     /// Flat FNV-1a lookup from `PreparedCallTarget::Boundary { application_id }` to `BoundaryMachineId`.
     application_to_boundary: FlatFnvMap<u32, BoundaryMachineId>,
     /// Flat FNV-1a lookup from `PreparedCallTarget::Selection { request_id }` to resolved target.
     selection_to_call: FlatFnvMap<u32, ResolvedSideTableCall>,
-    /// Dense map from 1-based `TypeId` (`type_id - 1`) to `CallableContractId`.
-    type_to_callable_contract: Vec<Option<CallableContractId>>,
+    /// Sparse FNV map from 1-based `TypeId` to `CallableContractId`.
+    type_to_callable_contract: FlatFnvMap<u32, CallableContractId>,
     /// Flat FNV-1a lookup from `(MachineId, CallableContractId)` to `MachineDescriptorId`.
     machine_to_descriptor: FlatFnvMap<(u64, u64), MachineDescriptorId>,
     /// Flat FNV-1a lookup from `CallableContractId` to its authored `StateSignatureHandle`.
@@ -1002,19 +1005,26 @@ pub(crate) struct SideTableContext<'a> {
     pub boundaries: BoundaryNamespace,
     /// Dense map from 1-based `SpecId` (`spec_id - 1`) to lowered `MachineId`.
     pub(super) spec_to_machine: Vec<Option<MachineId>>,
-    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to source `ItemHandle`.
-    symbol_to_item: Vec<Option<ItemHandle>>,
-    /// Dense map from 1-based `SymbolId` (`symbol_id - 1`) to conformance member location.
-    symbol_to_conformance_member: Vec<Option<(ItemHandle, usize)>>,
+    /// Sparse FNV map from 1-based `SymbolId` to source `ItemHandle`.
+    symbol_to_item: FlatFnvMap<u32, ItemHandle>,
+    /// Immutable prelude fallback for `symbol_to_item` (zero-copy when snapshotted).
+    prelude_symbol_to_item: Option<&'a FlatFnvMap<u32, ItemHandle>>,
+    /// Sparse FNV map from 1-based `SymbolId` to conformance member location.
+    symbol_to_conformance_member: FlatFnvMap<u32, (ItemHandle, usize)>,
+    /// Immutable prelude fallback for `symbol_to_conformance_member` (zero-copy when snapshotted).
+    prelude_symbol_to_conformance_member: Option<&'a FlatFnvMap<u32, (ItemHandle, usize)>>,
     /// Contract lowering also visits members without a prepared symbol or plan.
     /// Keep the first enclosing declaration for each member name span.
-    pub(super) member_parameters: Vec<(
-        (usize, usize, usize),
-        arena::HandleSpan<syntax_trees::item::TypeParameter>,
-    )>,
-    /// Dense map from 1-based `TypeId` (`type_id - 1`) to synthesized `StructuralTypeId`
+    pub(super) member_parameters: std::borrow::Cow<
+        'a,
+        [(
+            (usize, usize, usize),
+            arena::HandleSpan<syntax_trees::item::TypeParameter>,
+        )],
+    >,
+    /// Sparse FNV map from 1-based `TypeId` to synthesized `StructuralTypeId`
     /// (for arrays, slices, strings, tuples, and generic data instances).
-    type_to_record: Vec<Option<StructuralTypeId>>,
+    type_to_record: FlatFnvMap<u32, StructuralTypeId>,
     /// Concrete applications, including substitutions that have no dedicated TypeId.
     pub(super) data_instances: DataInstanceTable,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
@@ -1044,6 +1054,16 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) generic_access_domains: Vec<(u32, Vec<CanonicalGenericArg>, String, Vec<String>)>,
     pub(super) content_projectors: Vec<(SymbolId, SymbolId, &'a Machine)>,
     pub(super) sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    pub(super) nominal_source_owners: std::cell::RefCell<
+        FlatFnvMap<
+            u32,
+            (
+                Option<semantic_vocabulary::PackageKeyIdentity>,
+                String,
+                String,
+            ),
+        >,
+    >,
     pub(super) views: Vec<crate::read::access_views::ReadAccessView>,
     pub(super) access_lifecycles: Vec<crate::read::access_views::ReadAccessLifecycle>,
     /// Flat FNV-1a lookup from `Item::Const` name to unique `ItemHandle` (`None` = ambiguous).
@@ -1255,7 +1275,7 @@ impl<'a> SideTableContext<'a> {
             resolved,
             typed,
             prepared,
-            member_parameters,
+            std::borrow::Cow::Owned(member_parameters),
             local_aliases,
         )
     }
@@ -1285,17 +1305,22 @@ impl<'a> SideTableContext<'a> {
                 }
             }
         }
-        local_aliases.sort_by_key(|&(key, _)| key);
+        if local_aliases.len() > 1 && local_aliases.windows(2).any(|pair| pair[0].0 > pair[1].0) {
+            local_aliases.sort_by_key(|&(key, _)| key);
+        }
         let mut context = Self::with_prescanned(
             syntax,
             dense_index,
             resolved,
             typed,
             prepared,
-            snapshot.member_parameters.clone(),
+            std::borrow::Cow::Borrowed(&snapshot.member_parameters),
             local_aliases,
         );
         context.defaults = &snapshot.defaults;
+        context.prelude_symbol_to_item = Some(&snapshot.symbol_item_map);
+        context.prelude_symbol_to_conformance_member = Some(&snapshot.conformance_member_map);
+        context.prelude_enclosing_parameters = Some(&snapshot.enclosing_parameter_map);
         context
     }
 
@@ -1305,14 +1330,15 @@ impl<'a> SideTableContext<'a> {
         resolved: &'a ResolvedSideTable,
         typed: &'a TypedSideTable,
         prepared: &'a PreparedSideTable,
-        member_parameters: Vec<(
-            (usize, usize, usize),
-            arena::HandleSpan<syntax_trees::item::TypeParameter>,
-        )>,
+        member_parameters: std::borrow::Cow<
+            'a,
+            [(
+                (usize, usize, usize),
+                arena::HandleSpan<syntax_trees::item::TypeParameter>,
+            )],
+        >,
         local_aliases: Vec<((usize, &'a str), syntax_trees::types::TypeReferenceHandle)>,
     ) -> Self {
-        let initial_symbol_capacity = typed.symbol_types.len().max(64);
-        let initial_type_capacity = typed.type_pool.rows.len().max(32);
         Self {
             member_parameters,
             local_aliases,
@@ -1338,14 +1364,15 @@ impl<'a> SideTableContext<'a> {
             typed,
             prepared,
             defaults: &[],
-            symbol_to_record: vec![None; initial_symbol_capacity],
-            symbol_to_machine: vec![None; initial_symbol_capacity],
-            enclosing_parameters: vec![None; syntax.items.item_count()],
+            symbol_to_record: FlatFnvMap::new(),
+            symbol_to_machine: FlatFnvMap::new(),
+            enclosing_parameters: FlatFnvMap::new(),
+            prelude_enclosing_parameters: None,
             conformance_method_symbol_to_machine: FlatFnvMap::new(),
-            symbol_to_boundary: vec![None; initial_symbol_capacity],
+            symbol_to_boundary: FlatFnvMap::new(),
             application_to_boundary: FlatFnvMap::new(),
             selection_to_call: FlatFnvMap::new(),
-            type_to_callable_contract: vec![None; initial_type_capacity],
+            type_to_callable_contract: FlatFnvMap::new(),
             machine_to_descriptor: FlatFnvMap::new(),
             contract_signatures: FlatFnvMap::new(),
             boundary_groups: Vec::new(),
@@ -1362,9 +1389,11 @@ impl<'a> SideTableContext<'a> {
             checked_numeric: Vec::new(),
             boundaries: BoundaryNamespace::default(),
             spec_to_machine: vec![None; prepared.specialization_count()],
-            symbol_to_item: vec![None; initial_symbol_capacity],
-            symbol_to_conformance_member: vec![None; initial_symbol_capacity],
-            type_to_record: vec![None; initial_type_capacity],
+            symbol_to_item: FlatFnvMap::new(),
+            prelude_symbol_to_item: None,
+            symbol_to_conformance_member: FlatFnvMap::new(),
+            prelude_symbol_to_conformance_member: None,
+            type_to_record: FlatFnvMap::new(),
             data_instances: DataInstanceTable::default(),
             scalar_element_records: Vec::new(),
             reference_records: Default::default(),
@@ -1383,6 +1412,7 @@ impl<'a> SideTableContext<'a> {
             generic_access_domains: Vec::new(),
             content_projectors: Vec::new(),
             sources: None,
+            nominal_source_owners: std::cell::RefCell::new(FlatFnvMap::default()),
             views: Vec::new(),
             access_lifecycles: Vec::new(),
             const_items: FlatStrFnvMap::new(),
@@ -1462,11 +1492,49 @@ impl<'a> SideTableContext<'a> {
             .unwrap_or_default()
     }
 
+    pub(super) fn nominal_source(
+        &self,
+        source: source_text::SourceId,
+        name: &str,
+        machine: MachineId,
+    ) -> Checked<super::declarations::NominalSource> {
+        let missing = || {
+            refuse(
+                machine,
+                Construct::Machine,
+                Unserved::Type("missing nominal declaration source owner"),
+            )
+        };
+        let sources = self.sources.ok_or_else(missing)?;
+        if let Some((package, owner, filename)) =
+            self.nominal_source_owners.borrow().get(source.0 as u32)
+        {
+            return Ok(super::declarations::NominalSource {
+                crypto_round: None,
+                package: *package,
+                owner: owner.clone(),
+                path: format!("{filename}::{name}"),
+            });
+        }
+        let (package, owner, filename) =
+            super::declarations::resolve_nominal_source_owner(sources, source, machine)?;
+        self.nominal_source_owners
+            .borrow_mut()
+            .insert(source.0 as u32, (package, owner.clone(), filename.clone()));
+        Ok(super::declarations::NominalSource {
+            crypto_round: None,
+            package,
+            owner,
+            path: format!("{filename}::{name}"),
+        })
+    }
+
     pub(super) fn bind_contract_sources(
         &mut self,
         sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
     ) {
         self.sources = sources;
+        self.nominal_source_owners.borrow_mut().clear();
         for &item in &self.syntax.roots.items {
             if let Item::Machine(machine) = self.syntax.items.item(item)
                 && super::contracts::content::is_projection(self, machine)
@@ -1752,32 +1820,18 @@ impl<'a> SideTableContext<'a> {
         self.bind_symbol_record(symbol_id, record_id);
     }
 
-    pub(super) fn export_symbol_item_bindings(&self) -> Vec<(u32, ItemHandle)> {
-        self.symbol_to_item
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, item)| item.map(|handle| ((slot + 1) as u32, handle)))
-            .collect()
+    pub(super) fn take_symbol_item_map(&mut self) -> FlatFnvMap<u32, ItemHandle> {
+        std::mem::take(&mut self.symbol_to_item)
     }
 
-    pub(super) fn export_conformance_member_bindings(&self) -> Vec<(u32, ItemHandle, usize)> {
-        self.symbol_to_conformance_member
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, entry)| {
-                entry.map(|(handle, index)| ((slot + 1) as u32, handle, index))
-            })
-            .collect()
+    pub(super) fn take_conformance_member_map(&mut self) -> FlatFnvMap<u32, (ItemHandle, usize)> {
+        std::mem::take(&mut self.symbol_to_conformance_member)
     }
 
-    pub(super) fn export_enclosing_parameter_bindings(
-        &self,
-    ) -> Vec<(usize, arena::HandleSpan<syntax_trees::item::TypeParameter>)> {
-        self.enclosing_parameters
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, span)| span.map(|s| (slot, s)))
-            .collect()
+    pub(super) fn take_enclosing_parameter_map(
+        &mut self,
+    ) -> FlatFnvMap<usize, arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+        std::mem::take(&mut self.enclosing_parameters)
     }
 
     pub(super) fn export_callable_signature_bindings(&self) -> Vec<(u32, StateSignatureHandle)> {
@@ -1800,17 +1854,6 @@ impl<'a> SideTableContext<'a> {
         &mut self,
         snapshot: &super::prelude_declarations::BuildPreludeDeclarations,
     ) {
-        for &(symbol_id, handle) in &snapshot.symbol_item_bindings {
-            self.bind_symbol_item(symbol_id, handle);
-        }
-        for &(symbol_id, handle, member_index) in &snapshot.conformance_member_bindings {
-            self.bind_conformance_member(symbol_id, handle, member_index);
-        }
-        for &(slot, span) in &snapshot.enclosing_parameter_bindings {
-            if let Some(target) = self.enclosing_parameters.get_mut(slot) {
-                *target = Some(span);
-            }
-        }
         for &(symbol_id, handle) in &snapshot.domain_bindings {
             if let Item::Domain(domain_def) = self.syntax.items.item(handle) {
                 let name = domain_def.name.as_str(self.syntax);

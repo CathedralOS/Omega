@@ -339,6 +339,9 @@ impl<'a> Storage<'a> {
         tables: &MachineTables,
         operation: &Operation,
     ) -> Checked<Vec<Proposition>> {
+        if !self.plan.has_type_clauses_or_domains {
+            return Ok(Vec::new());
+        }
         let slot = index(operation.id.get());
         let values = self.boundaries.call_values(slot);
         let cases = self.boundaries.call_case_values(slot);
@@ -357,17 +360,26 @@ impl<'a> Storage<'a> {
             .then_some(result.place)
         });
         let mut direct_result_checked = false;
+        let mut last_captured: Option<Lineage> = None;
         let mut owners = Vec::new();
         for (place, _) in values {
             let leaf = lineage(self.machine, &tables.places, *place)?;
             let captured_len = if direct_result_root == Some(leaf.root) && direct_result_checked {
                 0
+            } else if let Some(prev) = last_captured.as_ref()
+                && prev.root == leaf.root
+                && leaf.segments.starts_with(&prev.segments)
+            {
+                prev.segments.len()
             } else {
                 let captured = self.call_content_boundary(tables, operation.id, &leaf, concerns)?;
+                let len = captured.segments.len();
                 if direct_result_root == Some(leaf.root) {
                     direct_result_checked = true;
+                } else {
+                    last_captured = Some(captured);
                 }
-                captured.segments.len()
+                len
             };
             for length in captured_len..leaf.segments.len() {
                 owners.push(Lineage {
@@ -380,12 +392,20 @@ impl<'a> Storage<'a> {
             let sum = lineage(self.machine, &tables.places, case.place)?;
             let captured_len = if direct_result_root == Some(sum.root) && direct_result_checked {
                 0
+            } else if let Some(prev) = last_captured.as_ref()
+                && prev.root == sum.root
+                && sum.segments.starts_with(&prev.segments)
+            {
+                prev.segments.len()
             } else {
                 let captured = self.call_content_boundary(tables, operation.id, &sum, concerns)?;
+                let len = captured.segments.len();
                 if direct_result_root == Some(sum.root) {
                     direct_result_checked = true;
+                } else {
+                    last_captured = Some(captured);
                 }
-                captured.segments.len()
+                len
             };
             for length in captured_len..=sum.segments.len() {
                 if sum.segments[..length]
@@ -414,6 +434,7 @@ impl<'a> Storage<'a> {
             .graph
             .locate(ProgramPoint::AfterOperation(operation.id))?;
         let mut premises = Vec::new();
+        let mut last_root_quals: Option<(PlaceId, bool, bool)> = None;
         for owner in owners {
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
@@ -424,7 +445,22 @@ impl<'a> Storage<'a> {
                 .iter()
                 .any(|segment| matches!(segment, Segment::Case(_)));
             let domain_predicates = if !has_case_segment {
-                self.declared_domain_predicates(&owner, data, concerns)?
+                let (has_whole, has_projected) = match last_root_quals {
+                    Some((root, whole, projected)) if root == owner.root => (whole, projected),
+                    _ => {
+                        let (whole, projected) =
+                            self.root_qualifications_presence(owner.root, concerns)?;
+                        last_root_quals = Some((owner.root, whole, projected));
+                        (whole, projected)
+                    }
+                };
+                if (has_whole && owner.segments.is_empty())
+                    || (has_projected && !owner.segments.is_empty())
+                {
+                    self.declared_domain_predicates(&owner, data, concerns)?
+                } else {
+                    Vec::new()
+                }
             } else {
                 Vec::new()
             };
@@ -559,6 +595,9 @@ impl<'a> Storage<'a> {
         references: &mut DescriptorAnalysis<'a>,
         tables: &MachineTables,
     ) -> Checked<Vec<(BlockId, Proposition)>> {
+        if !self.plan.has_type_clauses_or_domains {
+            return Ok(Vec::new());
+        }
         let entry = self.graph.entry();
         let concerns = Construct::Machine;
         let mut premises = Vec::new();
@@ -646,6 +685,7 @@ impl<'a> Storage<'a> {
         // Seed every readable formal (and nested records or shared references)
         // that declares a data clause or domain predicate.
         let mut visited = Vec::new();
+        let mut clause_free_types = InlineBitset::new();
         for formal in &self.lowered.structural_parameters {
             if !terminal_psi::structural_access_covers(
                 formal.access,
@@ -653,17 +693,30 @@ impl<'a> Storage<'a> {
             ) {
                 continue;
             }
+            let has_whole = !formal.qualifications.is_empty();
+            let has_projected = !formal.projected_qualifications.is_empty();
+            if !has_whole
+                && !has_projected
+                && clause_free_types.contains(
+                    usize::try_from(formal.structural_type.get() - 1).unwrap_or(usize::MAX),
+                )
+            {
+                continue;
+            }
             let mut place = Lineage {
                 root: formal.place,
                 segments: Vec::new(),
             };
-            self.push_formal_clause_owners(
+            let _ = self.push_formal_clause_owners(
                 self.lowered.entry,
                 &mut place,
                 formal.structural_type,
+                has_whole,
+                has_projected,
                 concerns,
                 &mut owners,
                 &mut visited,
+                &mut clause_free_types,
             )?;
         }
         for block in &self.lowered.blocks {
@@ -674,17 +727,30 @@ impl<'a> Storage<'a> {
                 ) {
                     continue;
                 }
+                let has_whole = !formal.qualifications.is_empty();
+                let has_projected = !formal.projected_qualifications.is_empty();
+                if !has_whole
+                    && !has_projected
+                    && clause_free_types.contains(
+                        usize::try_from(formal.structural_type.get() - 1).unwrap_or(usize::MAX),
+                    )
+                {
+                    continue;
+                }
                 let mut place = Lineage {
                     root: formal.place,
                     segments: Vec::new(),
                 };
-                self.push_formal_clause_owners(
+                let _ = self.push_formal_clause_owners(
                     block.id,
                     &mut place,
                     formal.structural_type,
+                    has_whole,
+                    has_projected,
                     concerns,
                     &mut owners,
                     &mut visited,
+                    &mut clause_free_types,
                 )?;
             }
         }
@@ -698,17 +764,34 @@ impl<'a> Storage<'a> {
             }
             owners.dedup();
         }
-        // Track entry-block owners whose clauses and domain predicates all resolved
-        // directly from `EntryOwner` without any implication that reflexive-premise
-        // stripping could simplify further; leaves beneath only such owners are
-        // already covered without running per-leaf CFG reaching walks below.
-        let mut covered_entry_owners: Vec<Lineage> = Vec::new();
+        // Track only entry-block owners that hit an implication or an unresolved
+        // binding during `EntryOwner` substitution. Leaves whose prefixes are all
+        // seeded in `owners` (guaranteed when `boundaries.entry` holds the leaf)
+        // and absent from `uncovered_entry_owners` already have every applicable
+        // clause/domain emitted without running per-leaf CFG reaching walks below.
+        let mut uncovered_entry_owners: Vec<Lineage> = Vec::new();
+        let mut last_entry_quals: Option<(PlaceId, bool, bool)> = None;
         for (block, owner) in owners {
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
             };
-            let mut all_resolved = block == entry;
-            for clause in self.clauses_of(data, concerns)? {
+            let (has_whole, has_projected) = match last_entry_quals {
+                Some((root, whole, projected)) if root == owner.root => (whole, projected),
+                _ => {
+                    let (whole, projected) =
+                        self.root_qualifications_presence(owner.root, concerns)?;
+                    last_entry_quals = Some((owner.root, whole, projected));
+                    (whole, projected)
+                }
+            };
+            let check_domain = (has_whole && owner.segments.is_empty())
+                || (has_projected && !owner.segments.is_empty());
+            let clauses = self.clauses_of(data, concerns)?;
+            if clauses.is_empty() && !check_domain {
+                continue;
+            }
+            let mut needs_leaf_walk = false;
+            for clause in clauses {
                 let mut entry_owner = EntryOwner {
                     storage: self,
                     tables,
@@ -717,8 +800,8 @@ impl<'a> Storage<'a> {
                 match crate::substitute(clause, &mut entry_owner) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
                     Ok(premise) => {
-                        if matches!(premise, Proposition::Implication { .. }) {
-                            all_resolved = false;
+                        if block == entry && matches!(premise, Proposition::Implication { .. }) {
+                            needs_leaf_walk = true;
                         }
                         premises.push((block, premise));
                     }
@@ -726,12 +809,19 @@ impl<'a> Storage<'a> {
                     // does not serve, leaves the clause unstated: no
                     // premise, and nothing assumed in its place.
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
-                        all_resolved = false;
+                        if block == entry {
+                            needs_leaf_walk = true;
+                        }
                     }
                     Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 }
             }
-            for predicate in self.declared_domain_predicates(&owner, data, concerns)? {
+            let domain_predicates = if check_domain {
+                self.declared_domain_predicates(&owner, data, concerns)?
+            } else {
+                Vec::new()
+            };
+            for predicate in domain_predicates {
                 let mut entry_owner = EntryOwner {
                     storage: self,
                     tables,
@@ -744,19 +834,21 @@ impl<'a> Storage<'a> {
                 match crate::substitute(&predicate.proposition, &mut adapted) {
                     Ok(Proposition::Truth | Proposition::Falsehood) => {}
                     Ok(premise) => {
-                        if matches!(premise, Proposition::Implication { .. }) {
-                            all_resolved = false;
+                        if block == entry && matches!(premise, Proposition::Implication { .. }) {
+                            needs_leaf_walk = true;
                         }
                         premises.push((block, premise));
                     }
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {
-                        all_resolved = false;
+                        if block == entry {
+                            needs_leaf_walk = true;
+                        }
                     }
                     Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 }
             }
-            if all_resolved {
-                covered_entry_owners.push(owner);
+            if needs_leaf_walk {
+                uncovered_entry_owners.push(owner);
             }
         }
         let direct_entry_eligible = self.plan.has_type_clauses_or_domains
@@ -787,13 +879,15 @@ impl<'a> Storage<'a> {
                     formal.access,
                     terminal_psi::StructuralAccess::SharedBorrow,
                 )
-                && (0..leaf.segments.len()).all(|length| {
-                    covered_entry_owners
-                        .binary_search_by(|candidate| {
-                            (candidate.root, candidate.segments.as_slice())
-                                .cmp(&(leaf.root, &leaf.segments[..length]))
-                        })
-                        .is_ok()
+                && self
+                    .boundaries
+                    .entry
+                    .get(index(place.get()))
+                    .is_some_and(Option::is_some)
+                && !uncovered_entry_owners.iter().any(|candidate| {
+                    candidate.root == leaf.root
+                        && candidate.segments.len() < leaf.segments.len()
+                        && leaf.segments.starts_with(&candidate.segments)
                 })
             {
                 continue;
@@ -818,66 +912,109 @@ impl<'a> Storage<'a> {
         Ok(premises)
     }
 
+    /// Returns `(has_clauses_in_subtree, hit_active_cycle)` so callers can memoize
+    /// `clause_free_types` without losing paths through cyclic or qualified types.
+    #[allow(clippy::too_many_arguments)]
     fn push_formal_clause_owners(
         &self,
         block: BlockId,
         place: &mut Lineage,
         structural_type: StructuralTypeId,
+        has_whole_qualifications: bool,
+        has_projected_qualifications: bool,
         concerns: Construct,
         owners: &mut Vec<(BlockId, Lineage)>,
         visited: &mut Vec<StructuralTypeId>,
-    ) -> Checked<()> {
+        clause_free_types: &mut InlineBitset,
+    ) -> Checked<(bool, bool)> {
+        let type_slot = usize::try_from(structural_type.get() - 1).unwrap_or(usize::MAX);
         if visited.contains(&structural_type) {
-            return Ok(());
+            return Ok((false, true));
+        }
+        let check_domain = (has_whole_qualifications && place.segments.is_empty())
+            || (has_projected_qualifications && !place.segments.is_empty());
+        if !check_domain && !has_projected_qualifications && clause_free_types.contains(type_slot) {
+            return Ok((false, false));
         }
         visited.push(structural_type);
-        if !self.clauses_of(structural_type, concerns)?.is_empty()
-            || !self
+        let has_clauses = !self.clauses_of(structural_type, concerns)?.is_empty();
+        let has_domains = check_domain
+            && !self
                 .declared_domain_predicates(place, structural_type, concerns)?
-                .is_empty()
-        {
+                .is_empty();
+        if has_clauses || has_domains {
             owners.push((block, place.clone()));
         }
-        match &self.declaration(structural_type, concerns)?.shape {
-            StructuralTypeShape::Record { fields, .. } => {
-                for field in fields {
-                    if field.relevance.is_erased() {
-                        continue;
-                    }
-                    if let StructuralFieldType::Structural(nested) = field.field_type {
-                        place.segments.push(Segment::Field(field.id));
-                        self.push_formal_clause_owners(
-                            block, place, nested, concerns, owners, visited,
-                        )?;
-                        place.segments.pop();
+        let mut subtree_has_clauses = has_clauses;
+        let mut hit_cycle = false;
+        let skip_children = !has_projected_qualifications && clause_free_types.contains(type_slot);
+        if !skip_children {
+            match &self.declaration(structural_type, concerns)?.shape {
+                StructuralTypeShape::Record { fields, .. } => {
+                    for field in fields {
+                        if field.relevance.is_erased() {
+                            continue;
+                        }
+                        if let StructuralFieldType::Structural(nested) = field.field_type {
+                            place.segments.push(Segment::Field(field.id));
+                            let (child_clauses, child_cycle) = self.push_formal_clause_owners(
+                                block,
+                                place,
+                                nested,
+                                has_whole_qualifications,
+                                has_projected_qualifications,
+                                concerns,
+                                owners,
+                                visited,
+                                clause_free_types,
+                            )?;
+                            place.segments.pop();
+                            subtree_has_clauses |= child_clauses;
+                            hit_cycle |= child_cycle;
+                        }
                     }
                 }
+                StructuralTypeShape::Reference { referent, access }
+                    if terminal_psi::structural_access_covers(
+                        *access,
+                        terminal_psi::StructuralAccess::SharedBorrow,
+                    ) =>
+                {
+                    place.segments.push(Segment::Referent);
+                    let (child_clauses, child_cycle) = self.push_formal_clause_owners(
+                        block,
+                        place,
+                        *referent,
+                        has_whole_qualifications,
+                        has_projected_qualifications,
+                        concerns,
+                        owners,
+                        visited,
+                        clause_free_types,
+                    )?;
+                    place.segments.pop();
+                    subtree_has_clauses |= child_clauses;
+                    hit_cycle |= child_cycle;
+                }
+                StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::Reference { .. }
+                | StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::FixedArray { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. }
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::TypeParameter => {}
             }
-            StructuralTypeShape::Reference { referent, access }
-                if terminal_psi::structural_access_covers(
-                    *access,
-                    terminal_psi::StructuralAccess::SharedBorrow,
-                ) =>
-            {
-                place.segments.push(Segment::Referent);
-                self.push_formal_clause_owners(block, place, *referent, concerns, owners, visited)?;
-                place.segments.pop();
-            }
-            StructuralTypeShape::Opaque
-            | StructuralTypeShape::BorrowingOpaque { .. }
-            | StructuralTypeShape::Reference { .. }
-            | StructuralTypeShape::PrimitiveScalar(_)
-            | StructuralTypeShape::ByteSequence(_)
-            | StructuralTypeShape::ElementView { .. }
-            | StructuralTypeShape::FixedArray { .. }
-            | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. }
-            | StructuralTypeShape::TargetSum { .. }
-            | StructuralTypeShape::AtomicCell(_)
-            | StructuralTypeShape::TypeParameter => {}
         }
         visited.pop();
-        Ok(())
+        if !subtree_has_clauses && !hit_cycle && type_slot != usize::MAX {
+            clause_free_types.insert(type_slot);
+        }
+        Ok((subtree_has_clauses, hit_cycle))
     }
 }
 

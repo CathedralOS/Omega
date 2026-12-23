@@ -241,6 +241,7 @@ public data ParameterRelation [copy] {
 // one-based parameter local IDs in that machine.
 public const MAX_PARAMETER_COMPARISONS: u64 = 16384u64;
 public const MAX_ENSURES_COMPARISONS: u64 = 4096u64;
+public const MAX_ENSURES_GUARDS: u64 = 1024u64;
 public data ParameterComparison [copy] {
     relation: ParameterRelation;
     owner: u64;
@@ -874,6 +875,8 @@ public data LoweredProgram {
     comparison_count: u64;
     ensures_comparisons: [ParameterComparison; MAX_ENSURES_COMPARISONS];
     ensures_comparison_count: u64;
+    ensures_guards: [EntryGuard; MAX_ENSURES_GUARDS];
+    ensures_guard_count: u64;
     domain_element_bounds: [DomainElementBound; MAX_DOMAIN_ELEMENT_BOUNDS];
     domain_element_bound_count: u64;
     ensures_field_bounds: [EnsuresFieldBound; MAX_ENSURES_FIELD_BOUNDS];
@@ -1905,6 +1908,7 @@ machine init_lowered_program_with_extents(
     program.guard_max_machine_id = 0u32;
     program.comparison_count = 0;
     program.ensures_comparison_count = 0u64;
+    program.ensures_guard_count = 0u64;
     program.domain_element_bound_count = 0u64;
     program.ensures_field_bound_count = 0u64;
     program.predicate_summary_count = 0u64;
@@ -2172,6 +2176,25 @@ public machine append_ensures_comparison(
         true -> {
             program.ensures_comparisons[slot] = row;
             program.ensures_comparison_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+public machine append_ensures_guard(
+    program: @mutable LoweredProgram,
+    row: EntryGuard,
+    related_symbol: u32
+) -> bool8 {
+    let slot: u64 = program.ensures_guard_count;
+    transition slot < MAX_ENSURES_GUARDS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.ensures_guards[slot] = row;
+            program.ensures_guard_count = slot + 1u64;
             true
         }
     }

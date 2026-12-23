@@ -1182,10 +1182,11 @@ mod tests {
             };
         use bitmask_index::NonTriviaScan;
 
-        let tiers = [("scalar", NonTriviaScan::SplitRadix)];
+        let mut tiers = vec![("scalar", NonTriviaScan::SplitRadix)];
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        tiers.push(("neon", NonTriviaScan::Neon));
         #[cfg(target_arch = "x86_64")]
-        let tiers = {
-            let mut tiers = Vec::from(tiers);
+        {
             if std::is_x86_feature_detected!("avx2")
                 && std::is_x86_feature_detected!("pclmulqdq")
                 && std::is_x86_feature_detected!("bmi2")
@@ -1207,8 +1208,7 @@ mod tests {
                     NonTriviaScan::X86(simd::X86SimdTier::Avx512Vbmi),
                 ));
             }
-            tiers
-        };
+        }
         let malformed = format!("{}/* open", "x ".repeat(70));
         for &(label, scan) in &tiers {
             assert!(

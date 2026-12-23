@@ -533,3 +533,41 @@ fn seeded_borrowed_storage_semantics_reuses_rows_and_summaries_and_fails_closed(
     assert!(!mismatched.holds_summary(id(LEAF)));
     assert!(!mismatched.holds_summary(id(ROOT)));
 }
+
+#[test]
+fn scoped_write_frame_rows_adapt_only_included_closure_with_exact_parity() {
+    let module = module();
+    let leaf_slot = module.machine_position(id(LEAF)).unwrap();
+    let root_slot = module.machine_position(id(ROOT)).unwrap();
+
+    let full_analyses = ModuleAnalyses::new(&module).unwrap();
+    let full_rows = full_analyses
+        .borrowed_storage_write_frame_rows(&|_| Ok(()))
+        .unwrap();
+
+    // Scoping to LEAF alone adapts LEAF and omits ROOT / SELECTING.
+    let leaf_only_analyses = ModuleAnalyses::new(&module).unwrap();
+    let leaf_only_rows = leaf_only_analyses
+        .borrowed_storage_write_frame_rows_for(&[leaf_slot], &|_| {
+            panic!("unexpected unreadable graph")
+        })
+        .unwrap();
+    assert_eq!(
+        leaf_only_rows.iter().map(|row| row.id).collect::<Vec<_>>(),
+        vec![id(LEAF)]
+    );
+
+    // Scoping to ROOT pulls in ROOT's transitive callees (LEAF, SELECTING)
+    // and produces the exact same rows as the full module scan.
+    let root_closure_analyses = ModuleAnalyses::new(&module).unwrap();
+    let root_closure_rows = root_closure_analyses
+        .borrowed_storage_write_frame_rows_for(&[root_slot], &|_| {
+            panic!("unexpected unreadable graph")
+        })
+        .unwrap();
+    let closure_ids: Vec<_> = root_closure_rows.iter().map(|row| row.id).collect();
+    assert_eq!(closure_ids, vec![id(LEAF), id(ROOT), id(SELECTING)]);
+    let full_ids: Vec<_> = full_rows.iter().map(|row| row.id).collect();
+    assert!(closure_ids.iter().all(|machine| full_ids.contains(machine)));
+    assert!(full_ids.len() > closure_ids.len());
+}

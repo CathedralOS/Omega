@@ -2,7 +2,7 @@
 // machine calls and reached indirect callable invocations for stack-envelope
 // projection and validation.
 
-use super::{Error, MachineId};
+use super::{Error, FunctionRosters, MachineId};
 use crate::object_input::ObjectEmissionInput;
 use selected_instructions::SelectedCallTarget;
 use target_vocabulary::{CallSiteOwner, NativeCallTarget};
@@ -70,18 +70,15 @@ impl<'input> InternalCallIndex<'input> {
 
 pub(in crate::function_fragments) fn stack_calls_indexed(
     source: &ObjectEmissionInput,
+    rosters: &FunctionRosters<'_>,
     machine: MachineId,
     callable_invocations: &terminal_semantics::callable_values::ReachableCallableInvocations,
     internal_calls: &InternalCallIndex<'_>,
 ) -> Result<Vec<CallStackEdge>, Error> {
     let mut edges = internal_calls.edges_for(machine);
     let text = source.text_section();
-    let emissions = source;
-    let selected = emissions
-        .emission_facts()
-        .physical
-        .calls
-        .function(machine)
+    let selected = rosters
+        .call_origins(machine)
         .ok_or(Error::Mismatch("stack caller has no selected function"))?;
     let placed = text
         .function(machine)

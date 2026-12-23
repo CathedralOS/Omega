@@ -30,25 +30,13 @@ pub(super) use validation::{
     validate_function, validate_settlement_attributions, validate_settlements,
 };
 
-pub(super) fn fragment(
-    source: &ObjectEmissionInput,
+fn fragment<'input>(
+    rosters: &source::FunctionRosters<'input>,
     machine: MachineId,
-) -> Result<&machine_code::FunctionFragment, Error> {
-    source::fragments(source)
-        .function(machine)
+) -> Result<&'input machine_code::FunctionFragment, Error> {
+    rosters
+        .fragment(machine)
         .ok_or(Error::Mismatch("missing ordinary function fragment"))
-}
-
-fn boundary_settlements(
-    source: &ObjectEmissionInput,
-    machine: MachineId,
-) -> Result<&[machine_code::boundary_settlements::PhysicalBoundarySettlement], Error> {
-    source
-        .emission_facts()
-        .physical
-        .boundary_settlements
-        .function(machine)
-        .map_err(Error::Mismatch)
 }
 
 fn settlement_offset(
@@ -85,11 +73,11 @@ pub(crate) fn placed_text_offset(section_offset: u64, code_offset: usize) -> Res
 }
 
 pub(super) fn populate(
-    source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
     function: &mut ObjectFunction,
     rows: &[SemanticCodeAttribution],
 ) -> Result<(), Error> {
-    let plan = super::internal_calls::publication(source, function.machine)?;
+    let plan = super::internal_calls::publication(rosters, function.machine)?;
     let (parameters, homes) = if function.mixed_structural_scalar_abi.is_some() {
         (
             &mut function.scalar_structural_parameters,
@@ -103,7 +91,7 @@ pub(super) fn populate(
     };
     parameters.extend_from_slice(&plan.parameters);
     homes.extend_from_slice(&plan.homes);
-    let fragment = fragment(source, function.machine)?;
+    let fragment = fragment(rosters, function.machine)?;
     function
         .internal_unit_calls
         .extend(super::internal_calls::place_calls(plan, fragment, rows)?);
@@ -111,9 +99,10 @@ pub(super) fn populate(
 }
 pub(super) fn settlement_attributions(
     source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
     machine: MachineId,
 ) -> Result<Vec<SemanticCodeAttribution>, Error> {
-    let settlements = boundary_settlements(source, machine)?;
+    let settlements = rosters.boundary_settlements(machine)?;
     if settlements.is_empty() {
         return Ok(Vec::new());
     }
@@ -130,7 +119,7 @@ pub(super) fn settlement_attributions(
         let fragment = match cached_fragment {
             Some(fragment) => fragment,
             None => {
-                let loaded = fragment(source, machine)?;
+                let loaded = fragment(rosters, machine)?;
                 cached_fragment = Some(loaded);
                 loaded
             }
@@ -155,11 +144,12 @@ pub(super) fn settlement_attributions(
 }
 pub(super) fn settlements(
     source: &ObjectEmissionInput,
+    rosters: &source::FunctionRosters<'_>,
 ) -> Result<Vec<ObjectBoundarySettlement>, Error> {
     let mut result = Vec::new();
     let mut frames = None;
     for placed in &source.text_section().functions {
-        let settlements = boundary_settlements(source, placed.machine)?;
+        let settlements = rosters.boundary_settlements(placed.machine)?;
         if settlements.is_empty() {
             continue;
         }
@@ -173,7 +163,12 @@ pub(super) fn settlements(
                 selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
                     ..
                 } => {
-                    result.push(process_exit::settlement(source, placed.machine, located)?);
+                    result.push(process_exit::settlement(
+                        source,
+                        fragment(rosters, placed.machine)?,
+                        placed.machine,
+                        located,
+                    )?);
                     continue;
                 }
                 selected_instructions::SelectedBoundarySettlementPayload::HostedWriteByteI32 {
@@ -187,6 +182,7 @@ pub(super) fn settlements(
                         )?;
                     result.push(byte_output::settlement(
                         source,
+                        fragment(rosters, placed.machine)?,
                         placed.machine,
                         frame,
                         located,
@@ -197,7 +193,7 @@ pub(super) fn settlements(
             let fragment = match cached_fragment {
                 Some(fragment) => fragment,
                 None => {
-                    let loaded = fragment(source, placed.machine)?;
+                    let loaded = fragment(rosters, placed.machine)?;
                     cached_fragment = Some(loaded);
                     loaded
                 }
