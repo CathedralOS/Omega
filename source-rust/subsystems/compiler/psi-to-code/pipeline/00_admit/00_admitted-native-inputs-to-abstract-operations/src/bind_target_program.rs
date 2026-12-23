@@ -48,7 +48,7 @@
 // This crate is the admission and target-binding entry stage of `psi-to-code`. Every binding
 // operation enters through `bind()` with one of the sealed `BindingRequest` payloads below:
 // `PublishedProviderSelection` resolves target providers from issued demand and verified
-// components; `PublishedApplicationBinding` and `PublishedCohortApplicationBinding` bind an
+// components; `PublishedApplicationBinding` binds an
 // accepted program (plus optional free-Unit test cohort roots) into a retained artifact and
 // permission policy; `ComponentExportBinding` binds a separately compiled supplier export to its
 // target ABI; and `ProgramExecutionPreparation` / `CallableExecutionPreparation` compute the
@@ -157,43 +157,10 @@ pub struct PublishedApplicationBinding<'a, Publisher> {
         Arc<component_description::VerifiedComponent>,
     )>,
     pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
-}
-
-impl<Publisher> sealed::BindingRequestSealed for PublishedApplicationBinding<'_, Publisher> {
-    type Output = (
-        target_bound_proposal::RetainedTerminalArtifact,
-        provider_admission::TerminalAuthorityPermissionPolicy,
-    );
-    type Error = TargetPreparationError;
-
-    fn execute(self) -> Result<Self::Output, Self::Error> {
-        published_application::bind_published_application(
-            self.authorization,
-            self.demand,
-            self.settings,
-            self.components,
-            self.behavior_exclusions,
-            &[],
-        )
-    }
-}
-
-impl<Publisher> BindingRequest for PublishedApplicationBinding<'_, Publisher> {}
-
-/// Resolves an accepted cohort of free-Unit test entries sharing providers and target settings.
-pub struct PublishedCohortApplicationBinding<'a, Publisher> {
-    pub authorization: psi_authorization::AdmittedTerminalArtifact,
-    pub demand: provider_demand::IssuedProviderDemand<Publisher>,
-    pub settings: NativeApplicationSettings<'a>,
-    pub components: Vec<(
-        semantic_vocabulary::PackageKeyIdentity,
-        Arc<component_description::VerifiedComponent>,
-    )>,
-    pub behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
     pub cohort_extra_roots: &'a [semantic_vocabulary::MachineId],
 }
 
-impl<Publisher> sealed::BindingRequestSealed for PublishedCohortApplicationBinding<'_, Publisher> {
+impl<Publisher> sealed::BindingRequestSealed for PublishedApplicationBinding<'_, Publisher> {
     type Output = (
         target_bound_proposal::RetainedTerminalArtifact,
         provider_admission::TerminalAuthorityPermissionPolicy,
@@ -212,7 +179,7 @@ impl<Publisher> sealed::BindingRequestSealed for PublishedCohortApplicationBindi
     }
 }
 
-impl<Publisher> BindingRequest for PublishedCohortApplicationBinding<'_, Publisher> {}
+impl<Publisher> BindingRequest for PublishedApplicationBinding<'_, Publisher> {}
 
 /// Binds a separately compiled supplier export to its target ABI.
 pub struct ComponentExportBinding<'a, Publisher> {

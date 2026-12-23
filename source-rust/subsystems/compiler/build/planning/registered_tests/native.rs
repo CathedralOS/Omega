@@ -40,15 +40,15 @@ pub(super) enum StagedNativeTest {
     },
     Wasm {
         report: CompletedProduct,
-        entry: Option<semantic_vocabulary::MachineId>, // Some(id) when running one entry from a shared Wasm cohort.
+        entry: semantic_vocabulary::MachineId,
     },
 }
 
 pub(super) type PreparedNativeTest = Result<StagedNativeTest, EngineError>;
 
-pub(super) fn stage(
+fn stage_single(
     report: CompletedProduct,
-    entry: Option<semantic_vocabulary::MachineId>,
+    entry: semantic_vocabulary::MachineId,
 ) -> PreparedNativeTest {
     if report.retained_wasm_artifact().is_some() {
         return Ok(StagedNativeTest::Wasm { report, entry });
@@ -57,10 +57,7 @@ pub(super) fn stage(
         EngineError::Failed("the scheduled native test lost its retained Psi program".into())
     })?;
     let module = program.psi_artifact().semantic_module();
-    let can_exit = match entry {
-        Some(entry) => module.can_end_the_process_from(entry),
-        None => module.can_end_the_process(),
-    };
+    let can_exit = module.can_end_the_process_from(entry);
     let mapping_bytes = report
         .retained_native_artifact()
         .map(|artifact| artifact.object())
@@ -101,6 +98,9 @@ pub(super) fn stage_cohort(
     report: CompletedProduct,
     entries: &[semantic_vocabulary::MachineId],
 ) -> Vec<Option<PreparedNativeTest>> {
+    if let [entry] = entries {
+        return vec![Some(stage_single(report, *entry))];
+    }
     let staged = (|| -> Result<(Arc<SharedCohortExecutable>, Vec<bool>), EngineError> {
         let program = report.retained_native_program().ok_or_else(|| {
             EngineError::Failed("the scheduled native test lost its retained Psi program".into())
