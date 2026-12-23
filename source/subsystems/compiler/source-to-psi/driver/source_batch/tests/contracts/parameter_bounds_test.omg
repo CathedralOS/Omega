@@ -1213,6 +1213,34 @@ public machine test_count_limited_calls_use_the_same_bound_as_reads()
     );
 }
 
+public machine test_guarded_widened_projections()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    expect(
+        "machine read(order: @[u32], i: u64, rows: @[u64; 8]) -> u64 { transition i >= order.length || (order[i] as u64) >= rows.length { true -> 0, false -> { let item: u32 = order[i]; rows[item as u64] } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Item [copy] { pos: u8; } machine read(p: @Item, rows: @[u64; 8]) -> u64 { transition 8u64 > ((p.pos as u16) as u64) { true -> rows[p.pos as u64], false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine read(order: @[u32], rows: @[u64; 8]) -> u64 { transition order.length < 2 || (order[0] as u64) >= 8 { true -> 0, false -> rows[order[1] as u64] } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Item [copy] { pos: u32; } machine read(p: @mutable Item, rows: @[u64; 8]) -> u64 { transition (p.pos as u64) < 8 { true -> { p.pos = 9; rows[p.pos as u64] }, false -> 0 } }",
+        index,
+        @mutable workspace
+    );
+}
+
 public machine test_guarded_field_endpoints()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
