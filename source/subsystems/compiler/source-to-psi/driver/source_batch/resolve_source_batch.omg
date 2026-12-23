@@ -42,7 +42,21 @@ public machine resolve_parsed_file(
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms[..], PageOrigin::User, false, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms[..], 0u64, item_count, false, false, false, 0, resolved);
+            mutable work_stack: |stage02_resolve|::WorkStack;
+            resolve_roots_with_stack(
+                source,
+                roots,
+                @roots.members[0..member_count],
+                @root_syms[..],
+                0u64,
+                item_count,
+                false,
+                false,
+                false,
+                0,
+                @mutable work_stack,
+                resolved
+            );
         }
     }
 }
@@ -62,7 +76,21 @@ public machine resolve_file_headers(
         false -> {},
         true -> {
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, false, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], root_syms, 0u64, item_count, false, true, false, 0, resolved);
+            mutable work_stack: |stage02_resolve|::WorkStack;
+            resolve_roots_with_stack(
+                source,
+                roots,
+                @roots.members[0..member_count],
+                root_syms,
+                0u64,
+                item_count,
+                false,
+                true,
+                false,
+                0,
+                @mutable work_stack,
+                resolved
+            );
         }
     }
 }
@@ -467,6 +495,38 @@ machine resolve_roots(
     member_owner: u32,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
+    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length {
+    mutable work_stack: |stage02_resolve|::WorkStack;
+    resolve_roots_with_stack(
+        source,
+        roots,
+        members,
+        root_syms,
+        root_index,
+        limit,
+        toolchain,
+        headers_only,
+        member_query,
+        member_owner,
+        @mutable work_stack,
+        resolved
+    )
+}
+
+machine resolve_roots_with_stack(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    members: @[|syntax_ids|::Identifier],
+    root_syms: @[u32],
+    root_index: u64,
+    limit: u64,
+    toolchain: bool8,
+    headers_only: bool8,
+    member_query: bool8,
+    member_owner: u32,
+    work_stack: @mutable |stage02_resolve|::WorkStack,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
     terminates by limit - root_index {
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
@@ -479,7 +539,7 @@ machine resolve_roots(
                         |records|::DataItem::Definition { definition } ->
                             match !headers_only || demand_members(resolved, member_owner, sym, definition) {
                                 true ->
-                                    |stage02_resolve|::resolve_data_types(
+                                    |stage02_resolve|::resolve_data_types_with_stack(
                                         source,
                                         @roots.tables,
                                         @roots.signatures,
@@ -487,6 +547,7 @@ machine resolve_roots(
                                         @roots.clauses,
                                         definition,
                                         sym,
+                                        work_stack,
                                         resolved
                                     ),
                                 false -> {}
@@ -495,7 +556,7 @@ machine resolve_roots(
                             resolve_alias_parameters(source, roots, definition.generics, sym, 0, resolved);
                             match |rside|::is_ok(resolved) {
                                 true ->
-                                    |stage02_resolve|::resolve_type_alias_types(
+                                    |stage02_resolve|::resolve_type_alias_types_with_stack(
                                         source,
                                         @roots.tables,
                                         @roots.signatures,
@@ -503,6 +564,7 @@ machine resolve_roots(
                                         @roots.clauses,
                                         definition,
                                         sym,
+                                        work_stack,
                                         resolved
                                     ),
                                 false -> {}
@@ -556,7 +618,7 @@ machine resolve_roots(
                         },
                         |rside|::body_deferred(resolved, sym) -> {},
                         headers_only ->
-                            |stage02_resolve|::resolve_machine_header(
+                            |stage02_resolve|::resolve_machine_header_with_stack(
                                 source,
                                 @roots.tables,
                                 @roots.signatures,
@@ -564,10 +626,11 @@ machine resolve_roots(
                                 @roots.clauses,
                                 declaration,
                                 sym,
+                                work_stack,
                                 resolved
                             ),
                         _ ->
-                            |stage02_resolve|::resolve_machine_body(
+                            |stage02_resolve|::resolve_machine_body_with_stack(
                                 source,
                                 @roots.tables,
                                 @roots.signatures,
@@ -576,13 +639,27 @@ machine resolve_roots(
                                 members,
                                 declaration,
                                 sym,
+                                work_stack,
                                 resolved
                             )
                     };
                 },
                 _ -> {}
             };
-            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, headers_only, member_query, member_owner, resolved)
+            resolve_roots_with_stack(
+                source,
+                roots,
+                members,
+                root_syms,
+                root_index + 1u64,
+                limit,
+                toolchain,
+                headers_only,
+                member_query,
+                member_owner,
+                work_stack,
+                resolved
+            )
         },
         false -> {}
     }

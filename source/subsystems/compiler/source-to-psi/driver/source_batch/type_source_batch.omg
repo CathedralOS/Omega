@@ -40,8 +40,7 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
-            mutable work: AliasWork = AliasWork { .. };
-            type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
+            run_file_aliases(roots, resolved, @empty[..0], item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
@@ -66,8 +65,7 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             seed_file_constants(roots, resolved, @empty[..0], typed, item_count);
-            mutable work: AliasWork = AliasWork { .. };
-            type_file_aliases(roots, resolved, @empty[..0], item_count, typed, @mutable work, item_count);
+            run_file_aliases(roots, resolved, @empty[..0], item_count, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Members, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Signatures, typed);
             type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, 0, false, Pass::Mathematics, typed);
@@ -310,6 +308,40 @@ machine finish_alias_round(
             work.waiting = 0;
             work.retry = true;
             true
+        }
+    }
+}
+
+machine has_type_alias(
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit && limit <= roots.items.length
+    terminates by limit - index {
+    transition index < limit {
+        false -> false,
+        true ->
+            match roots.items[index] {
+                |parser|::Root::Data { item } if item in |records|::DataItem::Alias -> true,
+                _ -> has_type_alias(roots, index + 1u64, limit)
+            }
+    }
+}
+
+machine run_file_aliases(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    limit: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires limit <= roots.items.length {
+    transition has_type_alias(roots, 0u64, limit) {
+        false -> {},
+        true -> {
+            mutable work: AliasWork = AliasWork { .. };
+            type_file_aliases(roots, resolved, root_syms, limit, typed, @mutable work, limit);
         }
     }
 }
