@@ -152,8 +152,8 @@ impl SideTableCompiledProduct {
         )
     }
 
-    /// Emits and persists this compiled Product's verified Section 6 interface summary
-    /// into the in-process and disk-backed [`crate::driver::interface_summary_store`].
+    /// Emits and retains this compiled Product's verified Section 6 interface summary
+    /// in the in-process [`crate::driver::interface_summary_store`].
     pub fn store_section6_interface_summary(
         &self,
         package_name: &str,

@@ -1,4 +1,4 @@
-// Fail-closed in-process and disk-backed cache for verified modular `.psi` Section 6 interface summaries (`PSISUM\0\0` and 64-byte-aligned `PSIALN\0\0`).
+// Fail-closed in-process store for verified modular `.psi` Section 6 interface summaries (`PSISUM\0\0` and 64-byte-aligned `PSIALN\0\0`).
 
 #![forbid(unsafe_code)]
 
@@ -11,41 +11,27 @@ use symbol_resolved_trees::side_table::{
 };
 use terminal_codec::{
     AdmittedInterfaceSummary, AlignedMachineSummaryBuffer, AlignedMachineSummaryView,
-    InterfaceAbiDigest, InterfaceContentDigest, InterfaceSummaryError, InterfaceSummaryTrustPolicy,
-    PsiLoadLimits, PublicDeclKind, TrustedInterfaceArtifact, load_psi_interface_summary,
+    InterfaceSummaryError, InterfaceSummaryTrustPolicy, PsiLoadLimits, PublicDeclKind,
+    TrustedInterfaceArtifact, load_psi_interface_summary,
 };
-use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
 use crate::driver::core_store;
 
-// @Volatile: header layout and byte offsets must stay in sync between
-// `encode_store_envelope` and `decode_and_verify_store_envelope`.
-pub const SECTION6_STORE_SUBLANE: &str = "psi-section6";
-const STORE_CONTAINER_MAGIC: &[u8; 8] = b"OMGS6C01";
-const STORE_CONTAINER_VERSION: u16 = 1;
-const STORE_HEADER_BYTES: usize = 8 + 2 + 2 + 2 + 2 + 32 + 32 + 32 + 32 + 8 + 8;
-const STORE_TRAILER_BYTES: usize = 32;
 const KEY_DOMAIN: &[u8] = b"omega-psi-section6-package-key-v1";
-const ENVELOPE_DOMAIN: &[u8] = b"omega-psi-section6-envelope-v1";
-const MAXIMUM_STORE_ENTRY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IN_PROCESS_INTERFACES: usize = 256;
 
 /// One upstream source file contributing to an upstream package's cryptographic
-/// cache key.
+/// store key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UpstreamSourceUnit<'a> {
     pub relative_path: &'a str,
     pub source_text: &'a str,
 }
 
-/// Strongly-typed reason a Section 6 cache lookup or verification failed closed.
+/// Strongly-typed reason a Section 6 interface lookup or verification failed closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InterfaceStoreMissReason {
     NotStored,
-    InvalidContainerMagic,
-    UnsupportedContainerVersion(u16),
-    TruncatedContainer,
-    IntegrityDigestMismatch,
     SummaryVerificationFailed(InterfaceSummaryError),
     AlignedViewVerificationFailed(InterfaceSummaryError),
     MachineSummaryParityMismatch {
@@ -63,8 +49,8 @@ pub enum UpstreamInterfaceLoadOutcome {
     /// Verified Section 6 `PSISUM\0\0` + `PSIALN\0\0` loaded in O(interface size)
     /// without lexing, parsing, or checking upstream bodies.
     StoreHit(Arc<RetainedUpstreamInterface>),
-    /// Cache missed or failed closed (`reason`); caller fell back to full source
-    /// compilation and stored the fresh verified Section 6 bundle.
+    /// In-process store missed or failed closed (`reason`); caller fell back to
+    /// full source compilation and retained the fresh verified Section 6 bundle.
     FallbackFullCompile {
         reason: InterfaceStoreMissReason,
         compiled: Arc<RetainedUpstreamInterface>,
@@ -134,14 +120,14 @@ struct RetainedInterfaceSlot {
 
 static IN_PROCESS_INTERFACES: Mutex<Vec<RetainedInterfaceSlot>> = Mutex::new(Vec::new());
 
-/// Clears the in-process Section 6 interface summary cache (for tests/benchmarks).
+/// Clears the in-process Section 6 interface summary table (for tests/benchmarks).
 pub fn clear_in_process_interface_summaries() {
     if let Ok(mut entries) = IN_PROCESS_INTERFACES.lock() {
         entries.clear();
     }
 }
 
-/// Computes the deterministic cryptographic cache key binding compiler identity,
+/// Computes the deterministic cryptographic store key binding compiler identity,
 /// package name, and exact sorted upstream source paths and bytes.
 pub fn package_interface_source_key(
     package_name: &str,
@@ -307,117 +293,9 @@ pub fn admit_section6_interface_bytes(
     })
 }
 
-/// Encodes a verified [`RetainedUpstreamInterface`] into the persistent `OMGS6C01`
-/// cache envelope with cryptographic integrity commitment bound to `package_key`.
-pub fn encode_store_envelope(interface: &RetainedUpstreamInterface) -> Vec<u8> {
-    let section = interface.admitted.section();
-    let aligned_bytes = interface.aligned_summaries.as_bytes();
-    let payload_len = STORE_HEADER_BYTES + interface.section6_bytes.len() + aligned_bytes.len();
-    let mut bytes = Vec::with_capacity(payload_len + STORE_TRAILER_BYTES);
-    bytes.extend_from_slice(STORE_CONTAINER_MAGIC);
-    bytes.extend_from_slice(&STORE_CONTAINER_VERSION.to_le_bytes());
-    bytes.extend_from_slice(&0u16.to_le_bytes());
-    bytes.extend_from_slice(&section.semantic.vocabulary_marker.get().to_le_bytes());
-    bytes.extend_from_slice(&0u16.to_le_bytes());
-    bytes.extend_from_slice(section.semantic.program_fingerprint.as_bytes());
-    bytes.extend_from_slice(section.abi_hash.as_bytes());
-    bytes.extend_from_slice(interface.aligned_summaries.abi_hash().as_bytes());
-    bytes.extend_from_slice(section.content_sha256.as_bytes());
-    bytes.extend_from_slice(&(interface.section6_bytes.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&(aligned_bytes.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&interface.section6_bytes);
-    bytes.extend_from_slice(aligned_bytes);
-    let digest =
-        core_store::core_artifact_digest(ENVELOPE_DOMAIN, &[&interface.package_key, &bytes]);
-    bytes.extend_from_slice(&digest);
-    bytes
-}
-
-/// Decodes and strictly verifies a persistent `OMGS6C01` cache envelope bound to
-/// `package_key`, failing closed on any magic, version, truncation, digest,
-/// `abi_hash`, `content_sha256`, or alignment error.
-pub fn decode_and_verify_store_envelope(
-    package_name: &str,
-    package_key: [u8; 32],
-    envelope_bytes: &[u8],
-) -> Result<RetainedUpstreamInterface, InterfaceStoreMissReason> {
-    if envelope_bytes.len() < STORE_HEADER_BYTES + STORE_TRAILER_BYTES {
-        return Err(InterfaceStoreMissReason::TruncatedContainer);
-    }
-    let body_len = envelope_bytes.len() - STORE_TRAILER_BYTES;
-    let (body, trailing_digest) = envelope_bytes.split_at(body_len);
-    if &body[0..8] != STORE_CONTAINER_MAGIC {
-        return Err(InterfaceStoreMissReason::InvalidContainerMagic);
-    }
-    let version = u16::from_le_bytes([body[8], body[9]]);
-    if version != STORE_CONTAINER_VERSION {
-        return Err(InterfaceStoreMissReason::UnsupportedContainerVersion(
-            version,
-        ));
-    }
-    let reserved_a = u16::from_le_bytes([body[10], body[11]]);
-    let vocab_raw = u16::from_le_bytes([body[12], body[13]]);
-    let reserved_b = u16::from_le_bytes([body[14], body[15]]);
-    if reserved_a != 0 || reserved_b != 0 {
-        return Err(InterfaceStoreMissReason::IntegrityDigestMismatch);
-    }
-    let expected_digest = core_store::core_artifact_digest(ENVELOPE_DOMAIN, &[&package_key, body]);
-    if trailing_digest != expected_digest {
-        return Err(InterfaceStoreMissReason::IntegrityDigestMismatch);
-    }
-    let mut fingerprint_bytes = [0u8; 32];
-    fingerprint_bytes.copy_from_slice(&body[16..48]);
-    let mut section6_abi_bytes = [0u8; 32];
-    section6_abi_bytes.copy_from_slice(&body[48..80]);
-    let mut aligned_abi_bytes = [0u8; 32];
-    aligned_abi_bytes.copy_from_slice(&body[80..112]);
-    let mut content_bytes = [0u8; 32];
-    content_bytes.copy_from_slice(&body[112..144]);
-    let section6_len =
-        u64::from_le_bytes(body[144..152].try_into().expect("8-byte length")) as usize;
-    let aligned_len =
-        u64::from_le_bytes(body[152..160].try_into().expect("8-byte length")) as usize;
-    let expected_body_len = STORE_HEADER_BYTES
-        .checked_add(section6_len)
-        .and_then(|value| value.checked_add(aligned_len))
-        .ok_or(InterfaceStoreMissReason::TruncatedContainer)?;
-    if expected_body_len != body.len() {
-        return Err(InterfaceStoreMissReason::TruncatedContainer);
-    }
-    let section6_bytes = &body[STORE_HEADER_BYTES..STORE_HEADER_BYTES + section6_len];
-    let aligned_bytes = &body[STORE_HEADER_BYTES + section6_len..];
-
-    let semantic = TerminalPsiIdentity {
-        vocabulary_marker: VocabularyMarker::new(vocab_raw).ok_or(
-            InterfaceStoreMissReason::SummaryVerificationFailed(
-                InterfaceSummaryError::UnsupportedVocabularyMarker(vocab_raw),
-            ),
-        )?,
-        program_fingerprint: SemanticFingerprint::from_bytes(fingerprint_bytes),
-    };
-    let summary_policy = InterfaceSummaryTrustPolicy::authorize_exact(TrustedInterfaceArtifact {
-        semantic,
-        expected_abi_hash: InterfaceAbiDigest::from_bytes(section6_abi_bytes),
-        expected_content_sha256: InterfaceContentDigest::from_bytes(content_bytes),
-    });
-    let aligned_policy = InterfaceSummaryTrustPolicy::authorize_exact(TrustedInterfaceArtifact {
-        semantic,
-        expected_abi_hash: InterfaceAbiDigest::from_bytes(aligned_abi_bytes),
-        expected_content_sha256: InterfaceContentDigest::from_bytes(content_bytes),
-    });
-    admit_section6_interface_bytes(
-        package_name,
-        package_key,
-        section6_bytes,
-        aligned_bytes,
-        &summary_policy,
-        &aligned_policy,
-    )
-}
-
-/// Persists a freshly emitted Stage 07 [`Section6InterfaceBundle`] into both the
-/// in-process flat sorted cache and the registered [`core_store::CoreArtifactBackend`]
-/// disk sublane (`psi-section6`).
+/// Retains a freshly emitted Stage 07 [`Section6InterfaceBundle`] in the
+/// in-process flat sorted interface table after verifying both `PSISUM\0\0` and
+/// `PSIALN\0\0` commitments.
 pub fn store_retained_upstream_interface(
     package_name: &str,
     upstream_sources: &[UpstreamSourceUnit<'_>],
@@ -436,59 +314,32 @@ pub fn store_retained_upstream_interface(
         &aligned_policy,
     )?);
     insert_in_process_sorted(package_key, &verified);
-    if let Some(backend) = core_store::backend()
-        && backend.is_writable()
-    {
-        let envelope = encode_store_envelope(&verified);
-        if envelope.len() <= MAXIMUM_STORE_ENTRY_BYTES {
-            let key_hex = core_store::format_hex_digest(&package_key);
-            backend.write_entry(SECTION6_STORE_SUBLANE, &key_hex, &envelope);
-        }
-    }
     Ok(verified)
 }
 
 /// Attempts to load a verified Section 6 interface summary for `package_name`
-/// from the in-process or disk cache in O(interface size).
+/// from the in-process table in O(interface size).
 ///
-/// Fails closed on any cache miss, tampering, or verification error.
+/// Fails closed with [`InterfaceStoreMissReason::NotStored`] on a miss.
 pub fn load_retained_upstream_interface(
     package_name: &str,
     upstream_sources: &[UpstreamSourceUnit<'_>],
 ) -> Result<Arc<RetainedUpstreamInterface>, InterfaceStoreMissReason> {
     let package_key = package_interface_source_key(package_name, upstream_sources);
-    if let Some(cached) = lookup_in_process(&package_key) {
-        return Ok(cached);
-    }
-    let Some(backend) = core_store::backend() else {
-        return Err(InterfaceStoreMissReason::NotStored);
-    };
-    let key_hex = core_store::format_hex_digest(&package_key);
-    let Some(envelope_bytes) =
-        backend.read_entry(SECTION6_STORE_SUBLANE, &key_hex, MAXIMUM_STORE_ENTRY_BYTES)
-    else {
-        return Err(InterfaceStoreMissReason::NotStored);
-    };
-    let verified = Arc::new(decode_and_verify_store_envelope(
-        package_name,
-        package_key,
-        &envelope_bytes,
-    )?);
-    insert_in_process_sorted(package_key, &verified);
-    Ok(verified)
+    lookup_in_process(&package_key).ok_or(InterfaceStoreMissReason::NotStored)
 }
 
 /// Loads an unchanged upstream package's Section 6 interface in O(interface size),
-/// or falls back cleanly to full source compilation (`compile_upstream`) on any
-/// cache miss or fail-closed verification error, storing the fresh Stage 07
-/// [`Section6InterfaceBundle`] for subsequent compilations.
+/// or falls back cleanly to full source compilation (`compile_upstream`) on a
+/// miss, retaining the fresh Stage 07 [`Section6InterfaceBundle`] in-process
+/// for subsequent lookups in the same invocation.
 pub fn load_or_compile_upstream_interface<E>(
     package_name: &str,
     upstream_sources: &[UpstreamSourceUnit<'_>],
     compile_upstream: impl FnOnce() -> Result<Section6InterfaceBundle, E>,
 ) -> Result<UpstreamInterfaceLoadOutcome, E> {
     match load_retained_upstream_interface(package_name, upstream_sources) {
-        Ok(cached) => Ok(UpstreamInterfaceLoadOutcome::StoreHit(cached)),
+        Ok(retained) => Ok(UpstreamInterfaceLoadOutcome::StoreHit(retained)),
         Err(reason) => {
             let bundle = compile_upstream()?;
             let compiled =
@@ -507,6 +358,7 @@ mod tests {
     use syntax_trees_to_symbol_resolved_trees::{
         ResolutionRequest, resolve_to_side_table_with_imported_interfaces,
     };
+    use terminal_codec::{InterfaceAbiDigest, InterfaceContentDigest};
 
     fn compile_standalone_section6_bundle(source_text: &str) -> Section6InterfaceBundle {
         let mut syntax = syntax_trees::SyntaxTrees::default();
@@ -646,34 +498,31 @@ mod tests {
     }
 
     #[test]
-    fn section6_persistent_envelope_roundtrip_and_source_change_invalidation() {
+    fn section6_in_process_roundtrip_and_source_change_invalidation() {
         let upstream_v1 = synthesize_upstream_package(4);
         let units_v1 = [UpstreamSourceUnit {
             relative_path: "lib.omg",
             source_text: &upstream_v1,
         }];
         let bundle = compile_standalone_section6_bundle(&upstream_v1);
-        let stored = store_retained_upstream_interface("test_pkg_envelope", &units_v1, &bundle)
+        let stored = store_retained_upstream_interface("test_pkg_in_process", &units_v1, &bundle)
             .expect("store succeeds");
+        let loaded = load_retained_upstream_interface("test_pkg_in_process", &units_v1)
+            .expect("in-process lookup hits");
+        assert_eq!(*loaded, *stored);
 
-        let envelope = encode_store_envelope(&stored);
-        let decoded =
-            decode_and_verify_store_envelope("test_pkg_envelope", stored.package_key, &envelope)
-                .expect("persistent envelope roundtrip verifies cleanly");
-        assert_eq!(decoded, *stored);
-
-        // Changing a single byte in upstream source invalidates the cache key.
+        // Changing a single byte in upstream source invalidates the key.
         let upstream_v2 = format!("{upstream_v1}\n// changed");
         let units_v2 = [UpstreamSourceUnit {
             relative_path: "lib.omg",
             source_text: &upstream_v2,
         }];
         assert_ne!(
-            package_interface_source_key("test_pkg_envelope", &units_v1),
-            package_interface_source_key("test_pkg_envelope", &units_v2)
+            package_interface_source_key("test_pkg_in_process", &units_v1),
+            package_interface_source_key("test_pkg_in_process", &units_v2)
         );
         assert_eq!(
-            load_retained_upstream_interface("test_pkg_envelope", &units_v2),
+            load_retained_upstream_interface("test_pkg_in_process", &units_v2),
             Err(InterfaceStoreMissReason::NotStored)
         );
     }
@@ -688,48 +537,13 @@ mod tests {
         let bundle = compile_standalone_section6_bundle(&upstream);
         let stored = store_retained_upstream_interface("test_pkg_tamper", &units, &bundle)
             .expect("store succeeds");
-        let envelope = encode_store_envelope(&stored);
 
-        // 1. Bad container magic -> fail closed.
-        let mut bad_magic = envelope.clone();
-        bad_magic[0] ^= 0xff;
-        assert_eq!(
-            decode_and_verify_store_envelope("test_pkg_tamper", stored.package_key, &bad_magic),
-            Err(InterfaceStoreMissReason::InvalidContainerMagic)
-        );
-
-        // 2. Unsupported container version -> fail closed.
-        let mut bad_version = envelope.clone();
-        bad_version[8..10].copy_from_slice(&99u16.to_le_bytes());
-        assert_eq!(
-            decode_and_verify_store_envelope("test_pkg_tamper", stored.package_key, &bad_version),
-            Err(InterfaceStoreMissReason::UnsupportedContainerVersion(99))
-        );
-
-        // 3. Truncated container -> fail closed.
-        assert_eq!(
-            decode_and_verify_store_envelope(
-                "test_pkg_tamper",
-                stored.package_key,
-                &envelope[..32]
-            ),
-            Err(InterfaceStoreMissReason::TruncatedContainer)
-        );
-
-        // 4. Tampered payload byte -> integrity digest mismatch.
-        let mut bad_digest = envelope.clone();
-        bad_digest[STORE_HEADER_BYTES] ^= 0x01;
-        assert_eq!(
-            decode_and_verify_store_envelope("test_pkg_tamper", stored.package_key, &bad_digest),
-            Err(InterfaceStoreMissReason::IntegrityDigestMismatch)
-        );
-
-        // 5. Direct PSISUM / PSIALN trust & tampering twins.
+        // Direct PSISUM / PSIALN trust & tampering twins.
         let summary_policy = InterfaceSummaryTrustPolicy::authorize_exact(bundle.trust_artifact());
         let aligned_policy =
             InterfaceSummaryTrustPolicy::authorize_exact(bundle.aligned_trust_artifact());
 
-        // 5a. Bad PSISUM magic.
+        // 1. Bad PSISUM magic.
         let mut bad_psisum_magic = bundle.section6_bytes.clone();
         bad_psisum_magic[0] = b'X';
         assert_eq!(
@@ -746,7 +560,7 @@ mod tests {
             ))
         );
 
-        // 5b. Bad PSISUM version.
+        // 2. Bad PSISUM version.
         let mut bad_psisum_version = bundle.section6_bytes.clone();
         bad_psisum_version[8..10].copy_from_slice(&77u16.to_le_bytes());
         assert_eq!(
@@ -763,7 +577,7 @@ mod tests {
             ))
         );
 
-        // 5c. Wrong abi_hash in trust policy -> fail closed.
+        // 3. Wrong abi_hash in trust policy -> fail closed.
         let mut wrong_abi = *bundle.trust_artifact().expected_abi_hash.as_bytes();
         wrong_abi[0] ^= 0x55;
         let wrong_abi_policy =
@@ -786,7 +600,7 @@ mod tests {
             ))
         ));
 
-        // 5d. Wrong content_sha256 in trust policy -> fail closed.
+        // 4. Wrong content_sha256 in trust policy -> fail closed.
         let mut wrong_sha = *bundle.trust_artifact().expected_content_sha256.as_bytes();
         wrong_sha[0] ^= 0xaa;
         let wrong_sha_policy =
@@ -809,7 +623,7 @@ mod tests {
             ))
         ));
 
-        // 5e. Untrusted empty policy -> fail closed.
+        // 5. Untrusted empty policy -> fail closed.
         assert!(matches!(
             admit_section6_interface_bytes(
                 "test_pkg_tamper",
@@ -824,7 +638,7 @@ mod tests {
             ))
         ));
 
-        // 5f. Bad PSIALN magic -> fail closed.
+        // 6. Bad PSIALN magic -> fail closed.
         let mut bad_psialn_magic = bundle.aligned_summaries.as_bytes().to_vec();
         bad_psialn_magic[0] = b'Z';
         assert_eq!(
@@ -841,7 +655,7 @@ mod tests {
             ))
         );
 
-        // 5g. Tampered 64-byte MachineSummary record inside PSIALN -> AbiHashMismatch.
+        // 7. Tampered 64-byte MachineSummary record inside PSIALN -> AbiHashMismatch.
         let mut bad_psialn_body = bundle.aligned_summaries.as_bytes().to_vec();
         bad_psialn_body[terminal_codec::ALIGNED_MACHINE_SUMMARY_HEADER_BYTES] ^= 0x01;
         assert!(matches!(
@@ -858,7 +672,7 @@ mod tests {
             ))
         ));
 
-        // 6. Stage 02 negative twin: zero abi_hash commitment -> InvalidImportedInterface refusal.
+        // 8. Stage 02 negative twin: zero abi_hash commitment -> InvalidImportedInterface refusal.
         let mut invalid_stage02 = stored.stage02_imported_interface().clone();
         invalid_stage02.abi_hash = [0u8; 32];
         let resolved_invalid = resolve_to_side_table_with_imported_interfaces(
@@ -881,11 +695,12 @@ mod tests {
             source_text: &upstream_source,
         }];
 
-        // Warm up & produce verified Section 6 bundle + persistent envelope.
         let bundle = compile_standalone_section6_bundle(&upstream_source);
         let stored = store_retained_upstream_interface("bench_upstream_64", &units, &bundle)
             .expect("store succeeds");
-        let envelope = encode_store_envelope(&stored);
+        let summary_policy = InterfaceSummaryTrustPolicy::authorize_exact(bundle.trust_artifact());
+        let aligned_policy =
+            InterfaceSummaryTrustPolicy::authorize_exact(bundle.aligned_trust_artifact());
 
         let iterations = 5usize;
 
@@ -896,15 +711,18 @@ mod tests {
         }
         let before_us = before_start.elapsed().as_micros() / (iterations as u128);
 
-        // AFTER (cold disk envelope decode + verify + Stage 02 downstream resolve):
-        let after_disk_start = Instant::now();
+        // AFTER (direct PSISUM + PSIALN admission + Stage 02 downstream resolve):
+        let after_admit_start = Instant::now();
         for _ in 0..iterations {
-            let loaded = decode_and_verify_store_envelope(
+            let loaded = admit_section6_interface_bytes(
                 "bench_upstream_64",
                 stored.package_key,
-                &envelope,
+                &bundle.section6_bytes,
+                bundle.aligned_summaries.as_bytes(),
+                &summary_policy,
+                &aligned_policy,
             )
-            .expect("envelope decode verifies");
+            .expect("Section 6 bytes verify");
             let request =
                 crate::SideTablePipelineRequest::from_downstream_with_retained_upstream_interfaces(
                     &[("downstream.omg", downstream_source)],
@@ -918,17 +736,17 @@ mod tests {
             assert!(resolved.is_ok());
             assert_eq!(resolved.side_table.imported_machine_summaries.len(), 64);
         }
-        let after_disk_us = after_disk_start.elapsed().as_micros() / (iterations as u128);
+        let after_admit_us = after_admit_start.elapsed().as_micros() / (iterations as u128);
 
-        // AFTER (warm in-process cache hit + Stage 02 downstream resolve):
+        // AFTER (in-process store hit + Stage 02 downstream resolve):
         let after_mem_start = Instant::now();
         for _ in 0..iterations {
-            let cached = load_retained_upstream_interface("bench_upstream_64", &units)
-                .expect("in-process cache hit");
+            let retained = load_retained_upstream_interface("bench_upstream_64", &units)
+                .expect("in-process store hit");
             let request =
                 crate::SideTablePipelineRequest::from_downstream_with_retained_upstream_interfaces(
                     &[("downstream.omg", downstream_source)],
-                    &[cached],
+                    &[retained],
                 )
                 .expect("downstream parse succeeds");
             let resolved = resolve_to_side_table_with_imported_interfaces(
@@ -941,18 +759,18 @@ mod tests {
         let after_mem_us = after_mem_start.elapsed().as_micros() / (iterations as u128);
 
         eprintln!(
-            "SECTION6_BENCH (64 upstream machines): before_full_compile={} us/iter | after_disk_envelope_load={} us/iter ({:.1}x) | after_in_process_hit={} us/iter ({:.1}x) | psisum_bytes={} | psialn_bytes={}",
+            "SECTION6_BENCH (64 upstream machines): before_full_compile={} us/iter | after_admit={} us/iter ({:.1}x) | after_in_process_hit={} us/iter ({:.1}x) | psisum_bytes={} | psialn_bytes={}",
             before_us,
-            after_disk_us,
-            (before_us as f64) / (after_disk_us.max(1) as f64),
+            after_admit_us,
+            (before_us as f64) / (after_admit_us.max(1) as f64),
             after_mem_us,
             (before_us as f64) / (after_mem_us.max(1) as f64),
             bundle.section6_bytes.len(),
             bundle.aligned_summaries.as_bytes().len(),
         );
         assert!(
-            after_disk_us < before_us,
-            "Section 6 envelope load ({after_disk_us} us) should beat full source compile ({before_us} us)"
+            after_admit_us < before_us,
+            "Section 6 admission ({after_admit_us} us) should beat full source compile ({before_us} us)"
         );
     }
 }

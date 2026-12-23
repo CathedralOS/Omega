@@ -1,67 +1,37 @@
-// Custody-verified persistent and in-process store for immutable bundled package review evidence under `bundled-review-store/v1`.
+// In-process retained review table for immutable bundled package occurrences within one invocation.
 
 use super::occurrences::{CompletedOccurrence, OccurrenceFacts, PackageReviewOccurrence};
 use super::review_set::CompilerIssuedPackageReview;
 use crate::declarations::{DependencyPurpose, PackageKey};
-use build_consent::source_acquisition::bundled_store::{DomainSha256, PrivateArtifactStoreRoot};
+use build_consent::source_acquisition::bundled_store::DomainSha256;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use build_providers::acceptance::AcceptedSemanticBinding;
-use build_providers::plans::{
-    BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ProviderIdentityId,
-    ProviderIdentityTable, ServiceCallingApplication, ServiceCallingPlan,
-    ServiceEntryAuthorityFlow, ServiceEntryClaim, ServiceMethod, ServiceProgressEstablishmentRoute,
-    ServiceProgressEstablishmentRouteKind, ServiceProgressPremise, ServiceProgressSubject,
-    ServiceReceiverApplication, ServiceResultClaim, ServiceSchema, ServiceSurface,
-};
-use language_core::core_vocabulary::UnsafeAtom;
-use language_core::{CarryPolicy, DomainPredicatePresence};
 use package_compilation::build_execution::{BuildObservationSummary, BuildSnapshotRequest};
-use package_compilation::bundled_record::{
-    read_build_handoff, read_commitment, read_option_with, read_vec_with, write_build_handoff,
-    write_commitment, write_compilation_inputs, write_option_with, write_slice_with,
-};
+use package_compilation::bundled_record::write_compilation_inputs;
 use package_compilation::{
-    ConsumedSourceUnit, ConsumedSourceUnitKind, IndependentComponentDescription,
     PackageBuildHandoff, PackageCompilationInputs, PackageSourceConsumptionCommitment,
 };
 use project_build::build_evaluation_result::EvaluatedBuild;
 use project_build::build_evaluation_result::bundled_record::write_evaluated_build;
-use project_build::{
-    ReviewedNativeExecution, ReviewedNativeExecutionOperation, ReviewedUnsafeAdmission,
-    ReviewedUnsafeAuthority, ReviewedUnsafeDependency, ReviewedUnsafeOrigin, ReviewedUnsafePath,
-    ReviewedUnsafeUse,
-};
-use record_storage::{Record, RecordError, RecordLimits, RecordReader, RecordWriter};
-use review_evidence::encoding::PackagePolicyRecoveryLimits;
+use project_build::{ReviewedNativeExecution, ReviewedUnsafeAuthority};
+use record_storage::{RecordLimits, RecordWriter};
 use review_evidence::record::{
-    PackagePolicyBaseline, PackagePolicyRow, PackageReviewNominalIdentity,
-    PackageReviewNominalOwner, PackageReviewToolchainSourceIdentity,
-    SemanticBindingReviewCandidate,
+    PackagePolicyBaseline, PackagePolicyRow, SemanticBindingReviewCandidate,
 };
-use semantic_vocabulary::{
-    BoundaryCompletion, CallingAbiIdentity, InvocationPathSegment, OperationId, PackageKeyIdentity,
-    StructuralPlaceSegment, SynchronousInvocation,
-};
-use service_surface::{ServiceDomainMembership, ServiceMembershipSubject};
-use source_provenance::DependencyScope;
+use semantic_vocabulary::PackageKeyIdentity;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGREV02";
 const KEY_DOMAIN: &[u8] = b"omega-bundled-package-review-store-v1";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-review-compilation-inputs-v1";
 const EVALUATED_DOMAIN: &[u8] = b"omega-bundled-review-evaluated-build-v1";
-const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-review-store-payload-v2";
-const MAXIMUM_METADATA_BYTES: usize = 64 * 1024 * 1024;
-const MAXIMUM_POLICY_BYTES: usize = 64 * 1024 * 1024;
-const MAXIMUM_ENTRY_BYTES: usize =
-    RECORD_MAGIC.len() + 32 + 32 + 8 + MAXIMUM_METADATA_BYTES + 8 + MAXIMUM_POLICY_BYTES;
+const MAXIMUM_DIGEST_BYTES: usize = 64 * 1024 * 1024;
 
 fn review_record_limits() -> RecordLimits {
     RecordLimits {
-        bytes: MAXIMUM_METADATA_BYTES,
-        elements: MAXIMUM_METADATA_BYTES,
+        bytes: MAXIMUM_DIGEST_BYTES,
+        elements: MAXIMUM_DIGEST_BYTES,
         ..RecordLimits::default()
     }
 }
@@ -239,8 +209,8 @@ fn normalize_native_evaluation(eval: &mut Arc<build_model::receipts::NativeBuild
 }
 
 // Strip session-local peak usage counters and `SourceId`s before hashing so
-// the evaluated-build digest is stable across warm sessions and independent
-// source-catalogue layouts.
+// the evaluated-build digest is stable across independent source-catalogue
+// layouts within an invocation.
 fn normalize_computed_config_for_digest(
     config: &mut project_build::build_evaluation_result::ComputedBuildConfig,
 ) {
@@ -333,24 +303,6 @@ pub(crate) fn evaluated_build_product_digest(
     let mut hasher = DomainSha256::new(EVALUATED_DOMAIN);
     hasher.update_bytes(&bytes);
     Ok(hasher.finish())
-}
-
-fn payload_digest(magic: &[u8], key: &[u8; 32], payload: &[u8]) -> [u8; 32] {
-    let mut hasher = DomainSha256::new(PAYLOAD_DOMAIN);
-    hasher.update_bytes(magic);
-    hasher.update_bytes(key);
-    hasher.update_bytes(payload);
-    hasher.finish()
-}
-
-fn entry_file_name<'a>(key: &[u8; 32], buffer: &'a mut [u8; 68]) -> &'a str {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    for (index, &byte) in key.iter().enumerate() {
-        buffer[index * 2] = HEX[(byte >> 4) as usize];
-        buffer[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
-    }
-    buffer[64..68].copy_from_slice(b".bin");
-    std::str::from_utf8(buffer).expect("hex filename is valid ASCII")
 }
 
 pub(super) fn load_verified_occurrence(
@@ -469,948 +421,15 @@ pub(super) fn store_verified_occurrence(key: [u8; 32], completed: &CompletedOccu
     store_record(key, record);
 }
 
-fn load_record_from(
-    root: &PrivateArtifactStoreRoot,
-    key: [u8; 32],
-) -> Option<Arc<BundledReviewRecord>> {
-    let mut name_buffer = [0u8; 68];
-    let entry_name = entry_file_name(&key, &mut name_buffer);
-    let bytes = root
-        .read_verified_entry(entry_name, MAXIMUM_ENTRY_BYTES)
-        .ok()??;
-    let decoded = Arc::new(decode_verified_entry(key, &bytes).ok()?);
-    Some(decoded)
-}
-
-fn store_record_to(root: &PrivateArtifactStoreRoot, key: [u8; 32], record: &BundledReviewRecord) {
-    if let Ok(bytes) = encode_verified_entry(key, record)
-        && bytes.len() <= MAXIMUM_ENTRY_BYTES
-    {
-        let mut name_buffer = [0u8; 68];
-        let entry_name = entry_file_name(&key, &mut name_buffer);
-        let _ = root.write_verified_entry(entry_name, &bytes);
-    }
-}
-
 fn load_record(key: [u8; 32]) -> Option<Arc<BundledReviewRecord>> {
-    if let Ok(entries) = retained_reviews().lock()
-        && let Some(record) = entries.get(&key)
-    {
-        return Some(Arc::clone(record));
-    }
-    let root = PrivateArtifactStoreRoot::open_bundled_review_v1().ok()?;
-    let decoded = load_record_from(&root, key)?;
-    retain_in_memory(key, Arc::clone(&decoded));
-    Some(decoded)
+    let entries = retained_reviews().lock().ok()?;
+    entries.get(&key).map(Arc::clone)
 }
 
 fn store_record(key: [u8; 32], record: Arc<BundledReviewRecord>) {
-    retain_in_memory(key, Arc::clone(&record));
-    if let Ok(root) = PrivateArtifactStoreRoot::open_bundled_review_v1() {
-        store_record_to(&root, key, &record);
-    }
-}
-
-fn retain_in_memory(key: [u8; 32], record: Arc<BundledReviewRecord>) {
     if let Ok(mut entries) = retained_reviews().lock() {
         entries.insert(key, record);
     }
-}
-
-pub(crate) fn encode_verified_entry(
-    key: [u8; 32],
-    record: &BundledReviewRecord,
-) -> Result<Vec<u8>, String> {
-    let policy_canonical_bytes = record
-        .policy
-        .canonical_bytes()
-        .map_err(|error| format!("cannot encode bundled review policy: {error}"))?;
-    if policy_canonical_bytes.len() != record.policy_bytes
-        || crate::digest_encoder::content_identity(&policy_canonical_bytes)
-            != record.policy_commitment
-    {
-        return Err("bundled review policy bytes disagree with recorded commitment".to_owned());
-    }
-    for entry in &record.unsafe_authority.uses {
-        for origin in &entry.origins {
-            if let ReviewedUnsafeOrigin::NativeOperation { name, atoms, .. } = origin {
-                let Some((static_name, static_atoms)) = native_operation_authority(name) else {
-                    return Err("unknown native borrow authority operation".to_owned());
-                };
-                if static_name != *name || static_atoms != *atoms {
-                    return Err(
-                        "native borrow authority atoms disagree with static table".to_owned()
-                    );
-                }
-            }
-        }
-    }
-    if policy_canonical_bytes.len() > MAXIMUM_POLICY_BYTES {
-        return Err("bundled review policy exceeds maximum entry size".to_owned());
-    }
-    let mut payload_writer = RecordWriter::new(review_record_limits());
-    let mut section = "header";
-    payload_writer
-        .record(|output| {
-            record.package_identity.write(output)?;
-            record.package_name.write(output)?;
-            record.resolution_digest.write(output)?;
-            write_commitment(record.source_consumption_commitment, output)?;
-            write_commitment(record.handoff_source_consumption_commitment, output)?;
-            record.selected_build_machine_identity.write(output)?;
-            section = "unsafe_authority";
-            write_unsafe_authority(&record.unsafe_authority, output)?;
-            section = "native_execution";
-            write_native_execution(&record.native_execution, output)?;
-            section = "build_observation_summary";
-            record.build_observation_summary.write(output)?;
-            section = "semantic_bindings";
-            record.semantic_bindings.write(output)?;
-            section = "semantic_binding_candidates";
-            write_slice_with(
-                &record.semantic_binding_candidates,
-                output,
-                write_semantic_binding_candidate,
-            )?;
-            section = "build_handoff";
-            write_build_handoff(&record.build_handoff, output)?;
-            section = "policy_commitment";
-            record.policy_commitment.write(output)?;
-            section = "facts";
-            write_slice_with(&record.facts.consumed_units, output, write_consumed_unit)?;
-            write_option_with(
-                record.facts.handoff_consumed_units.as_ref(),
-                output,
-                |units, output| write_slice_with(units, output, write_consumed_unit),
-            )?;
-            record.facts.component_description.write(output)
-        })
-        .map_err(|error| {
-            format!(
-                "cannot encode bundled review payload (section={section}, policy_bytes={}): {error}",
-                policy_canonical_bytes.len()
-            )
-        })?;
-    let meta = payload_writer.finish();
-    if meta.len() > MAXIMUM_METADATA_BYTES {
-        return Err("bundled review metadata exceeds maximum entry size".to_owned());
-    }
-    let meta_len = u64::try_from(meta.len())
-        .map_err(|_| "bundled review metadata length overflows u64".to_owned())?;
-    let policy_len = u64::try_from(policy_canonical_bytes.len())
-        .map_err(|_| "bundled review policy length overflows u64".to_owned())?;
-    let payload_len = 8 + meta.len() + 8 + policy_canonical_bytes.len();
-    let mut out = Vec::with_capacity(RECORD_MAGIC.len() + 32 + 32 + payload_len);
-    out.extend_from_slice(RECORD_MAGIC);
-    out.extend_from_slice(&key);
-    out.extend_from_slice(&[0u8; 32]);
-    let payload_start = out.len();
-    out.extend_from_slice(&meta_len.to_le_bytes());
-    out.extend_from_slice(&meta);
-    out.extend_from_slice(&policy_len.to_le_bytes());
-    out.extend_from_slice(&policy_canonical_bytes);
-    let digest = payload_digest(RECORD_MAGIC, &key, &out[payload_start..]);
-    out[RECORD_MAGIC.len() + 32..payload_start].copy_from_slice(&digest);
-    Ok(out)
-}
-
-pub(crate) fn decode_verified_entry(
-    expected_key: [u8; 32],
-    bytes: &[u8],
-) -> Result<BundledReviewRecord, String> {
-    let header_len = RECORD_MAGIC.len() + 32 + 32;
-    if !(header_len + 16..=MAXIMUM_ENTRY_BYTES).contains(&bytes.len()) {
-        return Err("bundled review store entry has invalid length".to_owned());
-    }
-    let magic = &bytes[..RECORD_MAGIC.len()];
-    if magic != RECORD_MAGIC {
-        return Err("bundled review store entry has invalid header".to_owned());
-    }
-    let stored_key = &bytes[RECORD_MAGIC.len()..RECORD_MAGIC.len() + 32];
-    if stored_key != expected_key {
-        return Err(
-            "bundled review store entry key does not match requested review context".to_owned(),
-        );
-    }
-    let expected_digest = &bytes[RECORD_MAGIC.len() + 32..header_len];
-    let payload = &bytes[header_len..];
-    if payload_digest(magic, &expected_key, payload) != expected_digest {
-        return Err("bundled review store entry failed payload digest verification".to_owned());
-    }
-    let meta_len = u64::from_le_bytes(payload[..8].try_into().expect("8-byte length prefix"));
-    let meta_len = usize::try_from(meta_len)
-        .map_err(|_| "bundled review metadata length overflows host usize".to_owned())?;
-    if meta_len > MAXIMUM_METADATA_BYTES || payload.len() < 8 + meta_len + 8 {
-        return Err("bundled review metadata length exceeds bounds".to_owned());
-    }
-    let meta_bytes = &payload[8..8 + meta_len];
-    let policy_len_offset = 8 + meta_len;
-    let policy_len = u64::from_le_bytes(
-        payload[policy_len_offset..policy_len_offset + 8]
-            .try_into()
-            .expect("8-byte length prefix"),
-    );
-    let policy_len = usize::try_from(policy_len)
-        .map_err(|_| "bundled review policy length overflows host usize".to_owned())?;
-    if policy_len > MAXIMUM_POLICY_BYTES || payload.len() != policy_len_offset + 8 + policy_len {
-        return Err("bundled review policy length exceeds bounds or has trailing bytes".to_owned());
-    }
-    let policy_canonical_bytes = &payload[policy_len_offset + 8..];
-    let mut reader = RecordReader::<()>::new(meta_bytes, review_record_limits())
-        .map_err(|error| format!("bundled review store entry payload header invalid: {error}"))?;
-    let (
-        package_identity,
-        package_name,
-        resolution_digest,
-        source_consumption_commitment,
-        handoff_source_consumption_commitment,
-        selected_build_machine_identity,
-        unsafe_authority,
-        native_execution,
-        build_observation_summary,
-        semantic_bindings,
-        semantic_binding_candidates,
-        build_handoff,
-        stored_policy_commitment,
-        consumed_units,
-        handoff_consumed_units,
-        component_description,
-    ) = reader
-        .record(|input| {
-            let package_identity = PackageKeyIdentity::read(input)?;
-            let package_name = String::read(input)?;
-            let resolution_digest = <[u8; 32]>::read(input)?;
-            let source_consumption_commitment = read_commitment(input)?;
-            let handoff_source_consumption_commitment = read_commitment(input)?;
-            let selected_build_machine_identity = String::read(input)?;
-            let unsafe_authority = read_unsafe_authority(input)?;
-            let native_execution = read_native_execution(input)?;
-            let build_observation_summary = Option::<BuildObservationSummary>::read(input)?;
-            let semantic_bindings = Vec::<AcceptedSemanticBinding>::read(input)?;
-            let semantic_binding_candidates =
-                read_vec_with(input, read_semantic_binding_candidate)?;
-            let build_handoff = read_build_handoff(input)?;
-            let stored_policy_commitment = <[u8; 32]>::read(input)?;
-            let consumed_units = read_vec_with(input, read_consumed_unit)?;
-            let handoff_consumed_units =
-                read_option_with(input, |input| read_vec_with(input, read_consumed_unit))?;
-            let component_description = Option::<IndependentComponentDescription>::read(input)?;
-            Ok((
-                package_identity,
-                package_name,
-                resolution_digest,
-                source_consumption_commitment,
-                handoff_source_consumption_commitment,
-                selected_build_machine_identity,
-                unsafe_authority,
-                native_execution,
-                build_observation_summary,
-                semantic_bindings,
-                semantic_binding_candidates,
-                build_handoff,
-                stored_policy_commitment,
-                consumed_units,
-                handoff_consumed_units,
-                component_description,
-            ))
-        })
-        .map_err(|error| format!("bundled review store entry payload is malformed: {error}"))?;
-    reader
-        .finish()
-        .map_err(|error| format!("bundled review store entry has trailing bytes: {error}"))?;
-    if package_name.is_empty() {
-        return Err("bundled review store entry has empty package name".to_owned());
-    }
-
-    if crate::digest_encoder::content_identity(policy_canonical_bytes) != stored_policy_commitment {
-        return Err("bundled review store entry policy bytes do not match commitment".to_owned());
-    }
-    let policy = PackagePolicyBaseline::recover_canonical(
-        policy_canonical_bytes,
-        PackagePolicyRecoveryLimits::default(),
-    )
-    .map_err(|error| format!("bundled review store policy failed canonical recovery: {error:?}"))?;
-    if policy.package != build_handoff.package() || policy.target != build_handoff.target() {
-        return Err(
-            "bundled review store entry policy disagrees with build handoff package or target"
-                .to_owned(),
-        );
-    }
-    // `recover_canonical` already verifies canonical structure and exact byte-for-byte
-    // round-trip equality with `policy_canonical_bytes`, whose SHA-256 commitment matched
-    // `stored_policy_commitment` above; derive rows directly without re-encoding 60+ MiB.
-    let (policy_rows, _) = policy
-        .canonical_rows_with_limits(review_evidence::record::PackagePolicyRowLimits::default())
-        .map_err(|error| format!("bundled review store policy failed row projection: {error}"))?;
-    Ok(BundledReviewRecord {
-        package_identity,
-        package_name,
-        resolution_digest,
-        source_consumption_commitment,
-        handoff_source_consumption_commitment,
-        selected_build_machine_identity,
-        unsafe_authority,
-        native_execution,
-        build_observation_summary,
-        semantic_bindings,
-        semantic_binding_candidates,
-        build_handoff,
-        policy,
-        policy_rows,
-        policy_bytes: policy_canonical_bytes.len(),
-        policy_commitment: stored_policy_commitment,
-        facts: Arc::new(OccurrenceFacts {
-            consumed_units,
-            handoff_consumed_units,
-            component_description,
-        }),
-    })
-}
-
-// @Volatile: Must stay in sync with the static native borrow operation authority table in the compiler.
-fn native_operation_authority(name: &str) -> Option<(&'static str, &'static [UnsafeAtom])> {
-    use UnsafeAtom::*;
-    match name {
-        "upgrade_mutability" => Some(("upgrade_mutability", &[BorrowMutabilityUpgrade])),
-        "borrow_slice_at" => Some(("borrow_slice_at", &[RawMemoryRead])),
-        "borrow_slice_mut_at" => Some(("borrow_slice_mut_at", &[RawMemoryRead, RawMemoryWrite])),
-        "borrow_at" => Some(("borrow_at", &[RawMemoryRead])),
-        "borrow_mutable_at" => Some(("borrow_mutable_at", &[RawMemoryRead, RawMemoryWrite])),
-        _ => None,
-    }
-}
-
-fn write_nominal_identity(
-    nominal: &PackageReviewNominalIdentity,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        match nominal.owner {
-            PackageReviewNominalOwner::Package(package) => {
-                0u8.write(output)?;
-                package.write(output)?;
-            }
-            PackageReviewNominalOwner::ToolchainSource(source) => {
-                1u8.write(output)?;
-                source.digest.write(output)?;
-            }
-            PackageReviewNominalOwner::Unresolved => {
-                2u8.write(output)?;
-            }
-        }
-        nominal.path.write(output)
-    })
-}
-
-fn read_nominal_identity<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<PackageReviewNominalIdentity, RecordError> {
-    input.record(|input| {
-        let owner = match u8::read(input)? {
-            0 => PackageReviewNominalOwner::Package(PackageKeyIdentity::read(input)?),
-            1 => PackageReviewNominalOwner::ToolchainSource(PackageReviewToolchainSourceIdentity {
-                digest: <[u8; 32]>::read(input)?,
-            }),
-            2 => PackageReviewNominalOwner::Unresolved,
-            _ => return Err(input.error("unknown PackageReviewNominalOwner variant")),
-        };
-        let path = String::read(input)?;
-        Ok(PackageReviewNominalIdentity { owner, path })
-    })
-}
-
-fn write_unsafe_authority(
-    authority: &ReviewedUnsafeAuthority,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        authority.enabled.write(output)?;
-        write_slice_with(&authority.uses, output, |entry, output| {
-            output.record(|output| {
-                write_nominal_identity(&entry.callable, output)?;
-                write_slice_with(&entry.origins, output, |origin, output| {
-                    output.record(|output| match origin {
-                        ReviewedUnsafeOrigin::NativeOperation { id, name, .. } => {
-                            0u8.write(output)?;
-                            id.write(output)?;
-                            (*name).to_owned().write(output)
-                        }
-                        ReviewedUnsafeOrigin::BoundaryContract { atoms } => {
-                            1u8.write(output)?;
-                            atoms.write(output)
-                        }
-                    })
-                })?;
-                write_slice_with(&entry.paths, output, |path, output| {
-                    output.record(|output| {
-                        match &path.admission {
-                            ReviewedUnsafeAdmission::Product => 0u8.write(output)?,
-                            ReviewedUnsafeAdmission::Dependency {
-                                requester,
-                                target,
-                                alias,
-                            } => {
-                                1u8.write(output)?;
-                                requester.write(output)?;
-                                target.write(output)?;
-                                alias.write(output)?;
-                            }
-                        }
-                        write_slice_with(&path.calls, output, write_nominal_identity)
-                    })
-                })
-            })
-        })?;
-        write_slice_with(&authority.dependencies, output, |dep, output| {
-            output.record(|output| {
-                dep.alias.write(output)?;
-                dep.target.write(output)?;
-                dep.admits.write(output)
-            })
-        })
-    })
-}
-
-fn read_unsafe_authority<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ReviewedUnsafeAuthority, RecordError> {
-    input.record(|input| {
-        let enabled = Vec::<UnsafeAtom>::read(input)?;
-        let uses = read_vec_with(input, |input| {
-            input.record(|input| {
-                let callable = read_nominal_identity(input)?;
-                let origins = read_vec_with(input, |input| {
-                    input.record(|input| match u8::read(input)? {
-                        0 => {
-                            let id = OperationId::read(input)?;
-                            let name = String::read(input)?;
-                            let (static_name, static_atoms) = native_operation_authority(&name)
-                                .ok_or_else(|| {
-                                    input.error("unknown native borrow authority operation")
-                                })?;
-                            Ok(ReviewedUnsafeOrigin::NativeOperation {
-                                id,
-                                name: static_name,
-                                atoms: static_atoms,
-                            })
-                        }
-                        1 => Ok(ReviewedUnsafeOrigin::BoundaryContract {
-                            atoms: Vec::<UnsafeAtom>::read(input)?,
-                        }),
-                        _ => Err(input.error("unknown ReviewedUnsafeOrigin variant")),
-                    })
-                })?;
-                let paths = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        let admission = match u8::read(input)? {
-                            0 => ReviewedUnsafeAdmission::Product,
-                            1 => ReviewedUnsafeAdmission::Dependency {
-                                requester: Option::<PackageKeyIdentity>::read(input)?,
-                                target: PackageKeyIdentity::read(input)?,
-                                alias: String::read(input)?,
-                            },
-                            _ => return Err(input.error("unknown ReviewedUnsafeAdmission variant")),
-                        };
-                        let calls = read_vec_with(input, read_nominal_identity)?;
-                        Ok(ReviewedUnsafePath { admission, calls })
-                    })
-                })?;
-                Ok(ReviewedUnsafeUse {
-                    callable,
-                    origins,
-                    paths,
-                })
-            })
-        })?;
-        let dependencies = read_vec_with(input, |input| {
-            input.record(|input| {
-                Ok(ReviewedUnsafeDependency {
-                    alias: String::read(input)?,
-                    target: PackageKeyIdentity::read(input)?,
-                    admits: Vec::<UnsafeAtom>::read(input)?,
-                })
-            })
-        })?;
-        Ok(ReviewedUnsafeAuthority {
-            enabled,
-            uses,
-            dependencies,
-        })
-    })
-}
-
-fn write_native_execution(
-    execution: &ReviewedNativeExecution,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    write_slice_with(&execution.operations, output, |operation, output| {
-        output.record(|output| {
-            write_nominal_identity(&operation.callable, output)?;
-            operation.loads_native_image.write(output)?;
-            operation.executes_foreign_code.write(output)?;
-            write_slice_with(&operation.call_paths, output, |path, output| {
-                write_slice_with(path, output, write_nominal_identity)
-            })
-        })
-    })
-}
-
-fn read_native_execution<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ReviewedNativeExecution, RecordError> {
-    let operations = read_vec_with(input, |input| {
-        input.record(|input| {
-            let callable = read_nominal_identity(input)?;
-            let loads_native_image = bool::read(input)?;
-            let executes_foreign_code = bool::read(input)?;
-            let call_paths =
-                read_vec_with(input, |input| read_vec_with(input, read_nominal_identity))?;
-            Ok(ReviewedNativeExecutionOperation {
-                callable,
-                loads_native_image,
-                executes_foreign_code,
-                call_paths,
-            })
-        })
-    })?;
-    Ok(ReviewedNativeExecution { operations })
-}
-
-fn write_consumed_unit(
-    unit: &ConsumedSourceUnit,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        let kind_tag: u8 = match unit.kind() {
-            ConsumedSourceUnitKind::PackageAuthored => 0,
-            ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product) => 1,
-            ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Build) => 2,
-            ConsumedSourceUnitKind::ToolchainVirtual => 3,
-            ConsumedSourceUnitKind::ToolchainOwned => 4,
-            ConsumedSourceUnitKind::ToolchainContract => 5,
-        };
-        kind_tag.write(output)?;
-        unit.package().write(output)?;
-        unit.toolchain_namespace()
-            .map(str::to_owned)
-            .write(output)?;
-        unit.relative_path().to_vec().write(output)?;
-        unit.byte_count().write(output)?;
-        unit.content_digest().write(output)
-    })
-}
-
-fn read_consumed_unit<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ConsumedSourceUnit, RecordError> {
-    input.record(|input| {
-        let kind = match u8::read(input)? {
-            0 => ConsumedSourceUnitKind::PackageAuthored,
-            1 => ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Product),
-            2 => ConsumedSourceUnitKind::PackageGenerated(DependencyScope::Build),
-            3 => ConsumedSourceUnitKind::ToolchainVirtual,
-            4 => ConsumedSourceUnitKind::ToolchainOwned,
-            5 => ConsumedSourceUnitKind::ToolchainContract,
-            _ => return Err(input.error("unknown ConsumedSourceUnitKind variant")),
-        };
-        let package = Option::<PackageKeyIdentity>::read(input)?;
-        let toolchain_namespace = Option::<String>::read(input)?;
-        let relative_path = Vec::<String>::read(input)?;
-        let byte_count = u64::read(input)?;
-        let content_digest = <[u8; 32]>::read(input)?;
-        ConsumedSourceUnit::from_retained(
-            kind,
-            package,
-            toolchain_namespace,
-            relative_path,
-            byte_count,
-            content_digest,
-        )
-        .map_err(|reason| input.error(reason))
-    })
-}
-
-fn write_semantic_binding_candidate(
-    candidate: &SemanticBindingReviewCandidate,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        candidate.binding().write(output)?;
-        write_service_schema(candidate.service_schema(), output)
-    })
-}
-
-fn read_semantic_binding_candidate<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<SemanticBindingReviewCandidate, RecordError> {
-    input.record(|input| {
-        let binding = AcceptedSemanticBinding::read(input)?;
-        let service_schema = read_service_schema(input)?;
-        if binding.normalized_schema_digest() != service_schema.identity_digest() {
-            return Err(input.error("semantic binding candidate schema digest mismatch"));
-        }
-        Ok(SemanticBindingReviewCandidate::new(binding, service_schema))
-    })
-}
-
-fn write_provider_id(id: ProviderIdentityId, output: &mut RecordWriter) -> Result<(), RecordError> {
-    id.index().write(output)
-}
-
-fn read_provider_id<Context>(
-    input: &mut RecordReader<'_, Context>,
-    table_len: usize,
-) -> Result<ProviderIdentityId, RecordError> {
-    let raw = u32::read(input)?;
-    if raw as usize > table_len {
-        return Err(input.error("provider identity id out of table bounds"));
-    }
-    Ok(ProviderIdentityId::from_index(raw))
-}
-
-fn write_service_schema(
-    schema: &ServiceSchema,
-    output: &mut RecordWriter,
-) -> Result<(), RecordError> {
-    output.record(|output| {
-        let surface = &schema.declaration;
-        let texts: Vec<&str> = surface.identities.texts().collect();
-        write_slice_with(&texts, output, |text, output| {
-            (*text).to_owned().write(output)
-        })?;
-        write_provider_id(surface.trait_name, output)?;
-        surface.trait_package_identity.write(output)?;
-        write_slice_with(&surface.receiver_applications, output, |app, output| {
-            output.record(|output| {
-                write_provider_id(app.application, output)?;
-                write_provider_id(app.trait_name, output)?;
-                app.trait_package_identity.write(output)?;
-                write_slice_with(&app.argument_identities, output, |id, output| {
-                    write_provider_id(*id, output)
-                })?;
-                write_slice_with(&app.lifetime_argument_identities, output, |id, output| {
-                    write_provider_id(*id, output)
-                })?;
-                write_slice_with(&app.requirement_identities, output, |id, output| {
-                    write_provider_id(*id, output)
-                })
-            })
-        })?;
-        write_slice_with(&surface.methods, output, |method, output| {
-            output.record(|output| {
-                method.completion.write(output)?;
-                method.name.write(output)?;
-                method.requirement_owner.write(output)?;
-                method.requirement_owner_package_identity.write(output)?;
-                write_provider_id(method.requirement_identity, output)?;
-                method.parameter_count.write(output)?;
-                write_slice_with(&method.parameter_type_identities, output, |id, output| {
-                    write_provider_id(*id, output)
-                })?;
-                method.declared_type_signature.write(output)?;
-                write_slice_with(&method.entry_claims, output, |claim, output| {
-                    output.record(|output| {
-                        claim.parameter_index.write(output)?;
-                        write_provider_id(claim.carrier_identity, output)?;
-                        claim.domain.write(output)?;
-                        claim.predicate_presence.write(output)?;
-                        claim.effective_carry.write(output)?;
-                        match claim.authority_flow {
-                            ServiceEntryAuthorityFlow::Accepts => 0u8.write(output),
-                        }
-                    })
-                })?;
-                method.has_result.write(output)?;
-                write_provider_id(method.result_type_identity, output)?;
-                write_slice_with(&method.result_claims, output, |claim, output| {
-                    output.record(|output| {
-                        claim.domain.write(output)?;
-                        claim.effective_carry.write(output)
-                    })
-                })?;
-                write_slice_with(&method.domain_memberships, output, |membership, output| {
-                    output.record(|output| {
-                        match membership.subject {
-                            ServiceMembershipSubject::Input(index) => {
-                                0u8.write(output)?;
-                                index.write(output)?;
-                            }
-                            ServiceMembershipSubject::NormalResult => {
-                                1u8.write(output)?;
-                            }
-                            ServiceMembershipSubject::NormalInput(index) => {
-                                2u8.write(output)?;
-                                index.write(output)?;
-                            }
-                        }
-                        membership.path.write(output)?;
-                        membership.domain.write(output)
-                    })
-                })?;
-                method.service_reach.write(output)?;
-                write_slice_with(
-                    &method.synchronous_invocations,
-                    output,
-                    |invocation, output| {
-                        output.record(|output| match invocation {
-                            SynchronousInvocation::Parameter(parameter) => {
-                                0u8.write(output)?;
-                                parameter.write(output)
-                            }
-                            SynchronousInvocation::Service(service) => {
-                                1u8.write(output)?;
-                                service.write(output)
-                            }
-                            SynchronousInvocation::ProjectedParameter { parameter, path } => {
-                                2u8.write(output)?;
-                                parameter.write(output)?;
-                                path.write(output)
-                            }
-                        })
-                    },
-                )?;
-                method.may_suspend.write(output)?;
-                method.may_block.write(output)?;
-                method.admitted_same_stack_bytes.write(output)?;
-                method.terminates_guarantee.write(output)?;
-                write_slice_with(&method.termination_premises, output, |premise, output| {
-                    output.record(|output| {
-                        premise.profile.write(output)?;
-                        match premise.subject {
-                            ServiceProgressSubject::Parameter(index) => {
-                                0u8.write(output)?;
-                                index.write(output)?;
-                            }
-                        }
-                        premise.subject_projections.write(output)?;
-                        write_slice_with(&premise.establishment_routes, output, |route, output| {
-                            output.record(|output| {
-                                match route.kind {
-                                    ServiceProgressEstablishmentRouteKind::CheckedRequirement => {
-                                        0u8.write(output)?
-                                    }
-                                    ServiceProgressEstablishmentRouteKind::BoundaryRequirement => {
-                                        1u8.write(output)?
-                                    }
-                                }
-                                write_provider_id(route.requirement_identity, output)
-                            })
-                        })
-                    })
-                })
-            })
-        })?;
-        write_slice_with(&schema.calling_applications, output, |app, output| {
-            output.record(|output| {
-                write_provider_id(app.requirement, output)?;
-                app.abi.write(output)?;
-                app.plan.report_fingerprint.write(output)?;
-                app.plan.commitment.as_bytes().write(output)?;
-                app.plan.promise.as_bytes().write(output)
-            })
-        })
-    })
-}
-
-fn read_service_schema<Context>(
-    input: &mut RecordReader<'_, Context>,
-) -> Result<ServiceSchema, RecordError> {
-    input.record(|input| {
-        let raw_texts = read_vec_with(input, String::read)?;
-        let mut identities = ProviderIdentityTable::default();
-        for (expected_slot, text) in raw_texts.iter().enumerate() {
-            let interned = identities.intern(text);
-            if interned.index() as usize != expected_slot + 1 {
-                return Err(input.error("duplicate text in serialized ProviderIdentityTable"));
-            }
-        }
-        let table_len = raw_texts.len();
-        let trait_name = read_provider_id(input, table_len)?;
-        let trait_package_identity = Option::<PackageKeyIdentity>::read(input)?;
-        let receiver_applications = read_vec_with(input, |input| {
-            input.record(|input| {
-                let application = read_provider_id(input, table_len)?;
-                let trait_name = read_provider_id(input, table_len)?;
-                let trait_package_identity = Option::<PackageKeyIdentity>::read(input)?;
-                let argument_identities =
-                    read_vec_with(input, |input| read_provider_id(input, table_len))?;
-                let lifetime_argument_identities =
-                    read_vec_with(input, |input| read_provider_id(input, table_len))?;
-                let requirement_identities =
-                    read_vec_with(input, |input| read_provider_id(input, table_len))?;
-                Ok(ServiceReceiverApplication {
-                    application,
-                    trait_name,
-                    trait_package_identity,
-                    argument_identities,
-                    lifetime_argument_identities,
-                    requirement_identities,
-                })
-            })
-        })?;
-        let methods = read_vec_with(input, |input| {
-            input.record(|input| {
-                let completion = BoundaryCompletion::read(input)?;
-                let name = String::read(input)?;
-                let requirement_owner = String::read(input)?;
-                let requirement_owner_package_identity = Option::<PackageKeyIdentity>::read(input)?;
-                let requirement_identity = read_provider_id(input, table_len)?;
-                let parameter_count = usize::read(input)?;
-                let parameter_type_identities =
-                    read_vec_with(input, |input| read_provider_id(input, table_len))?;
-                let declared_type_signature = <[u8; 32]>::read(input)?;
-                let entry_claims = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        let parameter_index = usize::read(input)?;
-                        let carrier_identity = read_provider_id(input, table_len)?;
-                        let domain = String::read(input)?;
-                        let predicate_presence = DomainPredicatePresence::read(input)?;
-                        let effective_carry = CarryPolicy::read(input)?;
-                        let authority_flow = match u8::read(input)? {
-                            0 => ServiceEntryAuthorityFlow::Accepts,
-                            _ => return Err(input.error("unknown ServiceEntryAuthorityFlow")),
-                        };
-                        Ok(ServiceEntryClaim {
-                            parameter_index,
-                            carrier_identity,
-                            domain,
-                            predicate_presence,
-                            effective_carry,
-                            authority_flow,
-                        })
-                    })
-                })?;
-                let has_result = bool::read(input)?;
-                let result_type_identity = read_provider_id(input, table_len)?;
-                let result_claims = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        Ok(ServiceResultClaim {
-                            domain: String::read(input)?,
-                            effective_carry: CarryPolicy::read(input)?,
-                        })
-                    })
-                })?;
-                let domain_memberships = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        let subject = match u8::read(input)? {
-                            0 => ServiceMembershipSubject::Input(u32::read(input)?),
-                            1 => ServiceMembershipSubject::NormalResult,
-                            2 => ServiceMembershipSubject::NormalInput(u32::read(input)?),
-                            _ => return Err(input.error("unknown ServiceMembershipSubject")),
-                        };
-                        let path = Vec::<StructuralPlaceSegment<true>>::read(input)?;
-                        let domain = String::read(input)?;
-                        Ok(ServiceDomainMembership {
-                            subject,
-                            path,
-                            domain,
-                        })
-                    })
-                })?;
-                let service_reach = Vec::<String>::read(input)?;
-                let synchronous_invocations = read_vec_with(input, |input| {
-                    input.record(|input| match u8::read(input)? {
-                        0 => Ok(SynchronousInvocation::Parameter(u32::read(input)?)),
-                        1 => Ok(SynchronousInvocation::Service(String::read(input)?)),
-                        2 => Ok(SynchronousInvocation::ProjectedParameter {
-                            parameter: u32::read(input)?,
-                            path: Vec::<InvocationPathSegment>::read(input)?,
-                        }),
-                        _ => Err(input.error("unknown SynchronousInvocation variant")),
-                    })
-                })?;
-                let may_suspend = bool::read(input)?;
-                let may_block = bool::read(input)?;
-                let admitted_same_stack_bytes = u64::read(input)?;
-                let terminates_guarantee = bool::read(input)?;
-                let termination_premises = read_vec_with(input, |input| {
-                    input.record(|input| {
-                        let profile = String::read(input)?;
-                        let subject = match u8::read(input)? {
-                            0 => ServiceProgressSubject::Parameter(usize::read(input)?),
-                            _ => return Err(input.error("unknown ServiceProgressSubject")),
-                        };
-                        let subject_projections = Vec::<String>::read(input)?;
-                        let establishment_routes = read_vec_with(input, |input| {
-                            input.record(|input| {
-                                let kind = match u8::read(input)? {
-                                    0 => ServiceProgressEstablishmentRouteKind::CheckedRequirement,
-                                    1 => ServiceProgressEstablishmentRouteKind::BoundaryRequirement,
-                                    _ => {
-                                        return Err(input.error(
-                                            "unknown ServiceProgressEstablishmentRouteKind",
-                                        ));
-                                    }
-                                };
-                                let requirement_identity = read_provider_id(input, table_len)?;
-                                Ok(ServiceProgressEstablishmentRoute {
-                                    kind,
-                                    requirement_identity,
-                                })
-                            })
-                        })?;
-                        Ok(ServiceProgressPremise {
-                            profile,
-                            subject,
-                            subject_projections,
-                            establishment_routes,
-                        })
-                    })
-                })?;
-                Ok(ServiceMethod {
-                    completion,
-                    name,
-                    requirement_owner,
-                    requirement_owner_package_identity,
-                    requirement_identity,
-                    parameter_count,
-                    parameter_type_identities,
-                    declared_type_signature,
-                    entry_claims,
-                    has_result,
-                    result_type_identity,
-                    result_claims,
-                    domain_memberships,
-                    service_reach,
-                    synchronous_invocations,
-                    may_suspend,
-                    may_block,
-                    admitted_same_stack_bytes,
-                    terminates_guarantee,
-                    termination_premises,
-                })
-            })
-        })?;
-        let calling_applications = read_vec_with(input, |input| {
-            input.record(|input| {
-                let requirement = read_provider_id(input, table_len)?;
-                let abi = CallingAbiIdentity::read(input)?;
-                let report_fingerprint = u64::read(input)?;
-                let commitment =
-                    BoundaryCallingPlanCommitment::from_digest(<[u8; 32]>::read(input)?);
-                let promise = BoundaryCallingPlanPromise::from_digest(<[u8; 32]>::read(input)?);
-                Ok(ServiceCallingApplication {
-                    requirement,
-                    abi,
-                    plan: ServiceCallingPlan {
-                        report_fingerprint,
-                        commitment,
-                        promise,
-                    },
-                })
-            })
-        })?;
-        Ok(ServiceSchema {
-            declaration: Arc::new(ServiceSurface {
-                trait_name,
-                identities,
-                trait_package_identity,
-                receiver_applications,
-                methods,
-            }),
-            calling_applications,
-        })
-    })
 }
 
 #[cfg(test)]
@@ -1551,40 +570,59 @@ mod tests {
     }
 
     #[test]
-    fn verified_review_entry_commits_magic_key_and_self_consistency() {
+    fn in_process_retained_reviews_lookup_overwrite_and_clear() {
         let package = PackageKeyIdentity::from_digest([0x22; 32]).unwrap();
-        let key = [0x44; 32];
-        let mut other_key = key;
-        other_key[0] ^= 1;
+        let key_low = [0x10; 32];
+        let key_mid = [0x44; 32];
+        let key_high = [0x88; 32];
+        let key_missing = [0x55; 32];
 
-        let record = minimal_record("sample", package, package, TargetProfile::LinuxX64);
-        let mut encoded = encode_verified_entry(key, &record).unwrap();
-        let decoded = decode_verified_entry(key, &encoded).unwrap();
-        assert_eq!(decoded, record);
+        let record_low = Arc::new(minimal_record(
+            "low",
+            package,
+            package,
+            TargetProfile::LinuxX64,
+        ));
+        let record_mid = Arc::new(minimal_record(
+            "mid",
+            package,
+            package,
+            TargetProfile::LinuxX64,
+        ));
+        let record_mid_updated = Arc::new(minimal_record(
+            "mid_updated",
+            package,
+            package,
+            TargetProfile::LinuxX64,
+        ));
+        let record_high = Arc::new(minimal_record(
+            "high",
+            package,
+            package,
+            TargetProfile::LinuxX64,
+        ));
 
-        // Relabeling stored_key in place for another key must fail digest verification.
-        encoded[RECORD_MAGIC.len()] ^= 1;
-        assert!(decode_verified_entry(other_key, &encoded).is_err());
-        encoded[RECORD_MAGIC.len()] ^= 1;
+        let mut table = RetainedReviews::new();
+        assert!(table.get(&key_mid).is_none());
+        table.insert(key_mid, Arc::clone(&record_mid));
+        table.insert(key_low, Arc::clone(&record_low));
+        table.insert(key_high, Arc::clone(&record_high));
+        assert_eq!(table.get(&key_low), Some(&record_low));
+        assert_eq!(table.get(&key_mid), Some(&record_mid));
+        assert_eq!(table.get(&key_high), Some(&record_high));
+        assert!(table.get(&key_missing).is_none());
 
-        // Legacy magic header must be rejected.
-        encoded[..RECORD_MAGIC.len()].copy_from_slice(b"OMGREV01");
-        assert!(decode_verified_entry(key, &encoded).is_err());
-        encoded[..RECORD_MAGIC.len()].copy_from_slice(RECORD_MAGIC);
+        // Overwriting an existing key replaces the entry in place.
+        table.insert(key_mid, Arc::clone(&record_mid_updated));
+        assert_eq!(table.get(&key_mid), Some(&record_mid_updated));
+        assert_eq!(table.entries.len(), 3);
 
-        // Corrupted payload must fail digest verification.
-        *encoded.last_mut().unwrap() ^= 1;
-        assert!(decode_verified_entry(key, &encoded).is_err());
-
-        // Empty package name must fail decode.
-        let empty_name = minimal_record("", package, package, TargetProfile::LinuxX64);
-        let empty_name_bytes = encode_verified_entry(key, &empty_name).unwrap();
-        assert!(decode_verified_entry(key, &empty_name_bytes).is_err());
-
-        // Policy/handoff package mismatch must fail decode.
-        let other_package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
-        let mismatched = minimal_record("sample", package, other_package, TargetProfile::LinuxX64);
-        let mismatched_bytes = encode_verified_entry(key, &mismatched).unwrap();
-        assert!(decode_verified_entry(key, &mismatched_bytes).is_err());
+        // Process-global store retains entries in memory and drops them on clear.
+        let global_key = [0x7a; 32];
+        store_record(global_key, Arc::clone(&record_mid));
+        assert_eq!(load_record(global_key), Some(Arc::clone(&record_mid)));
+        assert!(load_record(key_missing).is_none());
+        clear_in_process_bundled_reviews();
+        assert!(load_record(global_key).is_none());
     }
 }
