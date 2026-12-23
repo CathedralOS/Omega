@@ -203,7 +203,14 @@ public machine type_domain_predicates(
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
     let empty: [|machines|::StateParameterNode; 0] = [];
-    |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, typed);
+    transition facts.count > 0 {
+        true -> {
+            mutable stack: |work|::ExprWorkStack;
+            mutable local_ctx: |work|::LocalTypeContext;
+            |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, @mutable stack, @mutable local_ctx, typed);
+        },
+        false -> {}
+    }
 }
 
 public machine type_measure_body(
@@ -225,7 +232,8 @@ public machine type_measure_body(
             // declared return type when the ranking is applied to a subject.
             mutable stack: |work|::ExprWorkStack;
             stack.len = 0;
-            _ = type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, false, @mutable stack, typed);
+            mutable local_ctx: |work|::LocalTypeContext;
+            _ = type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, false, @mutable stack, @mutable local_ctx, typed);
         }
     }
 }
@@ -273,6 +281,7 @@ machine type_ranking_list(
     offset: u32,
     direct_integer: bool8,
     stack: @mutable |work|::ExprWorkStack,
+    local_ctx: @mutable |work|::LocalTypeContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
     requires offset <= span.count
@@ -290,7 +299,7 @@ machine type_ranking_list(
                 true -> {
                     let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
                     match term.generation == generation {
-                        true -> type_declaration_expression(source, tables, resolved, parameters, term, |rside|::SYMBOL_NONE, stack, typed),
+                        true -> type_declaration_expression(source, tables, resolved, parameters, term, |rside|::SYMBOL_NONE, stack, local_ctx, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     let subject: u32 = |queries|::get_expr_type(typed, term);
@@ -300,7 +309,7 @@ machine type_ranking_list(
                     };
                     match span.count == 1 {
                         true -> subject,
-                        false -> type_ranking_list(source, tables, resolved, parameters, span, offset + 1, direct_integer, stack, typed)
+                        false -> type_ranking_list(source, tables, resolved, parameters, span, offset + 1, direct_integer, stack, local_ctx, typed)
                     }
                 }
             }
@@ -343,15 +352,15 @@ machine type_declaration_expression(
     term: |rel|::PageHandle,
     constant: u32,
     stack: @mutable |work|::ExprWorkStack,
+    local_ctx: @mutable |work|::LocalTypeContext,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    mutable local_ctx: |work|::LocalTypeContext;
-    |work|::init_local_type_context(@mutable local_ctx);
+    |work|::init_local_type_context(local_ctx);
     local_ctx.in_const_declaration = constant != |rside|::SYMBOL_NONE;
     let expected: u32 = |type_declarations|::get_sym_type(typed, constant);
     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, term, expected, 0u32, typed);
     mutable pending: [PendingConstant; 0];
-    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, @mutable local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
+    |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
 }
 
 // Infer open declarations before checking bodies that can refer to them.
@@ -428,12 +437,23 @@ public machine type_const_declaration(
                 true -> {
                     let parameters: [|machines|::StateParameterNode; 0] = [];
                     mutable stack: |work|::ExprWorkStack;
+                    mutable local_ctx: |work|::LocalTypeContext;
                     let infer: bool8 = declaration.type_reference.arena_index == 0 && declared_type == |tside|::TYPE_NONE;
                     match !infer {
                         true -> |work|::push_expr_work(@mutable stack, |work|::WORK_CHECK_RETURN, initializer, declared_type, 0, typed),
                         false -> {}
                     };
-                    type_declaration_expression(source, tables, resolved, @parameters[..], initializer, constant_symbol, @mutable stack, typed);
+                    type_declaration_expression(
+                        source,
+                        tables,
+                        resolved,
+                        @parameters[..],
+                        initializer,
+                        constant_symbol,
+                        @mutable stack,
+                        @mutable local_ctx,
+                        typed
+                    );
                     match infer && |tside|::is_ok(typed) {
                         true -> |driver|::publish_inferred_type(tables, resolved, initializer, constant_symbol, typed),
                         false -> {}
@@ -462,7 +482,21 @@ public machine type_machine_body(
         _ -> {
             let fn_ty: u32 = |type_declarations|::get_sym_type(typed, machine_sym);
             let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
-            check_body(source, tables, resolved, @parameters.items[..count], clauses, declaration, machine_sym, expected_ret, typed);
+            mutable stack: |work|::ExprWorkStack;
+            mutable local_ctx: |work|::LocalTypeContext;
+            check_body(
+                source,
+                tables,
+                resolved,
+                @parameters.items[..count],
+                clauses,
+                declaration,
+                machine_sym,
+                expected_ret,
+                @mutable stack,
+                @mutable local_ctx,
+                typed
+            );
 
             mutable body_stack: |type_declarations|::MachineBodyStack;
             body_stack.len = 0u64;
@@ -474,6 +508,8 @@ public machine type_machine_body(
                 @parameters.items[..count],
                 clauses,
                 @mutable body_stack,
+                @mutable stack,
+                @mutable local_ctx,
                 typed,
                 |type_declarations|::TYPE_WORKLIST_FUEL
             );
@@ -488,6 +524,8 @@ public machine type_machine_body(
         clauses: @|machines|::ClausePage,
         span: |rel|::PageHandleSpan,
         offset: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        local_ctx: @mutable |work|::LocalTypeContext,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= span.count
@@ -498,15 +536,15 @@ public machine type_machine_body(
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     |machines|::Precondition::Requires { facts } ->
-                        |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
+                        |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
                     |machines|::Precondition::Ensures { facts } ->
                         match |rside|::scalar_guarantee(resolved, facts) {
-                            true -> |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, typed),
+                            true -> |contracts|::type_predicates(source, tables, resolved, parameters, clauses, facts, true, stack, local_ctx, typed),
                             false -> {}
                         },
                     |machines|::Precondition::Other -> {}
                 };
-                type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, typed)
+                type_preconditions(source, tables, resolved, parameters, clauses, span, offset + 1, stack, local_ctx, typed)
             }
         }
     }
@@ -520,9 +558,10 @@ public machine type_machine_body(
         declaration: |machines|::Machine,
         machine_sym: u32,
         expected_ret: u32,
+        stack: @mutable |work|::ExprWorkStack,
+        local_ctx: @mutable |work|::LocalTypeContext,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        mutable stack: |work|::ExprWorkStack;
         stack.len = 0u64;
         let bounds: |rel|::PageHandle = declaration.ranking_range;
         match declaration.ranking_subjects.count != 0 || declaration.ranking_view_arguments.count != 0 || bounds.arena_index != 0 {
@@ -536,15 +575,16 @@ public machine type_machine_body(
                     declaration.ranking_subjects,
                     0,
                     direct_integer_ranking(source, tables, declaration.ranking_view),
-                    @mutable stack,
+                    stack,
+                    local_ctx,
                     typed
                 );
-                _ = type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, false, @mutable stack, typed);
+                _ = type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, false, stack, local_ctx, typed);
                 match {
                     bounds.arena_index == 0 || !|tside|::is_ok(typed) -> {},
                     bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, |rside|::SYMBOL_NONE, @mutable stack, typed)
+                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, |rside|::SYMBOL_NONE, stack, local_ctx, typed)
                 };
                 let owner: u64 = machine_sym as u64;
                 match {
@@ -563,7 +603,7 @@ public machine type_machine_body(
                 };
             }
         };
-        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
+        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, stack, local_ctx, typed);
         match declaration.generics.type_parameters.count > 0 && |tside|::is_ok(typed) {
             true -> {
                 let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
@@ -572,24 +612,15 @@ public machine type_machine_body(
             false -> {}
         };
         let statements: |rel|::PageHandleSpan = declaration.statements;
-        |work|::push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, @mutable stack, typed);
-        mutable local_ctx: |work|::LocalTypeContext;
-        |work|::init_local_type_context(@mutable local_ctx);
+        stack.len = 0u64;
+        |work|::push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, stack, typed);
+        |work|::init_local_type_context(local_ctx);
+        local_ctx.in_const_declaration = false;
         local_ctx.machine_result = expected_ret;
         local_ctx.machine_symbol = machine_sym;
         local_ctx.return_type = declaration.return_type;
         mutable pending: [PendingConstant; 0];
-        |driver|::drain_expr_worklist(
-            source,
-            tables,
-            resolved,
-            parameters,
-            @mutable stack,
-            @mutable local_ctx,
-            @mutable pending[..],
-            typed,
-            |work|::EXPR_WORKLIST_FUEL
-        );
+        |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);
         match !|tside|::is_ok(typed) {
             true -> {
                 typed.refusal.body_symbol = machine_sym;
@@ -605,6 +636,8 @@ public machine type_machine_body(
         parameters: @[|machines|::StateParameterNode],
         clauses: @|machines|::ClausePage,
         body_stack: @mutable |type_declarations|::MachineBodyStack,
+        stack: @mutable |work|::ExprWorkStack,
+        local_ctx: @mutable |work|::LocalTypeContext,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         fuel: u64
     )
@@ -623,7 +656,7 @@ public machine type_machine_body(
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
                                 let nested_fn_ty: u32 = |type_declarations|::get_sym_type(typed, item.machine_sym);
                                 let nested_ret: u32 = |tside|::type_data_c(@typed.pool, nested_fn_ty);
-                                check_body(source, tables, resolved, parameters, clauses, nested_decl, item.machine_sym, nested_ret, typed);
+                                check_body(source, tables, resolved, parameters, clauses, nested_decl, item.machine_sym, nested_ret, stack, local_ctx, typed);
                                 |type_declarations|::enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, body_stack, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
@@ -631,7 +664,7 @@ public machine type_machine_body(
                     },
                     false -> {}
                 };
-                drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, typed, fuel - 1u64)
+                drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, stack, local_ctx, typed, fuel - 1u64)
             }
         }
     }

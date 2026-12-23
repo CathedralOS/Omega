@@ -858,13 +858,16 @@ public data TypedSyntaxSideTable {
     // Largest symbol prefix exposed during this use, including extensions.
     symbol_limit: u64;
     initialized: bool8;
+    projection: ProjectionSymbols;
+    // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
+    sealed_primitives: |primitives|::SealedPrimitiveTable;
+    intrinsic_decls: |primitives|::CoreIntrinsicDecls;
+    // Data declarations carrying `requires false` (for example `core::types::Never`).
+    // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
+    empty_data: [u32; MAX_EMPTY_DATA];
+    // Data declarations carrying `[erased]` (for example `core::memory::Region`).
+    erased_data: [u32; MAX_ERASED_DATA];
     selection_ids: [u32; MAX_EXPR_TYPES];
-    fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
-    fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
-    // Includes late selections. The frozen Stage 02 expression stays unchanged.
-    membership_domains: [u32; MAX_EXPR_TYPES];
-    // A single subject expression can serve several membership facts.
-    fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     static_fields: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
@@ -883,33 +886,16 @@ public data TypedSyntaxSideTable {
     default_trait_applications: [u32; MAX_EXPR_TYPES];
     expr_meaning_kinds: [u8; MAX_EXPR_TYPES];
     expr_result_routes: [u8; MAX_EXPR_TYPES];
-    // Data declarations carrying `requires false` (for example `core::types::Never`).
-    // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
-    empty_data: [u32; MAX_EMPTY_DATA];
-    // Data declarations carrying `[erased]` (for example `core::memory::Region`).
-    erased_data: [u32; MAX_ERASED_DATA];
-    selected_fields: FieldSelection;
-    data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
-    field_applications: [FieldApplication; MAX_TYPES];
-    field_application_buckets: [u32; TYPE_HASH_BUCKETS];
-    waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
-    callable_contracts: [CallableContract; MAX_TYPED_SYMBOLS];
-    selection_names: |symbols|::NamePool;
-    selections: [BuildSelection; MAX_BUILD_SELECTIONS];
-    projection: ProjectionSymbols;
-    policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
-    // Result lifetime binder and bitmask of parameters carrying that written lifetime.
-    result_lifetime_deps: [ResultLifetimeDeps; MAX_TYPED_SYMBOLS];
-    boundary_applications: [BoundaryApplication; MAX_TYPES];
-    boundary_buckets: [u32; TYPE_HASH_BUCKETS];
+    fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
+    fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
+    // A single subject expression can serve several membership facts.
+    fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
-    // Copies retain their own snapshot when the source binding changes.
-    index_values: [IndexValue; MAX_TYPED_SYMBOLS];
-    // First named projection since the last write to this binding.
-    receiver_captures: [u32; MAX_TYPED_SYMBOLS];
     // A scalar binding's closed domain is distinct from its storage carrier.
     binding_domains: [u32; MAX_TYPED_SYMBOLS];
+    // First named projection since the last write to this binding.
+    receiver_captures: [u32; MAX_TYPED_SYMBOLS];
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
     // unqualified scalar alias from a constrained or applied declaration.
     scalar_alias_targets: [u32; MAX_TYPED_SYMBOLS];
@@ -926,19 +912,31 @@ public data TypedSyntaxSideTable {
     // Cross-page mixed-width comparisons read this instead of assuming local syntax residency.
     plain_scalar_fields: [bool8; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool8; MAX_TYPED_SYMBOLS];
-    // Indexed by the exact requirement symbol, including overloaded names.
-    // Only ordinary, normally returning boundary signatures can use this lane.
-    boundary_types: BoundaryTypes;
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
-    // Sealed compiler-builtin `Resident::*` / `Each::*` boundary machine symbols (no trait owner).
-    sealed_primitives: |primitives|::SealedPrimitiveTable;
-    intrinsic_decls: |primitives|::CoreIntrinsicDecls;
     // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
     boundary_crashes: [u8; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
+    // Additive ZII-safe canonical Stage 03 side-tables.
+    sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
+    // Includes late selections. The frozen Stage 02 expression stays unchanged.
+    membership_domains: [u32; MAX_EXPR_TYPES];
+    selected_fields: FieldSelection;
+    data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
+    waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
+    callable_contracts: [CallableContract; MAX_TYPED_SYMBOLS];
+    selection_names: |symbols|::NamePool;
+    selections: [BuildSelection; MAX_BUILD_SELECTIONS];
+    policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
+    // Result lifetime binder and bitmask of parameters carrying that written lifetime.
+    result_lifetime_deps: [ResultLifetimeDeps; MAX_TYPED_SYMBOLS];
+    // Copies retain their own snapshot when the source binding changes.
+    index_values: [IndexValue; MAX_TYPED_SYMBOLS];
+    // Indexed by the exact requirement symbol, including overloaded names.
+    // Only ordinary, normally returning boundary signatures can use this lane.
+    boundary_types: BoundaryTypes;
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
     // Domain index argument parameter symbols (mirrors Rust `domain_index_param_symbols`).
@@ -946,9 +944,11 @@ public data TypedSyntaxSideTable {
     domain_index_param_symbols: [u32; MAX_DOMAIN_INDEX_PARAMS];
     access_policies: [AccessPolicySelection; MAX_TYPED_SYMBOLS];
     ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
+    field_application_buckets: [u32; TYPE_HASH_BUCKETS];
+    boundary_buckets: [u32; TYPE_HASH_BUCKETS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
-    // Additive ZII-safe canonical Stage 03 side-tables.
-    sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
+    field_applications: [FieldApplication; MAX_TYPES];
+    boundary_applications: [BoundaryApplication; MAX_TYPES];
 }
 
 public machine domain_arity_matches(
@@ -3448,7 +3448,7 @@ machine clear_symbol_rows(
     count: u64
 ) {
     transition count < MAX_TYPED_SYMBOLS {
-        true -> remaining(typed, count),
+        true -> remaining(typed, 0u64, count),
         false -> {
             clear_policy_operators(typed);
             clear_result_lifetime_deps(typed);
@@ -3480,14 +3480,14 @@ machine clear_symbol_rows(
 
     machine remaining(
         typed: @mutable TypedSyntaxSideTable,
-        end: u64
+        row: u64,
+        limit: u64
     )
-        requires end <= MAX_TYPED_SYMBOLS
-        terminates by end {
-        transition end > 0 {
+        requires row <= limit && limit <= MAX_TYPED_SYMBOLS
+        terminates by limit - row {
+        transition row < limit {
             false -> {},
             true -> {
-                let row: u64 = end - 1;
                 typed.policy_operators[row] = PolicyOperator { .. };
                 typed.result_lifetime_deps[row] = ResultLifetimeDeps { .. };
                 typed.numeric_policy_modules[row] = false;
@@ -3513,7 +3513,7 @@ machine clear_symbol_rows(
                 typed.access_policies[row] = AccessPolicySelection { .. };
                 typed.ranking_expression_custody[row] = RankingExpressionCustody { .. };
                 typed.sym_storage_usage[row] = 0;
-                remaining(typed, row)
+                remaining(typed, row + 1u64, limit)
             }
         }
     }
