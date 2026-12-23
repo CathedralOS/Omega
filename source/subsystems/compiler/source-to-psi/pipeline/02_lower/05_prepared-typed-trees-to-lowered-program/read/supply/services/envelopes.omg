@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Stage 05 callback termination and service envelope propagation.
 
 public data CallbackCallEdge [copy] {
@@ -16,11 +17,61 @@ machine fill_u8_loop(
     requires count <= buf.length
     requires pos <= count
     terminates by count - pos {
-    match pos >= count {
-        true -> count,
-        false -> {
-            buf[pos] = val;
-            fill_u8_loop(buf, count, val, pos + 1u64)
+    let word: u64 = (val as u64) *% 0x0101010101010101u64;
+    fill_words(buf, count, val, word, pos)
+
+    machine fill_words(
+        buf: @mutable [u8],
+        count: u64,
+        val: u8,
+        word: u64,
+        pos: u64
+    ) -> u64
+        requires count <= buf.length
+        requires pos <= count
+        terminates by count - pos {
+        transition count >= 32u64 && pos <= count - 32u64 {
+            true -> {
+                |byte_obs|::store_u64_le(buf, pos, word);
+                |byte_obs|::store_u64_le(buf, pos + 8u64, word);
+                |byte_obs|::store_u64_le(buf, pos + 16u64, word);
+                |byte_obs|::store_u64_le(buf, pos + 24u64, word);
+                fill_words(buf, count, val, word, pos + 32u64)
+            },
+            false -> fill_tail(buf, count, val, word, pos)
+        }
+    }
+
+    machine fill_tail(
+        buf: @mutable [u8],
+        count: u64,
+        val: u8,
+        word: u64,
+        pos: u64
+    ) -> u64
+        requires count <= buf.length
+        requires pos <= count
+        terminates by count - pos {
+        transition count >= 8u64 && pos <= count - 8u64 {
+            true -> {
+                |byte_obs|::store_u64_le(buf, pos, word);
+                fill_tail(buf, count, val, word, pos + 8u64)
+            },
+            false ->
+                match count >= 4u64 && pos <= count - 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(buf, pos, (word & 0xffffffffu64) as u32);
+                        fill_tail(buf, count, val, word, pos + 4u64)
+                    },
+                    false ->
+                        match pos >= count {
+                            true -> count,
+                            false -> {
+                                buf[pos] = val;
+                                fill_tail(buf, count, val, word, pos + 1u64)
+                            }
+                        }
+                }
         }
     }
 }
@@ -51,13 +102,52 @@ machine any_nonzero_u8_loop(
     requires count <= buf.length
     requires pos <= count
     terminates by count - pos {
-    match pos >= count {
-        true -> false,
-        false ->
-            match buf[pos] != 0u8 {
+    transition count >= 32u64 && pos <= count - 32u64 {
+        true -> {
+            let word0: u64 = |byte_obs|::load_u64_le(buf, pos);
+            let word1: u64 = |byte_obs|::load_u64_le(buf, pos + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(buf, pos + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(buf, pos + 24u64);
+            match ((word0 | word1) | (word2 | word3)) != 0u64 {
                 true -> true,
-                false -> any_nonzero_u8_loop(buf, count, pos + 1u64)
+                false -> any_nonzero_u8_loop(buf, count, pos + 32u64)
             }
+        },
+        false -> nonzero_tail(buf, count, pos)
+    }
+
+    machine nonzero_tail(
+        buf: @[u8],
+        count: u64,
+        pos: u64
+    ) -> bool8
+        requires count <= buf.length
+        requires pos <= count
+        terminates by count - pos {
+        transition count >= 8u64 && pos <= count - 8u64 {
+            true ->
+                match |byte_obs|::load_u64_le(buf, pos) != 0u64 {
+                    true -> true,
+                    false -> nonzero_tail(buf, count, pos + 8u64)
+                },
+            false ->
+                match count >= 4u64 && pos <= count - 4u64 {
+                    true ->
+                        match |byte_obs|::load_u32_le(buf, pos) != 0u32 {
+                            true -> true,
+                            false -> nonzero_tail(buf, count, pos + 4u64)
+                        },
+                    false ->
+                        match pos >= count {
+                            true -> false,
+                            false ->
+                                match buf[pos] != 0u8 {
+                                    true -> true,
+                                    false -> nonzero_tail(buf, count, pos + 1u64)
+                                }
+                        }
+                }
+        }
     }
 }
 

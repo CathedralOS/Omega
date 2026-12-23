@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {syntax_trees_text}/storage/relocation.omg as location;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -562,14 +563,71 @@ machine copy_bytes(
     source: @[u8],
     destination: @mutable [u8],
     remaining: u64
-) -> bool8
-    terminates by remaining {
-    transition {
-        remaining == 0 -> true,
-        remaining > source.length || remaining > destination.length -> false,
-        _ -> {
-            destination[remaining - 1] = source[remaining - 1];
-            copy_bytes(source, destination, remaining - 1)
+) -> bool8 {
+    transition remaining > source.length || remaining > destination.length {
+        true -> false,
+        false -> {
+            copy_forward(source, destination, 0u64, remaining);
+            true
+        }
+    }
+
+    machine copy_forward(
+        source: @[u8],
+        destination: @mutable [u8],
+        offset: u64,
+        count: u64
+    )
+        requires offset <= count
+        requires count <= source.length
+        requires count <= destination.length
+        terminates by count - offset {
+        transition count >= 32u64 && offset <= count - 32u64 {
+            true -> {
+                let word0: u64 = |byte_obs|::load_u64_le(source, offset);
+                let word1: u64 = |byte_obs|::load_u64_le(source, offset + 8u64);
+                let word2: u64 = |byte_obs|::load_u64_le(source, offset + 16u64);
+                let word3: u64 = |byte_obs|::load_u64_le(source, offset + 24u64);
+                |byte_obs|::store_u64_le(destination, offset, word0);
+                |byte_obs|::store_u64_le(destination, offset + 8u64, word1);
+                |byte_obs|::store_u64_le(destination, offset + 16u64, word2);
+                |byte_obs|::store_u64_le(destination, offset + 24u64, word3);
+                copy_forward(source, destination, offset + 32u64, count)
+            },
+            false -> copy_tail(source, destination, offset, count)
+        }
+    }
+
+    machine copy_tail(
+        source: @[u8],
+        destination: @mutable [u8],
+        offset: u64,
+        count: u64
+    )
+        requires offset <= count
+        requires count <= source.length
+        requires count <= destination.length
+        terminates by count - offset {
+        transition count >= 8u64 && offset <= count - 8u64 {
+            true -> {
+                |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+                copy_tail(source, destination, offset + 8u64, count)
+            },
+            false ->
+                match count >= 4u64 && offset <= count - 4u64 {
+                    true -> {
+                        |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+                        copy_tail(source, destination, offset + 4u64, count)
+                    },
+                    false ->
+                        match offset >= count {
+                            true -> {},
+                            false -> {
+                                destination[offset] = source[offset];
+                                copy_tail(source, destination, offset + 1u64, count)
+                            }
+                        }
+                }
         }
     }
 }
