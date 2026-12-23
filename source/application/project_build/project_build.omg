@@ -631,6 +631,50 @@ data ProductResolution [copy] {
     case Resolved(resolved: |resolver|::ModuleResult);
 }
 
+// A provider can live outside the imported source set. Both capture modes
+// must retain each newly discovered file before requesting deferred bodies.
+data ProductPass [copy] {
+    case RetainMore;
+    case Finished(result: ProductResolution);
+}
+
+machine resolve_retained_product(
+    captured: |batch|::BatchResult,
+    roots: @|parser|::ParsedRootItems,
+    retained_children: @|child_selections|::Retained,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    extras: @mutable |build_sources|::ExtraMembers
+) -> ProductPass {
+    transition captured {
+        |batch|::BatchResult::PageCapacity -> ProductPass::Finished { result: ProductResolution::PageCapacity },
+        |batch|::BatchResult::Refused { source_id,.. } -> ProductPass::Finished {
+                result: ProductResolution::RetainRefused { source_id: source_id }
+            },
+        |batch|::BatchResult::Complete { .. } -> {
+            let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(roots, inputs, slabs, resolved);
+            let previous: u64 = extras.count;
+            transition {
+                !(result in |resolver|::ModuleResult::Complete) || retained_children.provider_count == 0 -> finished(result),
+                !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
+                    ProductPass::Finished { result: ProductResolution::MissingProviders },
+                extras.count > previous -> ProductPass::RetainMore,
+                !|child_selections|::request_providers(retained_children, inputs, slabs, resolved) -> finished(|resolver|::ModuleResult::Capacity),
+                resolved.outstanding_bodies > 0u64 -> finished(|build_sources|::complete_deferred_bodies(inputs, slabs, resolved)),
+                _ -> finished(result)
+            }
+        },
+        _ -> ProductPass::Finished { result: ProductResolution::RetainInvalid }
+    }
+
+    machine finished(
+        resolution: |resolver|::ModuleResult
+    ) -> ProductPass {
+        ProductPass::Finished { result: ProductResolution::Resolved { resolved: resolution } }
+    }
+}
+
 // Each newly selected implementation can introduce more boundary calls.
 // Resolve one source set at a time. Only the closed set enters typing.
 machine resolve_product<'stage, 'library>(
@@ -663,50 +707,28 @@ machine resolve_product<'stage, 'library>(
         origin,
         extras
     );
-    transition captured {
-        |batch|::BatchResult::PageCapacity -> ProductResolution::PageCapacity,
-        |batch|::BatchResult::Complete { .. } -> {
-            let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(@parsed.roots, inputs, slabs, resolved);
-            transition {
-                !(result in |resolver|::ModuleResult::Complete) || retained_children.provider_count == 0 -> ProductResolution::Resolved { resolved: result },
-                _ -> {
-                    let previous: u64 = extras.count;
-                    transition {
-                        !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
-                            ProductResolution::MissingProviders,
-                        extras.count == previous -> {
-                            let final_result: |resolver|::ModuleResult = match |child_selections|::request_providers(retained_children, inputs, slabs, resolved) {
-                                false -> |resolver|::ModuleResult::Capacity,
-                                true ->
-                                    match resolved.outstanding_bodies > 0u64 {
-                                        true -> |build_sources|::complete_deferred_bodies(inputs, slabs, resolved),
-                                        false -> result
-                                    }
-                            };
-                            ProductResolution::Resolved { resolved: final_result }
-                        },
-                        remaining == 0 -> ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity },
-                        _ ->
-                            blocks? resolve_product(
-                                origin,
-                                source,
-                                logical_path,
-                                prefix,
-                                inventory,
-                                retained_children,
-                                inputs,
-                                slabs,
-                                parsed,
-                                resolved,
-                                extras,
-                                remaining - 1
-                            )
-                    }
-                }
+    transition resolve_retained_product(captured, @parsed.roots, retained_children, inputs, slabs, resolved, extras) {
+        ProductPass::Finished { result } -> result,
+        ProductPass::RetainMore -> {
+            transition remaining == 0 {
+                true -> ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity },
+                false ->
+                    blocks? resolve_product(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        retained_children,
+                        inputs,
+                        slabs,
+                        parsed,
+                        resolved,
+                        extras,
+                        remaining - 1
+                    )
             }
-        },
-        |batch|::BatchResult::Refused { source_id,.. } -> ProductResolution::RetainRefused { source_id: source_id },
-        _ -> ProductResolution::RetainInvalid
+        }
     }
 }
 
@@ -5191,10 +5213,9 @@ machine prepare_snapshot(
                 MemberParse::Failed { reason } -> reason,
                 MemberParse::Reused -> |bound|::Preparation::InvalidSource,
                 MemberParse::Parsed -> {
-                    let retained: |batch|::BatchResult = retain_bound_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs);
+                    mutable extras: |build_sources|::ExtraMembers;
                     transition {
-                        !(retained in |batch|::BatchResult::Complete) -> |bound|::Preparation::InvalidSources,
-                        !(|build_sources|::resolve_entry(@product.checked.parsed.roots, pages, slabs, @mutable product.checked.resolved) in |resolver|::ModuleResult::Complete) ->
+                        !resolve_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, children, @mutable extras, |child_selections|::MAX_CHILD_PROVIDERS) ->
                             |bound|::Preparation::InvalidSources,
                         !(lower_resolved(pages, slabs, @mutable product.checked) in ProductStep::Ready) -> |bound|::Preparation::InvalidSources,
                         _ -> {
@@ -5213,6 +5234,40 @@ machine prepare_snapshot(
     }
 }
 
+machine resolve_snapshot(
+    inputs: @|build_sources|::Workspace,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    inventory: @[|member|::Entry],
+    path: |custody|::TextSpan,
+    body: |custody|::TextSpan,
+    used: u64,
+    product: @mutable |bound|::Workspace,
+    pages: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    children: @|child_selections|::Retained,
+    extras: @mutable |build_sources|::ExtraMembers,
+    remaining: u64
+) -> bool8
+    terminates?
+    crashes? Trap {
+    let captured: |batch|::BatchResult = retain_bound_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, extras);
+    transition resolve_retained_product(captured, @product.checked.parsed.roots, children, pages, slabs, @mutable product.checked.resolved, extras) {
+        ProductPass::Finished { result } -> {
+            match result {
+                ProductResolution::Resolved { resolved } -> resolved in |resolver|::ModuleResult::Complete,
+                _ -> false
+            }
+        },
+        ProductPass::RetainMore -> {
+            transition remaining == 0 {
+                true -> false,
+                false -> resolve_snapshot(inputs, bytes, entries, inventory, path, body, used, product, pages, slabs, children, extras, remaining - 1)
+            }
+        }
+    }
+}
+
 // Retain the file views for ingestion. Resolution and checking can then
 // take the Product workspace exclusively.
 machine retain_bound_snapshot(
@@ -5225,7 +5280,8 @@ machine retain_bound_snapshot(
     used: u64,
     product: @|bound|::Workspace,
     pages: @mutable |build_sources|::Workspace,
-    slabs: @mutable |page_slabs|::PageSlabs
+    slabs: @mutable |page_slabs|::PageSlabs,
+    extras: @|build_sources|::ExtraMembers
 ) -> |batch|::BatchResult
     terminates?
     crashes? Trap {
@@ -5257,7 +5313,7 @@ machine retain_bound_snapshot(
                     false -> |build_sources|::Access::Local
                 }
             };
-            |build_sources|::retain_snapshot(source, @product.checked.parsed, name, origin, bytes, entries, inventory, pages, slabs)
+            |build_sources|::retain_snapshot(source, @product.checked.parsed, name, origin, bytes, entries, inventory, extras, pages, slabs)
         }
     }
 }
