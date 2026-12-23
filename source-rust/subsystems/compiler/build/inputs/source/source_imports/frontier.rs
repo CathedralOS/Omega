@@ -265,6 +265,10 @@ pub(crate) struct SourceStorage {
     #[record(skip)]
     build_library_capture: crate::source_assembly::SharedInstalledCapture,
     #[record(skip)]
+    shared_build_library_files: std::sync::Arc<super::files::SharedCoreFiles>,
+    #[record(skip)]
+    pub(crate) build_library_files: Option<std::sync::Arc<super::files::CoreFiles>>,
+    #[record(skip)]
     logical_inventories: crate::source_assembly::SharedLogicalInventories,
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     #[record(skip)]
@@ -856,6 +860,8 @@ impl SourceStorage {
             }
         };
         storage.build_library_capture = std::sync::Arc::clone(&project_core.build_library_capture);
+        storage.shared_build_library_files =
+            std::sync::Arc::clone(&project_core.build_library_files);
         storage.logical_inventories = std::sync::Arc::clone(&project_core.logical_inventories);
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
@@ -870,6 +876,13 @@ impl SourceStorage {
             .is_some_and(|files| !files.owns_mount(&self.filesystem))
         {
             self.core_files = None;
+        }
+        if self
+            .build_library_files
+            .as_ref()
+            .is_some_and(|files| !files.owns_mount(&self.filesystem))
+        {
+            self.build_library_files = None;
         }
     }
 
@@ -1223,7 +1236,20 @@ impl SourceStorage {
         });
         match captured {
             Ok((captured_root, tree)) if captured_root == root => {
-                self.admit_captured_installed_root(captured_root, std::sync::Arc::clone(tree), kind)
+                let admitted_root = self.admit_captured_installed_root(
+                    captured_root,
+                    std::sync::Arc::clone(tree),
+                    kind,
+                )?;
+                let indexed = super::files::CoreFiles::shared_with_origin(
+                    &self.shared_build_library_files,
+                    captured_root,
+                    tree,
+                    SourceOrigin::ToolchainLibrary,
+                )
+                .filter(|files| files.owns_mount(&self.filesystem));
+                self.build_library_files = indexed;
+                Ok(admitted_root)
             }
             Ok(_) => self.admit_installed_root(root, kind),
             Err(error) => Err(vec![
@@ -1599,6 +1625,21 @@ impl InstalledSourceRoots {
             .iter()
             .any(|(dir, _)| root.starts_with(dir) || dir.starts_with(root))
     }
+
+    pub(crate) fn has_exclusive_build_library(&self, root: &Path) -> bool {
+        let mut matched = false;
+        for (dir, kind) in &self.dirs {
+            if dir.as_path() == root {
+                if *kind != InstalledSourceKind::BuildLibrary {
+                    return false;
+                }
+                matched = true;
+            } else if root.starts_with(dir) || dir.starts_with(root) {
+                return false;
+            }
+        }
+        matched
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
@@ -1615,11 +1656,14 @@ pub(crate) fn validate_package_source_frontier(
 ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
     let toolchain_root = super::bundled_core_root()?;
     let core_files = source_storage.core_files.as_deref();
+    let build_library_files = source_storage.build_library_files.as_deref();
     let mut validated = Vec::with_capacity(frontier.len());
     let mut diagnostics = Vec::new();
 
     for (source, scope) in frontier {
-        if core_files.is_some_and(|files| files.is_direct_file(&source)) {
+        if core_files.is_some_and(|files| files.is_direct_file(&source))
+            || build_library_files.is_some_and(|files| files.is_direct_file(&source))
+        {
             validated.push((source, scope));
             continue;
         }

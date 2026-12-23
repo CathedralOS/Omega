@@ -147,11 +147,29 @@ pub(crate) fn read_capability_file_observed(
     ),
     SourceResolveError,
 > {
-    // On Unix, `fstatat(dirfd, name, AT_SYMLINK_NOFOLLOW)` yields full inode
-    // identity, permissions, size, mtime, and ctime without opening an FD.
-    // Probe it only when `SourceReads` already holds an observation for this
-    // path so misses pay zero extra syscalls while hits skip open/fstat/close.
-    #[cfg(unix)]
+    // When scoped capture already fetched no-follow opening metadata for this
+    // explicit leaf (`expected_opening`), reuse an unchanged `SourceReads`
+    // observation directly; the closing `verify_captured_tree` sweep still
+    // re-verifies `symlink_metadata` against this opening observation.
+    if let Some(opening) = expected_opening
+        && !opening.is_symlink()
+        && opening.is_file()
+        && let Some(active_reads) = reads
+        && let Some(retained_bytes) = active_reads.lookup_file(display_path, opening)
+    {
+        let remaining = reserve_budget(opening.len())?;
+        if opening.len() > remaining {
+            return Err(SourceResolveError::TooManyBytes { limit });
+        }
+        let executable = capability_metadata_is_executable(opening);
+        return Ok((opening.clone(), retained_bytes, executable));
+    }
+
+    // `symlink_metadata(name)` yields full host file identity (Unix `dev`/`ino`
+    // or Windows `volume_serial_number`/`file_index`), permissions, size, and
+    // timestamps without opening the file for reading. Probe it only when
+    // `SourceReads` already holds an observation for this path so misses pay
+    // zero extra syscalls while hits avoid `open_with` + double metadata checks.
     if let Some(active_reads) = reads
         && active_reads.has_entry(display_path)
     {

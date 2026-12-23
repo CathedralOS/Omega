@@ -584,25 +584,31 @@ impl ImmutableSourceParseCheckpoint {
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(), Vec<Diagnostic>> {
         let previous = &self.source_storage.sources;
-        let mut selected = previous
-            .selected_files()
-            .map(|file| {
-                current.rejoined_source_id(file).ok_or_else(|| {
-                    vec![
-                        Diagnostic::error(
-                            "deferred Product source lost its executed Build correspondence",
-                        )
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-                    ]
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut same_coordinates = true;
+        let mut selected = Vec::new();
+        for file in previous.selected_files() {
+            let rejoined = current.rejoined_source_id(file).ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "deferred Product source lost its executed Build correspondence",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                ]
+            })?;
+            if rejoined != file.source_id {
+                same_coordinates = false;
+            }
+            selected.push(rejoined);
+        }
         if selected.len() > 1 {
-            selected.sort_unstable_by_key(|id| id.0);
+            if !selected.is_sorted_by_key(|id| id.0) {
+                selected.sort_unstable_by_key(|id| id.0);
+            }
             selected.dedup();
         }
+        let original_primary = self.source_storage.syntax_trees.primary_source();
         let primary = previous
-            .get(self.source_storage.syntax_trees.primary_source())
+            .get(original_primary)
             .and_then(|file| current.rejoined_source_id(file))
             .ok_or_else(|| {
                 vec![
@@ -626,10 +632,34 @@ impl ImmutableSourceParseCheckpoint {
                         })?,
                 );
         }
+        let same_package_inputs = self.package_source_inputs
+            == package_inputs.map(PackageCompilationInputs::source_inputs);
+        if same_coordinates
+            && primary == original_primary
+            && same_package_inputs
+            && self.package_imports.is_empty()
+            && current.source_rejoins().next().is_none()
+            && current
+                .selected_files()
+                .all(|file| previous.get(file.source_id).is_some() || file.origin.is_toolchain())
+        {
+            // Every checkpoint file kept its exact original `SourceId`, no
+            // rejoins occurred, and only toolchain files entered `current`,
+            // so the checkpoint's `SourceStorage` is already exact.
+            return Ok(());
+        }
         let mut sources = current.clone();
         sources.retain_selected_sources(|file| {
             lookup_sorted_by(&selected, |id| id.0.cmp(&file.source_id.0)).is_some()
         });
+        if same_coordinates
+            && primary == original_primary
+            && same_package_inputs
+            && sources.selected_files().count() == selected.len()
+        {
+            Arc::make_mut(&mut self.source_storage).sources = sources;
+            return Ok(());
+        }
         let loaded = sources
             .selected_files()
             .map(|file| source_admission::LoadedSource {
