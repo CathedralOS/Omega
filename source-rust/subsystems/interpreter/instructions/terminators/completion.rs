@@ -74,7 +74,9 @@ impl TerminalExecution<'_> {
                 &action,
             )?;
             if let TerminalAffineCleanupAction::RetireHome(place) = &action {
+                let mut retired_any = false;
                 if let Some(retired) = retired {
+                    retired_any = true;
                     let origin = self
                         .reference_referents
                         .get(&crate::boundary::values::StructuralRuntimePlace::from(
@@ -86,8 +88,10 @@ impl TerminalExecution<'_> {
                     self.queue_retired_descriptor_home(descriptor_home);
                 }
                 self.retire_home_companions(*place);
+                if retired_any || self.scalar_array_values.has_retired() {
+                    self.mark_retired_storage_dirty_if_needed();
+                }
             }
-            self.mark_retired_storage_dirty_if_needed();
         }
         if matches!(&continuation, CleanupContinuation::Return(_)) {
             if !self.live_affine_frontier.is_empty() || !self.live_claims.is_empty() {

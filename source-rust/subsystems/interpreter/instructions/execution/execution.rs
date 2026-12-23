@@ -643,7 +643,6 @@ impl<'artifact> TerminalExecution<'artifact> {
                         | OperationKind::TransformContent { .. }
                         | OperationKind::DecomposeStructuralValue { .. }
                         | OperationKind::StoreStructuralField { .. }
-                        | OperationKind::BoundaryCall { .. }
                 ) {
                     self.mark_retired_storage_dirty_if_needed();
                 }

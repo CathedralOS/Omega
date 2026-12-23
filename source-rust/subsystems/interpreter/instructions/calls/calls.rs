@@ -330,6 +330,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.execute_core_resident(operation, resident_op, boundary_declaration)?;
                     let loan_completions = self.loan_completions_for_operation(operation.id)?;
                     self.complete_loan_custody(&loan_completions)?;
+                    self.mark_retired_storage_dirty_if_needed();
                     return Ok(OperationFlow::Advance);
                 }
                 terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
@@ -339,12 +340,14 @@ impl<'artifact> TerminalExecution<'artifact> {
                     self.execute_core_resident_pinned_field_mut(operation, owner, field)?;
                     let loan_completions = self.loan_completions_for_operation(operation.id)?;
                     self.complete_loan_custody(&loan_completions)?;
+                    self.mark_retired_storage_dirty_if_needed();
                     return Ok(OperationFlow::Advance);
                 }
                 terminal_psi::CheckedBoundaryExecution::CoreEach(each_op) => {
                     self.execute_core_each(operation, each_op, boundary_declaration)?;
                     let loan_completions = self.loan_completions_for_operation(operation.id)?;
                     self.complete_loan_custody(&loan_completions)?;
+                    self.mark_retired_storage_dirty_if_needed();
                     return Ok(OperationFlow::Advance);
                 }
                 _ if execution.static_interrupt_operation().is_some() => {
@@ -372,6 +375,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 match placement_operation {
                     terminal_psi::TerminalAccessLifecycleOperation::View => {
                         self.establish_access_view(operation, plan)?;
+                        self.mark_retired_storage_dirty_if_needed();
                         return Ok(OperationFlow::Advance);
                     }
                 }
@@ -618,6 +622,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             &scalar_arguments,
             structural_arguments,
         )? {
+            self.mark_retired_storage_dirty_if_needed();
             return Ok(OperationFlow::Advance);
         }
         if boundary_declaration
@@ -1004,6 +1009,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             self.commit_host_boundary_result(boundary_declaration, &operation.result, returned)
                 .map_err(|error| error.in_argument_preparation("commit host result"))?;
         }
+        let mut removed_structural = false;
         for (argument, parameter) in structural_arguments
             .iter()
             .zip(&boundary_declaration.structural_parameters)
@@ -1015,6 +1021,7 @@ impl<'artifact> TerminalExecution<'artifact> {
         {
             match self.structural_values.remove(&argument.place) {
                 Some(retired) => {
+                    removed_structural = true;
                     let origin = self
                         .reference_referents
                         .get(&StructuralRuntimePlace::from(&retired))
@@ -1030,6 +1037,9 @@ impl<'artifact> TerminalExecution<'artifact> {
             if parameter.multiplicity == StructuralMultiplicity::Affine {
                 remove_affine_root(&mut self.live_affine_frontier, argument.place);
             }
+        }
+        if removed_structural {
+            self.mark_retired_storage_dirty_if_needed();
         }
         if !(self.live_claims.is_empty() && remaining_claims.is_empty()) {
             self.live_claims = remaining_claims;
