@@ -328,7 +328,8 @@ fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
     }
     match value.cmp(&sorted[0]) {
         std::cmp::Ordering::Less => {
-            sorted.insert(0, value);
+            sorted.push(value);
+            sorted.rotate_right(1);
             return true;
         }
         std::cmp::Ordering::Equal => return false,
@@ -336,13 +337,15 @@ fn insert_sorted_unique<T: Ord>(sorted: &mut Vec<T>, value: T) -> bool {
     }
     let last_index = sorted.len() - 1;
     if last_index <= 1 {
-        sorted.insert(1, value);
+        sorted.push(value);
+        sorted[1..].rotate_right(1);
         return true;
     }
     match sorted[1..last_index].binary_search(&value) {
         Ok(_) => false,
         Err(pos) => {
-            sorted.insert(1 + pos, value);
+            sorted.push(value);
+            sorted[1 + pos..].rotate_right(1);
             true
         }
     }
