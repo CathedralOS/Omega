@@ -66,7 +66,7 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
     let resolve = |function: &SelectedFunction| {
         let mut work =
             ForwardingWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
-        ForwardingIndex::build(function, &mut work)
+        ForwardingIndex::build(function, &[], &[], &mut work)
             .unwrap()
             .constant(value)
     };
@@ -110,4 +110,84 @@ fn indexed_subscript_requires_one_unchanged_literal_carrier() {
         },
     });
     assert_eq!(resolve(&function), None);
+}
+
+#[test]
+fn inlined_callees_disable_value_id_constant_resolution_and_flag_inlined_origins() {
+    let environment =
+        baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let mut function = caller_and_callee(&environment).caller;
+    let value = ValueId::new(9).unwrap();
+    let carrier = VirtualRegisterId(1);
+    let literal_id = SelectedInstructionId(0);
+    let literal = instruction(
+        literal_id,
+        SelectedInstructionKind::MaterializeI64 {
+            value: IntegerValue::Unsigned(7),
+        },
+        environment.constraint(keys.materialize_i64).unwrap(),
+        &[carrier],
+    );
+    function.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+        instruction: literal_id,
+        source_value: value,
+    };
+    function.virtual_registers[1].entry_fixed_view = None;
+    let load_id = SelectedInstructionId(10);
+    let output = VirtualRegisterId(function.virtual_registers.len() as u32);
+    let mut register = function.virtual_registers[1].clone();
+    register.id = output;
+    register.origin = VirtualRegisterOrigin::InstructionResult {
+        instruction: load_id,
+        source_value: ValueId::new(10).unwrap(),
+    };
+    function.virtual_registers.push(register);
+    let load = instruction(
+        load_id,
+        SelectedInstructionKind::Load8Indexed,
+        environment.constraint(keys.load8_indexed.unwrap()).unwrap(),
+        &[VirtualRegisterId(0), carrier, output],
+    );
+    function.blocks[0].instructions = vec![literal, load];
+    let inlined_call_op = OperationId::new(42).unwrap();
+    let caller_op = OperationId::new(10).unwrap();
+    function.memory_accesses.push(SelectedMemoryAccess {
+        instruction: load_id,
+        origin: SelectedMemoryAccessOrigin::Operation(caller_op),
+        place: PlaceId::new(1).unwrap(),
+        byte_offset: 0,
+        byte_count: 1,
+        role: SelectedMemoryAccessRole::ReadByteSequence {
+            index: value,
+            length: ValueId::new(4).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([3; 32]),
+        },
+    });
+    let inlined = [selected_instructions::InlinedCalleeRecord {
+        callee: semantic_vocabulary::MachineId::new(99).unwrap(),
+        caller: function.machine,
+        call_operation: inlined_call_op,
+    }];
+    let mut work = ForwardingWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
+    let idx = ForwardingIndex::build(&function, &inlined, &[], &mut work).unwrap();
+    assert!(idx.is_inlined_origin(SelectedMemoryAccessOrigin::Operation(inlined_call_op)));
+    assert!(!idx.is_inlined_origin(SelectedMemoryAccessOrigin::Operation(caller_op)));
+    // Constant resolution fails closed when the function contains inlined callees.
+    assert_eq!(idx.constant(value), None);
+
+    // Specialized clones inherit their original machine's inlined call sites.
+    let clone_machine = semantic_vocabulary::MachineId::new(777).unwrap();
+    let original_machine = function.machine;
+    std::sync::Arc::make_mut(&mut function.contracts).machine = clone_machine;
+    let specialized = [selected_instructions::SpecializedCalleeRecord {
+        clone: clone_machine,
+        original: original_machine,
+    }];
+    let mut clone_work =
+        ForwardingWork::new(OptimizationWorkBudget::new(1, 1, 10_000, 1, 1).unwrap());
+    let clone_idx =
+        ForwardingIndex::build(&function, &inlined, &specialized, &mut clone_work).unwrap();
+    assert!(clone_idx.is_inlined_origin(SelectedMemoryAccessOrigin::Operation(inlined_call_op)));
 }

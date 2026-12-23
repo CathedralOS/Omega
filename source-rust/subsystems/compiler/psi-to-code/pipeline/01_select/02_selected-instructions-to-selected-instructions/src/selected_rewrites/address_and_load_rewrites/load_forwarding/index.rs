@@ -6,10 +6,11 @@ use crate::selected_rewrites::rewrites::block_edges::{block_instructions, termin
 use crate::selected_rewrites::rewrites::condition_state::materialized_literal;
 use register_model::RegisterOperandAccess;
 use selected_instructions::{
-    SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,
-    SelectedMemoryAccessRole, SelectedValueTransport, VirtualRegisterOrigin,
+    InlinedCalleeRecord, SelectedCasePayloadTransport, SelectedFunction, SelectedInstructionId,
+    SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedValueTransport,
+    SpecializedCalleeRecord, VirtualRegisterOrigin,
 };
-use semantic_vocabulary::ValueId;
+use semantic_vocabulary::{OperationId, ValueId};
 
 /// Facts about one unchanged selected function. Row positions always refer to
 /// that revision's access table, including duplicate and out-of-order records.
@@ -19,6 +20,7 @@ pub(crate) struct ForwardingIndex {
     predecessor_offsets: Vec<usize>, // CSR row pointers (`block_count + 1` entries) into `predecessor_blocks`.
     predecessor_blocks: Vec<usize>, // Deduplicated predecessor block indices packed by target block.
     constants: Vec<(ValueId, Option<u64>)>, // Sorted `(source_value, literal)` pairs; duplicates kept so `constant()` rejects ambiguity.
+    inlined_call_operations: Vec<OperationId>, // Sorted call-site operations whose cloned callee rows live outside this machine's PlaceId/ValueId namespace.
 }
 
 impl ForwardingIndex {
@@ -60,11 +62,39 @@ impl ForwardingIndex {
         (usize::BITS - self.constants.len().leading_zeros()) as usize + 2
     }
 
+    pub(super) fn is_inlined_origin(&self, origin: SelectedMemoryAccessOrigin) -> bool {
+        matches!(
+            origin,
+            SelectedMemoryAccessOrigin::Operation(operation)
+                if self.inlined_call_operations.binary_search(&operation).is_ok()
+        )
+    }
+
     pub(super) fn build(
         function: &SelectedFunction,
+        inlined_callees: &[InlinedCalleeRecord],
+        specialized_clones: &[SpecializedCalleeRecord],
         work: &mut ForwardingWork,
     ) -> Result<Self, StoredLoadForwardingError> {
         let mut index = Self::default();
+        if !inlined_callees.is_empty() {
+            work.scan(specialized_clones.len())?;
+            let origin_machine = specialized_clones
+                .iter()
+                .find(|record| record.clone == function.machine)
+                .map_or(function.machine, |record| record.original);
+            work.scan(inlined_callees.len())?;
+            for record in inlined_callees {
+                if record.caller == function.machine || record.caller == origin_machine {
+                    index.inlined_call_operations.push(record.call_operation);
+                }
+            }
+            if index.inlined_call_operations.len() > 1 {
+                index.inlined_call_operations.sort_unstable();
+                index.inlined_call_operations.dedup();
+            }
+        }
+        let has_inlined = !index.inlined_call_operations.is_empty();
         work.scan(function.memory_accesses.len())?;
         index
             .rows_by_instruction
@@ -91,6 +121,11 @@ impl ForwardingIndex {
                 .rows_by_instruction
                 .sort_unstable_by_key(|&(id, pos)| (id, pos));
         }
+
+        // Inlined callees retain their own machine-local `ValueId` namespace on
+        // cloned `InstructionResult` virtual registers, so fail closed on constant
+        // subscript folding whenever this function contains inlined callees.
+        let indexed = indexed && !has_inlined;
 
         // A constant index must have one instruction-result carrier, one
         // literal producer and no incoming transport defining that register.
