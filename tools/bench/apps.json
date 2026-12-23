@@ -27,7 +27,7 @@
       "posix_only": false,
       "private": false,
       "repo": "https://github.com/CathedralOS/Squalr-Omega.git",
-      "revision": "7bca9ab7b97b839e7afc9b1d0e727d2441b33465",
+      "revision": "080f99667faaaeae96fefc62b2f810b2f81bdfa2",
       "sibling_dir": "../Squalr-Omega",
       "source": "git",
       "summary": "Verified memory scanner engine (6 scan kernels vs upstream Rust Squalr)"

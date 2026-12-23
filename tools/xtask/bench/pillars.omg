@@ -4624,7 +4624,7 @@ public machine run_pillars_command(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                let nightly_open: |page_arena|::ArenaOpenOutcome = blocks? nightly_toolchain_arg(repo_root);
+                let nightly_open: |page_arena|::ArenaOpenOutcome = blocks? nightly_toolchain_arg(rust_repo);
                 let rust_exe_leaf: @[u8] = match blocks? is_windows_host_environment() {
                     true -> "release/squalr_bench_rust.exe",
                     false -> "release/squalr_bench_rust"
