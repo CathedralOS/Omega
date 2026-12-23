@@ -28,6 +28,7 @@ public machine check_supply(
             match {
                 !row.valid -> {},
                 installed && valid_header(source, roots, declaration, row.subject_count) -> {
+                    |side|::mark_cold(resolved, |side|::COLD_NATURAL_RANKING_VIEW, index - 1);
                     resolved.natural_ranking_view[index - 1] = row.view_id;
                 },
                 _ -> {

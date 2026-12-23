@@ -120,8 +120,7 @@ public machine install(
         terminates by table.nodes.length - index {
         transition index < table.count && index < table.nodes.length && |side|::is_ok(resolved) {
             true -> {
-                let node: |values|::ExpressionNode = table.nodes[index];
-                match node {
+                match table.nodes[index] {
                     |values|::ExpressionNode::Name { members, application,.. } ->
                         selection(source, table, members, |values|::has_application(application) || application.member.arena_index != 0, resolved),
                     |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
@@ -149,8 +148,7 @@ public machine install(
         terminates by table.static_arguments.length - index {
         transition index < (table.static_count as u64) && index < table.static_arguments.length && |side|::is_ok(resolved) {
             true -> {
-                let argument: |values|::StaticMachineArgument = table.static_arguments[index];
-                match argument {
+                match table.static_arguments[index] {
                     |values|::StaticMachineArgument::Name { path,.. } -> selection(source, table, path, true, resolved),
                     _ -> {}
                 };

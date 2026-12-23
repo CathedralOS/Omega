@@ -339,6 +339,7 @@ public machine resolve_ranking_view(
             match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
                 true -> {
                     let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
+                    |rside|::mark_cold(resolved, |rside|::COLD_RANKING_VIEWS, (owner - 1) as u64);
                     resolved.ranking_views[(owner - 1) as u64] = selected;
                 },
                 false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_CAPACITY, 0, 0, owner, 0)

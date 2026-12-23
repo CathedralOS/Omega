@@ -185,6 +185,7 @@ public machine select(
                         },
                         !resolved.module_is_toolchain[scope - 1] -> false,
                         _ -> {
+                            |symbols|::mark_cold(resolved, |symbols|::COLD_PROVIDER_ALIASES, (id -| 1) as u64);
                             resolved.provider_aliases[id -| 1] = |symbols|::ProviderAlias {
                                 owner: target.declaration,
                                 provider: provider.declaration,

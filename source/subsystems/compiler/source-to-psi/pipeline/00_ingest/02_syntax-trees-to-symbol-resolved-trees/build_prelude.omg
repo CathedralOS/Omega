@@ -15,6 +15,7 @@ public machine install_build_prelude(
         false -> {},
         true -> {
             resolved.has_file_selection = true;
+            |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IN_BUILD_SCOPE, 0u64);
             resolved.module_in_build_scope[0] = true;
             mutable catalog: |rside|::BuildNames;
             |rside|::intern_build_names(@mutable resolved.names, @mutable catalog);
@@ -71,6 +72,7 @@ machine seed_prelude_data(
     match symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
         true -> {
             let slot: u64 = (symbol - 1) as u64;
+            |rside|::mark_cold(resolved, |rside|::COLD_BUILD_PRELUDE_DATA, slot);
             resolved.build_prelude_data[slot] = true;
             resolved.data_lifetime_count[slot] = lifetime_count;
             resolved.generic_binders[slot] = |rside|::GenericBinders { lifetimes: lifetime_count, plain_types: true, bounded: false };
@@ -107,6 +109,7 @@ machine seed_view_field(
     let slot: u64 = (field_sym -| 1u32) as u64;
     match field_sym != |rside|::SYMBOL_NONE && slot < resolved.stored_view_owner.length {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_STORED_VIEW_OWNER, slot);
             resolved.stored_view_owner[slot] = lifetime_owner;
         },
         false -> {}
@@ -433,6 +436,7 @@ machine seed_boundary_trait(
     let symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_TRAIT, |rside|::NS_TYPE, name_text);
     match symbol > 0 && (symbol as u64) <= resolved.symbol_is_boundary_trait.length {
         true -> {
+            |rside|::mark_cold(resolved, |rside|::COLD_IS_BOUNDARY_TRAIT, (symbol - 1) as u64);
             resolved.symbol_is_boundary_trait[(symbol - 1) as u64] = true;
         },
         false -> {}
@@ -538,7 +542,9 @@ machine seed_namespace_module(
             );
             match module_sym > 0 && (module_sym as u64) <= |rside|::MAX_SYMBOLS {
                 true -> {
+                    |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IS_TOOLCHAIN, (module_sym - 1) as u64);
                     resolved.module_is_toolchain[(module_sym - 1) as u64] = true;
+                    |rside|::mark_cold(resolved, |rside|::COLD_MODULE_IN_BUILD_SCOPE, (module_sym - 1) as u64);
                     resolved.module_in_build_scope[(module_sym - 1) as u64] = true;
                 },
                 false -> {}
