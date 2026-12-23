@@ -743,8 +743,12 @@ public machine test_retained_provider_plan_closure_wiring(
     let sealed_ok: [|ver|::SealedRequirementRow; 1] = [|ver|::SealedRequirementRow { requirement_id: 100u64, plan_digest: plan_digest }];
     let exports_ok: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 200u64, provider_id: 42u64, candidate_machine_id: 777u64, has_package: 1u64, package_id: 500u64, body_matches_candidate: true }];
 
+    mutable out_rows: [|rp|::RetainedPlanRow; 2];
+    mutable covered: [u8; 2];
+    mutable req_slots: [u64; 2];
+
     // Positive: authenticated retained plan + sealed called requirement 100 + unique checked-adapter export 200 -> VER_OK.
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -765,13 +769,16 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_both[..],
         @sealed_ok[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_OK);
 
     // Negative 1: commitment mismatch in retained_plan fails closed with VER_INCONSISTENT_PROVIDER.
     mutable bad_header: |rp|::ProviderPlanHeader = valid_header;
     bad_header.actual_commitment = 12345u64;
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         bad_header,
         @methods[..],
         2u64,
@@ -792,11 +799,14 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_both[..],
         @sealed_ok[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 2: zero provider plan digest fails closed with VER_INCONSISTENT_PROVIDER.
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -817,13 +827,16 @@ public machine test_retained_provider_plan_closure_wiring(
         @zero_digest[..],
         @claimed_both[..],
         @sealed_ok[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 3: claimed requirement absent from committed plan or unsorted/duplicate claims -> VER_INCONSISTENT_PROVIDER.
     let claimed_unknown: [u64; 2] = [100u64, 999u64];
     let claimed_unsorted: [u64; 2] = [200u64, 100u64];
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -844,9 +857,12 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_unknown[..],
         @sealed_ok[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_INCONSISTENT_PROVIDER);
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -867,12 +883,15 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_unsorted[..],
         @sealed_ok[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_INCONSISTENT_PROVIDER);
 
     // Negative 4: called requirement sealed to a different plan digest -> VER_UNSEALED_PROVIDER.
     let sealed_wrong: [|ver|::SealedRequirementRow; 1] = [|ver|::SealedRequirementRow { requirement_id: 100u64, plan_digest: wrong_digest }];
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -893,11 +912,14 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_both[..],
         @sealed_wrong[..],
-        @exports_ok[..]
+        @exports_ok[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_UNSEALED_PROVIDER);
 
     // Negative 5: uncalled requirement without a matching checked export -> VER_SMUGGLED_PROVIDER_REQUIREMENT.
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -918,12 +940,15 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_both[..],
         @sealed_ok[..],
-        @exports_ok[0u64..0u64]
+        @exports_ok[0u64..0u64],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
 
     // Negative 6: ambiguous duplicate checked-export candidates fail closed -> VER_SMUGGLED_PROVIDER_REQUIREMENT.
     let duplicate_exports: [|ver|::CheckedExportCandidate; 2] = [exports_ok[0u64], exports_ok[0u64]];
-    require_true(|ver|::verify_retained_provider_plan_input(
+    require_true(|ver|::verify_retained_provider_plan_input_unbounded(
         valid_header,
         @methods[..],
         2u64,
@@ -944,7 +969,10 @@ public machine test_retained_provider_plan_closure_wiring(
         @plan_digest[..],
         @claimed_both[..],
         @sealed_ok[..],
-        @duplicate_exports[..]
+        @duplicate_exports[..],
+        @mutable out_rows[..],
+        @mutable covered[..],
+        @mutable req_slots[..]
     ) == |ver|::VER_SMUGGLED_PROVIDER_REQUIREMENT);
 }
 
@@ -970,38 +998,8 @@ public machine test_wired_all_component_description_entrypoints(
 
     // 3. verification.omg
     let zero_digest: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     let nonzero_digest: [u8; 32] = make_digest(1u8);
     require_true(|cde|::cd_digest32_is_zero(@zero_digest[..]));
@@ -1918,11 +1916,8 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
         pool
     ) == |ver|::VER_OK);
 
-    // 3. Duplicate called_sealed rows with conflicting plan_digest fail closed on both bounded and unbounded closure checks.
-    mutable plan_input: |rp|::ProviderPlanInput;
-    plan_input.status = |rp|::STATUS_OK;
-    plan_input.row_count = 1u64;
-    plan_input.rows[0u64] = |rp|::RetainedPlanRow {
+    // 3. Duplicate called_sealed rows with conflicting plan_digest fail closed on closure checks.
+    let plan_row: |rp|::RetainedPlanRow = |rp|::RetainedPlanRow {
         requirement_id: 42u64,
         declared_requirement_id: 42u64,
         has_calling_signature: 0u64,
@@ -1935,7 +1930,7 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
     mutable plan_summary: |rp|::ProviderPlanSummary;
     plan_summary.status = |rp|::STATUS_OK;
     plan_summary.row_count = 1u64;
-    let plan_rows: [|rp|::RetainedPlanRow; 1] = [plan_input.rows[0u64]];
+    let plan_rows: [|rp|::RetainedPlanRow; 1] = [plan_row];
     let claimed: [u64; 1] = [42u64];
     let no_exports: [|ver|::CheckedExportCandidate; 0] = [];
     mutable scratch: [u64; 1];
@@ -1944,7 +1939,6 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
         |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
         |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_b }
     ];
-    require_true(|ver|::verify_retained_provider_plan_closure(@plan_input, @digest_a[..], @claimed[..], @conflicting_sealed[..], @no_exports[..]) == |ver|::VER_UNSEALED_PROVIDER);
     require_true(|ver|::verify_retained_provider_plan_closure_unbounded(
         @plan_summary,
         @plan_rows[..],
@@ -1959,7 +1953,6 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
         |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a },
         |ver|::SealedRequirementRow { requirement_id: 42u64, plan_digest: digest_a }
     ];
-    require_true(|ver|::verify_retained_provider_plan_closure(@plan_input, @digest_a[..], @claimed[..], @idempotent_sealed[..], @no_exports[..]) == |ver|::VER_OK);
     require_true(|ver|::verify_retained_provider_plan_closure_unbounded(
         @plan_summary,
         @plan_rows[..],
@@ -1979,14 +1972,6 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     require_true(bufs.wire.length == 4096u64);
 
     // 1. Checked-export optional package comparison ignores stale IDs when absent and rejects >1 tags.
-    mutable plan_in: |rp|::ProviderPlanInput;
-    plan_in.status = |rp|::STATUS_OK;
-    plan_in.provider_id = 77u64;
-    plan_in.has_provider_package = 0u64;
-    plan_in.provider_package_id = 111u64;
-    plan_in.has_origin_package = 0u64;
-    plan_in.origin_package_id = 222u64;
-
     mutable plan_sum: |rp|::ProviderPlanSummary;
     plan_sum.status = |rp|::STATUS_OK;
     plan_sum.provider_id = 77u64;
@@ -2006,31 +1991,25 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
         adapter_package_id: 333u64
     };
     let absent_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(|ver|::is_checked_export(@plan_in, absent_row, @absent_candidates[..]));
     require_true(|ver|::is_checked_export_summary(@plan_sum, absent_row, @absent_candidates[..]));
 
     // Non-boolean has_checked_adapter == 2 is rejected.
     mutable bad_adapter_row: |rp|::RetainedPlanRow = absent_row;
     bad_adapter_row.has_checked_adapter = 2u64;
-    require_true(!|ver|::is_checked_export(@plan_in, bad_adapter_row, @absent_candidates[..]));
     require_true(!|ver|::is_checked_export_summary(@plan_sum, bad_adapter_row, @absent_candidates[..]));
 
     // Zero adapter_machine_id or zero requirement_id must be rejected even with a matching zeroed candidate.
     mutable zero_adapter_row: |rp|::RetainedPlanRow = absent_row;
     zero_adapter_row.adapter_machine_id = 0u64;
     let zero_adapter_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 0u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(!|ver|::is_checked_export(@plan_in, zero_adapter_row, @zero_adapter_candidates[..]));
     require_true(!|ver|::is_checked_export_summary(@plan_sum, zero_adapter_row, @zero_adapter_candidates[..]));
 
     mutable zero_req_row: |rp|::RetainedPlanRow = absent_row;
     zero_req_row.requirement_id = 0u64;
     let zero_req_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 0u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 0u64, package_id: 444u64, body_matches_candidate: true }];
-    require_true(!|ver|::is_checked_export(@plan_in, zero_req_row, @zero_req_candidates[..]));
     require_true(!|ver|::is_checked_export_summary(@plan_sum, zero_req_row, @zero_req_candidates[..]));
 
-    // Claimed requirement ID == 0 must be rejected by both bounded and unbounded closure checks.
-    plan_in.row_count = 1u64;
-    plan_in.rows[0u64] = zero_req_row;
+    // Claimed requirement ID == 0 must be rejected by closure checks.
     plan_sum.row_count = 1u64;
     let zero_plan_rows: [|rp|::RetainedPlanRow; 1] = [zero_req_row];
     let zero_claimed: [u64; 1] = [0u64];
@@ -2038,7 +2017,6 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     let zero_sealed: [|ver|::SealedRequirementRow; 1] = [|ver|::SealedRequirementRow { requirement_id: 0u64, plan_digest: zero_digest }];
     let no_zero_exports: [|ver|::CheckedExportCandidate; 0] = [];
     mutable zero_req_scratch: [u64; 2];
-    require_true(|ver|::verify_retained_provider_plan_closure(@plan_in, @zero_digest[..], @zero_claimed[..], @zero_sealed[..], @no_zero_exports[..]) == |ver|::VER_INCONSISTENT_PROVIDER);
     require_true(|ver|::verify_retained_provider_plan_closure_unbounded(
         @plan_sum,
         @zero_plan_rows[..],
@@ -2050,10 +2028,6 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     ) == |ver|::VER_INCONSISTENT_PROVIDER);
 
     // Non-boolean has_*_package == 2 is rejected even when equal across plan, row, and candidate.
-    plan_in.has_provider_package = 2u64;
-    plan_in.provider_package_id = 500u64;
-    plan_in.has_origin_package = 2u64;
-    plan_in.origin_package_id = 500u64;
     plan_sum.has_provider_package = 2u64;
     plan_sum.provider_package_id = 500u64;
     plan_sum.has_origin_package = 2u64;
@@ -2062,7 +2036,6 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     bad_pkg_row.has_adapter_package = 2u64;
     bad_pkg_row.adapter_package_id = 500u64;
     let bad_pkg_candidates: [|ver|::CheckedExportCandidate; 1] = [|ver|::CheckedExportCandidate { requirement_id: 90u64, provider_id: 77u64, candidate_machine_id: 300u64, has_package: 2u64, package_id: 500u64, body_matches_candidate: true }];
-    require_true(!|ver|::is_checked_export(@plan_in, bad_pkg_row, @bad_pkg_candidates[..]));
     require_true(!|ver|::is_checked_export_summary(@plan_sum, bad_pkg_row, @bad_pkg_candidates[..]));
 
     // 2. Wire encode_realization failure reports written == 0, and decoding a portable
