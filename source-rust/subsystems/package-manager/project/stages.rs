@@ -636,132 +636,246 @@ impl SourceHost<'_, '_> {
             Some((child, declared, stage))
         };
 
-        if worker_budget::on_budget_worker() && worker_budget::current_workers() >= 2 {
+        if worker_budget::on_budget_worker()
+            && worker_budget::current_workers() >= 2
+            && (staged || self.acquisitions.root_policies.is_empty())
+            && self.project_core.ensure_core_captured().is_ok()
+        {
             // Continuous event-driven pipeline: overlap filesystem capture,
-            // staging directory creation, warm bundled-store loading, Build
-            // assembly, Build execution, and transitive child discovery across
-            // all dependency depths without wave barriers.
+            // staging directory creation, Build assembly (`prepare_in_project`),
+            // Build execution, and transitive child discovery across all
+            // dependency depths without serializing assembly on the coordinator.
             enum WorkEvent {
-                Prepared(PreparedTarget),
+                SessionFailed,
+                Skipped,
                 Finished(
-                    Option<(
-                        AcquiredBuildSource,
-                        DeclaredBuildSource,
-                        project_build::ReturnedPlanningStage,
-                    )>,
+                    AcquiredBuildSource,
+                    DeclaredBuildSource,
+                    project_build::ReturnedPlanningStage,
                 ),
             }
 
+            struct SendOnDrop {
+                sender: std::sync::mpsc::Sender<WorkEvent>,
+                event: Option<WorkEvent>,
+            }
+            impl Drop for SendOnDrop {
+                fn drop(&mut self) {
+                    let event = self.event.take().unwrap_or(WorkEvent::Skipped);
+                    let _ = self.sender.send(event);
+                }
+            }
+
+            struct WorkerContext {
+                phase_grants: Option<crate::transaction::restricted_build::BuildPhaseGrants>,
+                root_programs_worker: Option<std::path::PathBuf>,
+                shared_project_core: package_compilation::source_assembly::ProjectCore,
+                base_preparation: Option<project_build::SourcePreparation>,
+                seen_canonical: std::sync::Mutex<SeenPathSet>,
+                read_scope:
+                    Option<build_consent::source_acquisition::capture::reads::SourceReadScope>,
+                diagnostic_sink: super::DiagnosticSinkGrant,
+                staged: bool,
+                timings_enabled: bool,
+                has_check_log: bool,
+            }
+
+            let worker_context = std::sync::Arc::new(WorkerContext {
+                phase_grants: self.acquisitions.phase_grants.clone(),
+                root_programs_worker: self.root_programs.worker.clone(),
+                shared_project_core: self.project_core.clone(),
+                base_preparation: self.preparation.fork_catalogue().ok(),
+                seen_canonical: std::sync::Mutex::new(seen_canonical),
+                read_scope: read_scope.clone(),
+                diagnostic_sink,
+                staged,
+                timings_enabled,
+                has_check_log,
+            });
             let (event_sender, event_receiver) = std::sync::mpsc::channel::<WorkEvent>();
-            let mut in_flight_captures = 0usize;
-            let mut in_flight_runs = 0usize;
+            let mut in_flight = 0usize;
             let mut session_ok = true;
-            let mut assembled_slot = Vec::with_capacity(1);
 
             let spawn_targets = |batch: Vec<PreExecuteTarget>, in_flight: &mut usize| {
                 for target in batch {
                     *in_flight += 1;
                     let sender = event_sender.clone();
-                    let worker_scope = read_scope.clone();
+                    let context = std::sync::Arc::clone(&worker_context);
                     worker_budget::spawn(move || {
-                        let prepared = prepare_in_worker(target, worker_scope);
-                        let _ = sender.send(WorkEvent::Prepared(prepared));
+                        let mut guard = SendOnDrop {
+                            sender,
+                            event: None,
+                        };
+                        let (child, mut execution, isolated_bundled) =
+                            match prepare_in_worker(target, context.read_scope.clone()) {
+                                PreparedTarget::Ready {
+                                    child,
+                                    execution,
+                                    isolated_bundled,
+                                } => (child, execution, isolated_bundled),
+                                PreparedTarget::SessionFailed => {
+                                    guard.event = Some(WorkEvent::SessionFailed);
+                                    return;
+                                }
+                                PreparedTarget::Skipped => return,
+                            };
+                        if let SourceLineage::ExternalLocal(lineage) = child.lineage() {
+                            let canonical = lineage.canonical_absolute_path().to_path_buf();
+                            let inserted = context
+                                .seen_canonical
+                                .lock()
+                                .expect("pre-execute canonical set lock poisoned")
+                                .insert(canonical);
+                            if !inserted {
+                                return;
+                            }
+                        }
+                        match context.diagnostic_sink {
+                            super::DiagnosticSinkGrant::Default => {}
+                            super::DiagnosticSinkGrant::Bounded(limit) => {
+                                execution.diagnostic_output_bytes = Some(limit);
+                            }
+                            super::DiagnosticSinkGrant::Withheld => {
+                                execution.diagnostic_output_bytes = None;
+                            }
+                        }
+                        execution.network = Default::default();
+                        execution.programs.allow = false;
+                        execution.programs.worker = context.root_programs_worker.clone();
+                        execution.programs.table = Default::default();
+                        if context.staged {
+                            execution.restricted_grants = Some(Box::new(StagedGrants {
+                                network: execution.network,
+                                program_launch: execution.programs.allow,
+                            }));
+                        } else {
+                            let Ok(subject) =
+                                crate::transaction::restricted_build::dependency_subject(
+                                    &child,
+                                    DependencyPurpose::Product,
+                                )
+                            else {
+                                return;
+                            };
+                            if let Some(mut grants) = context
+                                .phase_grants
+                                .clone()
+                                .map(crate::review::OccurrenceBuildGrants::for_phase)
+                            {
+                                grants.subject = subject;
+                                execution.restricted_grants = Some(Box::new(grants));
+                            }
+                        }
+                        let entry = child.entry_path();
+                        let source = child.source_capture();
+                        let mut preparation = if isolated_bundled {
+                            project_build::SourcePreparation::default()
+                        } else {
+                            context
+                                .base_preparation
+                                .as_ref()
+                                .and_then(|base| base.fork_catalogue().ok())
+                                .unwrap_or_default()
+                        };
+                        preparation.frontends = Default::default();
+                        let mut worker_core = context.shared_project_core.clone();
+                        let Ok(stage) = project_build::prepare_in_project(
+                            PlanningRequest {
+                                root: &entry,
+                                sources: PlanningSources::CapturedWithLibraries {
+                                    source,
+                                    libraries: Vec::new(),
+                                },
+                                execution,
+                                artifact_only: false,
+                            },
+                            preparation,
+                            &mut worker_core,
+                            planning_timings(context.timings_enabled),
+                        ) else {
+                            return;
+                        };
+                        let Ok(stage) = project_build::interpret(
+                            stage,
+                            &mut PreExecuteServices { acquired: &child },
+                        ) else {
+                            return;
+                        };
+                        if stage.returned().successor_entry().is_some() {
+                            return;
+                        }
+                        if context.has_check_log && !stage.returned().captured_log().is_empty() {
+                            return;
+                        }
+                        let Ok(declared) = child.declare_build(stage.returned()) else {
+                            return;
+                        };
+                        if declared.require_dependency().is_err() {
+                            return;
+                        }
+                        // Warm the immutable tree's retained source metadata/hashes in
+                        // parallel on worker threads so sequential `join_sources` hits
+                        // the in-process binding in O(1).
+                        let _ = declared.source_binding();
+                        guard.event = Some(WorkEvent::Finished(child, declared, stage));
                     });
                 }
             };
 
-            spawn_targets(std::mem::take(&mut wave), &mut in_flight_captures);
+            spawn_targets(std::mem::take(&mut wave), &mut in_flight);
 
-            while in_flight_captures > 0 || in_flight_runs > 0 {
+            while in_flight > 0 {
                 let Ok(event) = event_receiver.recv() else {
                     break;
                 };
+                in_flight -= 1;
                 match event {
-                    WorkEvent::Prepared(prepared) => {
-                        in_flight_captures -= 1;
-                        if !session_ok {
+                    WorkEvent::SessionFailed => {
+                        session_ok = false;
+                    }
+                    WorkEvent::Skipped => {}
+                    WorkEvent::Finished(child, declared, stage) => {
+                        if self
+                            .acquisitions
+                            .retain_pre_captured(child.clone())
+                            .is_err()
+                        {
                             continue;
                         }
-                        match prepared {
-                            PreparedTarget::SessionFailed => {
+                        if session_ok {
+                            let mut newly_discovered = Vec::new();
+                            if enqueue_requests(
+                                self,
+                                &child,
+                                &declared,
+                                stage.returned(),
+                                &mut seen_lexical,
+                                &mut seen_bundled,
+                                &mut newly_discovered,
+                            ) {
+                                if !newly_discovered.is_empty() {
+                                    spawn_targets(newly_discovered, &mut in_flight);
+                                }
+                            } else {
                                 session_ok = false;
                             }
-                            PreparedTarget::Skipped => {}
-                            PreparedTarget::Ready {
-                                child,
-                                execution,
-                                isolated_bundled,
-                            } => {
-                                if let SourceLineage::ExternalLocal(lineage) = child.lineage()
-                                    && !seen_canonical
-                                        .insert(lineage.canonical_absolute_path().to_path_buf())
-                                {
-                                    continue;
-                                }
-                                assembled_slot.clear();
-                                if !assemble_captured(
-                                    self,
-                                    child,
-                                    execution,
-                                    isolated_bundled,
-                                    &mut assembled_slot,
-                                ) {
-                                    session_ok = false;
-                                } else if let Some(job) = assembled_slot.pop() {
-                                    in_flight_runs += 1;
-                                    let sender = event_sender.clone();
-                                    worker_budget::spawn(move || {
-                                        let _ = sender.send(WorkEvent::Finished(run_job(job)));
-                                    });
-                                }
-                            }
                         }
-                    }
-                    WorkEvent::Finished(outcome) => {
-                        in_flight_runs -= 1;
-                        if let Some((child, declared, stage)) = outcome {
-                            if self
-                                .acquisitions
-                                .retain_pre_captured(child.clone())
-                                .is_err()
-                            {
-                                continue;
-                            }
-                            if session_ok {
-                                let mut newly_discovered = Vec::new();
-                                if enqueue_requests(
-                                    self,
-                                    &child,
-                                    &declared,
-                                    stage.returned(),
-                                    &mut seen_lexical,
-                                    &mut seen_bundled,
-                                    &mut newly_discovered,
-                                ) {
-                                    if !newly_discovered.is_empty() {
-                                        spawn_targets(newly_discovered, &mut in_flight_captures);
-                                    }
+                        let executed = ExecutedBuild {
+                            receiving: child.clone(),
+                            stage,
+                            requests: Default::default(),
+                            preparations: Vec::new(),
+                            pre_executed: true,
+                        };
+                        match super::search_sorted_by(&self.pre_executed, |(existing, _)| {
+                            existing.cmp_source(&child)
+                        }) {
+                            Ok(slot) => self.pre_executed[slot] = (child, Some(executed)),
+                            Err(slot) => {
+                                if slot == self.pre_executed.len() {
+                                    self.pre_executed.push((child, Some(executed)));
                                 } else {
-                                    session_ok = false;
-                                }
-                            }
-                            let executed = ExecutedBuild {
-                                receiving: child.clone(),
-                                stage,
-                                requests: Default::default(),
-                                preparations: Vec::new(),
-                                pre_executed: true,
-                            };
-                            match super::search_sorted_by(&self.pre_executed, |(existing, _)| {
-                                existing.cmp_source(&child)
-                            }) {
-                                Ok(slot) => self.pre_executed[slot] = (child, Some(executed)),
-                                Err(slot) => {
-                                    if slot == self.pre_executed.len() {
-                                        self.pre_executed.push((child, Some(executed)));
-                                    } else {
-                                        self.pre_executed.insert(slot, (child, Some(executed)));
-                                    }
+                                    self.pre_executed.insert(slot, (child, Some(executed)));
                                 }
                             }
                         }

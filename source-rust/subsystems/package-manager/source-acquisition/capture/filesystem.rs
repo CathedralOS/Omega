@@ -651,7 +651,8 @@ impl SourceFileSystem {
     pub fn check_file_bytes(&self, path: &Path, expected: &[u8]) -> io::Result<bool> {
         match self.route(path)? {
             SourcePath::Captured { tree, relative, .. } => {
-                Ok(tree.file_bytes(&relative)? == expected)
+                let actual = tree.file_bytes(&relative)?;
+                Ok(std::ptr::eq(actual, expected) || actual == expected)
             }
             SourcePath::Physical(path) => {
                 use std::io::Read;

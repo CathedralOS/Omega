@@ -47,13 +47,13 @@ use toolchain::{append_build_prelude, seed_core_vocabulary};
 
 /// The bundled core belongs to one project walk. Keep only the independently
 /// captured library here. A package supplied by the caller can never seed it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ProjectCore {
     /// One installed frontend per walk. Never retains a script or its evaluation.
     pub build_frontend: source_compiler::SourceFrontends,
     capture: Option<crate::CapturedLocalSource>, // Lazily captured bundled core tree, shared across one project walk.
     pub(crate) snapshot_identity: CoreSnapshotIdentity, // Memoized content digest of `capture`.
-    pub(crate) core_files: crate::source::source_imports::SharedCoreFiles,
+    pub(crate) core_files: Arc<crate::source::source_imports::SharedCoreFiles>,
     pub(crate) build_library_capture: SharedInstalledCapture, // Memoized capture of the installed Build library.
     pub(crate) build_library_files: Arc<crate::source::source_imports::SharedCoreFiles>,
     pub(crate) logical_inventories: SharedLogicalInventories, // Shared parsed inventories per captured package root.
@@ -92,6 +92,14 @@ pub(crate) type SharedLogicalInventories =
     Arc<std::sync::RwLock<Vec<SharedLogicalInventoryRecord>>>;
 
 impl ProjectCore {
+    /// Populate the shared bundled core capture upfront so cloned handles can
+    /// assemble independent dependency Builds concurrently across workers.
+    pub fn ensure_core_captured(&mut self) -> Result<(), Vec<Diagnostic>> {
+        let core_root = crate::source::source_imports::bundled_core_root()?;
+        self.capture(&core_root)?;
+        Ok(())
+    }
+
     pub(crate) fn capture(
         &mut self,
         root: &std::path::Path,

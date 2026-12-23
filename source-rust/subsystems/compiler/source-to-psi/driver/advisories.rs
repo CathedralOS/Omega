@@ -22,6 +22,7 @@ impl AdvisoryKey {
     }
 }
 
+#[cfg(test)]
 pub(super) fn upsert_sorted_ref<'a, V>(
     entries: &'a mut Vec<(AdvisoryKey, V)>,
     path: &Path,
