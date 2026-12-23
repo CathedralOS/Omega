@@ -79,21 +79,22 @@ public machine test_untyped_array_index_and_formation_retention()
         child1: 0u64
     };
 
-    let f_scalar: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 0u64);
+    mutable stack: [u64; 16];
+    let f_scalar: |hlp|::FormationResult = |hlp|::retain_formation_terms_into(@nodes[..], 4u64, 0u64, @mutable stack[..]);
     assert_true(f_scalar.status == |hlp|::hlp_ok() && f_scalar.retained_scalars == 1u64 && f_scalar.skipped_stack_alloc);
 
-    let f_ctor: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 2u64);
+    let f_ctor: |hlp|::FormationResult = |hlp|::retain_formation_terms_into(@nodes[..], 4u64, 2u64, @mutable stack[..]);
     assert_true(f_ctor.status == |hlp|::hlp_ok() && f_ctor.retained_scalars == 1u64 && !f_ctor.skipped_stack_alloc);
 
-    let f_bad: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 3u64);
+    let f_bad: |hlp|::FormationResult = |hlp|::retain_formation_terms_into(@nodes[..], 4u64, 3u64, @mutable stack[..]);
     assert_true(f_bad.status == |hlp|::hlp_err_unformed_element());
 }
 
 public machine test_within_clause_call_planning()
     satisfies Stage05ClauseTermsHelpersAndAppliedTests::run
     crashes? Trap {
-    mutable guards: [bool8; 4];
-    guards[0] = true;
+    let guards_ok: [bool8; 1] = [true];
+    let guards_open: [bool8; 1] = [false];
     let call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
         type_scope_len: 0u64,
         type_sources_len: 0u64,
@@ -105,10 +106,9 @@ public machine test_within_clause_call_planning()
         requires_count: 1u64,
         has_reading_clause_calls: true,
         all_requires_in_enclosing: false,
-        crash_guard_count: 1u64,
-        crash_guards_false: guards
+        crash_guard_count: 1u64
     };
-    let ok_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@call_in);
+    let ok_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call_with_guards(@call_in, @guards_ok[..]);
     assert_true(ok_res.status == |hlp|::hlp_ok());
     assert_true(ok_res.admits_callee);
     assert_true(ok_res.skipped_scope_clone);
@@ -116,15 +116,13 @@ public machine test_within_clause_call_planning()
     assert_true(ok_res.skipped_remap);
 
     // Open crash guard is refused.
-    mutable bad_guard: |hlp|::WithinClauseCallInput = call_in;
-    bad_guard.crash_guards_false[0] = false;
-    let guard_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@bad_guard);
+    let guard_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call_with_guards(@call_in, @guards_open[..]);
     assert_true(guard_res.status == |hlp|::hlp_err_crash_guard_open());
 
     // Unproved precondition without clause_calls is refused.
     mutable bad_req: |hlp|::WithinClauseCallInput = call_in;
     bad_req.has_reading_clause_calls = false;
-    let req_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call(@bad_req);
+    let req_res: |hlp|::WithinClauseCallResult = |hlp|::plan_within_clause_call_with_guards(@bad_req, @guards_ok[..]);
     assert_true(req_res.status == |hlp|::hlp_err_unproved_precondition());
 }
 
@@ -300,12 +298,10 @@ public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
     assert_true(ok_res.retained_scalars == 21u64);
     assert_true(!ok_res.skipped_stack_alloc);
 
-    // Negative twin 1: undersized 16-slot stack and legacy wrapper fail closed with hlp_err_capacity().
+    // Negative twin 1: undersized 16-slot stack fails closed with hlp_err_capacity().
     mutable stack_16: [u64; 16];
     let short_res: |hlp|::FormationResult = |entry|::retain_formation_terms_into(@nodes[..], 41u64, 0u64, @mutable stack_16[..]);
     assert_true(short_res.status == |hlp|::hlp_err_capacity());
-    let legacy_res: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 41u64, 0u64);
-    assert_true(legacy_res.status == |hlp|::hlp_err_capacity());
 
     // Negative twin 2: cyclic unary constructed node exhausts step budget and fails closed.
     mutable cyclic: [|hlp|::FormationNode; 1];
@@ -319,7 +315,6 @@ public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
     assert_true(cyc_res.status == |hlp|::hlp_err_capacity());
 
     // Unbounded crash guards (>4) with fail-closed count > slice length check.
-    mutable base_guards: [bool8; 4];
     let guards_8: [bool8; 8] = [true, true, true, true, true, true, true, true];
     mutable call_in: |hlp|::WithinClauseCallInput = |hlp|::WithinClauseCallInput {
         type_scope_len: 0u64,
@@ -332,8 +327,7 @@ public machine test_formation_retention_unbounded_stack_and_crash_guards_twins()
         requires_count: 0u64,
         has_reading_clause_calls: false,
         all_requires_in_enclosing: true,
-        crash_guard_count: 8u64,
-        crash_guards_false: base_guards
+        crash_guard_count: 8u64
     };
     let guards_ok: |hlp|::WithinClauseCallResult = |entry|::plan_within_clause_call_with_guards(@call_in, @guards_8[..]);
     assert_true(guards_ok.status == |hlp|::hlp_ok() && guards_ok.admits_callee);

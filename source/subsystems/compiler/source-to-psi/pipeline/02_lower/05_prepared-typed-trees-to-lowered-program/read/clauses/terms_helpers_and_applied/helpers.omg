@@ -114,7 +114,6 @@ public data WithinClauseCallInput [copy] {
     has_reading_clause_calls: bool8;
     all_requires_in_enclosing: bool8;
     crash_guard_count: u64;
-    crash_guards_false: [bool8; 4];
 }
 
 public data WithinClauseCallResult [copy] {
@@ -363,17 +362,6 @@ public machine retain_formation_terms_into(
     }
 }
 
-// Fast-path formation retention: handles non-Constructed Scalar/Place terms
-// directly without allocating a traversal stack (legacy 16-slot wrapper).
-public machine retain_formation_terms(
-    nodes: @[FormationNode],
-    node_count: u64,
-    root: u64
-) -> FormationResult {
-    mutable stack: [u64; 16];
-    retain_formation_terms_into(nodes, node_count, root, @mutable stack[..])
-}
-
 machine all_crash_guards_false_loop(
     guards: @[bool8],
     count: u64,
@@ -392,8 +380,9 @@ machine all_crash_guards_false_loop(
     }
 }
 
-// Unbounded crash-guard counterpart to `plan_within_clause_call`, failing closed
-// when `input.crash_guard_count > crash_guards_false.length`.
+// Mirrors `within_clause_call` using `truncate(saved_len)` instead of cloning `scope`,
+// skipping `extended_source_scope` when `type_sources_len == 0`, skipping remaps
+// when `actual_places_len == 0`, and failing closed when `input.crash_guard_count > crash_guards_false.length`.
 public machine plan_within_clause_call_with_guards(
     input: @WithinClauseCallInput,
     crash_guards_false: @[bool8]
@@ -433,13 +422,4 @@ public machine plan_within_clause_call_with_guards(
                 }
             }
     }
-}
-
-// Mirrors `within_clause_call` using `truncate(saved_len)` instead of cloning `scope`,
-// skipping `extended_source_scope` when `type_sources_len == 0`, and skipping remaps
-// when `actual_places_len == 0`.
-public machine plan_within_clause_call(
-    input: @WithinClauseCallInput
-) -> WithinClauseCallResult {
-    plan_within_clause_call_with_guards(input, @input.crash_guards_false[..])
 }

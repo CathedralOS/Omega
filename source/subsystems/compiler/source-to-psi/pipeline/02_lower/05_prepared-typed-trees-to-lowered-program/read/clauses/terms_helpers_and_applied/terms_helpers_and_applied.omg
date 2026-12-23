@@ -27,14 +27,6 @@ public machine check_plain_fixed_integer_index(
     |hlp|::check_plain_fixed_integer_index(spec)
 }
 
-public machine retain_formation_terms(
-    nodes: @[|hlp|::FormationNode],
-    node_count: u64,
-    root: u64
-) -> |hlp|::FormationResult {
-    |hlp|::retain_formation_terms(nodes, node_count, root)
-}
-
 public machine retain_formation_terms_into(
     nodes: @[|hlp|::FormationNode],
     node_count: u64,

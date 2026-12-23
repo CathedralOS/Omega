@@ -204,15 +204,6 @@ public machine validate_cast_value_expr_into(
     validate_cast_expr_loop(exprs, subject_symbol, root_expr, pending, 0u64, step_budget)
 }
 
-public machine validate_cast_value_expr(
-    exprs: @[NatExprNode],
-    subject_symbol: u64,
-    root_expr: u64
-) -> u64 {
-    mutable pending: [u64; 32];
-    validate_cast_value_expr_into(exprs, subject_symbol, root_expr, @mutable pending[..], 128u64)
-}
-
 machine peel_peano_nat_loop(
     exprs: @[NatExprNode],
     cast_flags: CastHeaderFlags,
@@ -407,16 +398,6 @@ public machine lower_content_natural_into(
     step_budget: u64
 ) -> ContentNaturalResult {
     peel_peano_nat_loop(exprs, cast_flags, subject_symbol, root_expr, 0u64, max_succ_depth, pending, step_budget)
-}
-
-public machine lower_content_natural(
-    exprs: @[NatExprNode],
-    cast_flags: CastHeaderFlags,
-    subject_symbol: u64,
-    root_expr: u64
-) -> ContentNaturalResult {
-    mutable pending: [u64; 32];
-    lower_content_natural_into(exprs, cast_flags, subject_symbol, root_expr, 64u64, @mutable pending[..], 128u64)
 }
 
 machine find_carrier_field_loop(
@@ -666,16 +647,4 @@ public machine lower_nonnegative_content_term_into(
             },
         true -> lower_math_arena_loop(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, results, 0u64)
     }
-}
-
-public machine lower_nonnegative_content_term(
-    terms: @[MathTermNode],
-    term_count: u64,
-    path_steps: @[PathStep],
-    carrier_fields: @[CarrierFieldRow],
-    carrier_record_id: u64,
-    subject_place: u64
-) -> NonnegTermResult {
-    mutable results: [NonnegTermResult; 64];
-    lower_nonnegative_content_term_into(terms, term_count, path_steps, carrier_fields, carrier_record_id, subject_place, @mutable results[..])
 }
