@@ -109,26 +109,9 @@ impl RuntimeSpillAllocation {
             drop(source);
             return;
         }
-        use worker_budget::prelude::*;
         worker_budget::join(
             || {
-                worker_budget::join(
-                    || drop(source),
-                    || match last.rewrite {
-                        RuntimeSpillStepRewrite::Merged(program) => {
-                            if let Ok(mut plan) = std::sync::Arc::try_unwrap(program.plan) {
-                                plan.functions
-                                    .take_owned_entries()
-                                    .into_par_iter()
-                                    .for_each(drop);
-                            }
-                        }
-                        RuntimeSpillStepRewrite::FixedOccurrences(_)
-                        | RuntimeSpillStepRewrite::Split(_)
-                        | RuntimeSpillStepRewrite::Spill(_)
-                        | RuntimeSpillStepRewrite::Rematerialization(_) => {}
-                    },
-                );
+                worker_budget::join(|| drop(source), || last.rewrite.parallel_drop());
             },
             || {
                 worker_budget::join(
@@ -365,6 +348,26 @@ impl RuntimeSpillStepRewrite {
             Self::Spill(rewrite) => SelectedProgramRef::new(rewrite),
             Self::Rematerialization(rewrite) => SelectedProgramRef::new(rewrite),
             Self::Merged(program) => SelectedProgramRef::new(program),
+        }
+    }
+
+    /// Release a rewrite whose program has been superseded. Functions still
+    /// shared with another plan only lose this reference.
+    pub(crate) fn parallel_drop(self) {
+        let shared_plan = match &self {
+            Self::FixedOccurrences(rewrite) => rewrite.shared_transformed(),
+            Self::Split(rewrite) => rewrite.shared_transformed(),
+            Self::Spill(rewrite) => rewrite.shared_transformed(),
+            Self::Rematerialization(rewrite) => rewrite.shared_transformed(),
+            Self::Merged(program) => program.shared_plan(),
+        };
+        drop(self);
+        if let Some(mut plan) = std::sync::Arc::into_inner(shared_plan) {
+            use worker_budget::prelude::*;
+            plan.functions
+                .take_owned_entries()
+                .into_par_iter()
+                .for_each(drop);
         }
     }
 }

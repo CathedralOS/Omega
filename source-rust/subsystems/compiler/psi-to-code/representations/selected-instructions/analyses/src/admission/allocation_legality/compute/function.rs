@@ -225,11 +225,10 @@ pub(crate) fn compute_reusing(
                 .get((offset / 2) as usize)
                 .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
     };
-    let virtual_registers = function
-        .virtual_registers
-        .iter()
-        .enumerate()
-        .map(|(reg_index, register)| {
+    let mut register_legality =
+        |reg_index: usize,
+         register: &selected_instructions::VirtualLiveRange|
+         -> Result<VirtualRegisterAllocationLegality, AllocationLegalityError> {
             let class_index = usize::from(register.class.0);
             let prepared = availability.classes.get(class_index).ok_or(
                 AllocationLegalityError::UnknownClass {
@@ -309,8 +308,12 @@ pub(crate) fn compute_reusing(
                 early_clobber_points,
                 entry_transitions,
             })
-        })
-        .collect::<Result<Vec<_>, AllocationLegalityError>>()?;
+        };
+    // A fallible `collect` cannot presize its rows; the register count is known.
+    let mut virtual_registers = Vec::with_capacity(function.virtual_registers.len());
+    for (reg_index, register) in function.virtual_registers.iter().enumerate() {
+        virtual_registers.push(register_legality(reg_index, register)?);
+    }
     Ok(FunctionAllocationLegality {
         machine: function.machine,
         virtual_registers,

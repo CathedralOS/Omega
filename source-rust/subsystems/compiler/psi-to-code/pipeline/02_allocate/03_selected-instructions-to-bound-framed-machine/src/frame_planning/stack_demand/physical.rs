@@ -67,8 +67,9 @@ pub fn plan_physical_stack_program_for_entry(
             program.function(target).is_some()
         }
     };
-    let mut functions = Vec::with_capacity(program.functions.len());
-    for (index, function) in program.functions.iter().enumerate() {
+    // Rows depend only on their own function and the shared rosters above.
+    let plan_function = |index: usize| {
+        let function = &program.functions[index];
         let layout = layouts
             .get(index)
             .filter(|row| row.machine == function.machine)
@@ -243,7 +244,7 @@ pub fn plan_physical_stack_program_for_entry(
                     .collect(),
             });
         }
-        functions.push(PhysicalStackFunction {
+        Ok(PhysicalStackFunction {
             machine: function.machine,
             local: if hosted_instruction {
                 LocalStackExtent::HostedInstruction {
@@ -254,8 +255,15 @@ pub fn plan_physical_stack_program_for_entry(
             },
             calls,
             foreign_calls,
-        });
-    }
+        })
+    };
+    let functions = {
+        use worker_budget::prelude::*;
+        (0..program.functions.len())
+            .into_par_iter()
+            .map(plan_function)
+            .collect::<Result<Vec<_>, &'static str>>()?
+    };
     Ok(PhysicalStackProgram {
         psi: program.psi,
         target: program.target,

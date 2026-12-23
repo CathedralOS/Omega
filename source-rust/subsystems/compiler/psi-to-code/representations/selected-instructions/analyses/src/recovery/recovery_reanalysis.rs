@@ -375,6 +375,24 @@ pub struct UnsealedRecoveryFacts {
     legality_carried_from_anchor: Vec<bool>, // `true` while function `i` still holds the untouched anchor legality.
 }
 
+/// Per-function tables that [`UnsealedRecoveryFacts::replace_functions`]
+/// superseded. The caller releases them, since freeing one large function's
+/// tables takes long enough to be worth spreading over the workers.
+pub struct ReplacedRecoveryFacts {
+    functions: Vec<(
+        Arc<selected_instructions::FunctionLiveness>,
+        Arc<selected_instructions::FunctionLiveRanges>,
+        Arc<register_homes::FunctionAllocationLegality>,
+    )>,
+}
+
+impl ReplacedRecoveryFacts {
+    pub fn parallel_drop(self) {
+        use worker_budget::prelude::*;
+        self.functions.into_par_iter().for_each(drop);
+    }
+}
+
 impl UnsealedRecoveryFacts {
     pub fn from_validated(
         liveness: &ValidatedLiveness,
@@ -629,17 +647,22 @@ impl UnsealedRecoveryFacts {
                 Arc<register_homes::FunctionAllocationLegality>,
             ),
         >,
-    ) -> Self {
+    ) -> (Self, ReplacedRecoveryFacts) {
         self.selected = selected;
+        let mut replaced = ReplacedRecoveryFacts {
+            functions: Vec::new(),
+        };
         for (index, liveness, materialized, ranges, legality) in updates {
-            self.liveness_functions[index] = liveness;
+            replaced.functions.push((
+                std::mem::replace(&mut self.liveness_functions[index], liveness),
+                std::mem::replace(&mut self.range_functions[index], ranges),
+                std::mem::replace(&mut self.legality_functions[index], legality),
+            ));
             self.liveness_materialized[index] = materialized;
-            self.range_functions[index] = ranges;
             self.range_carried_from_anchor[index] = false;
-            self.legality_functions[index] = legality;
             self.legality_carried_from_anchor[index] = false;
         }
-        self
+        (self, replaced)
     }
 
     fn belongs_to(&self, selected: &impl SelectedProgramView) -> bool {

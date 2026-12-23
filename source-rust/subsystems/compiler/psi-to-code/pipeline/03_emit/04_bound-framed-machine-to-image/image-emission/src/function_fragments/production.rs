@@ -40,7 +40,6 @@ pub fn prepare_object_for_image(
     let callable_invocations = source::callable_invocations(source)?;
     let profile = super::source::profile(source);
     let text = source.text_section();
-    let fragments = source::fragments(source);
     let temporary_stack_bytes = if locations.is_empty() {
         std::borrow::Cow::Borrowed(&[][..])
     } else {
@@ -49,13 +48,13 @@ pub fn prepare_object_for_image(
     let facts_index = source::function_facts_index(source);
     let frame_index = source::frame_index(source);
     let internal_calls = source::InternalCallIndex::build(source);
-    let mut functions = Vec::with_capacity(locations.len());
-    let mut semantic_code_attribution = Vec::new();
-    let mut machine_attribution_ranges = Vec::with_capacity(locations.len());
-    for location in locations {
+    let rosters = source::FunctionRosters::build(source);
+    // Each function reads only the shared rosters, so workers project them
+    // independently. Collection keeps placed order and the first error in it.
+    let project = |location: published_object::ObjectFunctionLocation| {
         let machine = location.machine;
-        let fragment = fragments
-            .function(machine)
+        let fragment = rosters
+            .fragment(machine)
             .ok_or(Error::Mismatch("missing placed fragment"))?;
         let attachment = fragment.attachment;
         let provenance = &fragment.provenance;
@@ -99,9 +98,13 @@ pub fn prepare_object_for_image(
         let mut local_peak = frame_bytes
             .checked_add(function_temporary_stack)
             .ok_or(Error::Overflow)?;
-        for call in
-            source::stack_calls_indexed(source, machine, callable_invocations, &internal_calls)?
-        {
+        for call in source::stack_calls_indexed(
+            source,
+            &rosters,
+            machine,
+            callable_invocations,
+            &internal_calls,
+        )? {
             // A sibling tail call tears down the caller's frame and branches
             // without pushing a return address, so zero caller bytes stay live.
             let (active_frame_bytes, transient_bytes, caller_live_bytes) = if call.tail_call {
@@ -134,7 +137,7 @@ pub fn prepare_object_for_image(
                 });
             }
         }
-        functions.push(ObjectFunction {
+        let mut function = ObjectFunction {
             location,
             attachment,
             scalar_abi: abi.scalar.clone(),
@@ -162,25 +165,21 @@ pub fn prepare_object_for_image(
             unit_parameter_homes: Vec::new(),
             scalar_structural_parameters: Vec::new(),
             scalar_structural_parameter_homes: Vec::new(),
-        });
+        };
         let mut rows =
             attribution::produce_current(fragment, source::publication_function(source, machine)?)?;
-        rows.extend(super::structural::settlement_attributions(source, machine)?);
+        rows.extend(super::structural::settlement_attributions(
+            source, &rosters, machine,
+        )?);
         if !rows.is_sorted_by_key(|row| (row.operation_ordinal, row.code_offset, row.byte_count)) {
             rows.sort_unstable_by_key(|row| {
                 (row.operation_ordinal, row.code_offset, row.byte_count)
             });
         }
-        super::structural::populate(
-            source,
-            functions
-                .last_mut()
-                .ok_or(Error::Mismatch("missing inserted function"))?,
-            &rows,
-        )?;
-        let attribution_start = semantic_code_attribution.len();
+        super::structural::populate(&rosters, &mut function, &rows)?;
+        let mut attributions = Vec::with_capacity(rows.len());
         for attribution in rows {
-            semantic_code_attribution.push(ObjectCodeAttribution {
+            attributions.push(ObjectCodeAttribution {
                 machine,
                 text_offset: offset
                     .checked_add(attribution.code_offset)
@@ -188,10 +187,45 @@ pub fn prepare_object_for_image(
                 attribution,
             });
         }
+        Ok((function, attributions))
+    };
+    let (projected, (image_data, (port_effects, boundary_settlements))) = worker_budget::join(
+        || {
+            use worker_budget::prelude::*;
+            locations
+                .into_par_iter()
+                .map(project)
+                .collect::<Result<Vec<_>, Error>>()
+        },
+        || {
+            worker_budget::join(
+                || super::image_data::ObjectImageData::prepare(source),
+                || {
+                    worker_budget::join(
+                        || super::port_effects::produce(source, &rosters),
+                        || super::structural::settlements(source, &rosters),
+                    )
+                },
+            )
+        },
+    );
+    let projected = projected?;
+    let mut functions = Vec::with_capacity(projected.len());
+    let mut machine_attribution_ranges = Vec::with_capacity(projected.len());
+    let mut semantic_code_attribution = Vec::with_capacity(
+        projected
+            .iter()
+            .map(|(_, attributions)| attributions.len())
+            .sum(),
+    );
+    for (function, attributions) in projected {
+        functions.push(function);
+        let attribution_start = semantic_code_attribution.len();
+        semantic_code_attribution.extend(attributions);
         machine_attribution_ranges.push(attribution_start..semantic_code_attribution.len());
     }
     let text_relocation_spans = ObjectArtifact::build_text_relocation_spans(&relocations);
-    let image_data = super::image_data::ObjectImageData::prepare(source)?;
+    let image_data = image_data?;
     let bindings = source.publication().bindings();
     let imports = Arc::clone(&bindings.imports);
     let windows_internet = bindings.windows_internet.clone();
@@ -227,8 +261,8 @@ pub fn prepare_object_for_image(
         semantic_code_attribution,
         machine_attribution_ranges,
         text_relocation_spans,
-        port_effects: super::port_effects::produce(source)?,
-        boundary_settlements: super::structural::settlements(source)?,
+        port_effects: port_effects?,
+        boundary_settlements: boundary_settlements?,
         foreign_calls,
         byte_literal_pool,
         code_descriptor_pool,

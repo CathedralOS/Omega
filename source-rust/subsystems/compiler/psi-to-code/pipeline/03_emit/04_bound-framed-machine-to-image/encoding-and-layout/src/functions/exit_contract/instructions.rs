@@ -476,8 +476,9 @@ pub(super) type UniqueLayoutRows<'a> = Vec<(
 )>;
 
 // Reordering two blocks can break instruction order without introducing
-// any duplicate identities. Prove uniqueness locally before falling back
-// to sorting every row in the program. Never size scratch by a sparse ID.
+// any duplicate identities. Prove uniqueness within each function before
+// falling back to sorting every row in the program. Never size scratch by a
+// sparse ID: a function whose IDs exceed its row count sorts its own IDs.
 pub(super) fn layout_rows_proven_unique(layout: &ResolvedMachineLayout) -> bool {
     let functions = layout.functions();
     if !functions
@@ -501,11 +502,13 @@ pub(super) fn layout_rows_proven_unique(layout: &ResolvedMachineLayout) -> bool 
             .iter()
             .map(|block| block.instructions.len())
             .sum();
+        if identities().any(|identity| identity.0 as usize >= count) {
+            let mut sorted: Vec<_> = identities().collect();
+            sorted.sort_unstable();
+            return sorted.is_sorted_by(|left, right| left < right);
+        }
         let mut seen = vec![false; count];
-        identities().all(|identity| {
-            seen.get_mut(identity.0 as usize)
-                .is_some_and(|slot| !std::mem::replace(slot, true))
-        })
+        identities().all(|identity| !std::mem::replace(&mut seen[identity.0 as usize], true))
     };
     if worker_budget::current_workers() > 1 && functions.len() >= 2 {
         use worker_budget::prelude::*;
