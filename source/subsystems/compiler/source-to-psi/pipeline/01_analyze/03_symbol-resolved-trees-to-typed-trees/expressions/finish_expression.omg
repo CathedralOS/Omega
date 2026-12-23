@@ -76,7 +76,7 @@ machine is_address_bound_symbol(
 machine record_expression_result(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     slot: u64,
-    node: |exprs|::ExpressionNode,
+    node: @|exprs|::ExpressionNode,
     computed: u32
 )
     requires slot < |tside|::MAX_EXPR_TYPES {
@@ -166,8 +166,7 @@ machine finish_expression_type(
                 true -> {
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
-                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
-                    let computed: u32 = match node {
+                    let computed: u32 = match tables.expressions.nodes[slot] {
                         |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
                         |exprs|::ExpressionNode::String { .. } -> |destinations|::shared_slice(|tside|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { value,.. } -> |destinations|::integer_literal_type(value, typed),
@@ -605,9 +604,10 @@ machine finish_expression_type(
                                             let parameter_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
                                             let parameter_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
                                             let return_type: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
+                                            let callee_slot: u64 = (value.callee.arena_index -| 1u32) as u64;
                                             let effective_callee_sym: u32 = match callee_sym == |rside|::SYMBOL_NONE && value.callee.arena_index > 0u32
-                                                    && (value.callee.arena_index as u64) <= resolved.expr_syms.length {
-                                                true -> resolved.expr_syms[(value.callee.arena_index - 1u32) as u64],
+                                                    && callee_slot < resolved.expr_syms.length {
+                                                true -> resolved.expr_syms[callee_slot],
                                                 false -> callee_sym
                                             };
                                             let is_reflect_decl: bool8 = |members|::is_reflection_declaration_primitive(resolved, effective_callee_sym)
@@ -789,7 +789,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::SavedSubject { value } ->
                             |saved_subjects|::subject_type(@tables.expressions, resolved, value, handle.generation, tables.expressions.spans[slot].span, typed)
                     };
-                    record_expression_result(typed, slot, node, computed);
+                    record_expression_result(typed, slot, @tables.expressions.nodes[slot], computed);
                 }
             }
         }

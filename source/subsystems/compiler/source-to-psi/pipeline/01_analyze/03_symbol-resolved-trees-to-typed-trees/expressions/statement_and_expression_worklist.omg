@@ -96,10 +96,9 @@ machine expand_expression(
             let slot: u64 = index - 1;
             let symbol: u32 = resolved.expr_syms[slot];
             let destination: u32 = |work|::expression_destination(resolved, typed, item);
-            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             // Resolve a constructor once before its children. Both the
             // field destinations and the final check need this receiver.
-            let expected: u32 = match node {
+            let expected: u32 = match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::StructLiteral { value } ->
                     match {
                         value.application_type.arena_index == 0 -> |records|::record_destination(resolved, typed, symbol, destination),
@@ -121,7 +120,7 @@ machine expand_expression(
                 typed
             );
 
-            match node {
+            match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::Name { .. } ->
                     match pending.length > 0 {
                         true -> schedule_dependency(tables, resolved, symbol, item.handle, pending, stack, typed),

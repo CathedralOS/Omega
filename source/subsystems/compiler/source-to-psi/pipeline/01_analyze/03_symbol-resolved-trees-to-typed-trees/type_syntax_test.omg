@@ -1698,9 +1698,10 @@ public machine test_expression_results_use_original_slots()
         expression: |exprs|::TableBorrowExpression { target: make_handle(0), access: |semantics|::REF_SHARED, .. }
     };
     let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_BOOL, |tside|::REF_ACCESS_SHARED, 0);
-    |finish|::record_expression_result(@mutable typed, 0, literal, |tside|::TYPE_BOOL);
-    |finish|::record_expression_result(@mutable typed, last, borrow, reference);
-    |finish|::record_expression_result(@mutable typed, 1, |exprs|::ExpressionNode::Name { .. }, |tside|::TYPE_NONE);
+    let name_node: |exprs|::ExpressionNode = |exprs|::ExpressionNode::Name { .. };
+    |finish|::record_expression_result(@mutable typed, 0, @literal, |tside|::TYPE_BOOL);
+    |finish|::record_expression_result(@mutable typed, last, @borrow, reference);
+    |finish|::record_expression_result(@mutable typed, 1, @name_node, |tside|::TYPE_NONE);
     require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_result_routes[0] == (|tq_res|::ROUTE_BUILTIN_BOOL as u8));
     require_ok(typed.expr_types[last] == reference && typed.expr_result_routes[last] == (|tq_res|::ROUTE_WRAP_REFERENCE as u8));
     require_ok(typed.expr_types[1] == |tside|::TYPE_NONE && typed.metrics.typed_expressions == 2);
