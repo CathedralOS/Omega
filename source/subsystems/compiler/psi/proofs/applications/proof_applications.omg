@@ -1,16 +1,6 @@
 // 1:1 port of `source-rust/subsystems/compiler/psi/proofs/applications/proof_applications.rs`
 // into the self-host Omega subset with flat zero-heap ZII arenas and reusable walk scratch.
 
-public const MAX_MACHINES: u64 = 64u64;
-public const MAX_SYMBOLS: u64 = 256u64;
-public const MAX_DECL_DEPS: u64 = 64u64;
-public const MAX_PROVIDERS: u64 = 64u64;
-public const MAX_CALLS: u64 = 128u64;
-public const MAX_BINDINGS: u64 = 128u64;
-public const MAX_CLEANUP: u64 = 128u64;
-public const MAX_RT_BINDINGS: u64 = 256u64;
-public const MAX_APPS: u64 = 256u64;
-public const MAX_EDGES: u64 = 256u64;
 const NO_VISITED_NODE: u32 = 4294967295u32;
 
 public data SymSpan [copy] {
@@ -41,34 +31,6 @@ public data ProofDeclarationDependencies [copy] {
 public data ProviderEdge [copy] {
     requirement: u32;
     realization: u32;
-}
-
-public data ProofApplicationPlan {
-    machine_count: u64;
-    machines: [ProofApplicationMachine; 64];
-    symbol_count: u64;
-    symbols: [u32; 256];
-    decl_dep_count: u64;
-    decl_deps: [ProofDeclarationDependencies; 64];
-    declarations: SymSpan;
-    obligation_owners: SymSpan;
-    provider_count: u64;
-    provider_candidates: [ProviderEdge; 64];
-    has_obligations: bool8;
-    unscoped_recipe: bool8;
-}
-
-public machine plan_init(
-    plan: @mutable ProofApplicationPlan
-) {
-    plan.machine_count = 0u64;
-    plan.symbol_count = 0u64;
-    plan.decl_dep_count = 0u64;
-    plan.declarations = span_empty();
-    plan.obligation_owners = span_empty();
-    plan.provider_count = 0u64;
-    plan.has_obligations = false;
-    plan.unscoped_recipe = false;
 }
 
 public machine plan_push_symbols_slice(
@@ -104,13 +66,6 @@ public machine plan_push_symbols_slice(
     }
 }
 
-public machine plan_push_symbols(
-    plan: @mutable ProofApplicationPlan,
-    items: @[u32]
-) -> SymSpan {
-    plan_push_symbols_slice(@mutable plan.symbols[..], @mutable plan.symbol_count, items)
-}
-
 public machine plan_add_machine_slice(
     machines: @mutable [ProofApplicationMachine],
     machine_count: @mutable u64,
@@ -127,13 +82,6 @@ public machine plan_add_machine_slice(
     }
 }
 
-public machine plan_add_machine(
-    plan: @mutable ProofApplicationPlan,
-    row: ProofApplicationMachine
-) -> u64 {
-    plan_add_machine_slice(@mutable plan.machines[..], @mutable plan.machine_count, row)
-}
-
 public machine plan_set_product_selected_slice(
     machines: @mutable [ProofApplicationMachine],
     machine_count: u64,
@@ -146,14 +94,6 @@ public machine plan_set_product_selected_slice(
         },
         _ -> {}
     };
-}
-
-public machine plan_set_product_selected(
-    plan: @mutable ProofApplicationPlan,
-    machine_index: u64,
-    selected: bool8
-) {
-    plan_set_product_selected_slice(@mutable plan.machines[..], plan.machine_count, machine_index, selected);
 }
 
 public machine plan_add_decl_deps_slice(
@@ -170,13 +110,6 @@ public machine plan_add_decl_deps_slice(
         },
         _ -> false
     }
-}
-
-public machine plan_add_decl_deps(
-    plan: @mutable ProofApplicationPlan,
-    row: ProofDeclarationDependencies
-) -> bool8 {
-    plan_add_decl_deps_slice(@mutable plan.decl_deps[..], @mutable plan.decl_dep_count, row)
 }
 
 machine sym_span_contains(
@@ -241,12 +174,6 @@ public machine plan_machines_sorted_by_id_slice(
             _ -> true
         }
     }
-}
-
-public machine plan_machines_sorted_by_id(
-    plan: @ProofApplicationPlan
-) -> bool8 {
-    plan_machines_sorted_by_id_slice(@plan.machines[..], plan.machine_count)
 }
 
 machine lower_bound_plan_machine(
@@ -408,29 +335,6 @@ public machine plan_called_machine_idx_slice(
     plan_called_machine_idx_slice_with_order(machines, machine_count, symbols, symbol_count, symbol, false)
 }
 
-public machine plan_called_machine_idx(
-    plan: @ProofApplicationPlan,
-    symbol: u32
-) -> u64 {
-    match plan.machine_count <= MAX_MACHINES && plan.symbol_count <= MAX_SYMBOLS {
-        true -> {
-            let machine_index: u64 = plan_called_machine_idx_slice_with_order(
-                @plan.machines[..],
-                plan.machine_count,
-                @plan.symbols[..],
-                plan.symbol_count,
-                symbol,
-                false
-            );
-            match machine_index < plan.machine_count {
-                true -> machine_index,
-                _ -> MAX_MACHINES
-            }
-        },
-        _ -> MAX_MACHINES
-    }
-}
-
 public data OptDecl [copy] {
     found: bool8;
     decl: u32;
@@ -453,13 +357,6 @@ public machine plan_callable_slice(
         },
         _ -> OptDecl { found: false, decl: 0u32 }
     }
-}
-
-public machine plan_callable(
-    plan: @ProofApplicationPlan,
-    symbol: u32
-) -> OptDecl {
-    plan_callable_slice(@plan.machines[..], plan.machine_count, @plan.symbols[..], plan.symbol_count, symbol)
 }
 
 // --- Declaration dependency closure & membership ----------------------------
@@ -523,13 +420,6 @@ public machine decl_deps_sorted_by_declaration_slice(
             _ -> true
         }
     }
-}
-
-public machine decl_deps_sorted_by_declaration(
-    plan: @ProofApplicationPlan,
-    row_count: u64
-) -> bool8 {
-    decl_deps_sorted_by_declaration_slice(@plan.decl_deps[..], row_count)
 }
 
 machine lower_bound_decl_dep_row(
@@ -1086,15 +976,6 @@ public machine plan_declaration_dependencies_slice(
     }
 }
 
-public machine plan_declaration_dependencies(
-    plan: @ProofApplicationPlan,
-    seeds: @[u32],
-    out: @mutable [u32]
-) -> u64
-    ensures result <= out.length {
-    plan_declaration_dependencies_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
-}
-
 machine retain_signatures_with_slots(
     decl_deps: @[ProofDeclarationDependencies],
     active_symbols: @[u32],
@@ -1319,15 +1200,6 @@ public machine plan_declaration_closure_slice(
     retain_signatures_slice(decl_deps, decl_dep_count, symbols, symbol_count, out, dependency_count)
 }
 
-public machine plan_declaration_closure(
-    plan: @ProofApplicationPlan,
-    seeds: @[u32],
-    out: @mutable [u32]
-) -> u64
-    ensures result <= out.length {
-    plan_declaration_closure_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
-}
-
 machine filter_out_machines_with_slots(
     machines: @[u32],
     machine_slots: @mutable [u16],
@@ -1432,15 +1304,6 @@ public machine plan_declaration_membership_slice(
     }
 }
 
-public machine plan_declaration_membership(
-    plan: @ProofApplicationPlan,
-    machines: @[u32],
-    out: @mutable [u32]
-) -> u64
-    ensures result <= out.length {
-    plan_declaration_membership_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, machines, out)
-}
-
 // --- ProofCallGraph ---------------------------------------------------------
 
 public data ProofStaticBinding [copy] {
@@ -1461,26 +1324,6 @@ public data ProofCallMachine [copy] {
     machine_id: u32;
     calls: SymSpan;
     cleanup: SymSpan;
-}
-
-public data ProofCallGraph {
-    machine_count: u64;
-    machines: [ProofCallMachine; 64];
-    call_count: u64;
-    calls: [ProofApplicationCall; 128];
-    binding_count: u64;
-    bindings: [ProofStaticBinding; 128];
-    cleanup_count: u64;
-    cleanup: [u32; 128];
-}
-
-public machine graph_init(
-    g: @mutable ProofCallGraph
-) {
-    g.machine_count = 0u64;
-    g.call_count = 0u64;
-    g.binding_count = 0u64;
-    g.cleanup_count = 0u64;
 }
 
 public machine graph_push_bindings_slice(
@@ -1516,13 +1359,6 @@ public machine graph_push_bindings_slice(
     }
 }
 
-public machine graph_push_bindings(
-    g: @mutable ProofCallGraph,
-    items: @[ProofStaticBinding]
-) -> SymSpan {
-    graph_push_bindings_slice(@mutable g.bindings[..], @mutable g.binding_count, items)
-}
-
 public machine graph_push_calls_slice(
     calls: @mutable [ProofApplicationCall],
     call_count: @mutable u64,
@@ -1554,13 +1390,6 @@ public machine graph_push_calls_slice(
             _ -> {}
         }
     }
-}
-
-public machine graph_push_calls(
-    g: @mutable ProofCallGraph,
-    items: @[ProofApplicationCall]
-) -> SymSpan {
-    graph_push_calls_slice(@mutable g.calls[..], @mutable g.call_count, items)
 }
 
 public machine graph_push_cleanup_slice(
@@ -1596,13 +1425,6 @@ public machine graph_push_cleanup_slice(
     }
 }
 
-public machine graph_push_cleanup(
-    g: @mutable ProofCallGraph,
-    items: @[u32]
-) -> SymSpan {
-    graph_push_cleanup_slice(@mutable g.cleanup[..], @mutable g.cleanup_count, items)
-}
-
 public machine graph_add_machine_slice(
     machines: @mutable [ProofCallMachine],
     machine_count: @mutable u64,
@@ -1617,13 +1439,6 @@ public machine graph_add_machine_slice(
         },
         _ -> false
     }
-}
-
-public machine graph_add_machine(
-    g: @mutable ProofCallGraph,
-    row: ProofCallMachine
-) -> bool8 {
-    graph_add_machine_slice(@mutable g.machines[..], @mutable g.machine_count, row)
 }
 
 public machine graph_machines_sorted_by_id_slice(
@@ -1656,12 +1471,6 @@ public machine graph_machines_sorted_by_id_slice(
             _ -> true
         }
     }
-}
-
-public machine graph_machines_sorted_by_id(
-    g: @ProofCallGraph
-) -> bool8 {
-    graph_machines_sorted_by_id_slice(@g.machines[..], g.machine_count)
 }
 
 machine lower_bound_graph_machine(
@@ -1795,27 +1604,6 @@ public data WalkStateHeader [copy] {
     overflow: bool8;
 }
 
-public data WalkWorkspace {
-    rt_bindings: [RuntimeBinding; 256];
-    rt_binding_count: u64;
-    pending: [Application; 256];
-    pending_len: u64;
-    visited: [Application; 256];
-    visited_len: u64;
-    visited_empty_mask: u64;
-    visited_bound_head: [u32; 64];
-    visited_next: [u32; 256];
-    machines: [u32; 256];
-    machine_len: u64;
-    calls: [u32; 256];
-    call_len: u64;
-    invocations: [ProofInvocationEdge; 256];
-    invocation_len: u64;
-    decl_out: [u32; 256];
-    decl_len: u64;
-    overflow: bool8;
-}
-
 machine clear_u8_slice(
     dst: @mutable [u8],
     count: u64
@@ -1902,21 +1690,6 @@ public machine walk_state_init_slice(
     header.overflow = false;
     clear_u8_slice(visited_flags, visited_flags.length);
     fill_bound_heads_slice(visited_bound_head, visited_bound_head.length);
-}
-
-public machine walk_init(
-    ws: @mutable WalkWorkspace
-) {
-    ws.rt_binding_count = 0u64;
-    ws.pending_len = 0u64;
-    ws.visited_len = 0u64;
-    ws.visited_empty_mask = 0u64;
-    fill_bound_heads_slice(@mutable ws.visited_bound_head[..], MAX_MACHINES);
-    ws.machine_len = 0u64;
-    ws.call_len = 0u64;
-    ws.invocation_len = 0u64;
-    ws.decl_len = 0u64;
-    ws.overflow = false;
 }
 
 data CompareLevelResult [copy] {
@@ -3739,283 +3512,4 @@ public machine invocation_walk_step_slice(
         provider_edges,
         true
     );
-}
-
-machine unpack_visited_empty_mask(
-    mask: u64,
-    visited_flags: @mutable [u8]
-)
-    requires visited_flags.length == MAX_MACHINES {
-    loop_unpack(mask, visited_flags, 0u64)
-
-    machine loop_unpack(
-        mask: u64,
-        visited_flags: @mutable [u8],
-        idx: u64
-    )
-        requires visited_flags.length == MAX_MACHINES && idx <= MAX_MACHINES
-        terminates by MAX_MACHINES - idx {
-        transition idx < MAX_MACHINES {
-            true -> {
-                visited_flags[idx] = match (mask & (1u64 << idx)) != 0u64 {
-                    true -> FLAG_VISITED_EMPTY,
-                    _ -> 0u8
-                };
-                loop_unpack(mask, visited_flags, idx + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-machine pack_visited_empty_mask(
-    visited_flags: @[u8]
-) -> u64
-    requires visited_flags.length == MAX_MACHINES {
-    loop_pack(visited_flags, 0u64, 0u64)
-
-    machine loop_pack(
-        visited_flags: @[u8],
-        idx: u64,
-        acc: u64
-    ) -> u64
-        requires visited_flags.length == MAX_MACHINES && idx <= MAX_MACHINES
-        terminates by MAX_MACHINES - idx {
-        transition idx < MAX_MACHINES {
-            true -> {
-                let next_acc: u64 = match (visited_flags[idx] & FLAG_VISITED_EMPTY) != 0u8 {
-                    true -> acc | (1u64 << idx),
-                    _ -> acc
-                };
-                loop_pack(visited_flags, idx + 1u64, next_acc)
-            },
-            _ -> acc
-        }
-    }
-}
-
-public machine walk_applications_with_mode(
-    plan: @ProofApplicationPlan,
-    graph: @ProofCallGraph,
-    ws: @mutable WalkWorkspace,
-    provider_edges: @[ProviderEdge],
-    collect_details: bool8
-) {
-    mutable header: WalkStateHeader = WalkStateHeader {
-        rt_binding_count: ws.rt_binding_count,
-        pending_len: ws.pending_len,
-        visited_len: ws.visited_len,
-        machine_len: ws.machine_len,
-        call_len: ws.call_len,
-        invocation_len: ws.invocation_len,
-        overflow: ws.overflow
-    };
-    mutable visited_flags: [u8; 64];
-    unpack_visited_empty_mask(ws.visited_empty_mask, @mutable visited_flags[..]);
-    walk_applications_with_mode_slice(
-        @plan.machines[..],
-        plan.machine_count,
-        @plan.symbols[..],
-        plan.symbol_count,
-        @graph.machines[..],
-        graph.machine_count,
-        @graph.calls[..],
-        graph.call_count,
-        @graph.bindings[..],
-        graph.binding_count,
-        @graph.cleanup[..],
-        graph.cleanup_count,
-        @mutable header,
-        @mutable ws.rt_bindings[..],
-        @mutable ws.pending[..],
-        @mutable ws.visited[..],
-        @mutable visited_flags[..],
-        @mutable ws.visited_bound_head[..],
-        @mutable ws.visited_next[..],
-        @mutable ws.machines[..],
-        @mutable ws.calls[..],
-        @mutable ws.invocations[..],
-        provider_edges,
-        collect_details
-    );
-    ws.rt_binding_count = header.rt_binding_count;
-    ws.pending_len = header.pending_len;
-    ws.visited_len = header.visited_len;
-    ws.visited_empty_mask = pack_visited_empty_mask(@visited_flags[..]);
-    ws.machine_len = header.machine_len;
-    ws.call_len = header.call_len;
-    ws.invocation_len = header.invocation_len;
-    ws.overflow = header.overflow;
-}
-
-public machine walk_applications(
-    plan: @ProofApplicationPlan,
-    graph: @ProofCallGraph,
-    ws: @mutable WalkWorkspace,
-    provider_edges: @[ProviderEdge]
-) {
-    walk_applications_with_mode(plan, graph, ws, provider_edges, true);
-}
-
-public machine reachability_run(
-    plan: @ProofApplicationPlan,
-    graph: @ProofCallGraph,
-    ws: @mutable WalkWorkspace,
-    selected_product: bool8,
-    provider_edges: @[ProviderEdge],
-    has_roots: bool8,
-    roots: @[u32]
-) {
-    mutable header: WalkStateHeader;
-    mutable visited_flags: [u8; 64];
-    ws.decl_len = 0u64;
-    reachability_run_slice(
-        @plan.machines[..],
-        plan.machine_count,
-        @plan.symbols[..],
-        plan.symbol_count,
-        @graph.machines[..],
-        graph.machine_count,
-        @graph.calls[..],
-        graph.call_count,
-        @graph.bindings[..],
-        graph.binding_count,
-        @graph.cleanup[..],
-        graph.cleanup_count,
-        @mutable header,
-        @mutable ws.rt_bindings[..],
-        @mutable ws.pending[..],
-        @mutable ws.visited[..],
-        @mutable visited_flags[..],
-        @mutable ws.visited_bound_head[..],
-        @mutable ws.visited_next[..],
-        @mutable ws.machines[..],
-        @mutable ws.calls[..],
-        @mutable ws.invocations[..],
-        selected_product,
-        provider_edges,
-        has_roots,
-        roots
-    );
-    ws.rt_binding_count = header.rt_binding_count;
-    ws.pending_len = header.pending_len;
-    ws.visited_len = header.visited_len;
-    ws.visited_empty_mask = pack_visited_empty_mask(@visited_flags[..]);
-    ws.machine_len = header.machine_len;
-    ws.call_len = header.call_len;
-    ws.invocation_len = header.invocation_len;
-    ws.overflow = header.overflow;
-}
-
-// Mirrors `ProofApplications::invocation_machines_walk`: retains previously
-// visited applications in `ws` while collecting only newly reached machines,
-// skipping call and invocation edge tracking.
-public machine invocation_machines_walk_step(
-    plan: @ProofApplicationPlan,
-    graph: @ProofCallGraph,
-    ws: @mutable WalkWorkspace,
-    provider_edges: @[ProviderEdge],
-    roots: @[u32]
-) {
-    mutable header: WalkStateHeader = WalkStateHeader {
-        rt_binding_count: ws.rt_binding_count,
-        pending_len: ws.pending_len,
-        visited_len: ws.visited_len,
-        machine_len: ws.machine_len,
-        call_len: ws.call_len,
-        invocation_len: ws.invocation_len,
-        overflow: ws.overflow
-    };
-    mutable visited_flags: [u8; 64];
-    unpack_visited_empty_mask(ws.visited_empty_mask, @mutable visited_flags[..]);
-    invocation_machines_walk_step_slice(
-        @plan.machines[..],
-        plan.machine_count,
-        @plan.symbols[..],
-        plan.symbol_count,
-        @graph.machines[..],
-        graph.machine_count,
-        @graph.calls[..],
-        graph.call_count,
-        @graph.bindings[..],
-        graph.binding_count,
-        @graph.cleanup[..],
-        graph.cleanup_count,
-        @mutable header,
-        @mutable ws.rt_bindings[..],
-        @mutable ws.pending[..],
-        @mutable ws.visited[..],
-        @mutable visited_flags[..],
-        @mutable ws.visited_bound_head[..],
-        @mutable ws.visited_next[..],
-        @mutable ws.machines[..],
-        @mutable ws.calls[..],
-        @mutable ws.invocations[..],
-        provider_edges,
-        roots
-    );
-    ws.rt_binding_count = header.rt_binding_count;
-    ws.pending_len = header.pending_len;
-    ws.visited_len = header.visited_len;
-    ws.visited_empty_mask = pack_visited_empty_mask(@visited_flags[..]);
-    ws.machine_len = header.machine_len;
-    ws.call_len = header.call_len;
-    ws.invocation_len = header.invocation_len;
-    ws.overflow = header.overflow;
-}
-
-// Retains previously visited applications in `ws` while collecting newly
-// reached machines, calls, and invocation edges for a new batch of `roots`.
-public machine invocation_walk_step(
-    plan: @ProofApplicationPlan,
-    graph: @ProofCallGraph,
-    ws: @mutable WalkWorkspace,
-    provider_edges: @[ProviderEdge],
-    roots: @[u32]
-) {
-    mutable header: WalkStateHeader = WalkStateHeader {
-        rt_binding_count: ws.rt_binding_count,
-        pending_len: ws.pending_len,
-        visited_len: ws.visited_len,
-        machine_len: ws.machine_len,
-        call_len: ws.call_len,
-        invocation_len: ws.invocation_len,
-        overflow: ws.overflow
-    };
-    mutable visited_flags: [u8; 64];
-    unpack_visited_empty_mask(ws.visited_empty_mask, @mutable visited_flags[..]);
-    invocation_walk_step_slice(
-        @plan.machines[..],
-        plan.machine_count,
-        @plan.symbols[..],
-        plan.symbol_count,
-        @graph.machines[..],
-        graph.machine_count,
-        @graph.calls[..],
-        graph.call_count,
-        @graph.bindings[..],
-        graph.binding_count,
-        @graph.cleanup[..],
-        graph.cleanup_count,
-        @mutable header,
-        @mutable ws.rt_bindings[..],
-        @mutable ws.pending[..],
-        @mutable ws.visited[..],
-        @mutable visited_flags[..],
-        @mutable ws.visited_bound_head[..],
-        @mutable ws.visited_next[..],
-        @mutable ws.machines[..],
-        @mutable ws.calls[..],
-        @mutable ws.invocations[..],
-        provider_edges,
-        roots
-    );
-    ws.rt_binding_count = header.rt_binding_count;
-    ws.pending_len = header.pending_len;
-    ws.visited_len = header.visited_len;
-    ws.visited_empty_mask = pack_visited_empty_mask(@visited_flags[..]);
-    ws.machine_len = header.machine_len;
-    ws.call_len = header.call_len;
-    ws.invocation_len = header.invocation_len;
-    ws.overflow = header.overflow;
 }
