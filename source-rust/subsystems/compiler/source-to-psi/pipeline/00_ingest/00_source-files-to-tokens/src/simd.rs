@@ -3412,11 +3412,11 @@ mod x86_64_impl {
         CheckRadix,
     }
 
-    /// Call-free, in-frame Zen 4 AVX-512 VBMI clean-chunk loop:
-    /// **1 `vpermt2b`** classifies all ASCII bytes into compact 1-byte codes, **2 `vpshufb`**
-    /// (1-cycle latency, 2/cyc throughput) derive `op_first` and `op_second` directly from `code`
-    /// with zero extra `vpermt2b`s, zero `vptestmb` class extraction, and zero `resolve_clean_edge`
-    /// bloat inside `scan_run_avx512`.
+    /// Software-pipelined, call-free, in-frame Zen 4 AVX-512 VBMI clean-chunk loop:
+    /// Overlaps chunk `cidx + 1`'s load + single `vpermt2b` + dual `vpshufb` behind chunk `cidx`'s
+    /// mask/store/popcnt work, derives cross-chunk `boundary_op_cont` directly from `os_next`
+    /// (`pm >> 63`) with zero `OP_FIRST_256`/`OP_SECOND_256`/`ASCII_CLASS_256` loads inside the
+    /// hot loop, and performs zero throwaway work on special/edge transitions.
     #[target_feature(enable = "avx512bw,avx512vl,avx512vbmi,bmi1,popcnt")]
     #[inline]
     unsafe fn scan_clean_run_avx512<const WITH_NON_TRIVIA: bool>(
@@ -3449,51 +3449,88 @@ mod x86_64_impl {
             let mut tcnt = *token_count;
             let mut ncnt = *non_trivia_count;
             let mut prev_cls = *previous_byte_class;
+            if cidx >= full_chunks {
+                return CleanExit::Special;
+            }
+
+            // Prologue: classify chunk `cidx` and resolve entry `boundary_op_cont` ONCE.
+            let mut ptr = bytes_ptr.add(cidx * 64);
+            let mut b = _mm512_loadu_si512(ptr.cast());
+            let na0 = _mm512_movepi8_mask(b);
+            let mut code = _mm512_maskz_permutex2var_epi8(!na0, cls_lo, b, cls_hi);
+            if _mm512_cmpeq_epi8_mask(code, zero) != 0 {
+                return CleanExit::Special;
+            }
+            let mut boundary_op_cont = 0u64;
+            if (prev_cls & (CLS_MM | CLS_COLON)) != 0 {
+                let first_byte = *ptr;
+                let first_cls = *ASCII_CLASS_256.get_unchecked(first_byte as usize);
+                if (first_cls & (CLS_MM | CLS_COLON)) != 0 {
+                    let matched = *OP_FIRST_256
+                        .get_unchecked(*bytes_ptr.add(cidx * 64 - 1) as usize)
+                        & *OP_SECOND_256.get_unchecked(first_byte as usize);
+                    if matched != 0 {
+                        if (matched & (OP_RANGE | OP_SHIFT)) != 0 {
+                            return CleanExit::Bail;
+                        }
+                        boundary_op_cont = 1u64;
+                    }
+                }
+            }
+            let mut of = std::arch::x86_64::_mm512_shuffle_epi8(op_first_64, code);
+            let mut os = std::arch::x86_64::_mm512_shuffle_epi8(op_second_64, code);
+            let mut prev_ws = (prev_cls & CLS_WS) as u64;
+            let mut prev_id = ((prev_cls & CLS_IDENT) >> 1) as u64;
+            let mut prev_fa = ((prev_cls & CLS_FLOAT_ADJ) >> 4) as u64;
+            let mut prev_fp = ((prev_cls & CLS_FLOAT_PUNCT) >> 6) as u64;
+            let restore_exit_prev_cls = |ptr: *const u8,
+                                         cidx: usize,
+                                         entry_cidx: usize,
+                                         entry_prev_cls: u8,
+                                         boundary_op_cont: u64|
+             -> u8 {
+                if cidx <= entry_cidx {
+                    entry_prev_cls
+                } else {
+                    let cls = *ASCII_CLASS_256.get_unchecked(*ptr.sub(1) as usize);
+                    if boundary_op_cont != 0 {
+                        // Cross-chunk operator starts at `ptr[-1]`; keep `CLS_MM | CLS_COLON`
+                        // so `resolve_clean_edge_avx512` re-derives `boundary_op_cont == 1`.
+                        cls
+                    } else {
+                        // No cross-chunk operator starts at `ptr[-1]`; clear `CLS_MM | CLS_COLON`
+                        // so a completed pair ending at `ptr[-1]` cannot spuriously pair with `ptr[0]`.
+                        cls & (CLS_WS | CLS_IDENT | CLS_FLOAT_ADJ)
+                    }
+                }
+            };
+            let entry_cidx = cidx;
+            let entry_prev_cls = prev_cls;
             let mut exit = CleanExit::Special;
 
-            while cidx < full_chunks {
-                let cs = cidx * 64;
-                let ptr = bytes_ptr.add(cs);
-                let b = _mm512_loadu_si512(ptr.cast());
-                let na = _mm512_movepi8_mask(b);
-                let code = _mm512_maskz_permutex2var_epi8(!na, cls_lo, b, cls_hi);
-                if _mm512_cmpeq_epi8_mask(code, zero) != 0 {
-                    exit = CleanExit::Special;
-                    break;
-                }
+            // Software-pipelined body: overlap loading + classifying `cidx + 1` with finishing `cidx`.
+            // Keep `fa/ws/id/fp/mc` + `float_cand` ahead of `oc/pm/tc` so `code_cur` executes with
+            // zero stall while `b_next -> vpermt2b -> vpshufb` stays in flight.
+            while cidx + 1 < full_chunks {
+                let next_ptr = ptr.add(64);
+                let b_next = _mm512_loadu_si512(next_ptr.cast());
+                let na_next = _mm512_movepi8_mask(b_next);
+                let code_next = _mm512_maskz_permutex2var_epi8(!na_next, cls_lo, b_next, cls_hi);
+                let next_special = _mm512_cmpeq_epi8_mask(code_next, zero) != 0;
+                let of_next = std::arch::x86_64::_mm512_shuffle_epi8(op_first_64, code_next);
+                let os_next = std::arch::x86_64::_mm512_shuffle_epi8(op_second_64, code_next);
 
-                // Pure 1-cycle compares — ZERO `vptestmb` for class masks!
                 let fa = _mm512_cmpeq_epi8_mask(code, fa_vec);
                 let ws = _mm512_cmpeq_epi8_mask(code, ws_vec);
                 let id = std::arch::x86_64::_mm512_cmplt_epi8_mask(code, ws_vec);
                 let fp = _mm512_cmplt_epu8_mask(code, four_vec);
                 let mc = !_mm512_movepi8_mask(code);
 
-                let mut boundary_op_cont = 0u64;
-                if (prev_cls & (CLS_MM | CLS_COLON)) != 0 && (mc & 1) != 0 {
-                    let matched = *OP_FIRST_256.get_unchecked(*bytes_ptr.add(cs - 1) as usize)
-                        & *OP_SECOND_256.get_unchecked(*ptr as usize);
-                    if matched != 0 {
-                        if (matched & (OP_RANGE | OP_SHIFT)) != 0 {
-                            exit = CleanExit::Bail;
-                            break;
-                        }
-                        boundary_op_cont = 1u64;
-                    }
-                }
-
-                let prev_ws = (prev_cls & CLS_WS) as u64;
-                let prev_id = ((prev_cls & CLS_IDENT) >> 1) as u64;
-                let prev_fa = ((prev_cls & CLS_FLOAT_ADJ) >> 4) as u64;
-                let prev_fp = ((prev_cls & CLS_FLOAT_PUNCT) >> 6) as u64;
                 let float_cand = (fp & ((fa << 1) | prev_fa))
                     | (fa & ((fp << 1) | prev_fp))
                     | (fp & (id << 1) & ((fa << 2) | (prev_fa << 1)))
                     | (fp & prev_id);
                 if float_cand != 0 {
-                    // Zero-bounce inline filter for `v0.field`, `0..n`, `i+1`, `n-1`, `-1u64`.
-                    // Uses the already-computed `code` byte (`3 == '.'`), so zero extra `vpandq`
-                    // or `vpermt2b` is hoisted into the clean path.
                     let dot_mask = _mm512_cmpeq_epi8_mask(code, _mm512_set1_epi8(3));
                     let sign_mask = fp & !dot_mask;
                     let mut real_float = false;
@@ -3531,30 +3568,44 @@ mod x86_64_impl {
                         }
                     }
                     if real_float {
-                        exit = CleanExit::CheckFloat;
-                        break;
+                        *chunk_idx = cidx;
+                        *token_count = tcnt;
+                        *non_trivia_count = ncnt;
+                        *previous_byte_class = restore_exit_prev_cls(
+                            ptr,
+                            cidx,
+                            entry_cidx,
+                            entry_prev_cls,
+                            boundary_op_cont,
+                        );
+                        return CleanExit::CheckFloat;
                     }
                 }
 
-                // 2× 1-cycle `vpshufb` instead of 2× `vpermt2b`!
-                // Non-operators (0x80..=0x83) have sign bit 1 so `vpshufb` outputs 0 automatically.
-                let of = std::arch::x86_64::_mm512_shuffle_epi8(op_first_64, code);
-                let os = std::arch::x86_64::_mm512_shuffle_epi8(op_second_64, code);
-                let os_hi = std::arch::x86_64::_mm512_alignr_epi64::<2>(zero, os);
+                // Exact cross-chunk operator shift using already-loaded `os_next`!
+                // When `next_special`, special bytes have `os_next == 0`, so `oc[63] == 0`.
+                let os_hi = std::arch::x86_64::_mm512_alignr_epi64::<2>(os_next, os);
                 let os_s1 = std::arch::x86_64::_mm512_alignr_epi8::<1>(os_hi, os);
                 let oc = _mm512_and_si512(of, os_s1);
                 let op_active = !boundary_op_cont;
                 let pm = _mm512_test_epi8_mask(oc, oc) & op_active;
                 let tc = _mm512_test_epi8_mask(oc, op_triple_vec) & op_active;
                 if (tc | (pm & (pm << 1))) != 0 {
-                    // Keep `0..n` / `a..b` / `arr[1..k]` inside the hot loop unless a third byte
-                    // can actually complete `..=` or `<<%` / `<<|` / `<<!`.
                     let third_is_triple_end =
                         _mm512_test_epi8_mask(os, _mm512_set1_epi8((OP_POLICY | OP_EQUAL) as i8));
                     let maybe_triple = tc & ((third_is_triple_end >> 2) | (3u64 << 62));
                     if (maybe_triple | (pm & (pm << 1))) != 0 {
-                        exit = CleanExit::CheckTriple;
-                        break;
+                        *chunk_idx = cidx;
+                        *token_count = tcnt;
+                        *non_trivia_count = ncnt;
+                        *previous_byte_class = restore_exit_prev_cls(
+                            ptr,
+                            cidx,
+                            entry_cidx,
+                            entry_prev_cls,
+                            boundary_op_cont,
+                        );
+                        return CleanExit::CheckTriple;
                     }
                 }
 
@@ -3562,15 +3613,28 @@ mod x86_64_impl {
                 let same_run = (ws & ((ws << 1) | prev_ws)) | (id & ((id << 1) | prev_id));
                 let starts_mask = !(same_run | op_cont);
 
+                // `0b`/`0B`/`0o`/`0O` always has a following `CLS_IDENT` byte, so gating with
+                // `(id >> 1) | (1 << 63)` skips ~99% of standalone `0` literals (`0,`, `0)`, `0;`).
                 if fa != 0 {
-                    let zero_starts = starts_mask & _mm512_cmpeq_epi8_mask(b, zero_char_vec);
+                    let zero_starts = starts_mask
+                        & _mm512_cmpeq_epi8_mask(b, zero_char_vec)
+                        & ((id >> 1) | (1u64 << 63));
                     if zero_starts != 0 {
                         let lower = _mm512_or_si512(b, case_bit_vec);
                         let bo = _mm512_cmpeq_epi8_mask(lower, b_char_vec)
                             | _mm512_cmpeq_epi8_mask(lower, o_char_vec);
                         if (zero_starts & ((bo >> 1) | (1u64 << 63))) != 0 {
-                            exit = CleanExit::CheckRadix;
-                            break;
+                            *chunk_idx = cidx;
+                            *token_count = tcnt;
+                            *non_trivia_count = ncnt;
+                            *previous_byte_class = restore_exit_prev_cls(
+                                ptr,
+                                cidx,
+                                entry_cidx,
+                                entry_prev_cls,
+                                boundary_op_cont,
+                            );
+                            return CleanExit::CheckRadix;
                         }
                     }
                 }
@@ -3582,15 +3646,94 @@ mod x86_64_impl {
                     *non_trivia_ptr.add(cidx) = nt;
                     ncnt += nt.count_ones() as usize;
                 }
-                let cont_cls = ((ws >> 63) as u8)
-                    | (((id >> 62) as u8) & CLS_IDENT)
-                    | (((fa >> 59) as u8) & CLS_FLOAT_ADJ);
-                prev_cls = if ((starts_mask & mc) as i64) < 0 {
-                    *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize)
-                } else {
-                    cont_cls
-                };
                 cidx += 1;
+                if next_special {
+                    let cont_cls = ((ws >> 63) as u8)
+                        | (((id >> 62) as u8) & CLS_IDENT)
+                        | (((fa >> 59) as u8) & CLS_FLOAT_ADJ);
+                    prev_cls = if ((starts_mask & mc) as i64) < 0 {
+                        *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize)
+                    } else {
+                        cont_cls
+                    };
+                    *chunk_idx = cidx;
+                    *token_count = tcnt;
+                    *non_trivia_count = ncnt;
+                    *previous_byte_class = prev_cls;
+                    return CleanExit::Special;
+                }
+
+                prev_ws = ws >> 63;
+                prev_id = id >> 63;
+                prev_fa = fa >> 63;
+                prev_fp = fp >> 63;
+                boundary_op_cont = pm >> 63;
+                ptr = next_ptr;
+                b = b_next;
+                code = code_next;
+                of = of_next;
+                os = os_next;
+            }
+
+            // Final chunk (`cidx == full_chunks - 1`): no `next` chunk to load.
+            let fa = _mm512_cmpeq_epi8_mask(code, fa_vec);
+            let ws = _mm512_cmpeq_epi8_mask(code, ws_vec);
+            let id = std::arch::x86_64::_mm512_cmplt_epi8_mask(code, ws_vec);
+            let fp = _mm512_cmplt_epu8_mask(code, four_vec);
+            let mc = !_mm512_movepi8_mask(code);
+            let float_cand = (fp & ((fa << 1) | prev_fa))
+                | (fa & ((fp << 1) | prev_fp))
+                | (fp & (id << 1) & ((fa << 2) | (prev_fa << 1)))
+                | (fp & prev_id);
+            prev_cls =
+                restore_exit_prev_cls(ptr, cidx, entry_cidx, entry_prev_cls, boundary_op_cont);
+            if float_cand != 0 {
+                exit = CleanExit::CheckFloat;
+            } else {
+                let os_hi = std::arch::x86_64::_mm512_alignr_epi64::<2>(zero, os);
+                let os_s1 = std::arch::x86_64::_mm512_alignr_epi8::<1>(os_hi, os);
+                let oc = _mm512_and_si512(of, os_s1);
+                let op_active = !boundary_op_cont;
+                let pm = _mm512_test_epi8_mask(oc, oc) & op_active;
+                let tc = _mm512_test_epi8_mask(oc, op_triple_vec) & op_active;
+                if (tc | (pm & (pm << 1))) != 0 {
+                    exit = CleanExit::CheckTriple;
+                } else {
+                    let op_cont = (pm << 1) | boundary_op_cont;
+                    let same_run = (ws & ((ws << 1) | prev_ws)) | (id & ((id << 1) | prev_id));
+                    let starts_mask = !(same_run | op_cont);
+                    let mut radix_exit = false;
+                    if fa != 0 {
+                        let zero_starts = starts_mask & _mm512_cmpeq_epi8_mask(b, zero_char_vec);
+                        if zero_starts != 0 {
+                            let lower = _mm512_or_si512(b, case_bit_vec);
+                            let bo = _mm512_cmpeq_epi8_mask(lower, b_char_vec)
+                                | _mm512_cmpeq_epi8_mask(lower, o_char_vec);
+                            if (zero_starts & ((bo >> 1) | (1u64 << 63))) != 0 {
+                                exit = CleanExit::CheckRadix;
+                                radix_exit = true;
+                            }
+                        }
+                    }
+                    if !radix_exit {
+                        *out_ptr.add(cidx) = starts_mask;
+                        tcnt += starts_mask.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let nt = starts_mask & !ws;
+                            *non_trivia_ptr.add(cidx) = nt;
+                            ncnt += nt.count_ones() as usize;
+                        }
+                        let cont_cls = ((ws >> 63) as u8)
+                            | (((id >> 62) as u8) & CLS_IDENT)
+                            | (((fa >> 59) as u8) & CLS_FLOAT_ADJ);
+                        prev_cls = if ((starts_mask & mc) as i64) < 0 {
+                            *ASCII_CLASS_256.get_unchecked(*ptr.add(63) as usize)
+                        } else {
+                            cont_cls
+                        };
+                        cidx += 1;
+                    }
+                }
             }
 
             *chunk_idx = cidx;
