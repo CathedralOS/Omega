@@ -29,10 +29,6 @@ public const FULL_PROP_ERR_CAPACITY: u8 = 11u8;
 const PROP_CMP_STEP_NODE: u8 = 0u8;
 const PROP_CMP_STEP_ORDER: u8 = 1u8;
 
-public const MAX_PROP_WORK_STACK: u64 = 64u64;
-public const MAX_PROP_WORK_STEPS: u64 = 512u64;
-public const MAX_COMMUTATIVE_DEPTH: u64 = 16u64;
-
 public data PropWorkStep [copy] {
     kind: u8;
     order: u8;
@@ -49,15 +45,6 @@ public data CommutativeFrame [copy] {
     right_end: u16;
     right_pos: u16;
     right_mask: u64;
-}
-
-public data PropWorkScratch {
-    steps: [PropWorkStep; 64];
-    hash_stack: [u16; 64];
-    comm_frames: [CommutativeFrame; 16];
-    expr_scratch: |expression_ops|::ExprWorkScratch;
-    math_scratch: |expression_ops|::ExprWorkScratch;
-    overflowed: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -1349,63 +1336,6 @@ public machine full_prop_cmp_into(
     }
 }
 
-// Mirrors `cmp_proposition_iterative` in `propositions/value_operations.rs` 1:1.
-// Returns `EXPR_CMP_ERROR` if the worklist overflows, step budget exhausts, or
-// either index is out of bounds.
-public machine full_prop_cmp(
-    left_props: @|value_ids|::FullPropArena,
-    left_maths: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_props: @|value_ids|::FullPropArena,
-    right_maths: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable PropWorkScratch
-) -> u8 {
-    let lpn: u64 = clamp_u64(left_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
-    let lpc: u64 = clamp_u64(left_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-    let lm: u64 = clamp_u64(left_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let lsn: u64 = clamp_u64(left_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let lsp: u64 = clamp_u64(left_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let lss: u64 = clamp_u64(left_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let lsa: u64 = clamp_u64(left_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let lsl: u64 = clamp_u64(left_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    let rpn: u64 = clamp_u64(right_props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
-    let rpc: u64 = clamp_u64(right_props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-    let rm: u64 = clamp_u64(right_maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let rsn: u64 = clamp_u64(right_scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let rsp: u64 = clamp_u64(right_scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let rss: u64 = clamp_u64(right_scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let rsa: u64 = clamp_u64(right_scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let rsl: u64 = clamp_u64(right_scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    full_prop_cmp_into(
-        @left_props.nodes[0u64..lpn],
-        @left_props.children[0u64..lpc],
-        @left_maths.nodes[0u64..lm],
-        @left_scalars.nodes[0u64..lsn],
-        @left_scalars.projections[0u64..lsp],
-        @left_scalars.path_segments[0u64..lss],
-        @left_scalars.arguments[0u64..lsa],
-        @left_scalars.limbs[0u64..lsl],
-        left_root,
-        @right_props.nodes[0u64..rpn],
-        @right_props.children[0u64..rpc],
-        @right_maths.nodes[0u64..rm],
-        @right_scalars.nodes[0u64..rsn],
-        @right_scalars.projections[0u64..rsp],
-        @right_scalars.path_segments[0u64..rss],
-        @right_scalars.arguments[0u64..rsa],
-        @right_scalars.limbs[0u64..rsl],
-        right_root,
-        MAX_PROP_WORK_STEPS,
-        @mutable scratch.steps[..],
-        @mutable scratch.math_scratch.steps[..],
-        @mutable scratch.expr_scratch.steps[..],
-        @mutable scratch.overflowed
-    )
-}
-
 public machine full_prop_eq_into(
     left_prop_nodes: @[|value_ids|::FullPropNode],
     left_prop_children: @[u16],
@@ -1456,20 +1386,6 @@ public machine full_prop_eq_into(
         scalar_steps,
         overflowed
     ) == |expression_ops|::EXPR_CMP_EQ
-}
-
-public machine full_prop_eq(
-    left_props: @|value_ids|::FullPropArena,
-    left_maths: @|scalar_terms|::MathArena,
-    left_scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_props: @|value_ids|::FullPropArena,
-    right_maths: @|scalar_terms|::MathArena,
-    right_scalars: @|scalar_terms|::FullScalarArena,
-    right_root: u16,
-    scratch: @mutable PropWorkScratch
-) -> bool8 {
-    full_prop_cmp(left_props, left_maths, left_scalars, left_root, right_props, right_maths, right_scalars, right_root, scratch) == |expression_ops|::EXPR_CMP_EQ
 }
 
 // ---------------------------------------------------------------------------
@@ -2175,41 +2091,6 @@ public machine full_prop_hash_into_slice(
     }
 }
 
-public machine full_prop_hash_into(
-    seed: u64,
-    props: @|value_ids|::FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    scratch: @mutable PropWorkScratch
-) -> u64 {
-    let pn: u64 = clamp_u64(props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
-    let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-    let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = clamp_u64(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = clamp_u64(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    full_prop_hash_into_slice(
-        seed,
-        @props.nodes[0u64..pn],
-        @props.children[0u64..pc],
-        @maths.nodes[0u64..mn],
-        @scalars.nodes[0u64..sn],
-        @scalars.projections[0u64..sp],
-        @scalars.path_segments[0u64..ss],
-        @scalars.arguments[0u64..sa],
-        @scalars.limbs[0u64..sl],
-        root,
-        MAX_PROP_WORK_STEPS,
-        @mutable scratch.hash_stack[..],
-        @mutable scratch.math_scratch.hash_stack[..],
-        @mutable scratch.expr_scratch.hash_stack[..],
-        @mutable scratch.overflowed
-    )
-}
-
 public machine full_prop_hash_slice(
     prop_nodes: @[|value_ids|::FullPropNode],
     prop_children: @[u16],
@@ -2243,16 +2124,6 @@ public machine full_prop_hash_slice(
         scalar_hash_stack,
         overflowed
     )
-}
-
-public machine full_prop_hash(
-    props: @|value_ids|::FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    root: u16,
-    scratch: @mutable PropWorkScratch
-) -> u64 {
-    full_prop_hash_into(|expression_ops|::HASH_OFFSET_BASIS, props, maths, scalars, root, scratch)
 }
 
 // ---------------------------------------------------------------------------
@@ -2341,27 +2212,6 @@ public machine full_prop_clone_into(
 
         machine done() {
         }
-    }
-}
-
-public machine full_prop_clone_arena(
-    source: @|value_ids|::FullPropArena,
-    destination: @mutable |value_ids|::FullPropArena
-) -> u8 {
-    match source.node_len > |value_ids|::MAX_FULL_PROP_NODES || source.child_len > |value_ids|::MAX_FULL_PROP_CHILDREN || source.scalar_ref_len > |value_ids|::MAX_FULL_PROP_SCALAR_REFS {
-        true -> FULL_PROP_ERR_CAPACITY,
-        false ->
-            full_prop_clone_into(
-                @source.nodes[0u64..source.node_len],
-                @source.children[0u64..source.child_len],
-                @source.scalar_refs[0u64..source.scalar_ref_len],
-                @mutable destination.nodes[..],
-                @mutable destination.node_len,
-                @mutable destination.children[..],
-                @mutable destination.child_len,
-                @mutable destination.scalar_refs[..],
-                @mutable destination.scalar_ref_len
-            )
     }
 }
 
@@ -2788,37 +2638,6 @@ public machine full_prop_validate_node_slice(
     }
 }
 
-public machine full_prop_validate_node(
-    props: @|value_ids|::FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    prop_index: u64,
-    scratch: @mutable PropWorkScratch
-) -> u8
-    requires prop_index < |value_ids|::MAX_FULL_PROP_NODES {
-    let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-    let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = clamp_u64(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = clamp_u64(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    full_prop_validate_node_slice(
-        @props.nodes[..],
-        @props.children[0u64..pc],
-        @maths.nodes[0u64..mn],
-        @scalars.nodes[0u64..sn],
-        @scalars.projections[0u64..sp],
-        @scalars.path_segments[0u64..ss],
-        @scalars.arguments[0u64..sa],
-        @scalars.limbs[0u64..sl],
-        prop_index,
-        MAX_PROP_WORK_STEPS,
-        @mutable scratch.math_scratch.steps[..],
-        @mutable scratch.expr_scratch.steps[..]
-    )
-}
-
 public machine full_prop_validate_slice(
     prop_nodes: @[|value_ids|::FullPropNode],
     prop_children: @[u16],
@@ -2907,41 +2726,6 @@ public machine full_prop_validate_slice(
                     false -> status
                 }
             }
-        }
-    }
-}
-
-public machine full_prop_validate_arena(
-    props: @|value_ids|::FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    limit: u64,
-    scratch: @mutable PropWorkScratch
-) -> u8 {
-    match limit > props.node_len || limit > |value_ids|::MAX_FULL_PROP_NODES {
-        true -> FULL_PROP_ERR_OUT_OF_BOUNDS,
-        false -> {
-            let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-            let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-            let sn: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-            let sp: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-            let ss: u64 = clamp_u64(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-            let sa: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-            let sl: u64 = clamp_u64(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-            full_prop_validate_slice(
-                @props.nodes[0u64..limit],
-                @props.children[0u64..pc],
-                @maths.nodes[0u64..mn],
-                @scalars.nodes[0u64..sn],
-                @scalars.projections[0u64..sp],
-                @scalars.path_segments[0u64..ss],
-                @scalars.arguments[0u64..sa],
-                @scalars.limbs[0u64..sl],
-                limit,
-                MAX_PROP_WORK_STEPS,
-                @mutable scratch.math_scratch.steps[..],
-                @mutable scratch.expr_scratch.steps[..]
-            )
         }
     }
 }
@@ -3916,39 +3700,4 @@ public machine full_prop_same_commutative_into(
             }
         }
     }
-}
-
-public machine full_prop_same_commutative(
-    props: @|value_ids|::FullPropArena,
-    maths: @|scalar_terms|::MathArena,
-    scalars: @|scalar_terms|::FullScalarArena,
-    left_root: u16,
-    right_root: u16,
-    scratch: @mutable PropWorkScratch
-) -> bool8 {
-    let pn: u64 = clamp_u64(props.node_len, |value_ids|::MAX_FULL_PROP_NODES);
-    let pc: u64 = clamp_u64(props.child_len, |value_ids|::MAX_FULL_PROP_CHILDREN);
-    let mn: u64 = clamp_u64(maths.node_len, |scalar_terms|::MAX_MATH_NODES);
-    let sn: u64 = clamp_u64(scalars.node_len, |scalar_terms|::MAX_FULL_SCALAR_NODES);
-    let sp: u64 = clamp_u64(scalars.projection_len, |scalar_terms|::MAX_FULL_SCALAR_PROJECTIONS);
-    let ss: u64 = clamp_u64(scalars.path_segment_len, |scalar_terms|::MAX_FULL_SCALAR_PATH_SEGMENTS);
-    let sa: u64 = clamp_u64(scalars.argument_len, |scalar_terms|::MAX_FULL_SCALAR_ARGUMENTS);
-    let sl: u64 = clamp_u64(scalars.limb_len, |scalar_terms|::MAX_FULL_SCALAR_LIMBS);
-    full_prop_same_commutative_into(
-        @props.nodes[0u64..pn],
-        @props.children[0u64..pc],
-        @maths.nodes[0u64..mn],
-        @scalars.nodes[0u64..sn],
-        @scalars.projections[0u64..sp],
-        @scalars.path_segments[0u64..ss],
-        @scalars.arguments[0u64..sa],
-        @scalars.limbs[0u64..sl],
-        left_root,
-        right_root,
-        MAX_PROP_WORK_STEPS,
-        @mutable scratch.comm_frames[..],
-        @mutable scratch.steps[..],
-        @mutable scratch.math_scratch.steps[..],
-        @mutable scratch.expr_scratch.steps[..]
-    )
 }
