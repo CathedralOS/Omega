@@ -15,8 +15,7 @@
 //      worker) before the Product can be settled.
 //
 // `PlannedProduct::build_handoff_with_timings` derives the dependency's
-// `PackageBuildHandoff`, reusing `handoff_cache` only for admitted declarations
-// while still re-running source binding and Product selection on every open.
+// `PackageBuildHandoff` directly from its checked source binding and Product selection.
 //
 // We intentionally keep Build evaluation stepping in `project_build.rs` and
 // Build-script host bindings in `evaluation/`; this module only bridges source
@@ -26,7 +25,7 @@ use super::super::{PlanningServices, refusal};
 use source_compiler::SourcePreparation;
 
 mod build_recheck;
-mod handoff_cache;
+mod handoff_declarations;
 mod pending_check;
 mod product_queries;
 mod successor_providers;
@@ -51,8 +50,6 @@ use review_evidence::permission_acceptance::TerminalPermissionAcceptance;
 use source_compiler::representations::source_inputs::SourceMap;
 use std::{path::Path, sync::Arc};
 use target::TargetProfile;
-
-type HandoffWrites = std::sync::Weak<package_compilation::source_assembly::HandoffWrites>;
 
 impl crate::SettledDependency {
     /// Write the Build choices that determine the dependency handoff. File
@@ -134,7 +131,6 @@ pub struct PreparedPlanningStage {
 
 #[derive(Clone)]
 pub(crate) struct PlanningSource {
-    handoff_writes: HandoffWrites,
     pub(crate) file_imports: source_compiler::FileImportAdvisories,
     pub(crate) declaration_usage: source_compiler::DeclarationUsageAdvisories,
     query_authors: Option<Arc<SourceMap>>, // SourceMap from the Build's accepted Invocation publication; anchors query/selection spans.
@@ -151,7 +147,6 @@ pub type RuntimePolicyDecision =
 
 /// The opened Product and the exact Build and package graph that admitted it.
 pub struct PlannedProduct {
-    handoff_writes: HandoffWrites,
     query_authors: Option<Arc<SourceMap>>,
     file_imports: source_compiler::FileImportAdvisories,
     observed_product_imports: bool,
@@ -399,33 +394,6 @@ impl PlannedProduct {
             .as_deref()
             .ok_or_else(|| refusal("dependency Build lost its selection authors".into()))?;
         let local_tests = self.only_local_tests(inputs.root());
-        let lookup = timings.is_enabled().then(std::time::Instant::now);
-        let cache = source_compiler::core_artifact_backend().and_then(|backend| {
-            if local_tests {
-                return None;
-            }
-            handoff_cache::Entry::new(
-                backend,
-                &self.source.parsed,
-                &handoff,
-                build,
-                &self.handoff_writes,
-                timings,
-            )
-        });
-        if let Some(entry) = &cache
-            && let Some(saved) = entry.load()
-        {
-            timings.add_completed(
-                artifacts::compile_timings::StageMeta::new(
-                    "dependency handoff / reuse admitted declarations",
-                    "ProductStage",
-                    "PackageBuildHandoff",
-                ),
-                lookup.map_or(0, |started| started.elapsed().as_micros()),
-            );
-            return Ok(saved);
-        }
         let declarations = if local_tests {
             source_compiler::PackageHandoffDeclarations {
                 providers: Vec::new(),
@@ -434,7 +402,7 @@ impl PlannedProduct {
                 deferred_services: Vec::new(),
             }
         } else {
-            let capture_key = handoff_cache::declaration_capture_key(
+            let capture_key = handoff_declarations::declaration_capture_key(
                 &self.source.parsed,
                 inputs.root(),
                 profile,
@@ -443,7 +411,7 @@ impl PlannedProduct {
                 authors,
             );
             if let Some(key) = capture_key
-                && let Some(reused) = handoff_cache::lookup_retained_declarations(key)
+                && let Some(reused) = handoff_declarations::lookup_retained_declarations(key)
             {
                 reused
             } else {
@@ -462,7 +430,7 @@ impl PlannedProduct {
                     timings,
                 )?;
                 if let Some(key) = capture_key {
-                    handoff_cache::record_retained_declarations(key, &captured);
+                    handoff_declarations::record_retained_declarations(key, &captured);
                 }
                 captured
             }
@@ -484,9 +452,6 @@ impl PlannedProduct {
                 build.config.native_binding_evaluation.clone(),
             )
             .map_err(refusal)?;
-        if let Some(entry) = cache {
-            entry.save(&handoff, &self.handoff_writes);
-        }
         Ok(handoff)
     }
 
@@ -526,7 +491,6 @@ impl PlannedProduct {
     /// Tear down source syntax, preparation tables, package inputs, and suppliers concurrently.
     pub fn parallel_drop(self) {
         let Self {
-            handoff_writes,
             query_authors,
             file_imports,
             observed_product_imports: _,
@@ -548,7 +512,6 @@ impl PlannedProduct {
             drop(package_inputs);
             drop(evaluated);
             drop(suppliers);
-            drop(handoff_writes);
             drop(query_authors);
             drop(file_imports);
             drop(declaration_usage);
@@ -582,7 +545,6 @@ impl PlannedProduct {
                                     .for_each(|(_, supplier)| supplier.parallel_drop());
                             },
                             || {
-                                drop(handoff_writes);
                                 drop(query_authors);
                                 drop(file_imports);
                                 drop(declaration_usage);
@@ -616,6 +578,10 @@ impl PlannedProduct {
     }
     pub fn timings(&self) -> &CompileTimings {
         &self.timings
+    }
+
+    pub fn take_timings(&mut self) -> CompileTimings {
+        std::mem::take(&mut self.timings)
     }
 
     /// Attribute the Build work of the dependency Products this one consumed.
@@ -655,7 +621,6 @@ pub struct AssembledPlanningStage(pending_check::PendingCheck<Result<JudgedStage
 
 struct BuildCompilation {
     build_frontend: source_compiler::SourceFrontends,
-    handoff_writes: HandoffWrites,
     root: std::path::PathBuf,
     preparations: super::super::BuildPreparations,
     execution: BuildExecutionInputs,
@@ -814,7 +779,6 @@ fn assemble_sources(
     }
     Ok(BuildCompilation {
         build_frontend: project_core.build_frontend.clone(),
-        handoff_writes: Arc::downgrade(&project_core.handoff_writes),
         root: request.root.to_path_buf(),
         preparations,
         execution,
@@ -927,7 +891,6 @@ fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, Com
         default_source,
     } = stage;
     let BuildCompilation {
-        handoff_writes,
         root,
         mut preparations,
         execution,
@@ -982,7 +945,6 @@ fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, Com
         preparations,
         evaluation,
         source: PlanningSource {
-            handoff_writes,
             file_imports,
             declaration_usage,
             supplied_libraries,
@@ -1244,9 +1206,6 @@ impl PlanningSource {
         inputs: Option<&PackageCompilationInputs>,
     ) -> Result<PendingProduct, CompileFailure> {
         self.preparation = self.preparation.fork_catalogue()?;
-        if let Some(project) = self.handoff_writes.upgrade() {
-            project.remember_catalogue(&*self.preparation.catalogue()?);
-        }
         self.open_pending_scoped(evaluated, inputs, true, false)
     }
 
@@ -1307,7 +1266,6 @@ impl PlanningSource {
             self.file_imports.observe_product(&source.parsed);
         }
         Ok(PlannedProduct {
-            handoff_writes: self.handoff_writes,
             query_authors: self.query_authors,
             file_imports: self.file_imports,
             observed_product_imports: observe_file_imports,
