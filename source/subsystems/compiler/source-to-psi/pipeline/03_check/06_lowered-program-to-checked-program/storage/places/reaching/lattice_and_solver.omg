@@ -457,12 +457,22 @@ machine fill_u64_step(
     requires count <= buf.length
     requires index <= count
     terminates by count - index {
-    match index < count {
-        false -> count,
+    transition count >= 4u64 && index <= count - 4u64 {
         true -> {
             buf[index] = value;
-            fill_u64_step(buf, count, value, index + 1u64)
-        }
+            buf[index + 1u64] = value;
+            buf[index + 2u64] = value;
+            buf[index + 3u64] = value;
+            fill_u64_step(buf, count, value, index + 4u64)
+        },
+        false ->
+            match index < count {
+                false -> count,
+                true -> {
+                    buf[index] = value;
+                    fill_u64_step(buf, count, value, index + 1u64)
+                }
+            }
     }
 }
 
@@ -543,12 +553,22 @@ machine copy_u64_step(
     requires count <= dst.length
     requires index <= count
     terminates by count - index {
-    match index < count {
-        false -> count,
+    transition count >= 4u64 && index <= count - 4u64 {
         true -> {
             dst[index] = src[index];
-            copy_u64_step(src, dst, count, index + 1u64)
-        }
+            dst[index + 1u64] = src[index + 1u64];
+            dst[index + 2u64] = src[index + 2u64];
+            dst[index + 3u64] = src[index + 3u64];
+            copy_u64_step(src, dst, count, index + 4u64)
+        },
+        false ->
+            match index < count {
+                false -> count,
+                true -> {
+                    dst[index] = src[index];
+                    copy_u64_step(src, dst, count, index + 1u64)
+                }
+            }
     }
 }
 
@@ -658,14 +678,11 @@ machine seed_worklist_step(
     match index < eq_count {
         false -> pending_len,
         true -> {
-            let eq: ReachingEquation = equations[index];
-            equations[index] = ReachingEquation {
-                seed: eq.seed,
-                seed_boundary: eq.seed_boundary,
-                direct: eq.seed,
-                boundary: eq.seed_boundary
-            };
-            let active: bool8 = eq.seed.kind != REACHED_CYCLE || eq.seed_boundary.kind != BOUNDARY_CYCLE;
+            let seed_r: Reached = equations[index].seed;
+            let seed_b: BoundaryDepth = equations[index].seed_boundary;
+            equations[index].direct = seed_r;
+            equations[index].boundary = seed_b;
+            let active: bool8 = seed_r.kind != REACHED_CYCLE || seed_b.kind != BOUNDARY_CYCLE;
             match active {
                 true -> {
                     queued[index] = true;
@@ -684,6 +701,54 @@ machine seed_worklist_step(
 data TransferPushResult [copy] {
     ok: bool8;
     len: u64;
+}
+
+machine merge_and_enqueue_destination(
+    equations: @mutable [ReachingEquation],
+    eq_count: u64,
+    destination: u64,
+    next_reached: Reached,
+    next_boundary: BoundaryDepth,
+    queued: @mutable [bool8],
+    pending: @mutable [u64],
+    pending_len: u64
+) -> TransferPushResult
+    requires eq_count <= equations.length
+    requires eq_count <= queued.length
+    requires destination < eq_count
+    requires pending_len <= pending.length
+    ensures result.len <= pending.length {
+    let cur_r: Reached = equations[destination].direct;
+    let cur_b: BoundaryDepth = equations[destination].boundary;
+    let same_in: bool8 = cur_r.kind == next_reached.kind && cur_r.primary == next_reached.primary && cur_r.secondary == next_reached.secondary
+        && cur_b.kind == next_boundary.kind && cur_b.depth == next_boundary.depth;
+    match same_in {
+        true -> TransferPushResult { ok: true, len: pending_len },
+        false -> {
+            let merged_r: Reached = reached_merge(cur_r, next_reached);
+            let merged_b: BoundaryDepth = boundary_merge(cur_b, next_boundary);
+            let changed: bool8 = !reached_eq(merged_r, cur_r) || !boundary_eq(merged_b, cur_b);
+            match changed {
+                false -> TransferPushResult { ok: true, len: pending_len },
+                true -> {
+                    equations[destination].direct = merged_r;
+                    equations[destination].boundary = merged_b;
+                    match queued[destination] {
+                        true -> TransferPushResult { ok: true, len: pending_len },
+                        false ->
+                            match pending_len < pending.length {
+                                false -> TransferPushResult { ok: false, len: pending_len },
+                                true -> {
+                                    queued[destination] = true;
+                                    pending[pending_len] = destination;
+                                    TransferPushResult { ok: true, len: pending_len + 1u64 }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine propagate_transfers_step(
@@ -720,12 +785,19 @@ machine propagate_transfers_step(
                         true -> boundary_local(),
                         false -> boundary_within(prev_boundary, tr.depth)
                     };
-                    let dst: ReachingEquation = equations[tr.destination];
-                    let merged_r: Reached = reached_merge(dst.direct, next_reached);
-                    let merged_b: BoundaryDepth = boundary_merge(dst.boundary, next_boundary);
-                    let changed: bool8 = !reached_eq(merged_r, dst.direct) || !boundary_eq(merged_b, dst.boundary);
-                    match changed {
-                        false ->
+                    let step_res: TransferPushResult = merge_and_enqueue_destination(
+                        equations,
+                        eq_count,
+                        tr.destination,
+                        next_reached,
+                        next_boundary,
+                        queued,
+                        pending,
+                        pending_len
+                    );
+                    match step_res.ok {
+                        false -> step_res,
+                        true ->
                             propagate_transfers_step(
                                 equations,
                                 eq_count,
@@ -736,51 +808,8 @@ machine propagate_transfers_step(
                                 prev_boundary,
                                 queued,
                                 pending,
-                                pending_len
-                            ),
-                        true -> {
-                            equations[tr.destination] = ReachingEquation {
-                                seed: dst.seed,
-                                seed_boundary: dst.seed_boundary,
-                                direct: merged_r,
-                                boundary: merged_b
-                            };
-                            match !queued[tr.destination] {
-                                true ->
-                                    match pending_len < pending.length {
-                                        false -> TransferPushResult { ok: false, len: pending_len },
-                                        true -> {
-                                            queued[tr.destination] = true;
-                                            pending[pending_len] = tr.destination;
-                                            propagate_transfers_step(
-                                                equations,
-                                                eq_count,
-                                                csr_edges,
-                                                edge_pos + 1u64,
-                                                edge_end,
-                                                prev_direct,
-                                                prev_boundary,
-                                                queued,
-                                                pending,
-                                                pending_len + 1u64
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    propagate_transfers_step(
-                                        equations,
-                                        eq_count,
-                                        csr_edges,
-                                        edge_pos + 1u64,
-                                        edge_end,
-                                        prev_direct,
-                                        prev_boundary,
-                                        queued,
-                                        pending,
-                                        pending_len
-                                    )
-                            }
-                        }
+                                step_res.len
+                            )
                     }
                 }
             }
@@ -815,7 +844,8 @@ machine solve_worklist_step(
                         false -> false,
                         true -> {
                             queued[source] = false;
-                            let src_eq: ReachingEquation = equations[source];
+                            let src_direct: Reached = equations[source].direct;
+                            let src_boundary: BoundaryDepth = equations[source].boundary;
                             let start: u64 = offsets[source];
                             let end: u64 = offsets[source + 1u64];
                             match start <= end && end <= csr_edges.length {
@@ -827,8 +857,8 @@ machine solve_worklist_step(
                                         csr_edges,
                                         start,
                                         end,
-                                        src_eq.direct,
-                                        src_eq.boundary,
+                                        src_direct,
+                                        src_boundary,
                                         queued,
                                         pending,
                                         pop_idx

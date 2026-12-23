@@ -780,6 +780,52 @@ machine linear_form_assign(
     destination_form.term_count = active_count;
 }
 
+machine linear_form_swap_terms_step(
+    first_form: @mutable LinearForm,
+    second_form: @mutable LinearForm,
+    swap_count: u64,
+    term_index: u64
+)
+    requires swap_count <= MAX_FORM_TERMS
+    requires term_index <= swap_count
+    terminates by swap_count - term_index {
+    match term_index < swap_count {
+        false -> {},
+        true -> {
+            let saved_term: LinearTerm = first_form.terms[term_index];
+            first_form.terms[term_index] = second_form.terms[term_index];
+            second_form.terms[term_index] = saved_term;
+            linear_form_swap_terms_step(first_form, second_form, swap_count, term_index + 1u64)
+        }
+    }
+}
+
+machine linear_form_swap(
+    first_form: @mutable LinearForm,
+    second_form: @mutable LinearForm
+) {
+    let first_count: u64 = first_form.term_count;
+    let second_count: u64 = second_form.term_count;
+    let swap_count: u64 = match first_count > second_count {
+        true ->
+            match first_count <= MAX_FORM_TERMS {
+                true -> first_count,
+                false -> MAX_FORM_TERMS
+            },
+        false ->
+            match second_count <= MAX_FORM_TERMS {
+                true -> second_count,
+                false -> MAX_FORM_TERMS
+            }
+    };
+    let saved_constant: i64 = first_form.constant;
+    first_form.constant = second_form.constant;
+    second_form.constant = saved_constant;
+    first_form.term_count = second_count;
+    second_form.term_count = first_count;
+    linear_form_swap_terms_step(first_form, second_form, swap_count, 0u64);
+}
+
 machine copy_uses_step(
     destination_uses: @mutable [i64],
     source_uses: @[i64],
@@ -3069,9 +3115,7 @@ machine swap_linear_rows(
     equation_count: u64
 )
     requires equation_count <= MAX_BASIS_EQUATIONS {
-    let saved_form: LinearForm = first_row.form;
-    first_row.form = second_row.form;
-    second_row.form = saved_form;
+    linear_form_swap(@mutable first_row.form, @mutable second_row.form);
     row_swap_uses_step(first_row, second_row, equation_count, 0u64);
 }
 
@@ -3216,10 +3260,8 @@ machine reduce_row_against_basis_step(
     match basis_index < basis_count {
         false -> true,
         true -> {
-            mutable basis_row: LinearRow = basis[basis_index];
-            let pivot_atom: u64 = basis_row.pivot_atom;
-            let reduced: bool8 = row_reduce_with_step(working_row, @mutable basis_row, pivot_atom, equation_count, MAX_EUCLIDEAN_STEPS);
-            basis[basis_index] = basis_row;
+            let pivot_atom: u64 = basis[basis_index].pivot_atom;
+            let reduced: bool8 = row_reduce_with_step(working_row, @mutable basis[basis_index], pivot_atom, equation_count, MAX_EUCLIDEAN_STEPS);
             match reduced {
                 false -> false,
                 true -> reduce_row_against_basis_step(working_row, basis, basis_count, basis_index + 1u64, equation_count)
@@ -3457,13 +3499,12 @@ machine reduce_target_against_basis_step(
     match basis_index < basis_count {
         false -> some_i64(target_scale),
         true -> {
-            let basis_row: LinearRow = basis[basis_index];
-            let pivot_atom: u64 = basis_row.pivot_atom;
+            let pivot_atom: u64 = basis[basis_index].pivot_atom;
             let current_coeff: OptionalI64 = linear_form_get_coefficient(working_form, pivot_atom);
             match current_coeff.present {
                 false -> reduce_target_against_basis_step(basis, basis_count, basis_index + 1u64, equation_count, working_form, working_uses, target_scale),
                 true -> {
-                    let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis_row.form, pivot_atom);
+                    let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis[basis_index].form, pivot_atom);
                     match leading_coeff.present {
                         false -> none_i64(),
                         true -> {
@@ -3488,7 +3529,7 @@ machine reduce_target_against_basis_step(
                                                         true -> {
                                                             let reduced_form: LinearFormResult = linear_form_add_scaled(
                                                                 @scaled_form.form,
-                                                                @basis_row.form,
+                                                                @basis[basis_index].form,
                                                                 negative_subtract.value
                                                             );
                                                             let next_scale: OptionalI64 = checked_mul_i64(target_scale, scale_factor.value);
@@ -3498,7 +3539,7 @@ machine reduce_target_against_basis_step(
                                                                     linear_form_assign(working_form, @reduced_form.form);
                                                                     let uses_ok: bool8 = scale_and_subtract_uses_step(
                                                                         working_uses,
-                                                                        @basis_row.uses[..],
+                                                                        @basis[basis_index].uses[..],
                                                                         equation_count,
                                                                         0u64,
                                                                         scale_factor.value,
@@ -3797,10 +3838,7 @@ machine row_reduce_with_slice_step(
                                 true ->
                                     match current_abs.value < leading_abs.value {
                                         true -> {
-                                            let saved_current: LinearForm = linear_form_copy(current_form);
-                                            let saved_previous: LinearForm = linear_form_copy(previous_form);
-                                            linear_form_assign(current_form, @saved_previous);
-                                            linear_form_assign(previous_form, @saved_current);
+                                            linear_form_swap(current_form, previous_form);
                                             swap_i64_slices_step(current_uses, previous_uses, equation_count, 0u64);
                                             row_reduce_with_slice_step(
                                                 current_form,
@@ -3888,22 +3926,16 @@ machine reduce_row_against_basis_slice_step(
                 false -> false,
                 true -> {
                     let row_end: u64 = row_offset + equation_count;
-                    let basis_row: LinearBasisRow = basis[basis_index];
-                    mutable previous_form: LinearForm = basis_row.form;
+                    let pivot_atom: u64 = basis[basis_index].pivot_atom;
                     let reduced: bool8 = row_reduce_with_slice_step(
                         working_form,
                         working_uses,
-                        @mutable previous_form,
+                        @mutable basis[basis_index].form,
                         @mutable basis_uses[row_offset..row_end],
-                        basis_row.pivot_atom,
+                        pivot_atom,
                         equation_count,
                         MAX_EUCLIDEAN_STEPS
                     );
-                    basis[basis_index] = LinearBasisRow {
-                        active: basis_row.active,
-                        pivot_atom: basis_row.pivot_atom,
-                        form: previous_form
-                    };
                     match reduced {
                         false -> false,
                         true ->
@@ -4146,8 +4178,7 @@ machine reduce_target_against_basis_slice_step(
                 false -> none_i64(),
                 true -> {
                     let row_end: u64 = row_offset + equation_count;
-                    let basis_row: LinearBasisRow = basis[basis_index];
-                    let pivot_atom: u64 = basis_row.pivot_atom;
+                    let pivot_atom: u64 = basis[basis_index].pivot_atom;
                     let current_coeff: OptionalI64 = linear_form_get_coefficient(working_form, pivot_atom);
                     match current_coeff.present {
                         false ->
@@ -4163,7 +4194,7 @@ machine reduce_target_against_basis_slice_step(
                                 target_scale
                             ),
                         true -> {
-                            let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis_row.form, pivot_atom);
+                            let leading_coeff: OptionalI64 = linear_form_get_coefficient(@basis[basis_index].form, pivot_atom);
                             match leading_coeff.present {
                                 false -> none_i64(),
                                 true -> {
@@ -4188,7 +4219,7 @@ machine reduce_target_against_basis_slice_step(
                                                                 true -> {
                                                                     let reduced_form: LinearFormResult = linear_form_add_scaled(
                                                                         @scaled_form.form,
-                                                                        @basis_row.form,
+                                                                        @basis[basis_index].form,
                                                                         negative_subtract.value
                                                                     );
                                                                     let next_scale: OptionalI64 = checked_mul_i64(target_scale, scale_factor.value);
