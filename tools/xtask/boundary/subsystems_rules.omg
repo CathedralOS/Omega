@@ -234,19 +234,23 @@ machine rule_allows_second_half(
                 "omega_record_storage"
             ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "compiler_foundation")
                 || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "psi_program_identity")
-                || |byte_buffers|::slice_equal(package_name, "backend_target") || |byte_buffers|::slice_equal(package_name, "backend_register_model")
-                || |byte_buffers|::slice_equal(package_name, "backend_calling_conventions") || |byte_buffers|::slice_equal(
+                || |byte_buffers|::slice_equal(package_name, "psi_interfaces_boundary_machines") || |byte_buffers|::slice_equal(package_name, "backend_target")
+                || |byte_buffers|::slice_equal(package_name, "backend_register_model") || |byte_buffers|::slice_equal(
                 package_name,
-                "backend_target_x86_64"
-            ) || |byte_buffers|::slice_equal(package_name, "backend_target_aarch64") || |byte_buffers|::slice_equal(package_name, "backend_x86_64_encoding")
-                || |byte_buffers|::slice_equal(package_name, "backend_isa_x86_64") || |byte_buffers|::slice_equal(package_name, "backend_isa_aarch64")
-                || |byte_buffers|::slice_equal(package_name, "backend_isa_alpha") || |byte_buffers|::slice_equal(package_name, "native_selected_instructions")
-                || |byte_buffers|::slice_equal(package_name, "bound_framed_machine") || |byte_buffers|::slice_equal(
+                "backend_calling_conventions"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_target_x86_64") || |byte_buffers|::slice_equal(package_name, "backend_target_aarch64")
+                || |byte_buffers|::slice_equal(package_name, "backend_x86_64_encoding") || |byte_buffers|::slice_equal(package_name, "backend_isa_x86_64")
+                || |byte_buffers|::slice_equal(package_name, "backend_isa_aarch64") || |byte_buffers|::slice_equal(package_name, "backend_isa_alpha")
+                || |byte_buffers|::slice_equal(package_name, "native_selected_instructions") || |byte_buffers|::slice_equal(
                 package_name,
-                "selected_instruction_operations"
-            ) || |byte_buffers|::slice_equal(package_name, "selected_aegraph_dp_extract") || |byte_buffers|::slice_equal(package_name, "allocate_ipra")
-                || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(package_name, "native_encoding_admission")
-                || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
+                "bound_framed_machine"
+            ) || |byte_buffers|::slice_equal(package_name, "selected_instruction_operations") || |byte_buffers|::slice_equal(
+                package_name,
+                "selected_aegraph_dp_extract"
+            ) || |byte_buffers|::slice_equal(package_name, "allocate_ipra") || |byte_buffers|::slice_equal(package_name, "frame_admission") || |byte_buffers|::slice_equal(
+                package_name,
+                "native_encoding_admission"
+            ) || |byte_buffers|::slice_equal(package_name, "backend_target_abi_driver") || |byte_buffers|::slice_equal(package_name, "backend_target_layout")
                 || |byte_buffers|::slice_equal(package_name, "native_intrinsics") || |byte_buffers|::slice_equal(package_name, "optimization_core")
                 || |byte_buffers|::slice_equal(package_name, "operation_evidence") || |byte_buffers|::slice_equal(package_name, "image_macho")
                 || |byte_buffers|::slice_equal(package_name, "image_pe") || |byte_buffers|::slice_equal(package_name, "native_image") || |byte_buffers|::slice_equal(
