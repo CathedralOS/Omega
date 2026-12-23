@@ -7,6 +7,22 @@ public data Event {
     words: [u64; 24];
 }
 
+// XSizeHints on LP64. PMinSize selects just the two minimum dimensions.
+public const P_MIN_SIZE: i64 = 16;
+public data SizeHints {
+    flags: i64;
+    position: [i32; 2];
+    size: [i32; 2];
+    minimum_width: i32;
+    minimum_height: i32;
+    maximum: [i32; 2];
+    increments: [i32; 2];
+    minimum_aspect: [i32; 2];
+    maximum_aspect: [i32; 2];
+    base_size: [i32; 2];
+    gravity: i32;
+}
+
 // Raw Xlib calls use a live Display* on its owning thread. Window IDs and
 // atoms are local to that display. Closing it releases all its windows.
 public boundary trait Xlib {

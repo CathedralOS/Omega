@@ -133,7 +133,11 @@ machine startup(
     let malformed: [u8; 1] = [255];
     mutable long_title: [u8; 4084];
     fill_title(@mutable long_title[..], 4084);
+    window.minimum_width = 80;
+    window.minimum_height = 60;
     transition {
+        |api|::valid_dimensions(window, 79, 96) || |api|::valid_dimensions(window, 128, 59) -> false,
+        !|api|::valid_dimensions(window, 80, 60) -> false,
         |api|::WindowHost::show(window) -> false,
         |api|::WindowHost::open_hidden(window, "bad\0title", bounds) -> false,
         |api|::WindowHost::open_hidden(window, @malformed[..], bounds) -> false,

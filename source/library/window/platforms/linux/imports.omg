@@ -47,6 +47,7 @@ public data Symbols {
     intern_atom: Symbol in Entry::Loaded;
     set_protocol: Symbol in Entry::Loaded;
     change_property: Symbol in Entry::Loaded;
+    normal_hints: Symbol in Entry::Loaded;
     map_window: Symbol in Entry::Loaded;
     flush: Symbol in Entry::Loaded;
     pending: Symbol in Entry::Loaded;
@@ -119,6 +120,13 @@ machine resolve_change_property(
     handle: u64
 ) -> Symbol in Entry::Loaded {
     let name: [u8; 16] = "XChangeProperty\0";
+    Loader::lookup(handle, @name[0])
+}
+
+machine resolve_normal_hints(
+    handle: u64
+) -> Symbol in Entry::Loaded {
+    let name: [u8; 18] = "XSetWMNormalHints\0";
     Loader::lookup(handle, @name[0])
 }
 
@@ -220,6 +228,7 @@ public machine resolve(
         intern_atom: resolve_intern_atom(handle),
         set_protocol: resolve_set_protocol(handle),
         change_property: resolve_change_property(handle),
+        normal_hints: resolve_normal_hints(handle),
         map_window: resolve_map_window(handle),
         flush: resolve_flush(handle),
         pending: resolve_pending(handle),
@@ -245,10 +254,11 @@ machine valid(
     entries.lookup.target != (0 as address) && entries.translated.target != (0 as address) && entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address)
         && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
         && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.change_property.target != (0 as address)
-        && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address) && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address)
-        && entries.peek_event.target != (0 as address) && entries.default_screen.target != (0 as address) && entries.default_depth.target != (0 as address)
-        && entries.display_width.target != (0 as address) && entries.display_height.target != (0 as address) && entries.default_gc.target != (0 as address)
-        && entries.init_image.target != (0 as address) && entries.put_image.target != (0 as address)
+        && entries.normal_hints.target != (0 as address) && entries.map_window.target != (0 as address) && entries.flush.target != (0 as address)
+        && entries.pending.target != (0 as address) && entries.next_event.target != (0 as address) && entries.peek_event.target != (0 as address)
+        && entries.default_screen.target != (0 as address) && entries.default_depth.target != (0 as address) && entries.display_width.target != (0 as address)
+        && entries.display_height.target != (0 as address) && entries.default_gc.target != (0 as address) && entries.init_image.target != (0 as address)
+        && entries.put_image.target != (0 as address)
 }
 
 public machine load(
@@ -420,6 +430,14 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> i32
         requires format == 8 && count >= 0 && count <= 4096
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine set_normal_hints(
+        display: u64,
+        window: u64,
+        hints: @|x11|::SizeHints,
+        symbols: @Symbols
+    )
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine map_window(
@@ -699,6 +717,14 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
         requires format == 8 && count >= 0 && count <= 4096
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine set_normal_hints(
+        display: u64,
+        window: u64,
+        hints: @|x11|::SizeHints,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine map_window(
         display: u64,
         window: u64,
@@ -965,6 +991,15 @@ X64Calls satisfies Calls {
     ) -> i32
         requires format == 8 && count >= 0 && count <= 4096 {
         X64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
+    }
+
+    machine set_normal_hints(
+        display: u64,
+        window: u64,
+        hints: @|x11|::SizeHints,
+        symbols: @Symbols
+    ) {
+        X64Imports::set_normal_hints(display, window, hints, @symbols.normal_hints);
     }
 
     machine map_window(
@@ -1255,6 +1290,14 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
         requires format == 8 && count >= 0 && count <= 4096
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
+    machine set_normal_hints(
+        display: u64,
+        window: u64,
+        hints: @|x11|::SizeHints,
+        table: @Symbol in Entry::Loaded
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine map_window(
         display: u64,
         window: u64,
@@ -1521,6 +1564,15 @@ Arm64Calls satisfies Calls {
     ) -> i32
         requires format == 8 && count >= 0 && count <= 4096 {
         Arm64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
+    }
+
+    machine set_normal_hints(
+        display: u64,
+        window: u64,
+        hints: @|x11|::SizeHints,
+        symbols: @Symbols
+    ) {
+        Arm64Imports::set_normal_hints(display, window, hints, @symbols.normal_hints);
     }
 
     machine map_window(

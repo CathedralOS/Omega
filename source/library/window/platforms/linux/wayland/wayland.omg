@@ -378,9 +378,24 @@ machine configure(
     packet[34] = 8;
     packet[35] = 786433;
     packet[36] = 9;
-    packet[37] = 7;
-    packet[38] = 524294;
-    Transport::send(window.descriptor, @packet, 156, 16384) == 156
+    // xdg_toplevel.set_min_size is double buffered. Send it before the
+    // initial wl_surface.commit so it applies to the first configuration.
+    transition window.minimum_width != 0 || window.minimum_height != 0 {
+        true -> {
+            packet[37] = 9;
+            packet[38] = 0x100008;
+            packet[39] = window.minimum_width;
+            packet[40] = window.minimum_height;
+            packet[41] = 7;
+            packet[42] = 524294;
+            Transport::send(window.descriptor, @packet, 172, 16384) == 172
+        },
+        false -> {
+            packet[37] = 7;
+            packet[38] = 524294;
+            Transport::send(window.descriptor, @packet, 156, 16384) == 156
+        }
+    }
 }
 
 // Allocate new objects consecutively after the initial buffers.
@@ -950,7 +965,7 @@ public machine wayland_open(
 ) -> bool8
     terminates? {
     mutable path: [u8; 110];
-    transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 && endpoint(@mutable path) {
+    transition |api|::valid_dimensions(window, width, height) && endpoint(@mutable path) {
         true -> {
             let descriptor: i32 = Transport::socket(1, 524289, 0);
             transition descriptor >= 0 {
