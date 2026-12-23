@@ -389,56 +389,6 @@ public machine evaluate_upgrade_review_diff_with_scratch(
     }
 }
 
-// Fixed-capacity (32 packages / 16 replacements / 32 row changes) compatibility
-// wrapper over `evaluate_upgrade_review_diff_with_scratch`.
-public machine evaluate_upgrade_review_diff(
-    has_baseline: bool8,
-    accepted_target_tag: u8,
-    requested_target_tag: u8,
-    baseline_root_digest: [u8; 32],
-    candidate_root_digest: [u8; 32],
-    baseline_root_role: u8,
-    candidate_root_role: u8,
-    baseline_package_digests: @[[u8; 32]],
-    candidate_package_digests: @[[u8; 32]],
-    baseline_dependencies: @[|compare_replacements|::DependencySelectionRecord],
-    candidate_dependencies: @[|compare_replacements|::DependencySelectionRecord],
-    baseline_rows: @[|compare_merge|::AcceptanceRowRecord],
-    candidate_rows: @[|compare_merge|::AcceptanceRowRecord],
-    baseline_context: |compare_merge|::CheckedContextSummary,
-    candidate_context: |compare_merge|::CheckedContextSummary,
-    limits: |compare_limits|::PackagePolicyChangeLimits,
-    baseline_source_bytes: @[u8],
-    candidate_source_bytes: @[u8]
-) -> UpgradeReviewDiffSummary {
-    mutable aligned_pairs_scratch: [|compare_assembly|::AlignedPackagePair; 32];
-    mutable replacement_records_scratch: [|compare_replacements|::SourceReplacementRecord; 16];
-    mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 32];
-    evaluate_upgrade_review_diff_with_scratch(
-        has_baseline,
-        accepted_target_tag,
-        requested_target_tag,
-        baseline_root_digest,
-        candidate_root_digest,
-        baseline_root_role,
-        candidate_root_role,
-        baseline_package_digests,
-        candidate_package_digests,
-        baseline_dependencies,
-        candidate_dependencies,
-        baseline_rows,
-        candidate_rows,
-        baseline_context,
-        candidate_context,
-        limits,
-        baseline_source_bytes,
-        candidate_source_bytes,
-        @mutable aligned_pairs_scratch[..],
-        @mutable replacement_records_scratch[..],
-        @mutable row_changes_scratch[..]
-    )
-}
-
 public machine gate_lock_target_proposal(
     expected_compiler: [u8; 32],
     current_compiler: [u8; 32],

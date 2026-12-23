@@ -13,24 +13,18 @@
 // - `transactions/`: `proposal_recovery`, `publication_lifecycle`,
 //   `publication_recovery`, `transaction_driver`
 
-use driver/planning/cache_policy.omg;
 use driver/planning/source_policy.omg;
 use driver/review/upgrade_compare.omg;
 use driver/transactions/publication_lifecycle.omg;
-use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;
 use {package_manager_lockfile_primitives}/wire/hex_and_canonical.omg as lock_hex;
 use {package_manager_lockfile_primitives}/roster/occurrence_roster.omg;
 use {package_manager_lockfile_primitives}/roster/policy_membership.omg;
-use {package_manager_review_compare}/diff/limits.omg as compare_limits;
-use {package_manager_review_compare}/diff/merge.omg as compare_merge;
-use {package_manager_review_compare}/diff/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/reports/package_report.omg;
 use {package_manager_review_inspect}/reports/rendering.omg as review_render;
 use {package_manager_review_inspect}/reports/source_report.omg;
 use {package_manager_review_inspect}/source_request.omg as source_inspect;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
-use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
 use {package_manager_workspace_path_and_acceptance}/workspace_path_and_acceptance.omg as workspace_acceptance;
 use {package_review_decision}/model/decision_model.omg as review_decision;
 use {package_review_decision}/document/document.omg as review_document;
@@ -40,8 +34,6 @@ use {pm_lockfile_compilation_text}/lockfile_reader.omg as lock_reader;
 use {pm_lockfile_decisions}/historical_decisions.omg as lock_decisions;
 use {pm_lockfile_text_and_framing}/lock_acceptance_and_budget.omg as lock_budget;
 use {pm_publication_transaction}/publication_transaction.omg as publication_txn;
-use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
-use {pm_reviewed_host_packages}/reviewed_host_packages.omg as host_packages;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
 use {pm_subject_validation_and_pins}/git_pin_policy.omg as git_pins;
 use {source_acquisition_selection}/selection.omg as acq_selection;
@@ -2554,48 +2546,6 @@ public machine compare_lockfiles_v4(
     )
 }
 
-public machine evaluate_upgrade_review_comparison(
-    has_baseline: bool8,
-    accepted_target_tag: u8,
-    requested_target_tag: u8,
-    baseline_root_digest: [u8; 32],
-    candidate_root_digest: [u8; 32],
-    baseline_root_role: u8,
-    candidate_root_role: u8,
-    baseline_package_digests: @[[u8; 32]],
-    candidate_package_digests: @[[u8; 32]],
-    baseline_dependencies: @[|compare_replacements|::DependencySelectionRecord],
-    candidate_dependencies: @[|compare_replacements|::DependencySelectionRecord],
-    baseline_rows: @[|compare_merge|::AcceptanceRowRecord],
-    candidate_rows: @[|compare_merge|::AcceptanceRowRecord],
-    baseline_context: |compare_merge|::CheckedContextSummary,
-    candidate_context: |compare_merge|::CheckedContextSummary,
-    limits: |compare_limits|::PackagePolicyChangeLimits,
-    baseline_source_bytes: @[u8],
-    candidate_source_bytes: @[u8]
-) -> |upgrade_compare|::UpgradeReviewDiffSummary {
-    |upgrade_compare|::evaluate_upgrade_review_diff(
-        has_baseline,
-        accepted_target_tag,
-        requested_target_tag,
-        baseline_root_digest,
-        candidate_root_digest,
-        baseline_root_role,
-        candidate_root_role,
-        baseline_package_digests,
-        candidate_package_digests,
-        baseline_dependencies,
-        candidate_dependencies,
-        baseline_rows,
-        candidate_rows,
-        baseline_context,
-        candidate_context,
-        limits,
-        baseline_source_bytes,
-        candidate_source_bytes
-    )
-}
-
 public machine gate_lock_target_proposal(
     expected_compiler: [u8; 32],
     current_compiler: [u8; 32],
@@ -2650,114 +2600,10 @@ public machine git_source_locator_error_message(
     |source_policy|::git_locator_status_message(summary.status)
 }
 
-public machine validate_git_revision_and_pin_policy(
-    revision_text: @[u8],
-    maximum_revision_length: u64,
-    accepted_packages: @[u64; 16],
-    accepted_package_count: u64,
-    requested_updates: @[u64; 16],
-    requested_update_count: u64,
-    has_pins: bool8,
-    offline: bool8,
-    pin_policy_acquisition: u64,
-    update_lineages: @[u64; 16],
-    update_lineage_count: u64,
-    accepted_git_entries: @[|git_pins|::AcceptedGitEntry; 16],
-    accepted_git_entry_count: u64,
-    request_lineage: u64,
-    request_locator: u64,
-    request_revision: u64,
-    request_is_full_hex_commit: bool8,
-    request_hex_commit_id: u64
-) -> |source_policy|::GitRevisionAndPinSummary {
-    |source_policy|::validate_git_revision_and_pin_policy(
-        revision_text,
-        maximum_revision_length,
-        accepted_packages,
-        accepted_package_count,
-        requested_updates,
-        requested_update_count,
-        has_pins,
-        offline,
-        pin_policy_acquisition,
-        update_lineages,
-        update_lineage_count,
-        accepted_git_entries,
-        accepted_git_entry_count,
-        request_lineage,
-        request_locator,
-        request_revision,
-        request_is_full_hex_commit,
-        request_hex_commit_id
-    )
-}
-
 public machine is_valid_snapshot_entry_name(
     entry_name: @[u8]
 ) -> bool8 {
     |source_policy|::is_snapshot_entry_name(entry_name)
-}
-
-public machine validate_capture_and_workspace_member_paths(
-    path_pool: @[u8],
-    capture_spans: @[|acq_selection|::PathSpan],
-    has_requester_member: bool8,
-    requester_member: @[u8],
-    member_location: @[u8]
-) -> |source_policy|::CapturePathsValidationSummary {
-    |source_policy|::validate_capture_and_workspace_member_paths(path_pool, capture_spans, has_requester_member, requester_member, member_location)
-}
-
-public machine verify_locked_source_and_acceptance(
-    context_matches: bool8,
-    root_matches: bool8,
-    dependencies_match: bool8,
-    current_packages: @[|workspace_acceptance|::PackageEntry; 4],
-    current_package_count: u64,
-    accepted_packages: @[|workspace_acceptance|::PackageEntry; 4],
-    accepted_package_count: u64,
-    expected_compiler_id: u64,
-    locked_packages: @[|accepted_admission|::LockedPackageRow; 16],
-    locked_package_count: u64,
-    locked_edges: @[|accepted_admission|::LockedEdgeRow; 32],
-    locked_edge_count: u64,
-    root_key: u64,
-    actual_key: u64,
-    actual_resolution: u64,
-    actual_navigation: u64,
-    actual_projection_hash: u64,
-    purpose: u64,
-    ordinal: u64,
-    request_hash: u64,
-    build_origin_lineage: u64,
-    build_origin_navigation: u64,
-    build_origin_resolution: u64
-) -> |source_policy|::LockedSourceAdmissionSummary {
-    |source_policy|::verify_locked_source_and_acceptance(
-        context_matches,
-        root_matches,
-        dependencies_match,
-        current_packages,
-        current_package_count,
-        accepted_packages,
-        accepted_package_count,
-        expected_compiler_id,
-        locked_packages,
-        locked_package_count,
-        locked_edges,
-        locked_edge_count,
-        root_key,
-        actual_key,
-        actual_resolution,
-        actual_navigation,
-        actual_projection_hash,
-        purpose,
-        ordinal,
-        request_hash,
-        build_origin_lineage,
-        build_origin_navigation,
-        build_origin_resolution
-    )
 }
 
 public machine validate_git_revision_and_pin_policy_slice(
@@ -2874,56 +2720,6 @@ public machine verify_locked_source_and_acceptance_slice(
     )
 }
 
-public machine evaluate_cache_custody_policy(
-    child_entry_name: @[u8],
-    policy_input: @|cache_policy|::CacheCustodyPolicyInput,
-    lru_entries: @[|artifact_store|::LruEntry; 8],
-    lru_entry_count: u64,
-    cache_max_bytes: u64
-) -> |cache_policy|::CacheCustodyPolicySummary {
-    |cache_policy|::evaluate_cache_custody_policy(child_entry_name, policy_input, lru_entries, lru_entry_count, cache_max_bytes)
-}
-
-public machine evaluate_host_and_build_audit_policy(
-    host_lock_is_absolute: bool8,
-    host_lock_expected_hex: @[u8],
-    host_lock_byte_count: u64,
-    host_lock_maximum_bytes: u64,
-    host_lock_actual_digest: @[u8; 32],
-    host_lock_valid_utf8: bool8,
-    has_target_profile: bool8,
-    root_role: u8,
-    root_package: u64,
-    occurrences: @[|host_packages|::ReviewedOccurrenceRow],
-    semantic_grants: @[|host_packages|::SemanticGrantRow],
-    build_sections: @[|build_grants|::SectionOriginMatch],
-    phase_admitted: bool8,
-    required_build_grant_bit: u64,
-    build_review_document: @[u8],
-    build_decision_line: @[u8],
-    expected_build_key: @[u8; 32]
-) -> |cache_policy|::HostAndBuildAuditPolicySummary {
-    |cache_policy|::evaluate_host_and_build_audit_policy(
-        host_lock_is_absolute,
-        host_lock_expected_hex,
-        host_lock_byte_count,
-        host_lock_maximum_bytes,
-        host_lock_actual_digest,
-        host_lock_valid_utf8,
-        has_target_profile,
-        root_role,
-        root_package,
-        occurrences,
-        semantic_grants,
-        build_sections,
-        phase_admitted,
-        required_build_grant_bit,
-        build_review_document,
-        build_decision_line,
-        expected_build_key
-    )
-}
-
 public machine is_locked_project_inspection_mode(
     state_directory_exists: bool8
 ) -> bool8 {
@@ -2944,46 +2740,6 @@ public machine is_pending_publication_journal_valid(
         maximum_journal_bytes
     );
     verified.valid
-}
-
-public machine plan_publication_transaction(
-    targets: @[u64],
-    source_target: u64,
-    has_refresh_selection: bool8,
-    requested_update_keys: @[u64],
-    has_accepted_graph: bool8,
-    accepted_package_keys: @[u64],
-    review_rows: @[|txn_state|::TargetReviewRow; 8],
-    review_row_count: u64,
-    is_resume: bool8,
-    review_byte_limit: u64,
-    old_source_input: |txn_state|::OldSourceRecoveryInput,
-    state_directory_exists: bool8,
-    has_pending_journal: bool8,
-    build_matches_before: bool8,
-    lock_matches_before: bool8,
-    proposal_present: bool8,
-    proposal_digest_matches: bool8
-) -> |publication_lifecycle|::PublicationPlanSummary {
-    |publication_lifecycle|::plan_publication_transaction(
-        targets,
-        source_target,
-        has_refresh_selection,
-        requested_update_keys,
-        has_accepted_graph,
-        accepted_package_keys,
-        review_rows,
-        review_row_count,
-        is_resume,
-        review_byte_limit,
-        old_source_input,
-        state_directory_exists,
-        has_pending_journal,
-        build_matches_before,
-        lock_matches_before,
-        proposal_present,
-        proposal_digest_matches
-    )
 }
 
 public machine encode_publication_commit_journal(

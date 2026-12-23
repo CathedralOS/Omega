@@ -655,7 +655,10 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         sample_acceptance_row(2u8, 20u8, true)
     ];
     let checked_context: |compare_merge|::CheckedContextSummary = sample_checked_context(76u8);
-    let review_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_driver|::evaluate_upgrade_review_comparison(
+    mutable aligned_scratch: [|compare_assembly|::AlignedPackagePair; 8];
+    mutable replacement_scratch: [|compare_replacements|::SourceReplacementRecord; 8];
+    mutable row_changes_scratch: [|compare_merge|::PolicyRowChangeRecord; 8];
+    let review_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
         true,
         1u8,
         1u8,
@@ -673,7 +676,10 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         checked_context,
         |compare_limits|::default_limits(),
         "baseline-source",
-        "candidate-source"
+        "candidate-source",
+        @mutable aligned_scratch[..],
+        @mutable replacement_scratch[..],
+        @mutable row_changes_scratch[..]
     );
     require_condition(review_diff.status == |upgrade_compare|::COMPARISON_STATUS_OK);
     require_condition(review_diff.union_package_count == 3u64);
@@ -686,7 +692,7 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     require_condition(review_diff.broken_root_role_contract == |compare_assembly|::BROKEN_CONTRACT_NONE);
 
     // Negative twin: mismatched review target fails closed.
-    let target_mismatch_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_driver|::evaluate_upgrade_review_comparison(
+    let target_mismatch_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
         true,
         1u8,
         2u8,
@@ -704,12 +710,15 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         checked_context,
         |compare_limits|::default_limits(),
         "baseline-source",
-        "candidate-source"
+        "candidate-source",
+        @mutable aligned_scratch[..],
+        @mutable replacement_scratch[..],
+        @mutable row_changes_scratch[..]
     );
     require_condition(target_mismatch_diff.status == |upgrade_compare|::COMPARISON_STATUS_TARGET_MISMATCH);
 
     // Negative twin: root role contract break (Package -> Application on same root digest).
-    let role_break_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |pm_driver|::evaluate_upgrade_review_comparison(
+    let role_break_diff: |upgrade_compare|::UpgradeReviewDiffSummary = |upgrade_compare|::evaluate_upgrade_review_diff_with_scratch(
         true,
         1u8,
         1u8,
@@ -727,7 +736,10 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         checked_context,
         |compare_limits|::default_limits(),
         "same",
-        "same"
+        "same",
+        @mutable aligned_scratch[..],
+        @mutable replacement_scratch[..],
+        @mutable row_changes_scratch[..]
     );
     require_condition(role_break_diff.status == |upgrade_compare|::COMPARISON_STATUS_OK);
     require_condition(role_break_diff.broken_root_role_contract == |compare_assembly|::BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY);
@@ -859,19 +871,19 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         commit_id: 777u64,
         tree_id: 888u64
     };
-    let good_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy(
+    let good_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy_slice(
         "releases/v1.2.3",
         64u64,
-        @accepted_pkgs,
+        @accepted_pkgs[..],
         2u64,
-        @good_updates,
+        @good_updates[..],
         1u64,
         true,
         true,
         |git_pins|::ACQ_PIN_DEFAULT,
-        @update_lineages,
+        @update_lineages[..],
         0u64,
-        @git_entries,
+        @git_entries[..],
         1u64,
         50u64,
         1u64,
@@ -893,19 +905,19 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         commit_id: 999u64,
         tree_id: 888u64
     };
-    let bad_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy(
+    let bad_pin: |source_policy|::GitRevisionAndPinSummary = |pm_driver|::validate_git_revision_and_pin_policy_slice(
         "-inject-flag",
         64u64,
-        @accepted_pkgs,
+        @accepted_pkgs[..],
         2u64,
-        @unknown_updates,
+        @unknown_updates[..],
         1u64,
         true,
         true,
         |git_pins|::ACQ_PIN_DEFAULT,
-        @update_lineages,
+        @update_lineages[..],
         0u64,
-        @git_entries,
+        @git_entries[..],
         2u64,
         50u64,
         1u64,
@@ -924,17 +936,21 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
     require_condition(!|pm_driver|::is_valid_snapshot_entry_name("../escape"));
     require_condition(!|pm_driver|::is_valid_snapshot_entry_name("C:drive"));
 
+    mutable capture_entries_scratch: [|acq_selection|::CaptureEntry; 8];
+    mutable member_segments_scratch: [|workspace_acceptance|::PathSegment; 8];
     let ok_pool: @[u8] = "src/lib.omgtests/unit.omg";
     let ok_spans: [|acq_selection|::PathSpan; 2] = [
         |acq_selection|::PathSpan { start: 0u64, len: 11u64 },
         |acq_selection|::PathSpan { start: 11u64, len: 14u64 }
     ];
-    let ok_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths(
+    let ok_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths_slice(
         ok_pool,
         @ok_spans[..],
         true,
         "pkgs/app",
-        "../core"
+        "../core",
+        @mutable capture_entries_scratch[..],
+        @mutable member_segments_scratch[..]
     );
     require_condition(ok_paths.valid && ok_paths.registered_count == 2u64 && ok_paths.member_segment_count == 2u64);
 
@@ -943,12 +959,14 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         |acq_selection|::PathSpan { start: 0u64, len: 3u64 },
         |acq_selection|::PathSpan { start: 3u64, len: 11u64 }
     ];
-    let bad_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths(
+    let bad_paths: |source_policy|::CapturePathsValidationSummary = |pm_driver|::validate_capture_and_workspace_member_paths_slice(
         nested_pool,
         @nested_spans[..],
         true,
         "pkgs/app",
-        "../../../escape"
+        "../../../escape",
+        @mutable capture_entries_scratch[..],
+        @mutable member_segments_scratch[..]
     );
     require_condition(!bad_paths.valid);
     require_condition(bad_paths.selection_status == |acq_selection|::REQ_ERR_NESTED);
@@ -980,18 +998,18 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
         ordinal: 0u64,
         request_hash: 9001u64
     };
-    let good_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance(
+    let good_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance_slice(
         true,
         true,
         true,
-        @current_entries,
+        @current_entries[..],
         1u64,
-        @accepted_entries,
+        @accepted_entries[..],
         1u64,
         55u64,
-        @locked_pkgs,
+        @locked_pkgs[..],
         1u64,
-        @locked_edges,
+        @locked_edges[..],
         1u64,
         999u64,
         10u64,
@@ -1011,18 +1029,18 @@ public machine test_lockfile_upgrade_compare_and_source_acquisition_policy()
 
     // Negative twin: drifted resolution rejected across acceptance, request admission, and build activation.
     current_entries[0u64].resolution = 999u64;
-    let drifted_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance(
+    let drifted_locked: |source_policy|::LockedSourceAdmissionSummary = |pm_driver|::verify_locked_source_and_acceptance_slice(
         true,
         true,
         true,
-        @current_entries,
+        @current_entries[..],
         1u64,
-        @accepted_entries,
+        @accepted_entries[..],
         1u64,
         55u64,
-        @locked_pkgs,
+        @locked_pkgs[..],
         1u64,
-        @locked_edges,
+        @locked_edges[..],
         1u64,
         999u64,
         10u64,
@@ -1103,12 +1121,16 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         is_regular_file: true,
         is_protected: true
     };
-    let good_cache: |cache_policy|::CacheCustodyPolicySummary = |pm_driver|::evaluate_cache_custody_policy(
+    mutable lru_candidates_scratch: [|artifact_store|::LruCandidate; 8];
+    mutable lru_evicted_flags_out: [bool8; 8];
+    let good_cache: |cache_policy|::CacheCustodyPolicySummary = |cache_policy|::evaluate_cache_custody_policy_with_scratch(
         "source-v2-abcd",
         @cache_input,
-        @lru_entries,
+        @lru_entries[..],
         2u64,
-        1000u64
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
     );
     require_condition(good_cache.status == |cache_policy|::CACHE_POLICY_OK);
     require_condition(good_cache.skipped_chmod_fast_path);
@@ -1118,32 +1140,80 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     // Negative twin 1: relative storage override rejected.
     mutable bad_storage_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_storage_input.override_absolute = false;
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("source-v2-abcd", @bad_storage_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_STORAGE_BASE_REJECTED);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @bad_storage_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_STORAGE_BASE_REJECTED);
 
     // Negative twin 2: path-escaping cache child name rejected.
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("../escape", @cache_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_INVALID_CHILD_NAME);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "../escape",
+        @cache_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_INVALID_CHILD_NAME);
 
     // Negative twin 3: world-writable ancestor without sticky bit rejected.
     mutable bad_ancestor_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_ancestor_input.ancestor_mode = 511u64;
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("source-v2-abcd", @bad_ancestor_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_ANCESTOR_UNSAFE);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @bad_ancestor_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_ANCESTOR_UNSAFE);
 
     // Negative twin 4: extended ACL containing ALLOW rejected.
     mutable bad_acl_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_acl_input.has_extended_acl = true;
     bad_acl_input.acl_tags = allow_acl;
     bad_acl_input.acl_tag_count = 1u64;
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("source-v2-abcd", @bad_acl_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_ACL_UNSAFE);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @bad_acl_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_ACL_UNSAFE);
 
     // Negative twin 5: lockfile inode drift rejected.
     mutable bad_lock_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_lock_input.lock_path_identity = mismatched_identity;
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("source-v2-abcd", @bad_lock_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_LOCK_IDENTITY_UNSAFE);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @bad_lock_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_LOCK_IDENTITY_UNSAFE);
 
     // Negative twin 6: oversized artifact metadata rejected.
     mutable bad_artifact_input: |cache_policy|::CacheCustodyPolicyInput = cache_input;
     bad_artifact_input.artifact_declared_bytes = 8192u64;
-    require_condition(|pm_driver|::evaluate_cache_custody_policy("source-v2-abcd", @bad_artifact_input, @lru_entries, 2u64, 1000u64).status == |cache_policy|::CACHE_POLICY_READ_METADATA_REJECTED);
+    require_condition(|cache_policy|::evaluate_cache_custody_policy_with_scratch(
+        "source-v2-abcd",
+        @bad_artifact_input,
+        @lru_entries[..],
+        2u64,
+        1000u64,
+        @mutable lru_candidates_scratch[..],
+        @mutable lru_evicted_flags_out[..]
+    ).status == |cache_policy|::CACHE_POLICY_READ_METADATA_REJECTED);
 
     // 2. Reviewed host package & restricted build grants audit policy positive + negative twins.
     let expected_pin_hex: @[u8] = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -1168,7 +1238,10 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     let good_grants: [|host_packages|::SemanticGrantRow; 1] = [|host_packages|::SemanticGrantRow { package_identity: 20u64, semantic_role: 5u64 }];
     let foreign_grants: [|host_packages|::SemanticGrantRow; 1] = [|host_packages|::SemanticGrantRow { package_identity: 999u64, semantic_role: 5u64 }];
     let build_sections: [|build_grants|::SectionOriginMatch; 1] = [|build_grants|::SectionOriginMatch { match_count: 1u64, package_name_id: 100u64, has_occurrence: true, accepted_row_mask: 3u64 }];
-    let good_audit: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_driver|::evaluate_host_and_build_audit_policy(
+    mutable product_packages_scratch: [u64; 8];
+    mutable seen_roles_scratch: [u64; 8];
+    mutable deployment_masks_scratch: [u64; 4];
+    let good_audit: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -1185,7 +1258,10 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         2u64,
         "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept\n",
         "decision build 1111111111111111111111111111111111111111111111111111111111111111 accept",
-        @expected_pin_digest
+        @expected_pin_digest,
+        @mutable product_packages_scratch[..],
+        @mutable seen_roles_scratch[..],
+        @mutable deployment_masks_scratch[..]
     );
     require_condition(good_audit.host_lock_status == |host_packages|::OPEN_STATUS_OK);
     require_condition(good_audit.host_providers_status == |host_packages|::PROVIDER_STATUS_OK);
@@ -1194,7 +1270,7 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
     require_condition(good_audit.review_document_valid && good_audit.review_decision_tag == |build_grants|::DECISION_ACCEPT);
 
     // Negative twins: digest mismatch, foreign semantic grant, ungranted build bit, CRLF review doc, wrong decision key.
-    let bad_audit: |cache_policy|::HostAndBuildAuditPolicySummary = |pm_driver|::evaluate_host_and_build_audit_policy(
+    let bad_audit: |cache_policy|::HostAndBuildAuditPolicySummary = |cache_policy|::evaluate_host_and_build_audit_policy_with_scratch(
         true,
         expected_pin_hex,
         512u64,
@@ -1211,7 +1287,10 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         8u64,
         "decision build bad\r\n",
         "decision build 2222222222222222222222222222222222222222222222222222222222222222 accept",
-        @expected_pin_digest
+        @expected_pin_digest,
+        @mutable product_packages_scratch[..],
+        @mutable seen_roles_scratch[..],
+        @mutable deployment_masks_scratch[..]
     );
     require_condition(bad_audit.host_lock_status == |host_packages|::OPEN_STATUS_DIGEST_MISMATCH);
     require_condition(bad_audit.host_providers_status == |host_packages|::PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE);
@@ -1249,14 +1328,15 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         has_git_edge: false,
         recovered_matches_expected: true
     };
-    let ready_plan: |publication_lifecycle|::PublicationPlanSummary = |pm_driver|::plan_publication_transaction(
+    mutable matched_keys_scratch: [u64; 8];
+    let ready_plan: |publication_lifecycle|::PublicationPlanSummary = |publication_lifecycle|::plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
         @requested_updates[..],
         true,
         @accepted_pkg_keys[..],
-        @accepted_review_rows,
+        @accepted_review_rows[..],
         1u64,
         true,
         4096u64,
@@ -1266,21 +1346,22 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         true,
         true,
-        true
+        true,
+        @mutable matched_keys_scratch[..]
     );
     require_condition(ready_plan.status == |publication_lifecycle|::PUBLICATION_PLAN_READY);
     require_condition(ready_plan.matched_resume_count == 1u64 && ready_plan.reviewed_target_count == 1u64);
     require_condition(ready_plan.recovery_source_path == |txn_state|::RECOVERY_REUSE_CANDIDATE);
 
     // Negative twins: unordered targets, unresolved review decision, pending journal, concurrent edit.
-    require_condition(|pm_driver|::plan_publication_transaction(
+    require_condition(|publication_lifecycle|::plan_publication_transaction_with_scratch(
         @unordered_targets[..],
         15u64,
         true,
         @requested_updates[..],
         true,
         @accepted_pkg_keys[..],
-        @accepted_review_rows,
+        @accepted_review_rows[..],
         1u64,
         true,
         4096u64,
@@ -1290,16 +1371,17 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         true,
         true,
-        true
+        true,
+        @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_INVALID_TARGETS);
-    require_condition(|pm_driver|::plan_publication_transaction(
+    require_condition(|publication_lifecycle|::plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
         @requested_updates[..],
         true,
         @accepted_pkg_keys[..],
-        @blocked_review_rows,
+        @blocked_review_rows[..],
         1u64,
         true,
         4096u64,
@@ -1309,16 +1391,17 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         true,
         true,
-        true
+        true,
+        @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_DECISIONS_BLOCKED);
-    require_condition(|pm_driver|::plan_publication_transaction(
+    require_condition(|publication_lifecycle|::plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
         @requested_updates[..],
         true,
         @accepted_pkg_keys[..],
-        @accepted_review_rows,
+        @accepted_review_rows[..],
         1u64,
         true,
         4096u64,
@@ -1328,16 +1411,17 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         true,
         true,
         true,
-        true
+        true,
+        @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_RECOVERY_REQUIRED);
-    require_condition(|pm_driver|::plan_publication_transaction(
+    require_condition(|publication_lifecycle|::plan_publication_transaction_with_scratch(
         @ordered_targets[..],
         4u64,
         true,
         @requested_updates[..],
         true,
         @accepted_pkg_keys[..],
-        @accepted_review_rows,
+        @accepted_review_rows[..],
         1u64,
         true,
         4096u64,
@@ -1347,7 +1431,8 @@ public machine test_cache_audit_policy_and_publication_transaction_lifecycle()
         false,
         true,
         true,
-        true
+        true,
+        @mutable matched_keys_scratch[..]
     ).status == |publication_lifecycle|::PUBLICATION_PLAN_CONCURRENT_EDIT);
 
     // Publication commit-intent journal encode & recovery positive + negative twins.
