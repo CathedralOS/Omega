@@ -1042,7 +1042,13 @@ machine check_index_bounds(
                     let relative: bool8 = width == 1 && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
                         || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, index_val) || (length.minimum >= 1i128
                         && index_proved_below_length(program, facts, block_idx, workspace, verdict, collection_val, index_val)));
-                    let in_bounds: bool8 = bounded || relative;
+                    let in_bounds: bool8 = bounded || relative || (width > 0 && |collection_bounds|::fits_window(
+                        program,
+                        machine_idx,
+                        |branch_bounds|::affine_operand(program, facts, verdict, index_val),
+                        |branch_bounds|::stable_collection_local(program, facts, collection_val),
+                        width
+                    ));
                     let site: u64 = inst_id as u64;
                     let guarded: bool8 = !in_bounds && site > 0 && site <= program.insts.length && guarded_index_below_length(
                         program,

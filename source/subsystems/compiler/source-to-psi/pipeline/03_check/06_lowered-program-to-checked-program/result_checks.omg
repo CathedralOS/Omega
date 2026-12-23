@@ -947,6 +947,7 @@ machine proves_ensures_guards(
         match goal.predicate {
             |lpir|::ScalarGuard::NoWrap { base, length, strict_u64 } -> proves_ensures_no_wrap(program, facts, machine_idx, owner, base, length, strict_u64),
             |lpir|::ScalarGuard::Ordered { .. } -> false,
+            |lpir|::ScalarGuard::Window { .. } -> false,
             |lpir|::ScalarGuard::Alternative { .. } -> false,
             |lpir|::ScalarGuard::Affine { .. } -> false,
             |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,
@@ -1105,6 +1106,7 @@ machine proves_ensures_guards(
                         plain_fields && (match_direct || match_swapped || match_base_shrunk || match_base_swapped)
                     },
                     |lpir|::ScalarGuard::Ordered { .. } -> false,
+                    |lpir|::ScalarGuard::Window { .. } -> false,
                     |lpir|::ScalarGuard::Alternative { .. } -> false,
                     |lpir|::ScalarGuard::Affine { .. } -> false,
                     |lpir|::ScalarGuard::EmbeddedSum { .. } -> false,

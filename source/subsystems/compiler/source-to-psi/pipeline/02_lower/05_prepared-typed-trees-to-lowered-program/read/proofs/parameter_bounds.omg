@@ -5676,9 +5676,13 @@ machine compound(
                 && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
             let max_const: bool8 = upper.local == 0 && scalars && value.local != 0 && lower.local != 0 && !value.is_length && !lower.is_length
                 && natural(prepared, diff.left) == 18446744073709551615i128;
-            match max_const {
-                true -> retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
-                false ->
+            let count: i128 = natural(prepared, diff.right);
+            match {
+                diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && scalars && value.local != 0 && !value.is_length && upper.is_length && upper.local != 0 && upper.field == 0 && count > 0 && count <= 18446744073709551615i128 ->
+                    retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Window { start: value.local, buffer: upper.local, count: count as u64 }),
+                max_const ->
+                    retain_guard(program, target, typed.expr_types[test.left], |ir|::ScalarGuard::NoWrap { base: value, length: lower, strict_u64: true }),
+                _ ->
                     value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
                         program,
                         target,
