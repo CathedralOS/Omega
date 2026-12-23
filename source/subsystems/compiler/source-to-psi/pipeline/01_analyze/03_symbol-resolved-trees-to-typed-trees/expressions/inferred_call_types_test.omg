@@ -1,6 +1,9 @@
 use expressions/inferred_call_types.omg as inference;
 use expressions/inferred_constructor_arguments.omg as constructors;
+use types/type_compatibility.omg as compatibility;
+use declarations/saved_subjects.omg;
 use types/type_declarations.omg;
+use {stage03_typing_queries}/result_types.omg as results;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/declarations.omg;
@@ -231,6 +234,135 @@ public machine test_const_generic_call_inference_and_array_equation_twins()
         @mutable typed
     );
     check(refused == |types|::TYPE_NONE);
+}
+
+// Pair<&[T], T> binds T at its first occurrence. A different head or an
+// argument span outside the pool never supplies a binding.
+public machine test_binding_walks_nested_applications_in_argument_order()
+    satisfies InferredArgumentTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let binder: u32 = 90;
+    let pair_owner: u32 = 91;
+    let other_owner: u32 = 92;
+    let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    let formal: u32 = pair_of(pair_owner, view_of(parameter, @mutable typed), parameter, @mutable typed);
+    let bytes: u32 = view_of(|types|::TYPE_U8, @mutable typed);
+    let actual: u32 = pair_of(pair_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
+    check(|inference|::binding(@typed.pool, binder, formal, actual) == |types|::TYPE_U8);
+
+    // The first argument has another shape, so the second one decides.
+    let late: u32 = pair_of(pair_owner, |types|::TYPE_U64, |types|::TYPE_BOOL, @mutable typed);
+    check(|inference|::binding(@typed.pool, binder, formal, late) == |types|::TYPE_BOOL);
+
+    // Negative twins: another owner, an unrelated binder, and a bad span.
+    let foreign: u32 = pair_of(other_owner, bytes, |types|::TYPE_BOOL, @mutable typed);
+    check(|inference|::binding(@typed.pool, binder, formal, foreign) == |results|::RESULT_ABSENT);
+    check(|inference|::binding(@typed.pool, other_owner, formal, actual) == |results|::RESULT_ABSENT);
+    let outside: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, pair_owner, typed.pool.args_count, 2);
+    check(outside != 0 && |inference|::binding(@typed.pool, binder, formal, outside) == |types|::TYPE_NONE);
+}
+
+machine view_of(
+    element: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32 {
+    let slice: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, element, 0, 0);
+    |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, slice, |types|::REF_ACCESS_SHARED, 0)
+}
+
+machine pair_of(
+    owner: u32,
+    left: u32,
+    right: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32
+    crashes? Trap {
+    let first: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, left));
+    check(|types|::append_type_arg(@mutable typed.pool, right));
+    |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, 2)
+}
+
+// More arguments than the first comparison table holds still compare every one.
+public machine test_wide_applications_compare_every_argument()
+    satisfies InferredArgumentTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let owner: u32 = 91;
+    let width: u32 = 70;
+    let expected: u32 = wide(owner, width, |types|::TYPE_U8, @mutable typed);
+    let parameter: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, 90, 0, 0);
+    let open: u32 = wide(owner, width, parameter, @mutable typed);
+    let different: u32 = wide(owner, width, |types|::TYPE_BOOL, @mutable typed);
+    check(|compatibility|::compatible_application(@typed.pool, true, expected, open));
+    check(!|compatibility|::compatible_application(@typed.pool, false, expected, open));
+    check(!|compatibility|::compatible_application(@typed.pool, true, expected, different));
+}
+
+// Every argument is u64 except the first, which the walk reaches last.
+machine wide(
+    owner: u32,
+    width: u32,
+    first_argument: u32,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> u32
+    crashes? Trap {
+    let first: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, first_argument));
+    fill(typed, width -| 1);
+    |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, owner, first, width)
+
+    machine fill(
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        remaining: u32
+    )
+        crashes? Trap
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
+                fill(typed, remaining - 1)
+            }
+        }
+    }
+}
+
+// An unqualified payload name selects a field only when one case declares it.
+public machine test_payload_fields_must_have_one_declaring_case()
+    satisfies InferredArgumentTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let only: u32 = |symbols|::intern_name(@mutable resolved.names, "only");
+    let shared: u32 = |symbols|::intern_name(@mutable resolved.names, "shared");
+    let direct: u32 = |symbols|::intern_name(@mutable resolved.names, "direct");
+    let owner: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
+    let other: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0);
+    let left: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
+    let foreign: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, other, 0);
+    let right: u32 = declare(@mutable resolved, |symbols|::KIND_VARIANT, owner, 0);
+    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, left, shared);
+    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, foreign, only);
+    let selected: u32 = declare(@mutable resolved, |symbols|::KIND_FIELD, right, only);
+    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, right, shared);
+    _ = declare(@mutable resolved, |symbols|::KIND_FIELD, owner, direct);
+    check(selected != 0 && |saved_subjects|::unique_payload_field(@resolved, owner, only) == selected);
+    check(|saved_subjects|::unique_payload_field(@resolved, owner, shared) == 0);
+    check(|saved_subjects|::unique_payload_field(@resolved, owner, direct) == 0);
+    check(|saved_subjects|::unique_payload_field(@resolved, other, shared) == 0);
+}
+
+machine declare(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    kind: u8,
+    parent: u32,
+    name: u32
+) -> u32 {
+    |symbols|::insert_symbol_raw(resolved, kind, parent, name, true, 0, 0, 0)
 }
 
 machine apply(

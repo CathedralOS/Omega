@@ -73,21 +73,32 @@ machine is_synthetic_build_prelude_machine(
     }
 }
 
+// Call once per lowered root. `first_inst` is the instruction count before that
+// root, because earlier roots have already supplied the stubs they call. The
+// prelude's declarations are fixed before lowering starts, so its record
+// schemas are installed with the first root alone.
 public machine ensure_called_prelude_machines(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
+    first_inst: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
     transition resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
         false -> {},
         true -> {
-            ensure_prelude_record_schemas(resolved, typed, program);
+            match first_inst == 0u32 {
+                true -> ensure_prelude_record_schemas(resolved, typed, program),
+                false -> {}
+            };
             let inst_limit: u64 = match (program.inst_count as u64) <= program.insts.length {
                 true -> program.inst_count as u64,
                 false -> program.insts.length
             };
-            scan_insts(resolved, typed, prepared, 0u64, inst_limit, program)
+            transition (first_inst as u64) <= inst_limit {
+                true -> scan_insts(resolved, typed, prepared, first_inst as u64, inst_limit, program),
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
+            }
         }
     }
 
@@ -120,7 +131,7 @@ public machine ensure_called_prelude_machines(
                     true -> {
                         let owner: u32 = (slot + 1u64) as u32;
                         let case_first: u64 = program.case_count;
-                        append_cases(resolved, typed, owner, 0u64, limit, program);
+                        append_cases(resolved, typed, owner, |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE), resolved.symbol_count, program);
                         let case_count: u64 = program.case_count -| case_first;
                         match case_count > 0u64 && case_first <= 4294967295u64 && case_count <= 4294967295u64 {
                             true -> {
@@ -128,7 +139,14 @@ public machine ensure_called_prelude_machines(
                             },
                             false -> {
                                 let field_first: u64 = program.field_count;
-                                append_fields(resolved, typed, owner, 0u64, limit, program);
+                                append_fields(
+                                    resolved,
+                                    typed,
+                                    owner,
+                                    |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE),
+                                    resolved.symbol_count,
+                                    program
+                                );
                                 let field_count: u64 = program.field_count -| field_first;
                                 match field_count > 0u64 && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
                                     true -> {
@@ -150,26 +168,25 @@ public machine ensure_called_prelude_machines(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         owner: u32,
-        slot: u64,
-        limit: u64,
+        child: u32,
+        remaining: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
-        transition slot == limit || !|lpir|::is_ok(program) {
+        terminates by remaining {
+        let slot: u64 = (child as u64) -| 1u64;
+        transition child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
-                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_VARIANT {
+                match resolved.symbol_kind[slot] == |rside|::KIND_VARIANT {
                     true -> {
-                        let variant_sym: u32 = (slot + 1u64) as u32;
                         let field_first: u64 = program.field_count;
-                        append_fields(resolved, typed, variant_sym, 0u64, limit, program);
+                        append_fields(resolved, typed, child, |rside|::next_child_symbol(resolved, child, |rside|::SYMBOL_NONE), resolved.symbol_count, program);
                         let field_count: u64 = program.field_count -| field_first;
                         let case_slot: u64 = program.case_count;
                         match case_slot < program.cases.length && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
                             true -> {
                                 program.cases[case_slot] = |lpir|::SourceCase {
-                                    symbol: variant_sym,
+                                    symbol: child,
                                     first: field_first as u32,
                                     count: field_count as u32,
                                     explicit_identity: false,
@@ -183,7 +200,7 @@ public machine ensure_called_prelude_machines(
                     },
                     false -> {}
                 };
-                append_cases(resolved, typed, owner, slot + 1u64, limit, program)
+                append_cases(resolved, typed, owner, |rside|::next_child_symbol(resolved, owner, child), remaining - 1u32, program)
             }
         }
     }
@@ -192,24 +209,23 @@ public machine ensure_called_prelude_machines(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         parent: u32,
-        slot: u64,
-        limit: u64,
+        child: u32,
+        remaining: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
-        transition slot == limit || !|lpir|::is_ok(program) {
+        terminates by remaining {
+        let slot: u64 = (child as u64) -| 1u64;
+        transition child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
-                match resolved.symbol_parent[slot] == parent && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                match resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
                     true -> {
-                        let field_sym: u32 = (slot + 1u64) as u32;
                         let field_ty: u32 = typed.sym_types[slot];
                         let fslot: u64 = program.field_count;
                         match fslot < program.fields.length {
                             true -> {
                                 program.fields[fslot] = |lpir|::SourceField {
-                                    symbol: field_sym,
+                                    symbol: child,
                                     type_id: field_ty,
                                     erased: false,
                                     permits_payload_default: false,
@@ -223,7 +239,7 @@ public machine ensure_called_prelude_machines(
                     },
                     false -> {}
                 };
-                append_fields(resolved, typed, parent, slot + 1u64, limit, program)
+                append_fields(resolved, typed, parent, |rside|::next_child_symbol(resolved, parent, child), remaining - 1u32, program)
             }
         }
     }

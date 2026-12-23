@@ -606,18 +606,22 @@ machine record_member(
 machine operation_position(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
-    remaining: u64,
+    symbol: u32,
+    sibling: u32,
+    remaining: u32,
     count: u32
 ) -> u32
     terminates by remaining {
-    transition remaining == 0 {
+    transition sibling == |rside|::SYMBOL_NONE || sibling >= symbol || remaining == 0 {
         true -> count,
         false ->
             operation_position(
                 resolved,
                 owner,
+                symbol,
+                |rside|::next_child_symbol(resolved, owner, sibling),
                 remaining - 1,
-                match record_member(resolved, owner, remaining - 1) {
+                match record_member(resolved, owner, (sibling as u64) -| 1) {
                     true -> count +| 1,
                     false -> count
                 }
@@ -650,7 +654,10 @@ machine field_offset_for_symbol(
         true -> {
             let index: u64 = (symbol - 1) as u64;
             transition index < resolved.symbol_parent.length && operation_record(resolved, resolved.symbol_parent[index]) {
-                true -> operation_position(resolved, resolved.symbol_parent[index], index, 0),
+                true -> {
+                    let owner: u32 = resolved.symbol_parent[index];
+                    operation_position(resolved, owner, symbol, |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE), resolved.symbol_count, 0)
+                },
                 false -> |pside|::get_sym_field_offset(prepared, symbol)
             }
         },
@@ -6354,6 +6361,7 @@ public machine lower_machine_with_core(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
+    let first_inst: u32 = program.inst_count;
     match is_proof_only_inductive_machine(resolved, typed, machine_sym) {
         true -> {},
         false -> {
@@ -6364,7 +6372,7 @@ public machine lower_machine_with_core(
             drain_nested(core, source, decoded, tables, resolved, typed, prepared, parameters, clauses, val_map, program, |lpir|::MAX_LOWERED_MACHINES);
         }
     };
-    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, program);
+    |prelude_lower|::ensure_called_prelude_machines(resolved, typed, prepared, first_inst, program);
 
     machine drain_nested(
         core: CoreRankings,
