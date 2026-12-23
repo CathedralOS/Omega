@@ -35,10 +35,76 @@ machine require_true(
     }
 }
 
-machine make_valid_source_imports_input(
-) -> |si|::SourceImportsInput
+data TestSourceImportsInput [copy] {
+    boundary_count: u64;
+    boundaries: [|si|::BoundaryInfo; 16];
+    op_count: u64;
+    ops: [|si|::PlanOp; 32];
+    target_count: u64;
+    targets: [|si|::RequirementTarget; 16];
+    plan_row_count: u64;
+    plan_rows: [|si|::SelectedPlanRow; 16];
+    external_count: u64;
+    externals: [|si|::ExternalRow; 16];
+    native_binding_count: u64;
+    native_bindings: [|si|::NativeBindingRow; 16];
+    installed_calling_count: u64;
+    installed_calling: [|si|::InstalledCallingRow; 16];
+    callback_count: u64;
+    callbacks: [|si|::CallbackProposal; 16];
+}
+
+data TestSourceImportsResult [copy] {
+    status: u64;
+    mechanism_count: u64;
+    mechanisms: [|si|::AdmittedMechanismRow; 16];
+    darwin_clock_count: u64;
+    darwin_clock_rows: [u64; 16];
+}
+
+machine test_derive_source_evaluated_mechanisms(
+    input: @TestSourceImportsInput
+) -> TestSourceImportsResult
     reaches none {
-    mutable inp: |si|::SourceImportsInput;
+    mutable out: TestSourceImportsResult;
+    mutable bounds_scratch: [|si|::BoundaryInfo; 16];
+    mutable cb_sites_scratch: [|si|::CallbackSiteEntry; 16];
+    mutable demanded_scratch: [|si|::DemandedRow; 16];
+    mutable exp_scratch: [|si|::ExpectedReqKey; 16];
+    let header: |si|::SourceImportsHeader = |si|::derive_source_evaluated_mechanisms_into(
+        @input.boundaries[..],
+        input.boundary_count,
+        @input.ops[..],
+        input.op_count,
+        @input.targets[..],
+        input.target_count,
+        @input.plan_rows[..],
+        input.plan_row_count,
+        @input.externals[..],
+        input.external_count,
+        @input.native_bindings[..],
+        input.native_binding_count,
+        @input.installed_calling[..],
+        input.installed_calling_count,
+        @input.callbacks[..],
+        input.callback_count,
+        @mutable bounds_scratch[..],
+        @mutable cb_sites_scratch[..],
+        @mutable demanded_scratch[..],
+        @mutable exp_scratch[..],
+        @mutable out.mechanisms[..],
+        @mutable out.darwin_clock_rows[..]
+    );
+    out.status = header.status;
+    out.mechanism_count = header.mechanism_count;
+    out.darwin_clock_count = header.darwin_clock_count;
+    out
+}
+
+machine make_valid_source_imports_input(
+) -> TestSourceImportsInput
+    reaches none {
+    mutable inp: TestSourceImportsInput;
 
     // Unsorted boundaries: 20 (import w/ callback), 10 (syscall + darwin clock), 30 (native binding w/ callback)
     inp.boundaries[0] = |si|::BoundaryInfo {
@@ -220,55 +286,55 @@ public machine test_source_imports_happy_and_bindings()
     crashes? Trap
     reaches none {
     // 1. Empty fast path
-    mutable empty_inp: |si|::SourceImportsInput;
-    let r_empty: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@empty_inp);
+    mutable empty_inp: TestSourceImportsInput;
+    let r_empty: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@empty_inp);
     require_true(r_empty.status == |si|::SI_OK && r_empty.mechanism_count == 0 && r_empty.darwin_clock_count == 0);
 
     // 2. Full valid derivation: syscall + import + native-binding callback, sorted mechanisms, deduped Darwin clock row
-    let valid: |si|::SourceImportsInput = make_valid_source_imports_input();
-    let r_ok: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@valid);
+    let valid: TestSourceImportsInput = make_valid_source_imports_input();
+    let r_ok: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@valid);
     require_true(r_ok.status == |si|::SI_OK && r_ok.mechanism_count == 2);
     require_true(r_ok.mechanisms[0].boundary_id == 10 && r_ok.mechanisms[0].mechanism_hash == 4000);
     require_true(r_ok.mechanisms[1].boundary_id == 20 && r_ok.mechanisms[1].mechanism_hash == 4560);
     require_true(r_ok.darwin_clock_count == 1 && r_ok.darwin_clock_rows[0] == 901);
 
     // 3. Missing boundary identity, duplicate boundary, absent boundary cited by op
-    mutable no_id: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable no_id: TestSourceImportsInput = make_valid_source_imports_input();
     no_id.boundaries[0].has_identity = false;
-    require_true(|si|::derive_source_evaluated_mechanisms(@no_id).status == |si|::SI_ERR_BOUNDARY_NO_IDENTITY);
+    require_true(test_derive_source_evaluated_mechanisms(@no_id).status == |si|::SI_ERR_BOUNDARY_NO_IDENTITY);
 
-    mutable dup_b: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable dup_b: TestSourceImportsInput = make_valid_source_imports_input();
     dup_b.boundaries[3] = dup_b.boundaries[0];
     dup_b.boundary_count = 4;
-    require_true(|si|::derive_source_evaluated_mechanisms(@dup_b).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
+    require_true(test_derive_source_evaluated_mechanisms(@dup_b).status == |si|::SI_ERR_DUPLICATE_BOUNDARY);
 
-    mutable absent_b: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable absent_b: TestSourceImportsInput = make_valid_source_imports_input();
     absent_b.ops[1].boundary_id = 777;
-    require_true(|si|::derive_source_evaluated_mechanisms(@absent_b).status == |si|::SI_ERR_ABSENT_BOUNDARY);
+    require_true(test_derive_source_evaluated_mechanisms(@absent_b).status == |si|::SI_ERR_ABSENT_BOUNDARY);
 
     // 4. Declaration ABI substitution (signature & declared method)
-    mutable bad_sig: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_sig: TestSourceImportsInput = make_valid_source_imports_input();
     bad_sig.plan_rows[0].calling_signature = 9999;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_sig).status == |si|::SI_ERR_DECL_ABI_SIGNATURE_MISMATCH);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_sig).status == |si|::SI_ERR_DECL_ABI_SIGNATURE_MISMATCH);
 
-    mutable bad_method: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_method: TestSourceImportsInput = make_valid_source_imports_input();
     bad_method.plan_rows[0].declared_requirement_id = 888;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_method).status == |si|::SI_ERR_DECL_ABI_METHOD_MISMATCH);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_method).status == |si|::SI_ERR_DECL_ABI_METHOD_MISMATCH);
 
     // 5. Multiple selected rows, invalid syscall, missing external contract
-    mutable multi_sel: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable multi_sel: TestSourceImportsInput = make_valid_source_imports_input();
     multi_sel.plan_rows[2].plan_fingerprint = 77;
-    require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
+    require_true(test_derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_CALLBACK_NO_UNIQUE_REGISTRAR);
     multi_sel.callback_count = 0;
-    require_true(|si|::derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_MULTIPLE_SELECTED_ROWS);
+    require_true(test_derive_source_evaluated_mechanisms(@multi_sel).status == |si|::SI_ERR_MULTIPLE_SELECTED_ROWS);
 
-    mutable bad_sys: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_sys: TestSourceImportsInput = make_valid_source_imports_input();
     bad_sys.plan_rows[0].syscall_ok = false;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_sys).status == |si|::SI_ERR_SYSCALL_CONTRACT_INVALID);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_sys).status == |si|::SI_ERR_SYSCALL_CONTRACT_INVALID);
 
-    mutable no_ext: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable no_ext: TestSourceImportsInput = make_valid_source_imports_input();
     no_ext.external_count = 0;
-    require_true(|si|::derive_source_evaluated_mechanisms(@no_ext).status == |si|::SI_ERR_EXTERNAL_COUNT_NOT_ONE);
+    require_true(test_derive_source_evaluated_mechanisms(@no_ext).status == |si|::SI_ERR_EXTERNAL_COUNT_NOT_ONE);
 }
 
 public machine test_source_imports_callbacks()
@@ -276,73 +342,73 @@ public machine test_source_imports_callbacks()
     crashes? Trap
     reaches none {
     // 1. Callback site resolves to 0 or 2 abstract boundary calls refused
-    mutable zero_site: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable zero_site: TestSourceImportsInput = make_valid_source_imports_input();
     zero_site.callbacks[0].terminal_operation = 999;
-    require_true(|si|::derive_source_evaluated_mechanisms(@zero_site).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
+    require_true(test_derive_source_evaluated_mechanisms(@zero_site).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
 
-    mutable two_sites: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable two_sites: TestSourceImportsInput = make_valid_source_imports_input();
     two_sites.ops[4] = two_sites.ops[0];
     two_sites.op_count = 5;
-    require_true(|si|::derive_source_evaluated_mechanisms(@two_sites).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
+    require_true(test_derive_source_evaluated_mechanisms(@two_sites).status == |si|::SI_ERR_CALLBACK_SITE_COUNT);
 
     // 2. Provider method missing / ambiguous / contract drift / geometry drift
-    mutable no_meth: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable no_meth: TestSourceImportsInput = make_valid_source_imports_input();
     no_meth.plan_rows[1].schema_method_matches = 0;
-    require_true(|si|::derive_source_evaluated_mechanisms(@no_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING);
+    require_true(test_derive_source_evaluated_mechanisms(@no_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_MISSING);
 
-    mutable ambig_meth: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable ambig_meth: TestSourceImportsInput = make_valid_source_imports_input();
     ambig_meth.plan_rows[1].schema_method_matches = 2;
-    require_true(|si|::derive_source_evaluated_mechanisms(@ambig_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS);
+    require_true(test_derive_source_evaluated_mechanisms(@ambig_meth).status == |si|::SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS);
 
-    mutable bad_prov_cb: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_prov_cb: TestSourceImportsInput = make_valid_source_imports_input();
     bad_prov_cb.callbacks[0].app_report_fingerprint = 1111;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_prov_cb).status == |si|::SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_prov_cb).status == |si|::SI_ERR_CALLBACK_REGISTRAR_CONTRACT_CHANGED);
 
-    mutable bad_geom: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_geom: TestSourceImportsInput = make_valid_source_imports_input();
     bad_geom.callbacks[0].geometry_matches = false;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_geom).status == |si|::SI_ERR_CALLBACK_GEOMETRY_MISMATCH);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_geom).status == |si|::SI_ERR_CALLBACK_GEOMETRY_MISMATCH);
 
     // 3. Native-binding callback: missing calling app, unclosed context, context drift
-    mutable no_ic: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable no_ic: TestSourceImportsInput = make_valid_source_imports_input();
     no_ic.installed_calling_count = 0;
-    require_true(|si|::derive_source_evaluated_mechanisms(@no_ic).status == |si|::SI_ERR_CALLBACK_NO_CALLING_APP);
+    require_true(test_derive_source_evaluated_mechanisms(@no_ic).status == |si|::SI_ERR_CALLBACK_NO_CALLING_APP);
 
-    mutable open_ctx: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable open_ctx: TestSourceImportsInput = make_valid_source_imports_input();
     open_ctx.installed_calling[0].callback_context_closed = false;
-    require_true(|si|::derive_source_evaluated_mechanisms(@open_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+    require_true(test_derive_source_evaluated_mechanisms(@open_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
 
-    mutable bad_ctx: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_ctx: TestSourceImportsInput = make_valid_source_imports_input();
     bad_ctx.callbacks[1].registrar_context_hash = 9999;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_ctx).status == |si|::SI_ERR_CALLBACK_NATIVE_CONTRACT_CHANGED);
 
     // 4. Import callback registrar plan / context disagreement across multiple callbacks
-    mutable cb_disagree: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable cb_disagree: TestSourceImportsInput = make_valid_source_imports_input();
     cb_disagree.callbacks[2] = cb_disagree.callbacks[0];
     cb_disagree.callbacks[2].registrar_context_hash = 99;
     cb_disagree.callback_count = 3;
-    let r_disagree: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@cb_disagree);
+    let r_disagree: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@cb_disagree);
     require_true(r_disagree.status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH && r_disagree.mechanism_count == 0 && r_disagree.darwin_clock_count == 0);
 
     // 5. Over-capacity input counts and unknown op/binding kinds fail closed instead of clamping.
-    mutable over_bounds: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable over_bounds: TestSourceImportsInput = make_valid_source_imports_input();
     over_bounds.boundary_count = 17;
-    require_true(|si|::derive_source_evaluated_mechanisms(@over_bounds).status == |si|::SI_ERR_CAPACITY);
+    require_true(test_derive_source_evaluated_mechanisms(@over_bounds).status == |si|::SI_ERR_CAPACITY);
 
-    mutable over_ops: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable over_ops: TestSourceImportsInput = make_valid_source_imports_input();
     over_ops.op_count = 33;
-    require_true(|si|::derive_source_evaluated_mechanisms(@over_ops).status == |si|::SI_ERR_CAPACITY);
+    require_true(test_derive_source_evaluated_mechanisms(@over_ops).status == |si|::SI_ERR_CAPACITY);
 
-    mutable bad_op_kind: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_op_kind: TestSourceImportsInput = make_valid_source_imports_input();
     bad_op_kind.ops[3].kind = 99;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_op_kind).status == |si|::SI_ERR_INVALID_INPUT);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_op_kind).status == |si|::SI_ERR_INVALID_INPUT);
 
-    mutable bad_bind_kind: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable bad_bind_kind: TestSourceImportsInput = make_valid_source_imports_input();
     bad_bind_kind.plan_rows[2].binding_kind = 99;
-    require_true(|si|::derive_source_evaluated_mechanisms(@bad_bind_kind).status == |si|::SI_ERR_INVALID_INPUT);
+    require_true(test_derive_source_evaluated_mechanisms(@bad_bind_kind).status == |si|::SI_ERR_INVALID_INPUT);
 
     // 6. More than 8 agreeing callbacks attached to one demanded boundary succeed via O(1) unanimous tracking,
     //    while a 9th disagreeing callback fails closed with SI_ERR_IMPORT_CALLBACK_MISMATCH.
-    mutable many_cbs: |si|::SourceImportsInput = make_valid_source_imports_input();
+    mutable many_cbs: TestSourceImportsInput = make_valid_source_imports_input();
     many_cbs.callbacks[1] = many_cbs.callbacks[0];
     many_cbs.callbacks[2] = many_cbs.callbacks[0];
     many_cbs.callbacks[3] = many_cbs.callbacks[0];
@@ -352,10 +418,10 @@ public machine test_source_imports_callbacks()
     many_cbs.callbacks[7] = many_cbs.callbacks[0];
     many_cbs.callbacks[8] = many_cbs.callbacks[0];
     many_cbs.callback_count = 9;
-    require_true(|si|::derive_source_evaluated_mechanisms(@many_cbs).status == |si|::SI_OK);
+    require_true(test_derive_source_evaluated_mechanisms(@many_cbs).status == |si|::SI_OK);
 
     many_cbs.callbacks[8].registrar_context_hash = 999;
-    require_true(|si|::derive_source_evaluated_mechanisms(@many_cbs).status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
+    require_true(test_derive_source_evaluated_mechanisms(@many_cbs).status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
 }
 
 machine fill_unbounded_source_imports_fixture(
