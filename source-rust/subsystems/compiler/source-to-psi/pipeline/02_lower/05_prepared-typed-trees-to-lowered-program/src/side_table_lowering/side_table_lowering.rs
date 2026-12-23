@@ -437,77 +437,6 @@ fn collect_record_declaration_identities(
     rows
 }
 
-fn ensure_side_table_extent_structural_type(
-    types: &mut Vec<terminal_psi::StructuralTypeDeclaration>,
-    layouts: &mut terminal_psi::NativeLayoutCatalog,
-    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
-    address_type: IntegerType,
-) -> semantic_vocabulary::StructuralTypeId {
-    use semantic_vocabulary::{IntegerSign, ScalarType, StructuralFieldId, StructuralTypeId};
-    use terminal_psi::{
-        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
-        StructuralTypeShape, TerminalIdentityIndex,
-    };
-
-    // ProgramStorageEntry consumes two core.memory.Extent values. Only the base
-    // follows the target address model. The byte length is always a u64.
-    let identity = identities.intern("Extent");
-    let fields = [
-        (identities.intern("base"), address_type),
-        (
-            identities.intern("length"),
-            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-        ),
-    ];
-    if let Some(existing) = types.iter().find(|row| {
-        row.identity == identity && row.multiplicity == StructuralMultiplicity::Linear &&
-        matches!(&row.shape, StructuralTypeShape::Record {fields: actual, ..}
-            if actual.len() == fields.len() && actual.iter().zip(fields).all(|(field, (name, ty))|
-                field.identity == name && field.field_type == StructuralFieldType::Scalar(ScalarType::Integer(ty))))
-    }) {
-        return existing.id;
-    }
-
-    let id = StructuralTypeId::new(types.len() as u64 + 1).expect("nonzero structural type id");
-    // Activation paths resolve fields by module-wide id. The entry arrives
-    // after source records have already consumed their field ids.
-    let last_field = types
-        .iter()
-        .flat_map(|record| record.shape.fields())
-        .map(|field| field.id.get())
-        .max()
-        .unwrap_or(0);
-    let fields = fields
-        .into_iter()
-        .enumerate()
-        .map(|(index, (identity, ty))| StructuralFieldDeclaration {
-            declaration_identity: TerminalIdentityIndex::ABSENT,
-            inline_carrier: None,
-            id: StructuralFieldId::new(last_field + index as u64 + 1).expect("nonzero field"),
-            identity,
-            relevance: language_core::BindingRelevance::Relevant,
-            field_type: StructuralFieldType::Scalar(ScalarType::Integer(ty)),
-            storage: None,
-        })
-        .collect();
-    types.push(terminal_psi::StructuralTypeDeclaration {
-        declaration_identity: TerminalIdentityIndex::ABSENT,
-        quotient_carrier: None,
-        id,
-        identity,
-        owns_linear_claim: true,
-        multiplicity: StructuralMultiplicity::Linear,
-        no_code_affine_cleanup: false,
-        descriptor_cleanup: false,
-        has_erased_lifetimes: false,
-        nominal_cleanup: None,
-        shape: crate::lower::places::natural_record(layouts, id, fields),
-        scalar_restriction: None,
-        requires: Vec::new(),
-    });
-    id
-}
-
 /// Publish the checked callable associations needed by native roots, including
 /// exported machines in a library that has no program entry contract.
 pub fn populate_side_table_proof_scope(
@@ -1242,13 +1171,7 @@ pub fn attach_side_table_program_entry_contracts(
                                 return Ok((storage, terminal_psi::StructuralAccess::Owned));
                             }
                             if !is_linux_cli {
-                                let storage = ensure_side_table_extent_structural_type(
-                                    &mut elaboration.module.types.structural_types,
-                                    &mut elaboration.module.layouts.native_layouts,
-                                    &mut identities,
-                                    address_type,
-                                );
-                                return Ok((storage, terminal_psi::StructuralAccess::Owned));
+                                return Err("semantic arrival has no typed storage");
                             }
                             use semantic_vocabulary::{IntegerSign, ScalarType};
                             let storage = if let Some((existing_id, _)) = existing_cli_type {

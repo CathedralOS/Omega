@@ -9,7 +9,7 @@ public machine seed(
     output.pool.args_count = 0;
     output.pool.length_count = 0;
 
-    // Seed canonical builtin types in exact 1..18 order matching TYPE_* constants.
+    // Seed canonical builtin types in exact 1..17 order matching TYPE_* constants.
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_UNIT, 0u32, 0u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_BOOL, 0u32, 0u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_NEVER, 0u32, 0u32, 0u32);
@@ -23,7 +23,6 @@ public machine seed(
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 32u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 64u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 0u32, 0u32);
-    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 0u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_FLOAT, 32u32, 0u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_FLOAT, 64u32, 0u32, 0u32);
     _ = intern_type(@mutable output.pool, |facts|::TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);

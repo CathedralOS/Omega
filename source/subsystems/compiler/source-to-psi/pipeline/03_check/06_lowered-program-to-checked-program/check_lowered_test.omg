@@ -767,19 +767,12 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
     require_ok(|checker|::is_admitted(@verdict));
 }
 
-public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
+public machine test_refuses_uninitialized_read_at_join()
     satisfies CheckLoweredTests::run
     crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_uninit: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_uninit.types);
-    let array_type: u32 = |fixture_types|::intern_array(
-        @mutable prog_uninit.types.pool,
-        |lowered_types|::TYPE_U64,
-        |lowered_types|::FixedArrayLength::Literal { value: 4 }
-    );
-    mutable verdict: |cverdict|::CheckedProgramVerdict;
-
-    // 1. Negative twin: Join-path read where only true arm initialized `denom`.
     |lpir|::init_lowered_program(@mutable prog_uninit);
     let cond_loc: u32 = |lpir|::append_local(@mutable prog_uninit, 1u32, |lowered_types|::TYPE_BOOL, true, false);
     let denom_loc: u32 = |lpir|::append_local(@mutable prog_uninit, 2u32, |lowered_types|::TYPE_U64, false, true);
@@ -813,8 +806,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_uninit.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_uninit, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
 
-    // 2. Negative twin: Shift amount >= bitwidth (1u64 << 64u64).
+public machine test_refuses_invalid_shift_and_checks_arithmetic_policies()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_shift: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_shift.types);
     |lpir|::init_lowered_program(@mutable prog_shift);
@@ -879,11 +876,19 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_shift.insts[2].imm_u64 = 0;
     |checker|::check_lowered_program(@prog_shift, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE);
+}
 
-    // 3. Negative twin: Out-of-bounds array index (`arr[4]` on `[u64; 4]`).
+public machine test_refuses_out_of_bounds_array_index()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_idx: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_idx.types);
-    _ = |fixture_types|::intern_array(@mutable prog_idx.types.pool, |lowered_types|::TYPE_U64, |lowered_types|::FixedArrayLength::Literal { value: 4 });
+    let array_type: u32 = |fixture_types|::intern_array(
+        @mutable prog_idx.types.pool,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::FixedArrayLength::Literal { value: 4 }
+    );
     |lpir|::init_lowered_program(@mutable prog_idx);
     let arr_loc: u32 = |lpir|::append_local(@mutable prog_idx, 5u32, array_type, true, false);
     let bi: u32 = |lpir|::append_block(@mutable prog_idx);
@@ -908,8 +913,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 
     require_exact_index(verdict.refusal, 4, 4);
+}
 
-    // 4. Negative twin: Overlapping exclusive borrows on same field (`point.x` @ 0 twice).
+public machine test_refuses_overlapping_exclusive_field_borrows()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_conflict: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_conflict.types);
     |lpir|::init_lowered_program(@mutable prog_conflict);
@@ -936,8 +945,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_conflict.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_conflict, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
 
-    // 5. Negative twin: Field write on immutable local refused with CHECK_REFUSAL_IMMUTABLE_STORE.
+public machine test_refuses_immutable_field_write()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_imm_field: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_imm_field.types);
     |lpir|::init_lowered_program(@mutable prog_imm_field);
@@ -962,8 +975,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_imm_field.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_imm_field, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+}
 
-    // 6. Negative twin: Unranked CFG cycle detected via `stage06_control_flow_check/graph.omg::cyclic_blocks`.
+public machine test_refuses_unranked_cfg_cycle()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_cycle: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_cycle.types);
     |lpir|::init_lowered_program(@mutable prog_cycle);
@@ -983,8 +1000,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_cycle.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_cycle, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNRANKED_CYCLE);
+}
 
-    // 7. Negative twin: Non-dominating SSA value used across diamond arm in join block.
+public machine test_refuses_nondominating_value_at_join()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_dom: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_dom.types);
     |lpir|::init_lowered_program(@mutable prog_dom);
@@ -1017,8 +1038,12 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
     prog_dom.machine_count = 1u32;
     |checker|::check_lowered_program(@prog_dom, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
 
-    // 8. Negative twin: Invalid out-of-range branch target refused with CHECK_REFUSAL_INVALID_BLOCK_TARGET.
+public machine test_refuses_out_of_range_branch_target()
+    satisfies CheckLoweredTests::run
+    crashes? Trap {
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
     mutable prog_target: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable prog_target.types);
     |lpir|::init_lowered_program(@mutable prog_target);
@@ -2777,12 +2802,17 @@ public machine test_reversed_guard_protects_only_its_original_operands()
 
     // Strict midpoint bound: when `capacity > used` and divisor >= 2,
     // `used + (capacity - used) / 2 <= u64::MAX - 1`, so `+ 1` cannot overflow.
-    // Flipping the guard back to `>=` or setting divisor to `1` must refuse `+ 1`.
+    // Weakening the guard to `used <= capacity` or setting divisor to `1` must refuse `+ 1`.
     program.insts[6].imm_u64 = 0;
     program.insts[2].op = |lpir|::OP_GE;
     let one_const: u32 = |lpir|::append_inst(@mutable program, take, |lpir|::OP_CONST_UINT, |lowered_types|::TYPE_U64, 0, 0, 1);
     let next_mid: u32 = |lpir|::append_inst(@mutable program, take, |lpir|::OP_ADD, |lowered_types|::TYPE_U64, middle, one_const, 0);
     |lpir|::set_block_terminator(@mutable program, take, |lpir|::TERM_RETURN, next_mid, 0, 0, 0);
+    // Adding the full distance can reach capacity even with a strict guard.
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+
+    program.insts[12].arg_a = step;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && verdict.exact_arithmetic_proved[12] && verdict.exact_arithmetic_proved[14]);
     require_ok(verdict.ranges[12].known && verdict.ranges[12].maximum == 18446744073709551614i128);
@@ -7643,20 +7673,20 @@ public machine test_composite_record_and_case_layout_query_geometry_twins()
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
     // Data symbols: 1 = Inner { a: u64, b: u64 }, 2 = Outer { inner: Inner, tag: u64 },
-    // 3 = Packet { case Empty; case Payload(value: u64) }, 4 = HasUsize { n: usize }.
+    // 3 = Packet { case Empty; case Payload(value: u64) }, 4 = HasAddress { n: address }.
     let ty_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 1u32, 0u32, 0u32);
     let ty_outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 2u32, 0u32, 0u32);
     let ty_packet: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 3u32, 0u32, 0u32);
-    let ty_has_usize: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 4u32, 0u32, 0u32);
+    let ty_has_address: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_DATA, 4u32, 0u32, 0u32);
 
     |lpir|::init_lowered_program(@mutable program);
-    // Fields: [0..2] Inner, [2..4] Outer, [4..5] Packet::Payload, [5..6] HasUsize.
+    // Fields: [0..2] Inner, [2..4] Outer, [4..5] Packet::Payload, [5..6] HasAddress.
     program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: ty_inner, .. };
     program.fields[3] = |lpir|::SourceField { symbol: 23u32, type_id: |lowered_types|::TYPE_U64, .. };
     program.fields[4] = |lpir|::SourceField { symbol: 24u32, type_id: |lowered_types|::TYPE_U64, .. };
-    program.fields[5] = |lpir|::SourceField { symbol: 25u32, type_id: |lowered_types|::TYPE_USIZE, .. };
+    program.fields[5] = |lpir|::SourceField { symbol: 25u32, type_id: |lowered_types|::TYPE_ADDRESS, .. };
     program.field_count = 6u64;
 
     program.cases[0] = |lpir|::SourceCase { symbol: 30u32, first: 0u32, count: 0u32, .. };
@@ -7710,9 +7740,9 @@ public machine test_composite_record_and_case_layout_query_geometry_twins()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 
-    // Negative twin 3: record with target-dependent `usize` field stays Unknown -> subtraction refused.
-    program.insts[0].arg_a = ty_has_usize;
-    program.insts[1].arg_a = ty_has_usize;
+    // Negative twin 3: record with target-dependent `address` field stays Unknown -> subtraction refused.
+    program.insts[0].arg_a = ty_has_address;
+    program.insts[1].arg_a = ty_has_address;
     program.insts[2].imm_u64 = 1u64;
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);

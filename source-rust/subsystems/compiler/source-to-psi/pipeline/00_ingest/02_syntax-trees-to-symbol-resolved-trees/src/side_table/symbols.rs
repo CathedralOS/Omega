@@ -436,8 +436,6 @@ const STANDARD_BUILTIN_TYPES: &[&str] = &[
     "char",
     "str",
     "address",
-    "usize",
-    "isize",
     "u8",
     "u16",
     "u32",

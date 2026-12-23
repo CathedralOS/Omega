@@ -594,9 +594,7 @@ impl MemberFrontier<'_> {
                 | "i128"
                 | "f32"
                 | "f64"
-                | "usize"
-                | "isize"
-                | "Address"
+                | "address"
                 | "Unit"
                 | "Never"
         ) {

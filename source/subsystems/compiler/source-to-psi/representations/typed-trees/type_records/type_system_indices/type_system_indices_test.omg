@@ -638,7 +638,7 @@ public machine test_primitive_layout_uses_standalone_integer_geometry()
     require_true(unit.known && unit.bytes == 0);
     let oversized: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_INT, 0, 65560, 0);
     require_true(!|side|::primitive_layout_query(@typed.pool, oversized, false).known);
-    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_USIZE, true).known);
+    require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_ADDRESS, true).known);
     require_true(!|side|::primitive_layout_query(@typed.pool, |side|::TYPE_NONE, false).known);
 }
 

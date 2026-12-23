@@ -17,56 +17,6 @@ use syntax_trees::expression::{ExpressionHandle, TableCallExpression};
 use terminal_check_tables::{Checked, Construct, Refusal};
 use terminal_psi::ArrayExtent;
 
-fn lower_builtin_layout_operand(
-    machine_id: semantic_vocabulary::MachineId,
-    spelling: &str,
-) -> Checked<Option<Option<ValueType>>> {
-    match spelling {
-        "unit" | "Unit" => Ok(Some(None)),
-        "bool" => Ok(Some(Some(ValueType::plain(ScalarType::Boolean)))),
-        "char" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
-        ))))),
-        "f32" => Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(
-            IeeeFloatFormat::Binary32,
-        ))))),
-        "f64" => Ok(Some(Some(ValueType::plain(ScalarType::IeeeFloat(
-            IeeeFloatFormat::Binary64,
-        ))))),
-        "address" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::address(64).expect("64-bit address type"),
-        ))))),
-        "usize" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
-        ))))),
-        "isize" => Ok(Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
-        ))))),
-        other => {
-            let Some(fixed) = numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)
-            else {
-                return Ok(None);
-            };
-            let sign = if fixed.is_signed() {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            let width = u16::try_from(fixed.width())
-                .ok()
-                .and_then(|bits| IntegerType::new(sign, bits).ok())
-                .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unsupported integer width in layout query"),
-                    )
-                })?;
-            Ok(Some(Some(ValueType::plain(ScalarType::Integer(width)))))
-        }
-    }
-}
-
 impl BodyLowerer<'_, '_> {
     /// Lowers `code_layout::<SelectedMachine<Args>>()` into `ExpressionKind::NativeCodeLayout`.
     pub(super) fn try_lower_native_code_layout_query(
@@ -327,16 +277,15 @@ impl BodyLowerer<'_, '_> {
             } else {
                 None
             }
-        } else if let Some(carrier) = self
-            .context
-            .dense_index
-            .expression_slot(handle)
-            .and_then(|slot| self.context.typed.applied_call_argument(slot, 0))
-            .and_then(|ty| self.context.boolean_scalar(ty))
+        } else if let [name] = operand.path.as_ref()
+            && operand.application.is_none()
+            && let Some(ty) = self.context.typed.builtin_operand(name.source_span())
         {
-            Some(ValueType::plain(carrier))
+            // Reuse the checked operand. In particular, address width belongs
+            // to the selected target, not the spelling of a layout argument.
+            self.context
+                .lower_type(self.machine_id, ty, &spec_type_args)?
         } else if !operand.path.is_empty() && operand.application.is_none() {
-            let last_ident = operand.path.last().expect("non-empty path");
             // A transparent alias is a declaration, not a data symbol. Use
             // the selected type declaration even for a file-qualified name.
             if let Some(symbol) = self
@@ -420,13 +369,6 @@ impl BodyLowerer<'_, '_> {
                 {
                     self.context
                         .lower_named_type_symbol(self.machine_id, symbol.raw(), None)?
-                } else if operand.path.len() == 1
-                    && let Some(builtin) = lower_builtin_layout_operand(
-                        self.machine_id,
-                        last_ident.as_str(self.context.syntax),
-                    )?
-                {
-                    builtin
                 } else {
                     return Err(refuse(
                         self.machine_id,
@@ -434,20 +376,11 @@ impl BodyLowerer<'_, '_> {
                         Unserved::Type("layout query requires a type declaration"),
                     ));
                 }
-            } else if operand.path.len() == 1 {
-                let spelling = last_ident.as_str(self.context.syntax);
-                lower_builtin_layout_operand(self.machine_id, spelling)?.ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Type("unresolved layout query type operand"),
-                    )
-                })?
             } else {
                 return Err(refuse(
                     self.machine_id,
                     Construct::Machine,
-                    Unserved::Type("unresolved qualified layout query type operand"),
+                    Unserved::Type("unresolved layout query type operand"),
                 ));
             }
         } else if let Some(type_id) = self

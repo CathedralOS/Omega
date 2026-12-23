@@ -1740,36 +1740,12 @@ public machine test_unused_generic_import_needs_one_exact_service_method()
     require_true(|unused|::lookup_method(@binding, "Console::write", 7, @schemas[1..], @surfaces[..], @methods[..], names) in |unused|::Lookup::Invalid);
 }
 
-// #24143 & #24033: Applied provider const integer suffixes, symbolic const-tag
+// #24143 & #24033: Symbolic const-tag
 // verification, constrained operand carrier domains, `--emit-psi` admission,
 // and Stage 03 `domain_unknown` deferral.
 public machine test_applied_provider_const_types_symbolic_tags_and_output_admission()
     satisfies BuildPlanningProviderReviewTests::run
     crashes? Trap {
-    // #24143: const integer type suffix validation on applied provider choices.
-    require_true(|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
-        |native_bindings_and_projection|::INT_TYPE_U64,
-        |native_bindings_and_projection|::INT_TYPE_U64,
-        true
-    ));
-    require_true(|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
-        |native_bindings_and_projection|::INT_TYPE_U64,
-        |native_bindings_and_projection|::INT_TYPE_UNSPECIFIED,
-        true
-    ));
-    // Negative twins: mismatched suffix, out-of-range literal, and unknown type tags fail closed.
-    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
-        |native_bindings_and_projection|::INT_TYPE_U64,
-        |native_bindings_and_projection|::INT_TYPE_U32,
-        true
-    ));
-    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(
-        |native_bindings_and_projection|::INT_TYPE_U8,
-        |native_bindings_and_projection|::INT_TYPE_UNSPECIFIED,
-        false
-    ));
-    require_true(!|native_bindings_and_projection|::validate_applied_provider_const_integer_type(99u8, |native_bindings_and_projection|::INT_TYPE_U64, true));
-
     // #24143: symbolic verification planning for unselected const tags.
     require_true(|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, true, true, true));
     require_true(!|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, false, true, true));

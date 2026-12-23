@@ -84,7 +84,7 @@ pub(super) struct ActiveGenericParam {
 }
 
 /// Lowers any Omega builtin type spelling, including `Unit`, `char`, `address`,
-/// `usize`/`isize`, `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
+/// `f32`/`f64`, and arbitrary-width integers `u1`..`u128` / `i1`..`i128`.
 pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<TypeId> {
     match name {
         "unit" | "Unit" => Some(TypeId::UNIT),
@@ -101,8 +101,7 @@ pub(super) fn builtin_type_from_name(pool: &mut TypePool, name: &str) -> Option<
         "i16" => Some(TypeId::I16),
         "i32" => Some(TypeId::I32),
         "i64" => Some(TypeId::I64),
-        "address" | "usize" => Some(TypeId::ADDRESS),
-        "isize" => Some(TypeId::ISIZE),
+        "address" => Some(TypeId::ADDRESS),
         "f32" => Some(TypeId::F32),
         "f64" => Some(TypeId::F64),
         "i" => Some(pool.intern(TypeKind::Int, 1, 0, 1)),
@@ -631,4 +630,17 @@ fn infer_generic_bindings_bounded(
         | TypeKind::PolicyInteger
         | TypeKind::ConstInteger => {}
     }
+}
+
+#[test]
+fn builtin_carriers_keep_addresses_distinct_from_counts() {
+    let mut pool = TypePool::new();
+    for spelling in ["usize", "isize"] {
+        assert_eq!(builtin_type_from_name(&mut pool, spelling), None);
+    }
+    assert_eq!(
+        builtin_type_from_name(&mut pool, "address"),
+        Some(TypeId::ADDRESS)
+    );
+    assert_eq!(builtin_type_from_name(&mut pool, "u64"), Some(TypeId::U64));
 }

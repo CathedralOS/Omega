@@ -1700,7 +1700,7 @@ fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
         }
 
         machine sum_first(items: [i32]) -> i32 {
-            let count: usize = items.len();
+            let count: u64 = items.length;
             transition count > 0 {
                 true -> items[0],
                 false -> 0
