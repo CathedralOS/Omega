@@ -1854,27 +1854,53 @@ machine unwrap_u64_address_cast(
     }
 }
 
+machine no_wrap_operand_interval(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    val_id: u32
+) -> |checks|::Interval {
+    let idx: u64 = val_id as u64;
+    transition idx == 0u64 || idx > verdict.ranges.length || idx > program.insts.length {
+        true -> |checks|::Interval { .. },
+        false -> {
+            let known_range: |checks|::Interval = verdict.ranges[idx - 1u64];
+            transition known_range.known {
+                true -> known_range,
+                false -> {
+                    let ty: u32 = program.insts[idx - 1u64].type_id;
+                    match {
+                        ty == |types|::TYPE_U8 -> |checks|::Interval { known: true, minimum: 0i128, maximum: 255i128 },
+                        ty == |types|::TYPE_U16 -> |checks|::Interval { known: true, minimum: 0i128, maximum: 65535i128 },
+                        ty == |types|::TYPE_U32 -> |checks|::Interval { known: true, minimum: 0i128, maximum: 4294967295i128 },
+                        ty == |types|::TYPE_U64 || ty == |types|::TYPE_ADDRESS ->
+                            |checks|::Interval {
+                                known: true,
+                                minimum: 0i128,
+                                maximum: 18446744073709551615i128
+                            },
+                        _ -> |checks|::Interval { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine no_wrap_by_ranges(
+    program: @|ir|::LoweredProgram,
     verdict: @|checks|::CheckedProgramVerdict,
     left_val: u32,
     right_val: u32,
     strict_u64: bool8
 ) -> bool8 {
-    let left_id: u64 = left_val as u64;
-    let right_id: u64 = right_val as u64;
     let limit: i128 = match strict_u64 {
         true -> 18446744073709551615i128,
         false -> 18446744073709551616i128
     };
-    transition left_id == 0u64 || right_id == 0u64 || left_id > verdict.ranges.length || right_id > verdict.ranges.length {
-        true -> false,
-        false -> {
-            let left_r: |checks|::Interval = verdict.ranges[left_id - 1u64];
-            let right_r: |checks|::Interval = verdict.ranges[right_id - 1u64];
-            left_r.known && right_r.known && left_r.minimum >= 0i128 && right_r.minimum >= 0i128 && left_r.maximum >= 0i128 && right_r.maximum >= 0i128
-                && left_r.maximum <= 18446744073709551615i128 && right_r.maximum <= 18446744073709551615i128 && left_r.maximum + right_r.maximum <= limit
-        }
-    }
+    let left_r: |checks|::Interval = no_wrap_operand_interval(program, verdict, left_val);
+    let right_r: |checks|::Interval = no_wrap_operand_interval(program, verdict, right_val);
+    left_r.known && right_r.known && left_r.minimum >= 0i128 && right_r.minimum >= 0i128 && left_r.maximum >= 0i128 && right_r.maximum >= 0i128
+        && left_r.maximum <= 18446744073709551615i128 && right_r.maximum <= 18446744073709551615i128 && left_r.maximum + right_r.maximum <= limit
 }
 
 machine no_wrap_by_entry_guard(
@@ -1916,7 +1942,7 @@ public machine no_wrap_by_entry_or_range(
     let right_raw: u32 = unwrap_u64_address_cast(program, right_val);
     let left_local: u32 = stable_or_param_local(program, left_raw);
     let right_local: u32 = stable_or_param_local(program, right_raw);
-    no_wrap_by_ranges(verdict, left_raw, right_raw, strict_u64) || no_wrap_by_entry_guard(
+    no_wrap_by_ranges(program, verdict, left_raw, right_raw, strict_u64) || no_wrap_by_entry_guard(
         program,
         machine_idx,
         left_local,
@@ -2144,29 +2170,36 @@ public machine record_call_ensures_no_wrap(
 
 data RecordFieldOrigin [copy] {
     valid: bool8;
-    rec_key: u64;
+    rec_val: u32;
     rec_type: u32;
     field_one_based: u32;
 }
 
-machine immutable_receiver_key(
+machine is_immutable_value_op(
+    op: u8
+) -> bool8 {
+    op == |ir|::OP_PARAM || op == |ir|::OP_CALL || op == |ir|::OP_BOUNDARY_CALL || op == |ir|::OP_STRUCT_INIT || op == |ir|::OP_CASE_INIT || op == |ir|::OP_BLOCK_PARAM
+        || op == |ir|::OP_CAST || op == |ir|::OP_INDIRECT_CALL
+}
+
+machine receiver_is_immutable(
     program: @|ir|::LoweredProgram,
-    val_id: u32
-) -> u64 {
+    val_id: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
     let slot: u64 = (val_id as u64) -| 1u64;
-    transition val_id == 0u32 || slot >= program.insts.length {
-        true -> 0u64,
+    transition depth == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+        true -> false,
         false -> {
             let row: |ir|::LoweredInst = program.insts[slot];
-            match row.op == |ir|::OP_LOAD_LOCAL {
-                true -> {
+            transition {
+                row.op == |ir|::OP_LOAD_LOCAL -> {
                     let loc: u64 = row.arg_a as u64;
-                    match loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable {
-                        true -> loc,
-                        false -> 0u64
-                    }
+                    loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable
                 },
-                false -> (val_id as u64) + 4294967296u64
+                row.op == |ir|::OP_FIELD_READ -> receiver_is_immutable(program, row.arg_a, depth - 1u64),
+                _ -> is_immutable_value_op(row.op)
             }
         }
     }
@@ -2238,22 +2271,65 @@ machine unique_store_for_local_guard(
     }
 }
 
+machine immutable_local_store(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    row: |ir|::LoweredInst
+) -> u32 {
+    let loc: u64 = row.arg_a as u64;
+    transition row.op == |ir|::OP_LOAD_LOCAL && loc > 0u64 && loc <= program.locals.length && !program.locals[loc - 1u64].is_mutable && !program.locals[loc - 1u64].is_param {
+        true -> unique_store_for_local_guard(program, machine_idx, row.arg_a),
+        false -> 0u32
+    }
+}
+
+machine same_immutable_receiver(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    first_val: u32,
+    second_val: u32,
+    depth: u64
+) -> bool8
+    terminates by depth {
+    let first_slot: u64 = (first_val as u64) -| 1u64;
+    let second_slot: u64 = (second_val as u64) -| 1u64;
+    transition depth == 0u64 || first_val == 0u32 || second_val == 0u32 || first_slot >= program.insts.length || second_slot >= program.insts.length {
+        true -> false,
+        false -> {
+            let first_row: |ir|::LoweredInst = program.insts[first_slot];
+            let second_row: |ir|::LoweredInst = program.insts[second_slot];
+            let first_store: u32 = immutable_local_store(program, machine_idx, first_row);
+            let second_store: u32 = immutable_local_store(program, machine_idx, second_row);
+            let same_local: bool8 = first_row.op == |ir|::OP_LOAD_LOCAL && second_row.op == |ir|::OP_LOAD_LOCAL && first_row.arg_a == second_row.arg_a
+                && receiver_is_immutable(program, first_val, 4u64);
+            let same_field: bool8 = first_row.op == |ir|::OP_FIELD_READ && second_row.op == |ir|::OP_FIELD_READ && first_row.arg_b == second_row.arg_b
+                && first_row.imm_u64 == second_row.imm_u64;
+            transition {
+                first_val == second_val -> receiver_is_immutable(program, first_val, 4u64),
+                same_local -> true,
+                same_field -> same_immutable_receiver(program, machine_idx, first_row.arg_a, second_row.arg_a, depth - 1u64),
+                first_store != 0u32 -> same_immutable_receiver(program, machine_idx, first_store, second_val, depth - 1u64),
+                second_store != 0u32 -> same_immutable_receiver(program, machine_idx, first_val, second_store, depth - 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine same_immutable_field_read(
     program: @|ir|::LoweredProgram,
     first_val: u32,
     second_val: u32
 ) -> bool8 {
-    let s1: u64 = (first_val as u64) -| 1u64;
-    let s2: u64 = (second_val as u64) -| 1u64;
-    transition first_val == 0u32 || second_val == 0u32 || s1 >= program.insts.length || s2 >= program.insts.length {
+    let first_slot: u64 = (first_val as u64) -| 1u64;
+    let second_slot: u64 = (second_val as u64) -| 1u64;
+    transition first_val == 0u32 || second_val == 0u32 || first_slot >= program.insts.length || second_slot >= program.insts.length {
         true -> false,
         false -> {
-            let a: |ir|::LoweredInst = program.insts[s1];
-            let b: |ir|::LoweredInst = program.insts[s2];
-            let k1: u64 = immutable_receiver_key(program, a.arg_a);
-            let k2: u64 = immutable_receiver_key(program, b.arg_a);
-            a.op == |ir|::OP_FIELD_READ && b.op == |ir|::OP_FIELD_READ && a.imm_u64 == 0u64 && b.imm_u64 == 0u64 && a.arg_b == b.arg_b && k1 != 0u64
-                && k1 == k2
+            let first_row: |ir|::LoweredInst = program.insts[first_slot];
+            let second_row: |ir|::LoweredInst = program.insts[second_slot];
+            first_row.op == |ir|::OP_FIELD_READ && second_row.op == |ir|::OP_FIELD_READ && first_row.imm_u64 == 0u64 && second_row.imm_u64 == 0u64
+                && first_row.arg_b == second_row.arg_b && same_immutable_receiver(program, 0u32, first_row.arg_a, second_row.arg_a, 4u64)
         }
     }
 }
@@ -2272,12 +2348,11 @@ machine field_origin_of(
             let row: |ir|::LoweredInst = program.insts[slot];
             match {
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && row.arg_b < 4294967295u32 -> {
-                    let r_key: u64 = immutable_receiver_key(program, row.arg_a);
-                    let r_ty: u32 = program.insts[(row.arg_a - 1u32) as u64].type_id;
+                    let rec_ty: u32 = program.insts[(row.arg_a - 1u32) as u64].type_id;
                     RecordFieldOrigin {
-                        valid: r_key != 0u64 && r_ty != 0u32,
-                        rec_key: r_key,
-                        rec_type: r_ty,
+                        valid: rec_ty != 0u32 && receiver_is_immutable(program, row.arg_a, 4u64),
+                        rec_val: row.arg_a,
+                        rec_type: rec_ty,
                         field_one_based: row.arg_b + 1u32
                     }
                 },
@@ -2304,11 +2379,15 @@ public machine no_wrap_by_record_field(
 ) -> bool8 {
     let base_org: RecordFieldOrigin = field_origin_of(program, machine_idx, base_raw, 4u64);
     let len_org: RecordFieldOrigin = field_origin_of(program, machine_idx, len_raw, 4u64);
-    transition !base_org.valid || !len_org.valid || base_org.rec_key != len_org.rec_key {
+    transition !base_org.valid || !len_org.valid || !same_immutable_receiver(program, machine_idx, base_org.rec_val, len_org.rec_val, 4u64) {
         true -> false,
         false -> {
-            let rec_kind: u8 = |types|::type_kind(pool, base_org.rec_type);
-            let rec_sym: u32 = |types|::type_data_a(pool, base_org.rec_type);
+            let rec_ty: u32 = match |types|::type_kind(pool, base_org.rec_type) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, base_org.rec_type) == |types|::REF_ACCESS_SHARED {
+                true -> |types|::type_data_a(pool, base_org.rec_type),
+                false -> base_org.rec_type
+            };
+            let rec_kind: u8 = |types|::type_kind(pool, rec_ty);
+            let rec_sym: u32 = |types|::type_data_a(pool, rec_ty);
             let limit: u64 = match program.field_bound_count <= program.field_bounds.length {
                 true -> program.field_bound_count,
                 false -> program.field_bounds.length
