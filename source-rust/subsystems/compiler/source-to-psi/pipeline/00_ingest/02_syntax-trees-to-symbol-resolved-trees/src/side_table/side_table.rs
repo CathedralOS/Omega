@@ -45,25 +45,56 @@ use syntax_trees::types::TypeReferenceHandle;
 /// Disjoint mutable sink over [`ResolvedSideTable`] paired with a frozen [`DenseSyntaxIndex`],
 /// allowing Stage 02 passes to borrow `&SyntaxTrees` directly without cloning AST nodes.
 /// Sparse per-chunk dense-slot writes collected during parallel Pass-2 body resolution.
+///
+/// Small bodies (`<= MAP_THRESHOLD` writes) scan their contiguous L1-hot tail directly
+/// with zero hashing or `clear()` overhead. Giant bodies lazily populate `body_expr_map`
+/// / `body_type_map` so lookups remain O(1) without O(N^2) scans.
 pub(super) struct ParallelBodyOverlay<'a> {
     pub(super) base_side_table: &'a ResolvedSideTable,
     pub(super) expr_writes: Vec<(u32, u32)>,
     pub(super) type_writes: Vec<(u32, u32)>,
     pub(super) local_writes: Vec<(u32, u32)>,
-    pub(super) body_expr_start: usize,
-    pub(super) body_type_start: usize,
+    body_expr_start: usize,
+    body_type_start: usize,
+    body_expr_map_indexed: usize,
+    body_type_map_indexed: usize,
+    body_expr_map: arena::FlatFnvMap<u32, u32>,
+    body_type_map: arena::FlatFnvMap<u32, u32>,
+    param_span_first: arena::FlatFnvMap<(u32, u64), u32>,
+    param_span_next: Vec<u32>,
+    param_span_indexed: usize,
+}
+
+const OVERLAY_MAP_THRESHOLD: usize = 32;
+
+#[inline]
+pub(super) fn span_lookup_key(span: source_text::SourceSpan) -> (u32, u64) {
+    (
+        span.source_id.0 as u32,
+        ((span.span.start as u64) << 32) | (span.span.end as u64 & 0xffff_ffff),
+    )
 }
 
 impl<'a> ParallelBodyOverlay<'a> {
     #[inline]
-    pub(super) fn new(base_side_table: &'a ResolvedSideTable) -> Self {
+    pub(super) fn with_capacity(
+        base_side_table: &'a ResolvedSideTable,
+        estimated_items: usize,
+    ) -> Self {
         Self {
             base_side_table,
-            expr_writes: Vec::new(),
-            type_writes: Vec::new(),
-            local_writes: Vec::new(),
+            expr_writes: Vec::with_capacity(estimated_items.saturating_mul(24)),
+            type_writes: Vec::with_capacity(estimated_items.saturating_mul(8)),
+            local_writes: Vec::with_capacity(estimated_items.saturating_mul(4)),
             body_expr_start: 0,
             body_type_start: 0,
+            body_expr_map_indexed: 0,
+            body_type_map_indexed: 0,
+            body_expr_map: arena::FlatFnvMap::new(),
+            body_type_map: arena::FlatFnvMap::new(),
+            param_span_first: arena::FlatFnvMap::new(),
+            param_span_next: Vec::new(),
+            param_span_indexed: 0,
         }
     }
 
@@ -71,6 +102,124 @@ impl<'a> ParallelBodyOverlay<'a> {
     pub(super) fn begin_body(&mut self) {
         self.body_expr_start = self.expr_writes.len();
         self.body_type_start = self.type_writes.len();
+        if self.body_expr_map_indexed > 0 {
+            self.body_expr_map.clear();
+            self.body_expr_map_indexed = 0;
+        }
+        if self.body_type_map_indexed > 0 {
+            self.body_type_map.clear();
+            self.body_type_map_indexed = 0;
+        }
+    }
+
+    #[inline]
+    fn lookup_expr(&mut self, slot: u32) -> Option<SymbolId> {
+        let body_len = self.expr_writes.len() - self.body_expr_start;
+        if body_len <= OVERLAY_MAP_THRESHOLD && self.body_expr_map_indexed == 0 {
+            return self.expr_writes[self.body_expr_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw));
+        }
+        let sync_from = self.body_expr_start + self.body_expr_map_indexed;
+        if sync_from < self.expr_writes.len() {
+            for &(existing_slot, raw) in &self.expr_writes[sync_from..] {
+                self.body_expr_map.insert(existing_slot, raw);
+            }
+            self.body_expr_map_indexed = body_len;
+        }
+        self.body_expr_map
+            .get(slot)
+            .and_then(|&raw| SymbolId::new(raw))
+    }
+
+    #[inline]
+    fn lookup_type(&mut self, slot: u32) -> Option<SymbolId> {
+        let body_len = self.type_writes.len() - self.body_type_start;
+        if body_len <= OVERLAY_MAP_THRESHOLD && self.body_type_map_indexed == 0 {
+            return self.type_writes[self.body_type_start..]
+                .iter()
+                .rev()
+                .find(|&&(existing_slot, _)| existing_slot == slot)
+                .and_then(|&(_, raw)| SymbolId::new(raw));
+        }
+        let sync_from = self.body_type_start + self.body_type_map_indexed;
+        if sync_from < self.type_writes.len() {
+            for &(existing_slot, raw) in &self.type_writes[sync_from..] {
+                self.body_type_map.insert(existing_slot, raw);
+            }
+            self.body_type_map_indexed = body_len;
+        }
+        self.body_type_map
+            .get(slot)
+            .and_then(|&raw| SymbolId::new(raw))
+    }
+
+    #[inline]
+    pub(super) fn sync_parameter_symbols(
+        &mut self,
+        parameter_symbols: &[(source_text::SourceSpan, SymbolId)],
+    ) {
+        if self.param_span_indexed >= parameter_symbols.len() {
+            return;
+        }
+        let start = self.param_span_indexed;
+        if self.param_span_next.len() < parameter_symbols.len() {
+            self.param_span_next
+                .resize(parameter_symbols.len(), u32::MAX);
+        }
+        for (index, &(span, _)) in parameter_symbols.iter().enumerate().skip(start) {
+            let key = span_lookup_key(span);
+            if let Some(&existing_first) = self.param_span_first.get(key) {
+                // Append in declaration order so traversal preserves first-match semantics.
+                let mut tail = existing_first as usize;
+                while self.param_span_next[tail] != u32::MAX {
+                    tail = self.param_span_next[tail] as usize;
+                }
+                self.param_span_next[tail] = index as u32;
+            } else {
+                self.param_span_first.insert(key, index as u32);
+            }
+        }
+        self.param_span_indexed = parameter_symbols.len();
+    }
+
+    #[inline]
+    pub(super) fn parameter_symbol(
+        &mut self,
+        parameter_symbols: &[(source_text::SourceSpan, SymbolId)],
+        span: source_text::SourceSpan,
+    ) -> Option<SymbolId> {
+        self.sync_parameter_symbols(parameter_symbols);
+        let mut cursor = *self.param_span_first.get(span_lookup_key(span))?;
+        while cursor != u32::MAX {
+            let (entry_span, sym) = parameter_symbols[cursor as usize];
+            if entry_span == span {
+                return Some(sym);
+            }
+            cursor = self.param_span_next[cursor as usize];
+        }
+        None
+    }
+
+    #[inline]
+    pub(super) fn find_matching_parameter_symbol(
+        &mut self,
+        parameter_symbols: &[(source_text::SourceSpan, SymbolId)],
+        span: source_text::SourceSpan,
+        predicate: impl Fn(SymbolId) -> bool,
+    ) -> Option<SymbolId> {
+        self.sync_parameter_symbols(parameter_symbols);
+        let mut cursor = *self.param_span_first.get(span_lookup_key(span))?;
+        while cursor != u32::MAX {
+            let (entry_span, sym) = parameter_symbols[cursor as usize];
+            if entry_span == span && predicate(sym) {
+                return Some(sym);
+            }
+            cursor = self.param_span_next[cursor as usize];
+        }
+        None
     }
 
     #[inline]
@@ -136,19 +285,15 @@ impl ResolveSink<'_> {
     }
 
     #[inline]
-    pub(super) fn expression_symbol(&self, expression: ExpressionHandle) -> Option<SymbolId> {
-        if let Some(overlay) = &self.parallel_overlay {
+    pub(super) fn expression_symbol(&mut self, expression: ExpressionHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &mut self.parallel_overlay {
             let slot = self.dense_index.expression_slot(expression)?;
-            return overlay.expr_writes[overlay.body_expr_start..]
-                .iter()
-                .rev()
-                .find(|&&(existing_slot, _)| existing_slot == slot)
-                .and_then(|&(_, raw)| SymbolId::new(raw))
-                .or_else(|| {
-                    overlay
-                        .base_side_table
-                        .expression_symbol(self.dense_index, expression)
-                });
+            if let Some(symbol) = overlay.lookup_expr(slot) {
+                return Some(symbol);
+            }
+            return overlay
+                .base_side_table
+                .expression_symbol(self.dense_index, expression);
         }
         self.side_table
             .expression_symbol(self.dense_index, expression)
@@ -175,19 +320,15 @@ impl ResolveSink<'_> {
     }
 
     #[inline]
-    pub(super) fn type_symbol(&self, type_reference: TypeReferenceHandle) -> Option<SymbolId> {
-        if let Some(overlay) = &self.parallel_overlay {
+    pub(super) fn type_symbol(&mut self, type_reference: TypeReferenceHandle) -> Option<SymbolId> {
+        if let Some(overlay) = &mut self.parallel_overlay {
             let slot = self.dense_index.type_reference_slot(type_reference)?;
-            return overlay.type_writes[overlay.body_type_start..]
-                .iter()
-                .rev()
-                .find(|&&(existing_slot, _)| existing_slot == slot)
-                .and_then(|&(_, raw)| SymbolId::new(raw))
-                .or_else(|| {
-                    overlay
-                        .base_side_table
-                        .type_symbol(self.dense_index, type_reference)
-                });
+            if let Some(symbol) = overlay.lookup_type(slot) {
+                return Some(symbol);
+            }
+            return overlay
+                .base_side_table
+                .type_symbol(self.dense_index, type_reference);
         }
         self.side_table
             .type_symbol(self.dense_index, type_reference)
@@ -208,13 +349,15 @@ impl ResolveSink<'_> {
     }
 
     #[inline]
-    pub(super) fn parameter_symbol(&self, span: source_text::SourceSpan) -> Option<SymbolId> {
-        if let Some(symbol) = self.side_table.parameter_symbol(span) {
-            return Some(symbol);
+    pub(super) fn parameter_symbol(&mut self, span: source_text::SourceSpan) -> Option<SymbolId> {
+        if let Some(overlay) = &mut self.parallel_overlay {
+            if let Some(symbol) = overlay.parameter_symbol(&self.side_table.parameter_symbols, span)
+            {
+                return Some(symbol);
+            }
+            return overlay.base_side_table.parameter_symbol(span);
         }
-        self.parallel_overlay
-            .as_ref()
-            .and_then(|overlay| overlay.base_side_table.parameter_symbol(span))
+        self.side_table.parameter_symbol(span)
     }
 
     #[inline]

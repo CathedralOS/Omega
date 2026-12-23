@@ -158,6 +158,15 @@ pub(crate) fn resolve_all_bodies(
     }
 
     let mut remaining_deferred: Vec<(ItemHandle, SymbolId)> = Vec::new();
+    let deferred_item_set: arena::FlatFnvMap<u32, ()> = if deferred_body_items.is_empty() {
+        arena::FlatFnvMap::new()
+    } else {
+        let mut set = arena::FlatFnvMap::with_capacity(deferred_body_items.len());
+        for &handle in deferred_body_items {
+            set.insert(handle.arena_index(), ());
+        }
+        set
+    };
     const PARALLEL_BODY_THRESHOLD: usize = 256;
     let workers = worker_budget::current_workers();
     let parallel_candidate =
@@ -165,7 +174,8 @@ pub(crate) fn resolve_all_bodies(
     let active_items: Vec<(ItemHandle, SymbolId)> = if parallel_candidate {
         let mut active = Vec::with_capacity(root_items.len());
         for &item_handle in root_items {
-            if deferred_body_items.contains(&item_handle)
+            if !deferred_item_set.is_empty()
+                && deferred_item_set.contains_key(item_handle.arena_index())
                 && let Some(symbol) = sink.item_symbol(item_handle)
             {
                 remaining_deferred.push((item_handle, symbol));
@@ -210,7 +220,10 @@ pub(crate) fn resolve_all_bodies(
                     dense_index,
                     side_table: &mut local_side_table,
                     member_types: None,
-                    parallel_overlay: Some(super::ParallelBodyOverlay::new(base_side_table)),
+                    parallel_overlay: Some(super::ParallelBodyOverlay::with_capacity(
+                        base_side_table,
+                        chunk_items.len(),
+                    )),
                     pending_expressions: Vec::new(),
                     recursion_depth: 0,
                     current_item: None,
@@ -280,7 +293,8 @@ pub(crate) fn resolve_all_bodies(
         }
     } else {
         for &item_handle in root_items {
-            if deferred_body_items.contains(&item_handle)
+            if !deferred_item_set.is_empty()
+                && deferred_item_set.contains_key(item_handle.arena_index())
                 && let Some(symbol) = sink.item_symbol(item_handle)
             {
                 remaining_deferred.push((item_handle, symbol));
@@ -294,18 +308,33 @@ pub(crate) fn resolve_all_bodies(
         }
     }
     while !remaining_deferred.is_empty() {
+        let mut deferred_symbol_set: arena::FlatFnvMap<u32, ()> =
+            arena::FlatFnvMap::with_capacity(remaining_deferred.len());
+        for &(_, symbol) in &remaining_deferred {
+            deferred_symbol_set.insert(symbol.raw(), ());
+        }
+        let mut referenced_symbols: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::new();
+        for &sym_raw in sink.side_table.expr_syms.as_slice() {
+            if sym_raw != 0 && deferred_symbol_set.contains_key(sym_raw) {
+                referenced_symbols.insert(sym_raw, ());
+            }
+        }
+        for &(_, selected) in &sink.side_table.selected_machines {
+            let sym_raw = selected.raw();
+            if deferred_symbol_set.contains_key(sym_raw) {
+                referenced_symbols.insert(sym_raw, ());
+            }
+        }
+        for entry in &sink.side_table.call_routes {
+            if let CallRouteKind::ParameterMember(target) = entry.route.kind
+                && deferred_symbol_set.contains_key(target.raw())
+            {
+                referenced_symbols.insert(target.raw(), ());
+            }
+        }
         let mut woken = Vec::new();
         for (index, &(item_handle, symbol)) in remaining_deferred.iter().enumerate() {
-            let referenced = sink.side_table.expr_syms.as_slice().contains(&symbol.raw())
-                || sink
-                    .side_table
-                    .selected_machines
-                    .iter()
-                    .any(|&(_, selected)| selected == symbol)
-                || sink.side_table.call_routes.iter().any(|entry| {
-                    matches!(entry.route.kind, CallRouteKind::ParameterMember(target) if target == symbol)
-                });
-            if referenced {
+            if referenced_symbols.contains_key(symbol.raw()) {
                 woken.push((index, item_handle));
             }
         }
@@ -323,9 +352,17 @@ pub(crate) fn resolve_all_bodies(
             symbols.reset_body_scope();
         }
     }
-    for (_, symbol) in remaining_deferred {
-        if !sink.side_table.deferred_body_symbols.contains(&symbol) {
-            sink.side_table.deferred_body_symbols.push(symbol);
+    if !remaining_deferred.is_empty() {
+        let mut existing_deferred: arena::FlatFnvMap<u32, ()> = arena::FlatFnvMap::with_capacity(
+            sink.side_table.deferred_body_symbols.len() + remaining_deferred.len(),
+        );
+        for &existing in &sink.side_table.deferred_body_symbols {
+            existing_deferred.insert(existing.raw(), ());
+        }
+        for (_, symbol) in remaining_deferred {
+            if existing_deferred.insert(symbol.raw(), ()).is_none() {
+                sink.side_table.deferred_body_symbols.push(symbol);
+            }
         }
     }
 
@@ -2997,44 +3034,55 @@ fn resolve_static_machine_argument(
         let lookup = if segments.len() == 1 {
             let arg_span = argument.path[0].source_span();
             let pinned_param = if !arg_span.span.is_empty() {
-                let matches_pinned = |&&(decl_span, param_sym): &&(SourceSpan, SymbolId)| {
-                    decl_span == arg_span
-                        && symbols.record(param_sym).is_some_and(|record| {
-                            matches!(
-                                record.kind,
-                                SideTableSymbolKind::GenericParam
-                                    | SideTableSymbolKind::GenericConstParam
-                            ) && record.parent().is_some_and(|owner| {
-                                let mut cursor = Some(scope);
-                                let mut depth = 0usize;
-                                while let Some(cur) = cursor {
-                                    if cur == owner {
-                                        return true;
-                                    }
-                                    if depth >= 64 {
-                                        break;
-                                    }
-                                    depth += 1;
-                                    cursor = symbols.record(cur).and_then(|r| r.parent());
+                let matches_pinned_sym = |param_sym: SymbolId| {
+                    symbols.record(param_sym).is_some_and(|record| {
+                        matches!(
+                            record.kind,
+                            SideTableSymbolKind::GenericParam
+                                | SideTableSymbolKind::GenericConstParam
+                        ) && record.parent().is_some_and(|owner| {
+                            let mut cursor = Some(scope);
+                            let mut depth = 0usize;
+                            while let Some(cur) = cursor {
+                                if cur == owner {
+                                    return true;
                                 }
-                                false
-                            })
+                                if depth >= 64 {
+                                    break;
+                                }
+                                depth += 1;
+                                cursor = symbols.record(cur).and_then(|r| r.parent());
+                            }
+                            false
                         })
+                    })
                 };
-                sink.side_table
-                    .parameter_symbols
-                    .iter()
-                    .find(matches_pinned)
-                    .or_else(|| {
-                        sink.parallel_overlay.as_ref().and_then(|overlay| {
+                if let Some(overlay) = &mut sink.parallel_overlay {
+                    overlay
+                        .find_matching_parameter_symbol(
+                            &sink.side_table.parameter_symbols,
+                            arg_span,
+                            matches_pinned_sym,
+                        )
+                        .or_else(|| {
                             overlay
                                 .base_side_table
                                 .parameter_symbols
                                 .iter()
-                                .find(matches_pinned)
+                                .find(|&&(decl_span, param_sym)| {
+                                    decl_span == arg_span && matches_pinned_sym(param_sym)
+                                })
+                                .map(|&(_, param_sym)| param_sym)
                         })
-                    })
-                    .map(|&(_, param_sym)| param_sym)
+                } else {
+                    sink.side_table
+                        .parameter_symbols
+                        .iter()
+                        .find(|&&(decl_span, param_sym)| {
+                            decl_span == arg_span && matches_pinned_sym(param_sym)
+                        })
+                        .map(|&(_, param_sym)| param_sym)
+                }
             } else {
                 None
             };
@@ -4344,7 +4392,7 @@ fn product_description_operation(
 /// a feature fact. Aliases can vary independently at the two use sites.
 fn cpu_feature_for_call(
     ast: &SyntaxTrees,
-    sink: &ResolveSink<'_>,
+    sink: &mut ResolveSink<'_>,
     symbols: &SideTableSymbolIndex,
     call: &TableCallExpression,
     target: SymbolId,
