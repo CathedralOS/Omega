@@ -1,0 +1,129 @@
+// Follow the count comparisons that dominate a use. Each comparison can
+// add at most one new endpoint, including when both directions are equal.
+use check_workspace.omg as flow;
+use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_bounds.omg as projection;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+
+data Search {
+    used: [bool8; |flow|::MAX_MACHINE_BLOCKS];
+    pending: [u32; |flow|::MAX_MACHINE_BLOCKS];
+    count: u64;
+}
+
+machine same_count(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    left: u32,
+    right: u32
+) -> bool8 {
+    let a: u32 = |bounds|::measured_collection(program, left);
+    let b: u32 = |bounds|::measured_collection(program, right);
+    transition {
+        a != 0 || b != 0 -> a != 0 && b != 0 && |projection|::same_path(program, history, a, b, 0, program.insts.length),
+        _ -> |projection|::same_path(program, history, left, right, 0, program.insts.length)
+    }
+}
+
+machine at_most(
+    program: @|ir|::LoweredProgram,
+    history: @|projection|::History,
+    low: u32,
+    high: u32,
+    high_is_collection: bool8,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    mutable search: Search;
+    transition {
+        low == 0 || high == 0 -> false,
+        _ -> visit(program, history, low, high, high_is_collection, branches, positive, negative, @mutable search, 0)
+    }
+
+    machine visit(
+        program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
+        value: u32,
+        high: u32,
+        high_is_collection: bool8,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        search: @mutable Search,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= |flow|::MAX_MACHINE_BLOCKS
+        terminates by |flow|::MAX_MACHINE_BLOCKS - cursor {
+        let matched: bool8 = match high_is_collection {
+            true -> |projection|::same_path(program, history, |bounds|::measured_collection(program, value), high, 0, program.insts.length),
+            false -> same_count(program, history, value, high)
+        };
+        transition {
+            matched -> true,
+            cursor >= |flow|::MAX_MACHINE_BLOCKS -> false,
+            _ -> {
+                extend(program, history, value, branches, positive, negative, search, 0);
+                transition cursor < search.count {
+                    true -> visit(program, history, search.pending[cursor], high, high_is_collection, branches, positive, negative, search, cursor + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine extend(
+        program: @|ir|::LoweredProgram,
+        history: @|projection|::History,
+        value: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        search: @mutable Search,
+        slot: u64
+    )
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition {
+            slot >= branches.length || slot >= |flow|::MAX_MACHINE_BLOCKS || (slot >= positive.limit && slot >= negative.limit) -> {},
+            _ -> {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                match yes != no && !search.used[slot] {
+                    true -> {
+                        let branch: |bounds|::Branch = branches[slot];
+                        let left: u32 = branch.left_value;
+                        let right: u32 = branch.right_value;
+                        let order: |bounds|::Order = |bounds|::order(branch.op, yes, true);
+                        let next: u32 = match {
+                            !count(program, left) || !count(program, right) -> 0,
+                            !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
+                            !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
+                            _ -> 0
+                        };
+                        let n: u64 = search.count;
+                        match next != 0 && n < search.pending.length {
+                            true -> {
+                                search.used[slot] = true;
+                                search.pending[n] = next;
+                                search.count = n + 1;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                extend(program, history, value, branches, positive, negative, search, slot + 1)
+            }
+        }
+    }
+
+    machine count(
+        program: @|ir|::LoweredProgram,
+        value: u32
+    ) -> bool8 {
+        let id: u64 = value as u64;
+        id > 0 && id <= program.insts.length && program.insts[id - 1].type_id == |types|::TYPE_U64
+    }
+}

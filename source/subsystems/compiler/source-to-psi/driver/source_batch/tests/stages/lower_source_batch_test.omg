@@ -3167,6 +3167,37 @@ public machine test_window_rejects_unproved_endpoints()
     }
 }
 
+public machine test_window_uses_unchanged_ordered_projections()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    let guarded: @[u8] = "data Span [copy] { first: u64; end: u64; } data Page [copy] { count: u64; bytes: [u8; 32]; } machine size(p: @Page, r: Span) -> u64 { transition r.first >= r.end || r.end > p.count || p.count > p.bytes.length { true -> 0, false -> take(@p.bytes[r.first..r.end], @p.bytes[..p.count]) } } machine take(a: @[u8], b: @[u8]) -> u64 { a.length }";
+    check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let reversed: @[u8] = "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], r: @Span) -> u64 { transition xs.length >= r.limit && r.limit >= r.end && r.end >= r.first { true -> xs[r.first..r.end].length, false -> 0 } }";
+    check(|envelope|::parse_through_check_text(reversed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    reject(
+        "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], r: @Span) -> u64 { transition xs.length >= r.limit && r.limit >= r.end && r.first <= r.limit { true -> xs[r.first..r.end].length, false -> 0 } }",
+        @mutable work
+    );
+    reject(
+        "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], ys: @[u8], r: @Span) -> u64 { transition ys.length >= r.limit && r.limit >= r.end && r.end >= r.first { true -> xs[r.first..r.end].length, false -> 0 } }",
+        @mutable work
+    );
+    reject(
+        "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], r: @mutable Span) -> u64 { transition xs.length >= r.limit && r.limit >= r.end && r.end >= r.first { true -> { r.end = 42; xs[r.first..r.end].length }, false -> 0 } }",
+        @mutable work
+    );
+
+    machine reject(
+        source: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    }
+}
+
 public machine test_window_direct_borrow_is_one_view()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {

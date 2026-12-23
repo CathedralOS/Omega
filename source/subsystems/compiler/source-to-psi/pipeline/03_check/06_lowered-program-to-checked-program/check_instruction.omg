@@ -2145,9 +2145,13 @@ machine check_instruction(
                 false -> {}
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
-            let history_op: u8 = match op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, inst) {
-                true -> |lpir|::OP_LOAD_LOCAL,
-                false -> op
+            // Forming a shared view observes storage, like a shared call.
+            // Its loan still participates in conflict checks.
+            let history_op: u8 = match {
+                op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, inst) -> |lpir|::OP_LOAD_LOCAL,
+                op == |lpir|::OP_COLLECTION_WINDOW && |lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::REF_ACCESS_SHARED ->
+                    |lpir|::OP_LOAD_LOCAL,
+                _ -> op
             };
             |projection_bounds|::record(@mutable workspace.history, inst_slot, history_op);
             match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF) && |lowered_types|::type_kind(
