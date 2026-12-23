@@ -842,28 +842,66 @@ public data TypedSyntaxSideTable {
     // Rows the active page can write. Unknown covers every row.
     expression_extent: |symbols|::ExpressionExtent;
     syntax_extent: |symbols|::SyntaxExtent;
+    field_application_count: u64;
+    field_application_indexed_count: u64;
+    field_application_epoch: u16;
+    selection_count: u64;
+    boundary_count: u64;
+    boundary_indexed_count: u64;
+    boundary_epoch: u16;
+    domain_index_param_owner_count: u64;
+    domain_index_param_count: u64;
+    refusal: TypeRefusal;
+    empty_data_count: u64;
+    erased_data_count: u64;
+    metrics: TypedMetrics;
+    // Largest symbol prefix exposed during this use, including extensions.
+    symbol_limit: u64;
+    initialized: bool8;
+    selection_ids: [u32; MAX_EXPR_TYPES];
+    fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
+    fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
+    // Includes late selections. The frozen Stage 02 expression stays unchanged.
+    membership_domains: [u32; MAX_EXPR_TYPES];
+    // A single subject expression can serve several membership facts.
+    fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
+    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    static_fields: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    type_ref_types: [u32; MAX_TYPE_REF_TYPES];
+    expr_types: [u32; MAX_EXPR_TYPES];
+    // member_binding.rs retains the selected declaration on each member
+    // occurrence. An instantiated receiver need not spell the field name.
+    member_fields: [u32; MAX_EXPR_TYPES];
+    // Destination of a record initializer, indexed by its value expression.
+    initializer_fields: [u32; MAX_EXPR_TYPES];
+    // Stage 03 selects a concrete symbol for each overloaded direct call.
+    call_targets: [u32; MAX_EXPR_TYPES];
+    // An application completed from value arguments belongs to this page.
+    inferred_calls: [u32; MAX_EXPR_TYPES];
+    // The resolved call identifies the default member and its receiver.
+    // This type supplies the trait arguments before method specialization.
+    default_trait_applications: [u32; MAX_EXPR_TYPES];
+    expr_meaning_kinds: [u8; MAX_EXPR_TYPES];
+    expr_result_routes: [u8; MAX_EXPR_TYPES];
+    // Data declarations carrying `requires false` (for example `core::types::Never`).
+    // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
+    empty_data: [u32; MAX_EMPTY_DATA];
+    // Data declarations carrying `[erased]` (for example `core::memory::Region`).
+    erased_data: [u32; MAX_ERASED_DATA];
     selected_fields: FieldSelection;
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
     field_application_buckets: [u32; TYPE_HASH_BUCKETS];
-    field_application_count: u64;
-    field_application_indexed_count: u64;
-    field_application_epoch: u16;
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
     callable_contracts: [CallableContract; MAX_TYPED_SYMBOLS];
     selection_names: |symbols|::NamePool;
     selections: [BuildSelection; MAX_BUILD_SELECTIONS];
-    selection_count: u64;
-    selection_ids: [u32; MAX_EXPR_TYPES];
     projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     // Result lifetime binder and bitmask of parameters carrying that written lifetime.
     result_lifetime_deps: [ResultLifetimeDeps; MAX_TYPED_SYMBOLS];
     boundary_applications: [BoundaryApplication; MAX_TYPES];
     boundary_buckets: [u32; TYPE_HASH_BUCKETS];
-    boundary_count: u64;
-    boundary_indexed_count: u64;
-    boundary_epoch: u16;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     // Copies retain their own snapshot when the source binding changes.
@@ -905,50 +943,12 @@ public data TypedSyntaxSideTable {
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
     // Domain index argument parameter symbols (mirrors Rust `domain_index_param_symbols`).
     domain_index_param_owners: [DomainIndexParamSpan; MAX_DOMAIN_INDEX_OWNERS];
-    domain_index_param_owner_count: u64;
     domain_index_param_symbols: [u32; MAX_DOMAIN_INDEX_PARAMS];
-    domain_index_param_count: u64;
     access_policies: [AccessPolicySelection; MAX_TYPED_SYMBOLS];
     ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
-    fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
-    fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
-    // Includes late selections. The frozen Stage 02 expression stays unchanged.
-    membership_domains: [u32; MAX_EXPR_TYPES];
-    // A single subject expression can serve several membership facts.
-    fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
-    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    static_fields: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_ref_types: [u32; MAX_TYPE_REF_TYPES];
-    expr_types: [u32; MAX_EXPR_TYPES];
-    // member_binding.rs retains the selected declaration on each member
-    // occurrence. An instantiated receiver need not spell the field name.
-    member_fields: [u32; MAX_EXPR_TYPES];
-    // Destination of a record initializer, indexed by its value expression.
-    initializer_fields: [u32; MAX_EXPR_TYPES];
-    // Stage 03 selects a concrete symbol for each overloaded direct call.
-    call_targets: [u32; MAX_EXPR_TYPES];
-    // An application completed from value arguments belongs to this page.
-    inferred_calls: [u32; MAX_EXPR_TYPES];
-    // The resolved call identifies the default member and its receiver.
-    // This type supplies the trait arguments before method specialization.
-    default_trait_applications: [u32; MAX_EXPR_TYPES];
-    refusal: TypeRefusal;
     // Additive ZII-safe canonical Stage 03 side-tables.
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
-    expr_meaning_kinds: [u8; MAX_EXPR_TYPES];
-    expr_result_routes: [u8; MAX_EXPR_TYPES];
-    // Data declarations carrying `requires false` (for example `core::types::Never`).
-    // Mirrors source-rust Stage 03 `empty_data: Vec<TypeId>`.
-    empty_data: [u32; MAX_EMPTY_DATA];
-    empty_data_count: u64;
-    // Data declarations carrying `[erased]` (for example `core::memory::Region`).
-    erased_data: [u32; MAX_ERASED_DATA];
-    erased_data_count: u64;
-    metrics: TypedMetrics;
-    // Largest symbol prefix exposed during this use, including extensions.
-    symbol_limit: u64;
-    initialized: bool8;
 }
 
 public machine domain_arity_matches(

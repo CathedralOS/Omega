@@ -5114,8 +5114,7 @@ machine drain_worklist(
                 transition slot < tables.expressions.count && slot < MAX_EXPR_SYMS {
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                     true -> {
-                        let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
-                        match node {
+                        match tables.expressions.nodes[slot] {
                             |exprs|::ExpressionNode::Integer { value, digits, spelling_end } -> {},
                             |exprs|::ExpressionNode::Float { spelling } -> {},
                             |exprs|::ExpressionNode::String { byte_start, byte_end } -> {},
