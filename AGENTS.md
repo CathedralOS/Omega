@@ -178,7 +178,7 @@ Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period,
 | `bootstrap` | Cross-rung reconstruction, trust-chain edges, artifact provenance, `tests/bootstrap/`, and `tools/bootstrap/`. |
 | `psi` | Target-neutral source semantics and Psi publication in `source-rust/subsystems/compiler/source-to-psi/`, portable Psi in its sibling `psi/`, and Omega-written `source/subsystems/compiler/source_to_psi/`. |
 | `omega` | Native planning, representations and verification in `source-rust/subsystems/compiler/psi-to-code/`, or Omega-written `source/subsystems/compiler/alpha/`. |
-| `backend` | Native targets and ABIs under `psi-to-code/targets/`, and encoding, layout, objects and images in native stages 11–16. |
+| `backend` | Native targets and ABIs under `psi-to-code/targets/`, and encoding, layout, objects and images in native stages 03–04. |
 | `compiler` | The public compiler entry in `source-rust/subsystems/compiler/compiler.rs` and contracts spanning the two pipelines. |
 | `build` | Project planning, Build execution and settings in `source-rust/subsystems/compiler/build/`, and authored `build.omg` declarations. |
 | `packages` | Package acquisition, graphs, review and update in `source-rust/subsystems/package-manager/`. |

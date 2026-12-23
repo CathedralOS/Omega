@@ -8,11 +8,7 @@ pub const LEX_FILES: StageMeta = StageMeta::new("Psi 00", "SourceFiles", "TokenS
 pub const PARSE_FILES: StageMeta = StageMeta::new("Psi 01", "TokenStreams", "SyntaxTrees");
 pub const RESOLVE: StageMeta = StageMeta::new("Psi 02", "SyntaxTrees", "SymbolResolvedTrees");
 pub const TYPE: StageMeta = StageMeta::new("Psi 03", "SymbolResolvedTrees", "TypedTrees");
-pub const PREPARE: StageMeta = StageMeta::new(
-    "typed-source-preparation",
-    "TypedTrees",
-    "PreparedTypedTrees",
-);
+pub const PREPARE: StageMeta = StageMeta::new("Psi 04", "TypedTrees", "PreparedTypedTrees");
 pub const LOWER: StageMeta = StageMeta::new("Psi 05", "PreparedTypedTrees", "LoweredProgram");
 pub const CHECK: StageMeta = StageMeta::new("Psi 06", "LoweredProgram", "CheckedProgram");
 pub const ACCEPT: StageMeta = StageMeta::new(
@@ -31,7 +27,7 @@ pub const ADVISORIES: StageMeta =
     StageMeta::new("advisories", "AcceptedTerminalSource", "Diagnostics");
 /// Materialize the portable or invocation artifact from the accepted module.
 pub const PUBLISH: StageMeta = StageMeta::new(
-    "terminal-production/publication",
+    "Psi 07",
     "CheckedPublicationModule",
     "TerminalProgramProduct",
 );

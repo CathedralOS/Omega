@@ -13,7 +13,7 @@ const KIND_TOKENS: [u8; 6] = "tokens";
 const LABEL_PARSE: [u8; 35] = "Psi 01: TokenStreams -> SyntaxTrees";
 const LABEL_LOAD: [u8; 46] = "Source acquisition: SourcePaths -> SourceFiles";
 const LABEL_CHECKED_TARGET: [u8; 61] = "native preparation: PublishedTargetPrograms -> NativePrograms";
-const LABEL_PUBLISH: [u8; 83] = "terminal-production/publication: CheckedPublicationModule -> TerminalProgramProduct";
+const LABEL_PUBLISH: [u8; 58] = "Psi 07: CheckedPublicationModule -> TerminalProgramProduct";
 const LABEL_EMIT_TARGET: [u8; 42] = "Native/emit: NativeProgram -> EmittedImage";
 
 public data MeasurementsTestBufs {
