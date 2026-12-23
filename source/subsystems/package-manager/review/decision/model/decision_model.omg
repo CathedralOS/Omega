@@ -26,8 +26,6 @@ public const DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT: u8 = 7u8;
 public const DECISION_ERR_ALLOCATION_FAILED: u8 = 8u8;
 public const DECISION_ERR_INVALID_DISPOSITION: u8 = 9u8;
 
-public const MAX_DECISION_SUBJECTS: u64 = 32u64;
-
 public data PackagePolicyDecisionSubject [copy] {
     kind: u8;
     digest: [u8; 32];
@@ -45,14 +43,6 @@ public data PackagePolicyChangeSubjectSpec [copy] {
 
 public data PackagePolicySliceResolution [copy] {
     comparison: [u8; 32];
-    decisions_len: u64;
-    error: u8;
-    error_subject: PackagePolicyDecisionSubject;
-}
-
-public data PackagePolicyResolution [copy] {
-    comparison: [u8; 32];
-    decisions: [PackagePolicyDecision; 32];
     decisions_len: u64;
     error: u8;
     error_subject: PackagePolicyDecisionSubject;
@@ -819,32 +809,6 @@ public machine resolve_package_policy_decisions_into(
     }
 }
 
-public machine resolve_package_policy_decisions(
-    changes_fingerprint: [u8; 32],
-    subjects_in: @[PackagePolicyChangeSubjectSpec],
-    comparison: [u8; 32],
-    decisions_in: @[PackagePolicyDecision]
-) -> PackagePolicyResolution
-    reaches none {
-    mutable sorted_subjects: [PackagePolicyChangeSubjectSpec; 32];
-    mutable out_decisions: [PackagePolicyDecision; 32];
-    let slice_res: PackagePolicySliceResolution = resolve_package_policy_decisions_into(
-        changes_fingerprint,
-        subjects_in,
-        comparison,
-        decisions_in,
-        @mutable sorted_subjects[..],
-        @mutable out_decisions[..]
-    );
-    PackagePolicyResolution {
-        comparison: slice_res.comparison,
-        decisions: out_decisions,
-        decisions_len: slice_res.decisions_len,
-        error: slice_res.error,
-        error_subject: slice_res.error_subject
-    }
-}
-
 public machine all_decisions_accepted(
     error: u8,
     decisions: @[PackagePolicyDecision],
@@ -874,11 +838,4 @@ public machine all_decisions_accepted(
             _ -> true
         }
     }
-}
-
-public machine all_required_changes_accepted(
-    res: @PackagePolicyResolution
-) -> bool8
-    reaches none {
-    all_decisions_accepted(res.error, @res.decisions[..], res.decisions_len)
 }
