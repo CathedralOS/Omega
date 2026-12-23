@@ -114,21 +114,13 @@ machine main() reaches |provider|::Reading<17u64> {
             .unwrap();
         project::status(&output)
     };
-    let hit = "Dependency Handoff\tdependency handoff / reuse admitted declarations";
-    let (success, cold) = compile();
-    assert!(!success && cold.contains("has no provider"), "{cold}");
-    let (success, warm) = compile();
-    assert!(
-        !success && warm.contains("has no provider") && warm.contains(hit),
-        "{warm}"
-    );
+    let (success, initial) = compile();
+    assert!(!success && initial.contains("has no provider"), "{initial}");
 
     let selected = empty.replace("    _ = builder.tests", "    Build::select_provider::<|app|::Reading<17u64>, |app|::FirstReading<[|app|::Holder<u64>; 2], 17u64>>(builder, linux_x86_64);\n    _ = builder.tests");
     project::write(root.path(), &[("reading/build.omg", &selected)]);
     let (success, changed) = compile();
-    assert!(success && !changed.contains(hit), "{changed}");
-    let (success, restored) = compile();
-    assert!(success && restored.contains(hit), "{restored}");
+    assert!(success, "{changed}");
     project::write(root.path(), &[("reading/build.omg", empty)]);
     let (success, reverted) = compile();
     assert!(

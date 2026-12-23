@@ -196,6 +196,17 @@ impl ImportQueue {
         self.register(Cow::Borrowed(path), scope, true);
     }
 
+    pub fn pending_product_paths(&self) -> Vec<PathBuf> {
+        self.pending
+            .iter()
+            .filter_map(|&index| {
+                let source = &self.sources[index];
+                (!source.supplied && source.scope == DependencyScope::Product)
+                    .then(|| source.path.clone())
+            })
+            .collect()
+    }
+
     pub fn take_frontier(&mut self) -> Option<Vec<(PathBuf, DependencyScope)>> {
         let mut frontier = Vec::with_capacity(self.pending.len());
         for index in self.pending.drain(..) {

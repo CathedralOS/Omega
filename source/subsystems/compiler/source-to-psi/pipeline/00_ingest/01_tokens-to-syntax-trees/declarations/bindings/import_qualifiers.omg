@@ -231,7 +231,8 @@ machine append_matches(
             let slot: u64 = output.used;
             transition {
                 start >= end || end > source.length -> false,
-                !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, items, members, rows, output, index + 1),
+                end - start != alias.length || alias.length == 0u64 || source[start] != alias[0u64] || !|keywords|::lexeme_equals(@source[start..end], alias) ->
+                    append_matches(source, alias, items, members, rows, output, index + 1),
                 slot >= output.rows.length -> false,
                 _ -> {
                     let reflect: bool8 = match row.role {

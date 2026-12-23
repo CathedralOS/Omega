@@ -1,0 +1,4 @@
+machine count(n: u64) -> u8 terminates by (n, 2u64, 0u64) {
+    transition n > 0 { true -> count(n), _ -> 42 }
+}
+machine main() -> u8 { count(3) }

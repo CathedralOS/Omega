@@ -1320,15 +1320,20 @@ impl HandoffSources<'_> {
             uncompleted_dependencies: Vec<usize>,
         }
 
-        enum WaveOutcome<'batch> {
+        enum WaveOutcome {
             Stored {
                 package: semantic_vocabulary::PackageKeyIdentity,
                 purpose: DependencyPurpose,
                 deployment: target::TargetProfile,
                 handoff: PackageBuildHandoff,
             },
-            Opened {
-                job: OpenHandoff<'batch>,
+            Completed {
+                package: semantic_vocabulary::PackageKeyIdentity,
+                purpose: DependencyPurpose,
+                deployment: target::TargetProfile,
+                handoff_timings: artifacts::compile_timings::CompileTimings,
+                product_timings: Option<artifacts::compile_timings::CompileTimings>,
+                recheck: Option<project_build::OwedBuildRecheck>,
                 result: Result<PackageBuildHandoff, CompileFailure>,
             },
             Failure(HandoffFailure),
@@ -1467,12 +1472,12 @@ impl HandoffSources<'_> {
                 Completed(&'a PackageBuildHandoff),
             }
 
-            struct DagState<'batch> {
+            struct DagState {
                 ready: Vec<usize>,
                 active: usize,
                 remaining_deps: Vec<usize>,
                 handoffs: Vec<Option<std::sync::Arc<PackageBuildHandoff>>>,
-                outcomes: Vec<Option<WaveOutcome<'batch>>>,
+                outcomes: Vec<Option<WaveOutcome>>,
             }
 
             struct DagContext<'a, 'batch> {
@@ -1484,12 +1489,12 @@ impl HandoffSources<'_> {
                 critical_work: &'a [u64],
                 critical_depth: &'a [u32],
                 max_concurrency: usize,
-                state: std::sync::Mutex<DagState<'batch>>,
+                state: std::sync::Mutex<DagState>,
             }
 
             fn pop_next_ready<'a, 'batch>(
                 context: &'a DagContext<'a, 'batch>,
-                guard: &mut DagState<'batch>,
+                guard: &mut DagState,
             ) -> Option<(usize, Option<Vec<DependencyBundleRef<'a>>>)> {
                 if guard.ready.is_empty() || guard.active >= context.max_concurrency {
                     return None;
@@ -1549,10 +1554,7 @@ impl HandoffSources<'_> {
                 context: &'a DagContext<'a, 'batch>,
                 node_index: usize,
                 bundle_refs: Option<Vec<DependencyBundleRef<'a>>>,
-            ) -> (
-                Option<std::sync::Arc<PackageBuildHandoff>>,
-                WaveOutcome<'batch>,
-            ) {
+            ) -> (Option<std::sync::Arc<PackageBuildHandoff>>, WaveOutcome) {
                 let node = &context.nodes[node_index];
                 let Some(bundle_refs) = bundle_refs else {
                     return (
@@ -1630,7 +1632,30 @@ impl HandoffSources<'_> {
                                     .as_ref()
                                     .ok()
                                     .map(|handoff| std::sync::Arc::new(handoff.clone()));
-                                (ok_bundle, WaveOutcome::Opened { job, result })
+                                // Release and drop non-supplier `PlannedProduct` on the worker
+                                // thread so teardown scales across workers instead of blocking
+                                // serial post-order commit.
+                                let (product_timings, recheck) = match job.product.take() {
+                                    Some(product) => {
+                                        let (mut opened, recheck) = product.release_for_check();
+                                        let measured = opened.take_timings();
+                                        drop(opened);
+                                        (Some(measured), recheck)
+                                    }
+                                    None => (None, None),
+                                };
+                                (
+                                    ok_bundle,
+                                    WaveOutcome::Completed {
+                                        package: job.package,
+                                        purpose: job.purpose,
+                                        deployment: job.deployment,
+                                        handoff_timings: job.timings,
+                                        product_timings,
+                                        recheck,
+                                        result,
+                                    },
+                                )
                             }
                         }
                     }
@@ -1641,7 +1666,7 @@ impl HandoffSources<'_> {
                 context: &'a DagContext<'a, 'batch>,
                 node_index: usize,
                 produced_handoff: Option<std::sync::Arc<PackageBuildHandoff>>,
-                outcome: WaveOutcome<'batch>,
+                outcome: WaveOutcome,
             ) -> Vec<(usize, Option<Vec<DependencyBundleRef<'a>>>)> {
                 let mut guard = context.state.lock().expect("handoff DAG lock poisoned");
                 guard.active -= 1;
@@ -1764,8 +1789,34 @@ impl HandoffSources<'_> {
                     } => {
                         products.record_completed(package, purpose, deployment, handoff);
                     }
-                    WaveOutcome::Opened { job, result } => {
-                        job.commit(result, products)?;
+                    WaveOutcome::Completed {
+                        package,
+                        purpose,
+                        deployment,
+                        handoff_timings,
+                        product_timings,
+                        recheck,
+                        result,
+                    } => {
+                        products.extend_handoff_timings(&handoff_timings);
+                        let Some(product_timings) = product_timings else {
+                            return Err(result
+                                .expect_err("missing opened product implies opening failed")
+                                .into());
+                        };
+                        if product_timings.is_enabled() {
+                            products
+                                .timings
+                                .get_or_insert_with(
+                                    artifacts::compile_timings::CompileTimings::enabled,
+                                )
+                                .extend(&product_timings);
+                        }
+                        products
+                            .pending
+                            .extend(recheck.map(PendingDependency::Recheck));
+                        let handoff = result?;
+                        products.record_completed(package, purpose, deployment, handoff);
                     }
                     WaveOutcome::Failure(failure) => return Err(failure),
                 }

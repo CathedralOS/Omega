@@ -125,7 +125,7 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.type_domain_count = 0;
     self.deferred_expr_mark.active = 0;
     self.deferred_impl_mark.active = 0;
-    self.termination_tuple_first = -1;
+    self.termination_tuple_tail = -1;
 }
 
 machine OmegaParser::reset_stream_totals(@mutable self) {
@@ -3633,7 +3633,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             first_member;
         self.machine_clauses[self.machine_clause_count].member_count = 2;
         self.machine_clauses[self.machine_clause_count].subject_expression = -1;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression = -1;
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = -1;
         self.machine_clauses[self.machine_clause_count].trait_type =
             self.satisfies_trait_type;
         self.machine_clauses[self.machine_clause_count].first_view_member = 0;
@@ -3976,8 +3976,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             self.scan.token_start;
         self.machine_clauses[self.machine_clause_count].by_keyword.end =
             self.scan.token_end;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression = -1;
-        self.termination_tuple_first = -1;
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = -1;
+        self.termination_tuple_tail = -1;
         self.requirement_owner = OmegaRequirementOwner::TerminationSubject;
         self.expression_consumer = OmegaExpressionConsumer::Requirement;
         self.expression_frame_value_count = 0;
@@ -3990,28 +3990,63 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine publish_termination_subject() {
-        transition self.termination_tuple_first >= 0 {
-            true -> publish_termination_tuple_second()
-            _ -> publish_termination_first_or_single()
-        }
-    }
-
-    machine publish_termination_first_or_single() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> publish_termination_punct_check()
-            _ -> publish_termination_single()
+            OmegaTokenKind::Punctuation -> termination_delimiter()
+            _ -> single_rank_only()
         }
     }
-
-    machine publish_termination_punct_check() {
+    machine termination_delimiter() {
         transition self.scan.punctuation {
-            OmegaPunctuationKind::Comma -> begin_termination_tuple_second()
-            _ -> publish_termination_single()
+            OmegaPunctuationKind::Comma -> append_rank_argument(0)
+            OmegaPunctuationKind::RightParen -> close_rank_tuple()
+            _ -> single_rank_only()
         }
     }
-
-    machine begin_termination_tuple_second() {
-        self.termination_tuple_first = self.expression_result;
+    machine single_rank_only() {
+        transition self.termination_tuple_tail < 0 {
+            true -> publish_termination_single()
+            _ -> incomplete_root()
+        }
+    }
+    machine close_rank_tuple() {
+        transition self.termination_tuple_tail >= 0 {
+            true -> append_rank_argument(1)
+            _ -> incomplete_root()
+        }
+    }
+    // Nested calls may allocate arguments between two components.
+    // Link only the finished roots, in their written order.
+    machine append_rank_argument(last: i32) {
+        transition self.pending_argument_count < 16384 {
+            true -> link_rank_argument(last, self.pending_argument_count)
+            _ -> resource_failure(OmegaParserResource::Expressions, 16384, self.pending_argument_count + 1)
+        }
+    }
+    machine link_rank_argument(last: i32, slot: i32) {
+        transition self.termination_tuple_tail < 0 {
+            true -> first_rank_argument(last, slot)
+            _ -> next_rank_argument(last, slot)
+        }
+    }
+    machine first_rank_argument(last: i32, slot: i32) {
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = slot;
+        transition true { true -> finish_rank_argument(last, slot) }
+    }
+    machine next_rank_argument(last: i32, slot: i32) {
+        self.pending_argument_next[self.termination_tuple_tail] = slot;
+        transition true { true -> finish_rank_argument(last, slot) }
+    }
+    machine finish_rank_argument(last: i32, slot: i32) {
+        self.pending_argument_values[slot] = self.expression_result;
+        self.pending_argument_next[slot] = -1;
+        self.pending_argument_count = slot + 1;
+        self.termination_tuple_tail = slot;
+        transition last {
+            1 -> publish_termination_tuple_commit()
+            _ -> read_rank_argument()
+        }
+    }
+    machine read_rank_argument() {
         self.expression_frame_value_count = 0;
         self.expression_frame_operator_count = 0;
         self.expression_group_count = 0;
@@ -4027,20 +4062,6 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
 
-    machine publish_termination_tuple_second() {
-        transition self.scan.token_kind {
-            OmegaTokenKind::Punctuation -> publish_termination_tuple_close_punct()
-            _ -> incomplete_root()
-        }
-    }
-
-    machine publish_termination_tuple_close_punct() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::RightParen -> publish_termination_tuple_commit()
-            _ -> incomplete_root()
-        }
-    }
-
     machine publish_termination_tuple_commit() {
         transition self.deferred_expr_mark.active {
             1 -> discard_termination_tuple_subject()
@@ -4051,8 +4072,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine discard_termination_tuple_subject() {
         self.restore_deferred_expression_mark();
         self.machine_clauses[self.machine_clause_count].subject_expression = -1;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression = -1;
-        self.termination_tuple_first = -1;
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = -1;
+        self.termination_tuple_tail = -1;
         self.machine_clause_first_member = self.member_count;
         self.machine_clause_subject_member_count = 0;
         self.cursor = self.scan.next_cursor;
@@ -4060,11 +4081,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_termination_tuple_subject() {
-        self.machine_clauses[self.machine_clause_count].subject_expression =
-            self.termination_tuple_first;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression =
-            self.expression_result;
-        self.termination_tuple_first = -1;
+        self.machine_clauses[self.machine_clause_count].subject_expression = -1;
+        self.termination_tuple_tail = -1;
         self.machine_clause_first_member = self.member_count;
         self.machine_clause_subject_member_count = 0;
         self.cursor = self.scan.next_cursor;
@@ -4074,8 +4092,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine discard_termination_subject() {
         self.restore_deferred_expression_mark();
         self.machine_clauses[self.machine_clause_count].subject_expression = -1;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression = -1;
-        self.termination_tuple_first = -1;
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = -1;
+        self.termination_tuple_tail = -1;
         self.machine_clause_first_member = self.member_count;
         self.machine_clause_subject_member_count = 0;
         transition true { true -> termination_subject_tail_token() }
@@ -4084,7 +4102,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine retain_termination_subject() {
         self.machine_clauses[self.machine_clause_count].subject_expression =
             self.expression_result;
-        self.machine_clauses[self.machine_clause_count].second_subject_expression = -1;
+        self.machine_clauses[self.machine_clause_count].first_rank_argument = -1;
         self.machine_clause_first_member = self.member_count;
         self.machine_clause_subject_member_count = 0;
         transition self.expressions[self.expression_result].kind {
@@ -6011,7 +6029,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine finish_termination_tuple_comma_check() {
-        transition (self.termination_tuple_first < 0) &&
+        transition (self.termination_tuple_tail < 0) &&
             (self.expression_group_value_bases[0] == 0) &&
             (self.expression_group_operator_bases[0] == 0) &&
             (self.expression_group_prefix_bases[0] == 0) {
@@ -6047,7 +6065,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
     machine finish_requirement_comma() {
         transition self.requirement_owner {
-            OmegaRequirementOwner::TerminationSubject -> incomplete_root()
+            OmegaRequirementOwner::TerminationSubject -> finish_rank_argument_expression()
             _ -> finish_framed_expression()
         }
     }
@@ -6063,18 +6081,18 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition self.expression_consumer {
             OmegaExpressionConsumer::CallArgument -> finish_framed_expression()
             OmegaExpressionConsumer::TransitionHead -> finish_tuple_match_second_subject()
-            OmegaExpressionConsumer::Requirement -> finish_termination_tuple_second_owner()
+            OmegaExpressionConsumer::Requirement -> finish_termination_tuple_owner()
             _ -> incomplete_root()
         }
     }
-    machine finish_termination_tuple_second_owner() {
+    machine finish_termination_tuple_owner() {
         transition self.requirement_owner {
-            OmegaRequirementOwner::TerminationSubject -> finish_termination_tuple_second_check()
+            OmegaRequirementOwner::TerminationSubject -> finish_rank_argument_expression()
             _ -> incomplete_root()
         }
     }
-    machine finish_termination_tuple_second_check() {
-        transition self.termination_tuple_first >= 0 {
+    machine finish_rank_argument_expression() {
+        transition self.termination_tuple_tail >= 0 {
             true -> finish_framed_expression()
             _ -> incomplete_root()
         }
@@ -18947,7 +18965,7 @@ machine OmegaParser::is_machine_clause_boundary(@mutable self, source: @[u8]) ->
 
 machine OmegaParser::clear_effect_detail(@mutable self, index: i32) {
     self.machine_clauses[index].subject_expression = -1;
-    self.machine_clauses[index].second_subject_expression = -1;
+    self.machine_clauses[index].first_rank_argument = -1;
     self.machine_clauses[index].trait_type = -1;
     self.machine_clauses[index].first_view_member = 0;
     self.machine_clauses[index].view_member_count = 0;

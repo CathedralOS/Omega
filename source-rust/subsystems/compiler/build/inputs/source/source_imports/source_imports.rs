@@ -118,6 +118,14 @@ pub(crate) fn discover_imports(
     Ok(imports)
 }
 
+pub(crate) fn resolve_captured_relative_file(
+    root: &std::path::Path,
+    relative: &std::path::Path,
+    filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
+) -> Result<Option<PathBuf>, Vec<Diagnostic>> {
+    files::captured_file(root, relative, filesystem)
+}
+
 pub(crate) fn discover_package_imports(
     parsed: &ParsedSourceBatch,
     packages: &PackageCompilationInputs,
@@ -125,38 +133,72 @@ pub(crate) fn discover_package_imports(
     storage: &mut SourceStorage,
 ) -> Result<(Vec<(PathBuf, DependencyScope)>, Vec<PendingPackageImport>), Vec<Diagnostic>> {
     storage.capture_imported_build_library(parsed)?;
+    let batch = parsed.sources.span_or_empty(parsed.batch);
     let core_files = storage.core_files.as_deref();
     let build_library_files = storage.build_library_files.as_deref();
-    let retained = &mut storage.resolved_imports;
     let contract_custody = &storage.installed_roots;
     let filesystem = &storage.filesystem;
-    let mut imports = Vec::new();
-    let mut requests = Vec::new();
-    for parsed_source in parsed.sources.span_or_empty(parsed.batch) {
+    let sources = &storage.sources;
+    let discover_one = |parsed_source: &source_compiler::ParsedSourceSummary| {
         let requester = packages.package_for_source(&parsed_source.path);
-        let purpose = source_import_scope(packages, parsed_source.scope, &parsed_source.path);
+        let requested = match parsed_source.scope {
+            DependencyScope::Product => crate::build_declarations::DependencyPurpose::Product,
+            DependencyScope::Build => crate::build_declarations::DependencyPurpose::Build,
+        };
+        let purpose = requester.map_or(
+            crate::build_declarations::DependencyPurpose::Product,
+            |owner| packages.declaration_selection_purpose(owner, requested),
+        );
         let contract_root = contract_custody.root_for(&parsed_source.path);
+        let mut local_imports = Vec::with_capacity(parsed_source.imports.len());
+        let mut local_retained = Vec::with_capacity(parsed_source.imports.len());
+        let mut local_requests = Vec::new();
         for import in &parsed_source.imports {
             let file = FileImport::from(parsed_source, import)
                 .with_core_files(core_files)
                 .with_build_library_files(build_library_files);
             match file.reconciled(packages, requester, purpose, contract_root, filesystem)? {
                 FileSelection::Selected(resolved) => {
-                    imports.push((resolved.path.clone(), parsed_source.scope));
-                    retained.push(resolved);
+                    local_imports.push((resolved.path.clone(), parsed_source.scope));
+                    local_retained.push(resolved);
                 }
                 FileSelection::Package(pending) => collect_package_import(
                     pending,
                     phase,
                     packages,
-                    &storage.sources,
-                    &mut imports,
-                    retained,
-                    &mut requests,
+                    sources,
+                    &mut local_imports,
+                    &mut local_retained,
+                    &mut local_requests,
                 )?,
                 FileSelection::Unbound => {}
             }
         }
+        Ok::<_, Vec<Diagnostic>>((local_imports, local_retained, local_requests))
+    };
+
+    if batch.len() >= 16 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        let per_source: Vec<_> = batch.par_iter().map(discover_one).collect();
+        let mut imports = Vec::new();
+        let mut requests = Vec::new();
+        for outcome in per_source {
+            let (mut local_imports, mut local_retained, mut local_requests) = outcome?;
+            imports.append(&mut local_imports);
+            storage.resolved_imports.append(&mut local_retained);
+            requests.append(&mut local_requests);
+        }
+        return Ok((imports, requests));
+    }
+
+    let mut imports = Vec::new();
+    let mut requests = Vec::new();
+    for parsed_source in batch {
+        let (mut local_imports, mut local_retained, mut local_requests) =
+            discover_one(parsed_source)?;
+        imports.append(&mut local_imports);
+        storage.resolved_imports.append(&mut local_retained);
+        requests.append(&mut local_requests);
     }
     Ok((imports, requests))
 }

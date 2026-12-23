@@ -805,8 +805,8 @@ data OmegaExternalBindingKind {
 // and retains each authored component separately. Reaches owns one or more
 // source-ordered service identifiers. Invokes owns one synchronous-entry name
 // per authored row. An unguarded crash clause owns its
-// single Trap or Abort cause. Terminates owns one path-shaped
-// subject in first_member/member_count and an optional ranking-view path in
+// single Trap or Abort cause. Terminates owns a path, an expression, or
+// an ordered tuple of expressions, with an optional ranking-view path in
 // first_view_member/view_member_count; it is a private witness, not the bare
 // public termination guarantee. EventualTermination retains that bare keyword
 // on a bodyless boundary requirement. All forms reuse the path-member arena and
@@ -826,7 +826,8 @@ data OmegaMachineClauseSyntax {
     first_member: i32;
     member_count: i32;
     subject_expression: i32;
-    second_subject_expression: i32;
+    // Tuple members share the ordered pending-argument links.
+    first_rank_argument: i32;
     trait_type: i32;
     first_view_member: i32;
     view_member_count: i32;
@@ -2090,7 +2091,7 @@ data OmegaParser {
     struct_field_value_end: i32;
     transition_has_subject: i32;
     transition_subject_expression: i32;
-    termination_tuple_first: i32;
+    termination_tuple_tail: i32;
     transition_guard: OmegaPatternSyntax;
     transition_saved_guard: OmegaPatternSyntax;
     transition_guard_condition: i32;

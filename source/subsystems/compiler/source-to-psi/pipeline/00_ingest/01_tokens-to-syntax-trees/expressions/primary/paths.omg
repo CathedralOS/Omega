@@ -61,6 +61,64 @@ public machine parse_path_handle_span(
     table: @mutable |values|::ExpressionTable,
     requested: PathSpelling
 ) -> PathResult {
+    // Contiguous 5-token fast path for `|alias|::item` (not followed by `::`),
+    // avoiding checkpoint/rewind and recursive member dispatch on the hottest path form.
+    let start_pos: u64 = start.pos;
+    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= stream.kinds.length && stream.kinds[start_pos] == |input|::PUNCT_PIPE
+            && stream.kinds[start_pos + 1u64] == |tokens|::KIND_IDENTIFIER && stream.kinds[start_pos + 2u64] == |input|::PUNCT_PIPE && stream.kinds[start_pos + 3u64] == SEPARATOR
+            && |tokens|::compact_is_identifier_for_parser(stream.kinds[start_pos + 4u64]) && !(requested in PathSpelling::Head) && !(requested in PathSpelling::StaticArgument) {
+        true -> {
+            mutable item_cursor: |input|::ParserCursor = start;
+            item_cursor.pos = start_pos + 4u64;
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, item_cursor);
+            transition |input|::cursor_code(stream, rest) != SEPARATOR {
+                false -> parse_path_handle_span_general(source, stream, start, generation, table, requested),
+                true -> {
+                    let qual_slot: u64 = table.qualifier_count;
+                    let path_slot: u32 = table.path_count;
+                    transition qual_slot < table.qualifiers.length && path_slot < 4294967295u32 && (path_slot as u64) < table.path_members.length {
+                        false -> PathResult::Full,
+                        true -> {
+                            let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos);
+                            let alias_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 1u64);
+                            let item_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos + 4u64);
+                            table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
+                                offset: pipe_span.start as u64,
+                                alias: |rel|::SyntaxSpan { start: alias_span.start as u64, end: alias_span.end as u64 }
+                            };
+                            table.qualifier_count = qual_slot + 1u64;
+                            let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                                source_id: start.source_id as u64,
+                                span: |rel|::SyntaxSpan { start: pipe_span.start as u64, end: item_span.end as u64 }
+                            };
+                            let part: |ids|::Identifier = |ids|::ident_source_backed(generation, full_loc);
+                            table.path_members[path_slot as u64] = part;
+                            table.path_count = path_slot + 1u32;
+                            PathResult::Parsed {
+                                name: part,
+                                members: |rel|::PageHandleSpan {
+                                    start: |rel|::PageHandle { arena_index: path_slot + 1u32, generation: generation },
+                                    count: 1u32
+                                },
+                                rest: rest
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> parse_path_handle_span_general(source, stream, start, generation, table, requested)
+    }
+}
+
+machine parse_path_handle_span_general(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    requested: PathSpelling
+) -> PathResult {
     let saved: PathCheckpoint = checkpoint(table);
     let result: PathResult = match head_start(stream, start, generation, table) {
         Head::Full -> PathResult::Full,
@@ -125,6 +183,40 @@ public data FieldSite [copy] {
 }
 
 public machine field_name(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    start: |input|::ParserCursor,
+    generation: u32,
+    site: FieldSite,
+    table: @mutable |values|::ExpressionTable
+) -> FieldName {
+    // Fast path for plain unqualified field/member names (`foo.bar`, `S { x: 1 }`).
+    let first_code: u8 = |input|::cursor_code(stream, start);
+    transition |tokens|::compact_is_identifier_for_parser(first_code) {
+        true -> {
+            let after_head: |input|::ParserCursor = |input|::cursor_advance(stream, start);
+            transition |input|::cursor_code(stream, after_head) != SEPARATOR {
+                true -> {
+                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start.pos);
+                    let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                        source_id: start.source_id as u64,
+                        span: |rel|::SyntaxSpan { start: token_span.start as u64, end: token_span.end as u64 }
+                    };
+                    FieldName::Parsed {
+                        alias: |rel|::SyntaxSpan { .. },
+                        qualifier: |ids|::ident_missing(),
+                        name: |ids|::ident_source_backed(generation, location),
+                        rest: after_head
+                    }
+                },
+                false -> field_name_qualified(source, stream, start, generation, site, table)
+            }
+        },
+        false -> field_name_qualified(source, stream, start, generation, site, table)
+    }
+}
+
+machine field_name_qualified(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     start: |input|::ParserCursor,

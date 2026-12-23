@@ -344,7 +344,365 @@ fn owner_inventory_at<'a>(
         .expect("owner inventory was retained"))
 }
 
-fn build_combined_excluded(excluded_paths: &[PathBuf], build_files: &[PathBuf]) -> Vec<PathBuf> {
+pub(super) fn fast_operator_family_lookup(
+    entries: &[crate::source_assembly::SharedLogicalInventoryRecord],
+    root: &Path,
+    mount_root: &Path,
+    tree: &Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+    combined_excluded: &[PathBuf],
+    source: &Path,
+    selected_build: bool,
+) -> Option<Option<Vec<PathBuf>>> {
+    let start = entries.partition_point(|entry| entry.root.as_path() < root);
+    entries[start..]
+        .iter()
+        .take_while(|entry| entry.root == root)
+        .find(|entry| {
+            entry.mount_root == mount_root
+                && (Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
+        })
+        .and_then(|entry| {
+            if !can_filter_base_inventory(root, &entry.boundaries, combined_excluded) {
+                return None;
+            }
+            let contains = !excluded_by(combined_excluded, source)
+                && lookup_sorted_by(&entry.by_path, |&unit| {
+                    entry.units[unit as usize].path.as_path().cmp(source)
+                })
+                .is_some();
+            if !selected_build && !contains {
+                return Some(None);
+            }
+            if entry.operator_family_indices.is_empty() {
+                return Some(Some(Vec::new()));
+            }
+            let paths = entry
+                .operator_family_indices
+                .iter()
+                .filter_map(|&unit_index| {
+                    let path = &entry.units[unit_index as usize].path;
+                    (!excluded_by(combined_excluded, path)).then(|| path.clone())
+                })
+                .collect();
+            Some(Some(paths))
+        })
+}
+
+pub(super) struct PendingSharedInventory {
+    pub(super) root: PathBuf,
+    pub(super) mount_root: PathBuf,
+    pub(super) tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+}
+
+/// Populate `shared` base inventories for multiple independent package roots in
+/// one batched pass: file enumeration and operator-family byte scanning run in
+/// parallel across workers, while `build.omg` boundary probes and operator-family
+/// candidate parses are batched into single `catalogue.parsed_units` calls.
+pub(super) fn prepopulate_shared_inventories_batch(
+    pending: Vec<PendingSharedInventory>,
+    shared: &crate::source_assembly::SharedLogicalInventories,
+    catalogue: &mut CompilationSources,
+) {
+    use worker_budget::prelude::*;
+    if pending.is_empty() {
+        return;
+    }
+    let core_root = super::bundled_core_root().ok();
+    let origin_for = |root: &Path, path: &Path| {
+        if let Some(core) = core_root.as_deref().filter(|core| *core == root) {
+            super::frontier::core_source_origin(core, path)
+        } else {
+            source_admission::SourceOrigin::User
+        }
+    };
+
+    struct PreparedRoot {
+        root: PathBuf,
+        mount_root: PathBuf,
+        tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+        base_filesystem: SourceFileSystem,
+        paths: Vec<PathBuf>,
+        depth_entries: Vec<(usize, PathBuf)>,
+        boundaries: Vec<PathBuf>,
+        ordinary_parsed: Vec<(PathBuf, Arc<RetainedSourceParse>)>,
+    }
+
+    let prepare_root = |item: PendingSharedInventory| -> Option<PreparedRoot> {
+        let base_filesystem = SourceFileSystem::from_captures(vec![(
+            item.mount_root.clone(),
+            Arc::clone(&item.tree),
+        )])
+        .ok()?;
+        let inventory = base_filesystem.captured_files(&item.root).ok()?;
+        let paths: Vec<PathBuf> = inventory
+            .into_iter()
+            .filter(|path| {
+                matches!(
+                    path.extension().and_then(|extension| extension.to_str()),
+                    Some("omg")
+                )
+            })
+            .collect();
+        let mut depth_entries: Vec<(usize, PathBuf)> = paths
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name == crate::build_declarations::BUILD_FILE_NAME)
+            })
+            .map(|path| (path.components().count(), path.clone()))
+            .collect();
+        depth_entries.sort_unstable_by_key(|(depth, _)| *depth);
+        Some(PreparedRoot {
+            root: item.root,
+            mount_root: item.mount_root,
+            tree: item.tree,
+            base_filesystem,
+            paths,
+            depth_entries,
+            boundaries: Vec::new(),
+            ordinary_parsed: Vec::new(),
+        })
+    };
+
+    let mut prepared: Vec<PreparedRoot> =
+        if pending.len() >= 2 && worker_budget::current_workers() > 1 {
+            pending.into_par_iter().filter_map(prepare_root).collect()
+        } else {
+            pending.into_iter().filter_map(prepare_root).collect()
+        };
+    if prepared.is_empty() {
+        return;
+    }
+
+    // Probe `build.omg` entries shallowest-first across all roots in shared depth batches.
+    let mut entry_cursors = vec![0usize; prepared.len()];
+    loop {
+        let mut min_depth: Option<usize> = None;
+        for (root_index, state) in prepared.iter().enumerate() {
+            if let Some(&(depth, _)) = state.depth_entries.get(entry_cursors[root_index]) {
+                min_depth = Some(min_depth.map_or(depth, |current| current.min(depth)));
+            }
+        }
+        let Some(target_depth) = min_depth else {
+            break;
+        };
+        let mut depth_sources: Vec<LoadedSource> = Vec::new();
+        let mut depth_targets: Vec<(usize, PathBuf)> = Vec::new();
+        let mut failed_roots: Vec<usize> = Vec::new();
+        for (root_index, state) in prepared.iter().enumerate() {
+            let mut cursor = entry_cursors[root_index];
+            while cursor < state.depth_entries.len()
+                && state.depth_entries[cursor].0 == target_depth
+            {
+                let path = &state.depth_entries[cursor].1;
+                cursor += 1;
+                if excluded_by(&state.boundaries, path) {
+                    continue;
+                }
+                match state.base_filesystem.read_to_string(path) {
+                    Ok(source) => {
+                        depth_sources.push(LoadedSource {
+                            path: path.clone(),
+                            source,
+                            origin: Some(origin_for(&state.root, path)),
+                            scope: DependencyScope::Product,
+                            ..Default::default()
+                        });
+                        depth_targets.push((root_index, path.clone()));
+                    }
+                    Err(_) => {
+                        failed_roots.push(root_index);
+                        break;
+                    }
+                }
+            }
+            entry_cursors[root_index] = cursor;
+        }
+        if !failed_roots.is_empty() {
+            // Leave failed roots for the canonical path to diagnose deterministically.
+            return;
+        }
+        if depth_sources.is_empty() {
+            continue;
+        }
+        let Ok(parsed_batch) =
+            catalogue.parsed_units(&depth_sources, &mut CompileTimings::default())
+        else {
+            return;
+        };
+        if parsed_batch.len() != depth_targets.len() {
+            return;
+        }
+        for ((root_index, path), unit) in depth_targets.into_iter().zip(parsed_batch) {
+            let state = &mut prepared[root_index];
+            if unit.free_machines("build").next().is_some() {
+                let boundary = path
+                    .parent()
+                    .filter(|parent| *parent != state.root.as_path())
+                    .unwrap_or(path.as_path());
+                let slot = state
+                    .boundaries
+                    .partition_point(|existing| existing.as_path() < boundary);
+                state.boundaries.insert(slot, boundary.to_owned());
+            } else {
+                state.ordinary_parsed.push((path, unit));
+            }
+        }
+    }
+
+    // Filter excluded subpackage boundaries and scan remaining `.omg` files for
+    // operator-family declarations in parallel across all roots.
+    struct ScannedRoot {
+        root: PathBuf,
+        mount_root: PathBuf,
+        tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
+        boundaries: Vec<PathBuf>,
+        paths: Vec<PathBuf>,
+        retained_by_index: Vec<Option<Arc<RetainedSourceParse>>>,
+        candidates: Vec<(usize, LoadedSource)>,
+    }
+
+    let scan_root = |mut state: PreparedRoot| -> Option<ScannedRoot> {
+        state
+            .paths
+            .retain(|path| !excluded_by(&state.boundaries, path));
+        state
+            .ordinary_parsed
+            .sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        let mut retained_by_index: Vec<Option<Arc<RetainedSourceParse>>> =
+            vec![None; state.paths.len()];
+        let mut candidates = Vec::new();
+        for (unit_index, path) in state.paths.iter().enumerate() {
+            if let Ok(ordinary_index) = state
+                .ordinary_parsed
+                .binary_search_by(|(existing, _)| existing.cmp(path))
+            {
+                retained_by_index[unit_index] =
+                    Some(Arc::clone(&state.ordinary_parsed[ordinary_index].1));
+                continue;
+            }
+            let source = state.base_filesystem.read_to_string(path).ok()?;
+            if might_declare_operator_family(&source) {
+                candidates.push((
+                    unit_index,
+                    LoadedSource {
+                        path: path.clone(),
+                        source,
+                        origin: Some(origin_for(&state.root, path)),
+                        scope: DependencyScope::Product,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        Some(ScannedRoot {
+            root: state.root,
+            mount_root: state.mount_root,
+            tree: state.tree,
+            boundaries: state.boundaries,
+            paths: state.paths,
+            retained_by_index,
+            candidates,
+        })
+    };
+
+    let mut scanned: Vec<ScannedRoot> =
+        if prepared.len() >= 2 && worker_budget::current_workers() > 1 {
+            prepared.into_par_iter().filter_map(scan_root).collect()
+        } else {
+            prepared.into_iter().filter_map(scan_root).collect()
+        };
+    if scanned.is_empty() {
+        return;
+    }
+
+    let mut all_candidate_sources: Vec<LoadedSource> = Vec::new();
+    let mut all_candidate_targets: Vec<(usize, usize)> = Vec::new();
+    for (root_index, state) in scanned.iter_mut().enumerate() {
+        for (unit_index, loaded) in state.candidates.drain(..) {
+            all_candidate_sources.push(loaded);
+            all_candidate_targets.push((root_index, unit_index));
+        }
+    }
+    if !all_candidate_sources.is_empty() {
+        let Ok(parsed_candidates) =
+            catalogue.parsed_units(&all_candidate_sources, &mut CompileTimings::default())
+        else {
+            return;
+        };
+        if parsed_candidates.len() != all_candidate_targets.len() {
+            return;
+        }
+        for ((root_index, unit_index), unit) in
+            all_candidate_targets.into_iter().zip(parsed_candidates)
+        {
+            scanned[root_index].retained_by_index[unit_index] = Some(unit);
+        }
+    }
+
+    let mut records = Vec::with_capacity(scanned.len());
+    for state in scanned {
+        let Ok(count) = u32::try_from(state.paths.len()) else {
+            continue;
+        };
+        let shared_units: Arc<[crate::source_assembly::SharedLogicalInventoryUnit]> = state
+            .paths
+            .into_iter()
+            .zip(state.retained_by_index)
+            .map(|(path, maybe_unit)| {
+                let declares_operator_family = maybe_unit
+                    .as_ref()
+                    .is_some_and(|unit| unit.declares_operator_family());
+                crate::source_assembly::SharedLogicalInventoryUnit {
+                    path,
+                    declares_operator_family,
+                    syntax: maybe_unit,
+                }
+            })
+            .collect();
+        let mut by_path: Vec<u32> = (0..count).collect();
+        by_path.sort_unstable_by(|&left, &right| {
+            shared_units[left as usize]
+                .path
+                .cmp(&shared_units[right as usize].path)
+        });
+        let operator_family_indices: Arc<[u32]> = shared_units
+            .iter()
+            .enumerate()
+            .filter(|(_, unit)| unit.declares_operator_family)
+            .map(|(index, _)| index as u32)
+            .collect();
+        records.push(crate::source_assembly::SharedLogicalInventoryRecord {
+            root: state.root,
+            mount_root: state.mount_root,
+            tree: state.tree,
+            boundaries: Arc::from(state.boundaries),
+            units: shared_units,
+            by_path: Arc::from(by_path),
+            operator_family_indices,
+        });
+    }
+
+    let mut entries = shared.write().unwrap_or_else(|error| error.into_inner());
+    for record in records {
+        let start = entries.partition_point(|entry| entry.root.as_path() < record.root.as_path());
+        let already_present = entries[start..]
+            .iter()
+            .take_while(|entry| entry.root == record.root)
+            .any(|entry| {
+                entry.mount_root == record.mount_root
+                    && (Arc::ptr_eq(&entry.tree, &record.tree) || entry.tree == record.tree)
+            });
+        if !already_present {
+            entries.insert(start, record);
+        }
+    }
+}
+
+pub(super) fn build_combined_excluded(
+    excluded_paths: &[PathBuf],
+    build_files: &[PathBuf],
+) -> Vec<PathBuf> {
     if excluded_paths.is_empty() && build_files.is_empty() {
         return Vec::new();
     }
@@ -669,12 +1027,21 @@ impl LogicalSourceInventory {
                 ) && !excluded_by(excluded_paths, path)
             })
             .collect::<Vec<_>>();
+        let core_root = super::bundled_core_root().ok();
+        let origin_for = |path: &Path| {
+            if let Some(core) = core_root.as_deref().filter(|core| root == *core) {
+                super::frontier::core_source_origin(core, path)
+            } else {
+                source_admission::SourceOrigin::User
+            }
+        };
         let load_one = |path: &PathBuf| {
             filesystem
                 .read_to_string(path)
                 .map(|source| LoadedSource {
                     path: path.clone(),
                     source,
+                    origin: Some(origin_for(path)),
                     scope: DependencyScope::Product,
                     ..Default::default()
                 })

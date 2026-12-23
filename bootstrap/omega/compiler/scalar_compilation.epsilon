@@ -499,6 +499,10 @@ data OmegaScalarCompiler {
     cycles: OmegaInvocationCycles;
     // Blocks uses bit 1 in state_effects. Trap and Abort use bits 2 and 4.
     state_crash_ceilings: [i32; 65536];
+    // A lexicographic witness owns [rank_slots, rank_limits) in the
+    // component arena. Pool the previous pair budget across all states.
+    rank_components: [OmegaRankComponent; 131072];
+    rank_component_count: i32;
     rank_slots: [i32; 65536];
     // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
     rank_kinds: [i32; 65536];
@@ -6696,6 +6700,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine record_consts() {
+        self.rank_component_count = 0;
         self.value_tail_expr = -1;
         self.positive_imm_count = 0;
         self.value_transition_type = -1;

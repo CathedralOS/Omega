@@ -40,9 +40,11 @@ impl<'a> CompletedProviderDefaults<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn reached_source_seeds_into(
         &self,
         inputs: &PackageCompilationInputs,
+        toolchain_filesystem: &build_consent::source_acquisition::capture::SourceFileSystem,
         package_sliced: bool,
         selected_paths: Option<&SelectedPaths<'_>>,
         verified_sources: &mut VerifiedSourceTable,
@@ -57,9 +59,10 @@ impl<'a> CompletedProviderDefaults<'a> {
             let mut admit = |source: &SourceFile,
                              is_subject: bool|
              -> Result<(), Vec<Diagnostic>> {
-                let entry_index = inputs.admit_retained_product_source_entry_index(
+                let entry_index = inputs.admit_retained_product_source_entry_index_in(
                     self.supplier,
                     source,
+                    toolchain_filesystem,
                     verified_sources,
                 )?;
                 if verified_sources.admitted_stratum(entry_index) == SourceResolutionStratum::Base {
