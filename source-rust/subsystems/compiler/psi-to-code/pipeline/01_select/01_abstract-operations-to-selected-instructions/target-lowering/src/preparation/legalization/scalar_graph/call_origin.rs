@@ -61,57 +61,52 @@ impl BoundaryOriginValidation {
         machine: MachineId,
         operation: &TargetUnitOperation,
     ) -> Result<Option<BoundaryMachineId>, LegalizationError> {
-        #[allow(
-            clippy::wildcard_enum_match_arm,
-            reason = "subset dispatch over full 85+ variant TargetUnitOperation catalog"
-        )]
-        match operation {
-            TargetUnitOperation::Call {
-                psi_operation,
-                origin,
-                target,
-                ..
+        if let TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } = operation {
+            return Ok(Some(*boundary));
+        }
+        let TargetUnitOperation::Call {
+            psi_operation,
+            origin,
+            target,
+            ..
+        } = operation
+        else {
+            return Ok(None);
+        };
+        match origin {
+            NativeCallOrigin::Authored => Ok(None),
+            NativeCallOrigin::InstalledProvider {
+                boundary,
+                provider,
+                completion_claim_sources,
+                completion_receipts,
             } => {
-                match origin {
-                    NativeCallOrigin::Authored => {}
-                    NativeCallOrigin::InstalledProvider {
-                        boundary,
-                        provider,
-                        completion_claim_sources,
-                        completion_receipts,
-                    } => {
-                        let key = (
-                            machine,
-                            InvocationSite::Operation(*psi_operation),
-                            *boundary,
-                        );
-                        let expected = self
-                            .installed_calls
-                            .binary_search_by_key(&key, |(existing, _)| *existing)
-                            .ok()
-                            .map(|idx| &self.installed_calls[idx].1)
-                            .ok_or_else(|| {
-                                LegalizationError::custody()
-                                    .attributed(machine, Some(*psi_operation))
-                            })?;
-                        if expected.provider != *provider
-                            || provider.boundary != *boundary
-                            || *target
-                                != target_operations::NativeCallTarget::Machine(
-                                    expected.provider.candidate,
-                                )
-                            || expected.completion_claim_sources != *completion_claim_sources
-                            || expected.completion_receipts != *completion_receipts
-                        {
-                            return Err(LegalizationError::custody()
-                                .attributed(machine, Some(*psi_operation)));
-                        }
-                    }
+                let key = (
+                    machine,
+                    InvocationSite::Operation(*psi_operation),
+                    *boundary,
+                );
+                let expected = self
+                    .installed_calls
+                    .binary_search_by_key(&key, |(existing, _)| *existing)
+                    .ok()
+                    .map(|idx| &self.installed_calls[idx].1)
+                    .ok_or_else(|| {
+                        LegalizationError::custody().attributed(machine, Some(*psi_operation))
+                    })?;
+                if expected.provider != *provider
+                    || provider.boundary != *boundary
+                    || *target
+                        != target_operations::NativeCallTarget::Machine(expected.provider.candidate)
+                    || expected.completion_claim_sources != *completion_claim_sources
+                    || expected.completion_receipts != *completion_receipts
+                {
+                    return Err(
+                        LegalizationError::custody().attributed(machine, Some(*psi_operation))
+                    );
                 }
                 Ok(None)
             }
-            TargetUnitOperation::NearestIeeeFloatArithmetic { boundary, .. } => Ok(Some(*boundary)),
-            _ => Ok(None),
         }
     }
 
