@@ -1118,8 +1118,53 @@ fn is_canonical_absolute_capture_root(root: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
+        let bytes = root.as_os_str().as_encoded_bytes();
+        // Fast zero-allocation validation for canonical Windows drive and verbatim
+        // drive paths. In WTF-8, ASCII bytes (< 0x80) never occur inside multi-byte
+        // sequences, so scanning for NUL, '/', '\', '.', and '..' is exact.
+        let tail = if bytes.len() >= 7
+            && bytes[0] == b'\\'
+            && bytes[1] == b'\\'
+            && bytes[2] == b'?'
+            && bytes[3] == b'\\'
+            && bytes[4].is_ascii_alphabetic()
+            && bytes[5] == b':'
+            && bytes[6] == b'\\'
+        {
+            Some(&bytes[7..])
+        } else if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            Some(&bytes[3..])
+        } else {
+            None
+        };
+        if let Some(tail) = tail {
+            if tail.is_empty() {
+                return true;
+            }
+            let mut segment_start = 0usize;
+            for (byte_index, &byte) in tail.iter().enumerate() {
+                if byte == 0 || byte == b'/' {
+                    return false;
+                }
+                if byte == b'\\' {
+                    let segment = &tail[segment_start..byte_index];
+                    if segment.is_empty() || segment == b"." || segment == b".." {
+                        return false;
+                    }
+                    segment_start = byte_index + 1;
+                }
+            }
+            let trailing_segment = &tail[segment_start..];
+            return !trailing_segment.is_empty()
+                && trailing_segment != b"."
+                && trailing_segment != b"..";
+        }
         root.is_absolute()
-            && !root.as_os_str().as_encoded_bytes().contains(&0)
+            && !bytes.contains(&0)
             && !root
                 .components()
                 .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
