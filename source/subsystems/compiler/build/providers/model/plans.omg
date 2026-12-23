@@ -1,5 +1,6 @@
 // A plan has one canonical identity. Its report key is a compact lookup
 // coordinate. Exact evidence stays with the selected plan and full digest.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use model/service_schemas.omg as ss;
@@ -102,8 +103,16 @@ public machine try_make_short_text(
     )
         requires n <= dst.length && n <= src.length && i <= n
         terminates by n - i {
-        transition i < n {
-            true -> {
+        transition {
+            n >= 8u64 && i <= n - 8u64 -> {
+                |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
+                copy_prefix(dst, src, n, i + 8u64)
+            },
+            n >= 4u64 && i <= n - 4u64 -> {
+                |byte_obs|::store_u32_le(dst, i, |byte_obs|::load_u32_le(src, i));
+                copy_prefix(dst, src, n, i + 4u64)
+            },
+            i < n -> {
                 dst[i] = src[i];
                 copy_prefix(dst, src, n, i + 1u64)
             },
@@ -145,8 +154,9 @@ public machine cmp_bytes(
     ) -> i8
         requires n <= a.length && n <= b.length && i <= n
         terminates by n - i {
-        transition i < n {
-            true ->
+        transition {
+            n >= 8u64 && i <= n - 8u64 && |byte_obs|::load_u64_le(a, i) == |byte_obs|::load_u64_le(b, i) -> scan(a, b, n, i + 8u64),
+            i < n ->
                 match a[i] < b[i] {
                     true -> CMP_LESS,
                     _ ->

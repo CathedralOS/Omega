@@ -2,6 +2,7 @@
 // and two-engine (Psi vs. native) observation comparison for registered tests.
 // Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/{observation.rs, result.rs}`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const FILE_OBS_ABSENT: u8 = 0u8;
 public const FILE_OBS_PRESENT: u8 = 1u8;
 
@@ -75,28 +76,40 @@ machine compare_spans_at(
     requires offset <= a.len
     requires offset <= b.len
     terminates by a.len - offset {
-    match offset < a.len && offset < b.len {
-        true -> {
-            let ba: u8 = pool_a[a.start + offset];
-            let bb: u8 = pool_b[b.start + offset];
-            match ba < bb {
-                true -> -1i8,
-                false ->
-                    match ba > bb {
-                        true -> 1i8,
-                        false -> compare_spans_at(pool_a, a, pool_b, b, offset + 1u64)
-                    }
-            }
-        },
-        false ->
-            match a.len < b.len {
-                true -> -1i8,
-                false ->
-                    match a.len > b.len {
-                        true -> 1i8,
-                        false -> 0i8
-                    }
-            }
+    compare_sliced(@pool_a[a.start..a.start + a.len], @pool_b[b.start..b.start + b.len], offset)
+
+    machine compare_sliced(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> i8
+        requires offset <= left.length && offset <= right.length
+        terminates by left.length - offset {
+        transition {
+            left.length >= 8u64 && offset <= left.length - 8u64 && right.length >= 8u64 && offset <= right.length - 8u64 && |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) ->
+                compare_sliced(left, right, offset + 8u64),
+            offset < left.length && offset < right.length -> {
+                let ba: u8 = left[offset];
+                let bb: u8 = right[offset];
+                match ba < bb {
+                    true -> -1i8,
+                    false ->
+                        match ba > bb {
+                            true -> 1i8,
+                            false -> compare_sliced(left, right, offset + 1u64)
+                        }
+                }
+            },
+            _ ->
+                match left.length < right.length {
+                    true -> -1i8,
+                    false ->
+                        match left.length > right.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                }
+        }
     }
 }
 

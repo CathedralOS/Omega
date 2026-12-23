@@ -3,6 +3,7 @@
 // arithmetic, and canonical failure-frame encoder matching
 // `wiki/spec/build/compiler_request.md` and `bootstrap/omega/compiler/request/`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/cryptography/blake3.omg;
 
 public const OCREQ_INT32_MAX: u64 = 2147483647u64;
@@ -1371,6 +1372,8 @@ machine compare_commitment(
     reaches none
     terminates by digest.length - index {
     transition {
+        digest.length >= 8u64 && index <= digest.length - 8u64 && bytes.length >= 8u64 && cursor <= bytes.length - 8u64 && |byte_obs|::load_u64_le(bytes, cursor) == |byte_obs|::load_u64_le(digest, index) ->
+            compare_commitment(bytes, cursor + 8u64, digest, index + 8u64),
         index == digest.length -> Binding::Bound,
         cursor >= bytes.length || digest[index] != bytes[cursor] -> Binding::Mismatch { offset: cursor },
         _ -> compare_commitment(bytes, cursor + 1, digest, index + 1)

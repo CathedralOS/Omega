@@ -5,6 +5,7 @@
 // - `source-rust/subsystems/compiler/build/inputs/build_execution/programs.rs`
 // - `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_fixtures.rs`
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 public const LAUNCH_OK: i32 = 0i32;
 public const LAUNCH_ERR_INVALID_PATH: i32 = -1i32;
 public const LAUNCH_ERR_DUPLICATE: i32 = -2i32;
@@ -123,18 +124,35 @@ machine bytes_eq_loop(
 ) -> bool8
     requires byte_index <= a.length && byte_index <= b.length
     terminates by a.length - byte_index {
-    transition (a.length != b.length) {
+    transition a.length != b.length {
         true -> false,
-        false -> {
-            transition (byte_index == a.length) {
-                true -> true,
-                false -> {
-                    transition (a[byte_index] != b[byte_index]) {
-                        true -> false,
-                        false -> bytes_eq_loop(a, b, byte_index + 1u64)
-                    }
-                }
-            }
+        false -> word_eq(a, b, byte_index)
+    }
+
+    machine word_eq(
+        left: @[u8],
+        right: @[u8],
+        offset: u64
+    ) -> bool8
+        requires left.length == right.length && offset <= left.length
+        terminates by left.length - offset {
+        transition {
+            left.length >= 8u64 && offset <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
+                    true -> word_eq(left, right, offset + 8u64),
+                    false -> false
+                },
+            left.length >= 4u64 && offset <= left.length - 4u64 ->
+                match |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) {
+                    true -> word_eq(left, right, offset + 4u64),
+                    false -> false
+                },
+            offset < left.length ->
+                match left[offset] == right[offset] {
+                    true -> word_eq(left, right, offset + 1u64),
+                    false -> false
+                },
+            _ -> true
         }
     }
 }
@@ -147,11 +165,29 @@ machine copy_bytes_loop(
 )
     requires byte_index <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
     terminates by src.length - byte_index {
-    transition (byte_index == src.length) {
-        true -> {},
-        false -> {
-            dst[dst_offset + byte_index] = src[byte_index];
-            copy_bytes_loop(dst, dst_offset, src, byte_index + 1u64)
+    copy_words(@mutable dst[dst_offset..dst_offset + src.length], src, byte_index)
+
+    machine copy_words(
+        out: @mutable [u8],
+        input: @[u8],
+        offset: u64
+    )
+        requires input.length <= out.length && offset <= input.length
+        terminates by input.length - offset {
+        transition {
+            input.length >= 8u64 && offset <= input.length - 8u64 -> {
+                |byte_obs|::store_u64_le(out, offset, |byte_obs|::load_u64_le(input, offset));
+                copy_words(out, input, offset + 8u64)
+            },
+            input.length >= 4u64 && offset <= input.length - 4u64 -> {
+                |byte_obs|::store_u32_le(out, offset, |byte_obs|::load_u32_le(input, offset));
+                copy_words(out, input, offset + 4u64)
+            },
+            offset < input.length -> {
+                out[offset] = input[offset];
+                copy_words(out, input, offset + 1u64)
+            },
+            _ -> {}
         }
     }
 }
