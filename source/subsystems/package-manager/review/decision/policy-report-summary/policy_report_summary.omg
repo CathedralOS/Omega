@@ -748,12 +748,132 @@ machine all_targets_in_closure_loop(
     }
 }
 
+const POL_SET_SLOTS: u64 = 4096u64;
+const POL_SET_MASK: u64 = 4095u64;
+const POL_SET_CAP: u64 = 2048u64;
+
+machine pol_u64_slot_hash(
+    value: u64
+) -> u64
+    ensures result < POL_SET_SLOTS {
+    let p0: u64 = value & 65535u64;
+    let p1: u64 = (value >> 16u64) & 65535u64;
+    let p2: u64 = (value >> 32u64) & 65535u64;
+    let p3: u64 = (value >> 48u64) & 65535u64;
+    let mixed: u64 = p0 + p1 * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let product: u64 = mixed * 40503u64;
+    (product >> 4u64) & POL_SET_MASK
+}
+
+machine pol_set_insert_probe(
+    items: @[u64],
+    idx: u64,
+    value: u64,
+    slots: @mutable [u16; POL_SET_SLOTS],
+    slot: u64,
+    steps_left: u64
+)
+    requires items.length <= POL_SET_CAP && idx < items.length && slot < POL_SET_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> {},
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> {
+                    let stored: u64 = idx + 1u64;
+                    slots[slot] = stored as u16;
+                },
+                false -> {
+                    let prior: u64 = (entry - 1u16) as u64;
+                    match prior < items.length && items[prior] == value {
+                        true -> {},
+                        false -> pol_set_insert_probe(items, idx, value, slots, (slot + 1u64) & POL_SET_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pol_set_contains_probe(
+    items: @[u64],
+    slots: @[u16; POL_SET_SLOTS],
+    value: u64,
+    slot: u64,
+    steps_left: u64
+) -> bool8
+    requires items.length <= POL_SET_CAP && slot < POL_SET_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> false,
+                false -> {
+                    let pos: u64 = (entry - 1u16) as u64;
+                    match pos < items.length && items[pos] == value {
+                        true -> true,
+                        false -> pol_set_contains_probe(items, slots, value, (slot + 1u64) & POL_SET_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pol_build_set_loop(
+    items: @[u64],
+    idx: u64,
+    slots: @mutable [u16; POL_SET_SLOTS]
+)
+    requires items.length <= POL_SET_CAP && idx <= items.length
+    terminates by items.length - idx {
+    transition idx >= items.length {
+        true -> {},
+        false -> {
+            let v: u64 = items[idx];
+            pol_set_insert_probe(items, idx, v, slots, pol_u64_slot_hash(v), POL_SET_SLOTS);
+            pol_build_set_loop(items, idx + 1u64, slots)
+        }
+    }
+}
+
+machine all_in_indexed_set_loop(
+    queries: @[u64],
+    len: u64,
+    items: @[u64],
+    slots: @[u16; POL_SET_SLOTS],
+    idx: u64
+) -> bool8
+    requires len <= queries.length && items.length <= POL_SET_CAP && idx <= len
+    terminates by len - idx {
+    transition idx >= len {
+        true -> true,
+        false -> {
+            let q: u64 = queries[idx];
+            match pol_set_contains_probe(items, slots, q, pol_u64_slot_hash(q), POL_SET_SLOTS) {
+                true -> all_in_indexed_set_loop(queries, len, items, slots, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine validate_unsafe_dependency_edges(
     edge_targets: @[u64],
     closure_packages: @[u64]
 ) -> bool8 {
     let sorted: bool8 = is_u64_non_decreasing(closure_packages, 0);
-    all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
+    match !sorted && closure_packages.length > 12u64 && closure_packages.length <= POL_SET_CAP {
+        true -> {
+            mutable slots: [u16; POL_SET_SLOTS];
+            pol_build_set_loop(closure_packages, 0u64, @mutable slots);
+            all_in_indexed_set_loop(edge_targets, edge_targets.length, closure_packages, @slots, 0u64)
+        },
+        false -> all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
+    }
 }
 
 // =========================================================================
@@ -996,7 +1116,15 @@ public machine select_inspection_targets(
                             match has_accepted_lock {
                                 true -> {
                                     let acc_sorted: bool8 = is_u64_non_decreasing(accepted_targets, 0);
-                                    match all_present_in_accepted(out_targets, len, accepted_targets, acc_sorted, 0) {
+                                    let all_ok: bool8 = match !acc_sorted && accepted_targets.length > 12u64 && accepted_targets.length <= POL_SET_CAP {
+                                        true -> {
+                                            mutable slots: [u16; POL_SET_SLOTS];
+                                            pol_build_set_loop(accepted_targets, 0u64, @mutable slots);
+                                            all_in_indexed_set_loop(@out_targets[..], len, accepted_targets, @slots, 0u64)
+                                        },
+                                        false -> all_present_in_accepted(@out_targets[..], len, accepted_targets, acc_sorted, 0)
+                                    };
+                                    match all_ok {
                                         true -> TargetSelectionResult { status: TARGET_SEL_OK, selected_len: len },
                                         false -> TargetSelectionResult { status: TARGET_SEL_MISSING_FROM_LOCK, selected_len: 0 }
                                     }

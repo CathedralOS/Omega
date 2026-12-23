@@ -466,6 +466,138 @@ machine has_dup_pkg_outer_slice(
     }
 }
 
+const SUBJ_DUP_SLOTS: u64 = 4096u64;
+const SUBJ_DUP_MASK: u64 = 4095u64;
+const SUBJ_DUP_CAP: u64 = 2048u64;
+
+machine subj_u64_slot_hash(
+    value: u64
+) -> u64
+    ensures result < SUBJ_DUP_SLOTS {
+    let p0: u64 = value & 65535u64;
+    let p1: u64 = (value >> 16u64) & 65535u64;
+    let p2: u64 = (value >> 32u64) & 65535u64;
+    let p3: u64 = (value >> 48u64) & 65535u64;
+    let mixed: u64 = p0 + p1 * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let product: u64 = mixed * 40503u64;
+    (product >> 4u64) & SUBJ_DUP_MASK
+}
+
+machine subj_dep_slot_hash(
+    dep: ResolvedDepRequestEntry
+) -> u64
+    ensures result < SUBJ_DUP_SLOTS {
+    let h0: u64 = subj_u64_slot_hash(dep.requester_key_id);
+    let h1: u64 = subj_u64_slot_hash(dep.dependency_index);
+    (h0 + h1 * 37u64 + (dep.purpose & 255u64) * 193u64) & SUBJ_DUP_MASK
+}
+
+machine pkg_insert_probe(
+    pkgs: @[ResolvedPackageEntry],
+    count: u64,
+    idx: u64,
+    key: u64,
+    slots: @mutable [u16; SUBJ_DUP_SLOTS],
+    slot: u64,
+    steps_left: u64
+) -> bool8
+    requires count <= pkgs.length && count <= SUBJ_DUP_CAP && idx < count && slot < SUBJ_DUP_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> {
+                    let stored: u64 = idx + 1u64;
+                    slots[slot] = stored as u16;
+                    true
+                },
+                false -> {
+                    let prior: u64 = (entry - 1u16) as u64;
+                    match prior < count && pkgs[prior].package_key_id == key {
+                        true -> false,
+                        false -> pkg_insert_probe(pkgs, count, idx, key, slots, (slot + 1u64) & SUBJ_DUP_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_pkg_indexed_loop(
+    pkgs: @[ResolvedPackageEntry],
+    count: u64,
+    idx: u64,
+    slots: @mutable [u16; SUBJ_DUP_SLOTS]
+) -> bool8
+    requires count <= pkgs.length && count <= SUBJ_DUP_CAP && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> false,
+        false -> {
+            let key: u64 = pkgs[idx].package_key_id;
+            match pkg_insert_probe(pkgs, count, idx, key, slots, subj_u64_slot_hash(key), SUBJ_DUP_SLOTS) {
+                false -> true,
+                true -> has_dup_pkg_indexed_loop(pkgs, count, idx + 1u64, slots)
+            }
+        }
+    }
+}
+
+machine dep_insert_probe(
+    deps: @[ResolvedDepRequestEntry],
+    count: u64,
+    idx: u64,
+    target: ResolvedDepRequestEntry,
+    slots: @mutable [u16; SUBJ_DUP_SLOTS],
+    slot: u64,
+    steps_left: u64
+) -> bool8
+    requires count <= deps.length && count <= SUBJ_DUP_CAP && idx < count && slot < SUBJ_DUP_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> {
+                    let stored: u64 = idx + 1u64;
+                    slots[slot] = stored as u16;
+                    true
+                },
+                false -> {
+                    let prior: u64 = (entry - 1u16) as u64;
+                    match prior < count && dep_key_eq(target, deps[prior]) {
+                        true -> false,
+                        false -> dep_insert_probe(deps, count, idx, target, slots, (slot + 1u64) & SUBJ_DUP_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_dup_dep_indexed_loop(
+    deps: @[ResolvedDepRequestEntry],
+    count: u64,
+    idx: u64,
+    slots: @mutable [u16; SUBJ_DUP_SLOTS]
+) -> bool8
+    requires count <= deps.length && count <= SUBJ_DUP_CAP && idx <= count
+    terminates by count - idx {
+    transition idx >= count {
+        true -> false,
+        false -> {
+            let cur: ResolvedDepRequestEntry = deps[idx];
+            match dep_insert_probe(deps, count, idx, cur, slots, subj_dep_slot_hash(cur), SUBJ_DUP_SLOTS) {
+                false -> true,
+                true -> has_dup_dep_indexed_loop(deps, count, idx + 1u64, slots)
+            }
+        }
+    }
+}
+
 machine has_dup_pkg_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64
@@ -476,7 +608,14 @@ machine has_dup_pkg_slice(
         false -> {
             transition pkgs_strictly_ascending_slice_step(pkgs, count, 1u64) {
                 true -> false,
-                false -> has_dup_pkg_outer_slice(pkgs, 0u64, count)
+                false ->
+                    match count > 12u64 && count <= SUBJ_DUP_CAP {
+                        true -> {
+                            mutable slots: [u16; SUBJ_DUP_SLOTS];
+                            has_dup_pkg_indexed_loop(pkgs, count, 0u64, @mutable slots)
+                        },
+                        false -> has_dup_pkg_outer_slice(pkgs, 0u64, count)
+                    }
             }
         }
     }
@@ -565,7 +704,14 @@ machine has_dup_dep_slice(
         false -> {
             transition deps_strictly_ascending_slice_step(deps, count, 1u64) {
                 true -> false,
-                false -> has_dup_dep_outer_slice(deps, 0u64, count)
+                false ->
+                    match count > 12u64 && count <= SUBJ_DUP_CAP {
+                        true -> {
+                            mutable slots: [u16; SUBJ_DUP_SLOTS];
+                            has_dup_dep_indexed_loop(deps, count, 0u64, @mutable slots)
+                        },
+                        false -> has_dup_dep_outer_slice(deps, 0u64, count)
+                    }
             }
         }
     }

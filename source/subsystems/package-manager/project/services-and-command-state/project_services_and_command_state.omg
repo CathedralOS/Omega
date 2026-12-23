@@ -746,6 +746,124 @@ machine merge_keys_loop(
     }
 }
 
+const U64_SET_SLOTS: u64 = 4096u64;
+const U64_SET_MASK: u64 = 4095u64;
+const U64_SET_CAP: u64 = 2048u64;
+
+machine u64_slot_hash(
+    value: u64
+) -> u64
+    ensures result < U64_SET_SLOTS {
+    let p0: u64 = value & 65535u64;
+    let p1: u64 = (value >> 16u64) & 65535u64;
+    let p2: u64 = (value >> 32u64) & 65535u64;
+    let p3: u64 = (value >> 48u64) & 65535u64;
+    let mixed: u64 = p0 + p1 * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let product: u64 = mixed * 40503u64;
+    (product >> 4u64) & U64_SET_MASK
+}
+
+// Inserts `idx` (as `idx + 1`) if `value` is not yet in `values[0..count]`.
+// Returns true on fresh insert, false if already present.
+machine u64_set_insert_probe(
+    values: @[u64],
+    count: u64,
+    idx: u64,
+    value: u64,
+    slots: @mutable [u16; U64_SET_SLOTS],
+    slot: u64,
+    steps_left: u64
+) -> bool8
+    requires count <= values.length && count <= U64_SET_CAP && idx < count && slot < U64_SET_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let entry: u16 = slots[slot];
+            match entry == 0u16 {
+                true -> {
+                    let stored: u64 = idx + 1u64;
+                    slots[slot] = stored as u16;
+                    true
+                },
+                false -> {
+                    let prior: u64 = (entry - 1u16) as u64;
+                    match prior < count && values[prior] == value {
+                        true -> false,
+                        false -> u64_set_insert_probe(values, count, idx, value, slots, (slot + 1u64) & U64_SET_MASK, steps_left - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine seed_frame_set_loop(
+    frame: @[u64],
+    idx: u64,
+    frame_len: u64,
+    slots: @mutable [u16; U64_SET_SLOTS]
+)
+    requires frame_len <= frame.length && frame_len <= U64_SET_CAP && idx <= frame_len
+    terminates by frame_len - idx {
+    transition idx >= frame_len {
+        true -> {},
+        false -> {
+            _ = u64_set_insert_probe(frame, frame_len, idx, frame[idx], slots, u64_slot_hash(frame[idx]), U64_SET_SLOTS);
+            seed_frame_set_loop(frame, idx + 1u64, frame_len, slots)
+        }
+    }
+}
+
+machine merge_keys_indexed_loop(
+    frame: @mutable [u64],
+    frame_len: u64,
+    keys: @[u64],
+    idx: u64,
+    slots: @mutable [u16; U64_SET_SLOTS]
+) -> u64
+    requires frame_len <= frame.length && frame.length <= U64_SET_CAP && idx <= keys.length
+    ensures result <= frame.length
+    terminates by keys.length - idx {
+    transition idx >= keys.length {
+        true -> frame_len,
+        false -> {
+            match frame_len >= frame.length {
+                true -> frame_len,
+                false -> {
+                    let k: u64 = keys[idx];
+                    // Temporarily append k at frame[frame_len] so insert probe can verify against it safely.
+                    frame[frame_len] = k;
+                    let inserted: bool8 = u64_set_insert_probe(@frame[..], frame_len + 1u64, frame_len, k, slots, u64_slot_hash(k), U64_SET_SLOTS);
+                    match inserted {
+                        true -> merge_keys_indexed_loop(frame, frame_len + 1u64, keys, idx + 1u64, slots),
+                        false -> merge_keys_indexed_loop(frame, frame_len, keys, idx + 1u64, slots)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_unique_aliases_indexed_loop(
+    aliases: @[u64],
+    idx: u64,
+    slots: @mutable [u16; U64_SET_SLOTS]
+) -> bool8
+    requires aliases.length <= U64_SET_CAP && idx <= aliases.length
+    terminates by aliases.length - idx {
+    transition idx >= aliases.length {
+        true -> true,
+        false -> {
+            let cur: u64 = aliases[idx];
+            match u64_set_insert_probe(aliases, aliases.length, idx, cur, slots, u64_slot_hash(cur), U64_SET_SLOTS) {
+                false -> false,
+                true -> check_unique_aliases_indexed_loop(aliases, idx + 1u64, slots)
+            }
+        }
+    }
+}
+
 public machine merge_bundled_child_frame(
     frame: @mutable [u64],
     frame_len: u64,
@@ -754,16 +872,35 @@ public machine merge_bundled_child_frame(
 ) -> u64
     requires frame_len <= frame.length
     ensures result <= frame.length {
-    let after_trans: u64 = merge_keys_loop(frame, frame_len, transitive_keys, 0);
-    match contains_u64_prefix(frame, after_trans, self_key, 0) {
-        true -> after_trans,
-        false -> {
-            transition after_trans < frame.length {
+    transition transitive_keys.length > 12u64 && frame.length <= U64_SET_CAP {
+        true -> {
+            mutable slots: [u16; U64_SET_SLOTS];
+            seed_frame_set_loop(@frame[..], 0u64, frame_len, @mutable slots);
+            let after_trans: u64 = merge_keys_indexed_loop(frame, frame_len, transitive_keys, 0u64, @mutable slots);
+            match after_trans < frame.length {
+                false -> after_trans,
                 true -> {
                     frame[after_trans] = self_key;
-                    after_trans + 1
-                },
-                false -> after_trans
+                    match u64_set_insert_probe(@frame[..], after_trans + 1u64, after_trans, self_key, @mutable slots, u64_slot_hash(self_key), U64_SET_SLOTS) {
+                        true -> after_trans + 1u64,
+                        false -> after_trans
+                    }
+                }
+            }
+        },
+        false -> {
+            let after_trans: u64 = merge_keys_loop(frame, frame_len, transitive_keys, 0);
+            match contains_u64_prefix(frame, after_trans, self_key, 0) {
+                true -> after_trans,
+                false -> {
+                    transition after_trans < frame.length {
+                        true -> {
+                            frame[after_trans] = self_key;
+                            after_trans + 1
+                        },
+                        false -> after_trans
+                    }
+                }
             }
         }
     }
@@ -813,7 +950,14 @@ public machine check_unique_supplied_aliases(
 ) -> bool8 {
     transition aliases.length <= 1 {
         true -> true,
-        false -> check_unique_aliases_loop(aliases, 1, aliases[0], true)
+        false ->
+            match aliases.length > 12u64 && aliases.length <= U64_SET_CAP {
+                true -> {
+                    mutable slots: [u16; U64_SET_SLOTS];
+                    check_unique_aliases_indexed_loop(aliases, 0u64, @mutable slots)
+                },
+                false -> check_unique_aliases_loop(aliases, 1, aliases[0], true)
+            }
     }
 }
 
