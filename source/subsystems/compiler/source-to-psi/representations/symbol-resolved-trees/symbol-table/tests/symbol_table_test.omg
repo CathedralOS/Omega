@@ -656,7 +656,22 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
 
     // 3. Unbounded service set heapsort + dedup (> 8 services) and fail-closed capacity check.
     let raw_16: [u32; 16] = [
-        12u32, 3u32, 9u32, 1u32, 12u32, 7u32, 2u32, 11u32, 5u32, 3u32, 10u32, 4u32, 8u32, 6u32, 1u32, 11u32
+        12u32,
+        3u32,
+        9u32,
+        1u32,
+        12u32,
+        7u32,
+        2u32,
+        11u32,
+        5u32,
+        3u32,
+        10u32,
+        4u32,
+        8u32,
+        6u32,
+        1u32,
+        11u32
     ];
     mutable norm_buf: [u32; 16];
     let norm_res: |st|::ServiceSliceNormResult = |ste|::symt_service_slice_normalize_into(@raw_16[..], @mutable norm_buf[..]);
@@ -896,7 +911,7 @@ public machine test_bodyless_primitive_service_symbols(
     require_true(|primitives|::owner(@bindings, 7) == 0)
 }
 
-public machine test_sealed_run_primitive_bindings_and_refusals(
+public machine test_sealed_resident_bindings_and_refusals(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
@@ -906,10 +921,10 @@ public machine test_sealed_run_primitive_bindings_and_refusals(
     |primitives|::index_resident(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "adopt_zeroed", 99);
     |primitives|::index_resident(@mutable bindings, |files|::BF_CORE_RESIDENT, "unknown_resident_op", 98);
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "adopt_zeroed", 97);
-    require_true(|primitives|::run_kind(@bindings, 99) == |primitives|::SEALED_RUN_NONE);
-    require_true(|primitives|::run_kind(@bindings, 98) == |primitives|::SEALED_RUN_NONE);
-    require_true(|primitives|::run_kind(@bindings, 97) == |primitives|::SEALED_RUN_NONE);
-    require_true(|primitives|::run_kind(@bindings, 0) == |primitives|::SEALED_RUN_NONE);
+    require_no_primitive_match(@bindings, 99);
+    require_no_primitive_match(@bindings, 98);
+    require_no_primitive_match(@bindings, 97);
+    require_no_primitive_match(@bindings, 0);
 
     // CoreResident sealed builtins (BF_CORE_RESIDENT).
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice", 20);
@@ -918,12 +933,20 @@ public machine test_sealed_run_primitive_bindings_and_refusals(
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice_mut_in", 23);
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "adopt_zeroed", 24);
     _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "retire_plain", 25);
-    require_true(|primitives|::run_kind(@bindings, 20) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
-    require_true(|primitives|::run_kind(@bindings, 21) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
-    require_true(|primitives|::run_kind(@bindings, 22) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
-    require_true(|primitives|::run_kind(@bindings, 23) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
-    require_true(|primitives|::run_kind(@bindings, 24) == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED);
-    require_true(|primitives|::run_kind(@bindings, 25) == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN);
+    require_primitive_match(@bindings, 20, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    require_primitive_match(@bindings, 21, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    require_primitive_match(@bindings, 22, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT);
+    require_primitive_match(@bindings, 23, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE_MUT);
+    require_primitive_match(@bindings, 24, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_ADOPT_ZEROED);
+    require_primitive_match(@bindings, 25, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RETIRE_PLAIN);
+    // An incomplete installed operation table cannot grant partial authority.
+    bindings.sealed_primitives.count = bindings.sealed_primitives.entries.length;
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice", 20);
+    require_primitive_match(@bindings, 20, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_BORROW_SLICE);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_RESIDENT, "borrow_slice", 26);
+    require_true(bindings.sealed_primitives.count > bindings.sealed_primitives.entries.length);
+    require_no_primitive_match(@bindings, 20);
+    require_no_primitive_match(@bindings, 26);
 }
 
 machine require_primitive_match(
@@ -933,7 +956,7 @@ machine require_primitive_match(
     expected_op: u8
 )
     crashes? Trap {
-    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(bindings, symbol);
+    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@bindings.sealed_primitives, symbol);
     require_true(found.found && found.kind == expected_kind && found.op == expected_op);
 }
 
@@ -942,7 +965,7 @@ machine require_no_primitive_match(
     symbol: u32
 )
     crashes? Trap {
-    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(bindings, symbol);
+    let found: |primitives|::SealedPrimitiveMatch = |primitives|::lookup_sealed_primitive(@bindings.sealed_primitives, symbol);
     require_true(!found.found && found.kind == |primitives|::PRIMITIVE_KIND_NONE && found.op == 0u8);
 }
 
@@ -1035,17 +1058,6 @@ public machine test_sealed_core_resident_primitives_and_intrinsic_decl(
     require_primitive_match(@bindings, 36u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RETIRE_PLAIN);
     require_primitive_match(@bindings, 37u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RELOCATE);
     require_primitive_match(@bindings, 38u32, |primitives|::PRIMITIVE_KIND_CORE_RESIDENT, |sealed|::CORE_RESIDENT_RELOCATE);
-
-    // Backwards-compatible legacy run_kind still resolves the 4 legacy resident operations.
-    require_true(|primitives|::run_kind(@bindings, 29u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
-    require_true(|primitives|::run_kind(@bindings, 30u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE);
-    require_true(|primitives|::run_kind(@bindings, 31u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
-    require_true(|primitives|::run_kind(@bindings, 32u32) == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT);
-    require_true(|primitives|::run_kind(@bindings, 33u32) == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED);
-    require_true(|primitives|::run_kind(@bindings, 36u32) == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN);
-    require_true(|primitives|::run_kind(@bindings, 11u32) == |primitives|::SEALED_RUN_NONE);
-    require_true(|primitives|::run_kind(@bindings, 26u32) == |primitives|::SEALED_RUN_NONE);
-    require_true(|primitives|::run_kind(@bindings, 38u32) == |primitives|::SEALED_RUN_NONE);
 }
 
 public machine test_sealed_core_each_primitives_and_intrinsic_decls(

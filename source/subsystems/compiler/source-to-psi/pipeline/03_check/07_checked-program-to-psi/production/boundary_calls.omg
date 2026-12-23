@@ -228,50 +228,6 @@ machine bound_nonwaiting_provider(
     }
 }
 
-public const CORE_RESIDENT_NONE: u8 = 0u8;
-public const CORE_RESIDENT_INITIALIZE: u8 = 0u8;
-public const CORE_RESIDENT_INITIALIZE_PINNED: u8 = 1u8;
-public const CORE_RESIDENT_MOVE_OUT: u8 = 2u8;
-public const CORE_RESIDENT_DESTROY_TAKE: u8 = 3u8;
-public const CORE_RESIDENT_BORROW_SHARED: u8 = 4u8;
-public const CORE_RESIDENT_BORROW_MUT: u8 = 5u8;
-public const CORE_RESIDENT_BORROW_PINNED_MUT: u8 = 6u8;
-public const CORE_RESIDENT_PINNED_AS_REF: u8 = 7u8;
-public const CORE_RESIDENT_STACK_BACKING_OPEN: u8 = 8u8;
-public const CORE_RESIDENT_STACK_BACKING_CLOSE: u8 = 9u8;
-public const CORE_RESIDENT_BORROW_SLICE: u8 = 10u8;
-public const CORE_RESIDENT_BORROW_SLICE_MUT: u8 = 11u8;
-public const CORE_RESIDENT_ADOPT_ZEROED: u8 = 12u8;
-public const CORE_RESIDENT_ZERO_INITIALIZE: u8 = 13u8;
-public const CORE_RESIDENT_RETIRE_PLAIN: u8 = 14u8;
-public const CORE_RESIDENT_RELOCATE: u8 = 15u8;
-
-public const CORE_EACH_EMPTY_QUANTITY: u8 = 0u8;
-public const CORE_EACH_RETIRE_EMPTY_QUANTITY: u8 = 1u8;
-public const CORE_EACH_FROM_ONE_QUANTITY: u8 = 2u8;
-public const CORE_EACH_INTO_ONE_QUANTITY: u8 = 3u8;
-public const CORE_EACH_SPLIT_QUANTITY: u8 = 4u8;
-public const CORE_EACH_MERGE_QUANTITY: u8 = 5u8;
-public const CORE_EACH_EMPTY: u8 = 6u8;
-public const CORE_EACH_RETIRE_EMPTY: u8 = 7u8;
-public const CORE_EACH_FROM_ONE: u8 = 8u8;
-public const CORE_EACH_INTO_ONE: u8 = 9u8;
-public const CORE_EACH_SPLIT: u8 = 10u8;
-public const CORE_EACH_MERGE: u8 = 11u8;
-public const CORE_EACH_SHIFT_LEFT: u8 = 12u8;
-public const CORE_EACH_SHIFT_RIGHT: u8 = 13u8;
-public const CORE_EACH_BORROW_ONE: u8 = 14u8;
-public const CORE_EACH_BORROW_ONE_MUT: u8 = 15u8;
-public const CORE_EACH_SPARSE_EMPTY: u8 = 16u8;
-public const CORE_EACH_SPARSE_RETIRE_EMPTY: u8 = 17u8;
-public const CORE_EACH_SPARSE_FROM_ONE: u8 = 18u8;
-public const CORE_EACH_SPARSE_FROM_RANGE: u8 = 19u8;
-public const CORE_EACH_SPARSE_INTO_RANGE: u8 = 20u8;
-public const CORE_EACH_SPARSE_MERGE: u8 = 21u8;
-public const CORE_EACH_SPARSE_SPLIT_ONE: u8 = 22u8;
-public const CORE_EACH_SPARSE_BORROW_ONE: u8 = 23u8;
-public const CORE_EACH_SPARSE_BORROW_ONE_MUT: u8 = 24u8;
-
 public data CoreExecutionBinding [copy] {
     found: bool8;
     tag: u8;
@@ -307,47 +263,7 @@ public machine lookup_core_memory_execution(
                 _ -> CoreExecutionBinding { found: false, tag: |execution|::PROVIDER, operation: 0u8 }
             }
         },
-        false -> {
-            let legacy_kind: u8 = |primitives|::run_kind(bindings, symbol);
-            transition {
-                legacy_kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE ->
-                    CoreExecutionBinding {
-                        found: true,
-                        tag: |execution|::CORE_RESIDENT,
-                        operation: CORE_RESIDENT_BORROW_SLICE
-                    },
-                legacy_kind == |primitives|::SEALED_RESIDENT_BORROW_SLICE_MUT ->
-                    CoreExecutionBinding {
-                        found: true,
-                        tag: |execution|::CORE_RESIDENT,
-                        operation: CORE_RESIDENT_BORROW_SLICE_MUT
-                    },
-                legacy_kind == |primitives|::SEALED_RESIDENT_ADOPT_ZEROED ->
-                    CoreExecutionBinding {
-                        found: true,
-                        tag: |execution|::CORE_RESIDENT,
-                        operation: CORE_RESIDENT_ADOPT_ZEROED
-                    },
-                legacy_kind == |primitives|::SEALED_RESIDENT_RETIRE_PLAIN ->
-                    CoreExecutionBinding {
-                        found: true,
-                        tag: |execution|::CORE_RESIDENT,
-                        operation: CORE_RESIDENT_RETIRE_PLAIN
-                    },
-                _ -> CoreExecutionBinding { found: false, tag: |execution|::PROVIDER, operation: 0u8 }
-            }
-        }
-    }
-}
-
-public machine core_resident_operation(
-    bindings: @|primitives|::Primitives,
-    symbol: u32
-) -> u8 {
-    let binding: CoreExecutionBinding = lookup_core_memory_execution(bindings, symbol);
-    match binding.found && binding.tag == |execution|::CORE_RESIDENT {
-        true -> binding.operation,
-        false -> CORE_RESIDENT_NONE
+        false -> CoreExecutionBinding { found: false, tag: |execution|::PROVIDER, operation: 0u8 }
     }
 }
 

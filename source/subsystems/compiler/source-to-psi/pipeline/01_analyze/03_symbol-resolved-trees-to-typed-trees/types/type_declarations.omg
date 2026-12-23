@@ -216,16 +216,6 @@ public machine init_typed_side_table(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |tside|::init_for_symbols(typed, resolved.symbol_count as u64);
-    typed.sealed_run = |tside|::SealedRunBindings {
-        resident_borrow_slice: resolved.primitives.run.resident_borrow_slice,
-        resident_borrow_slice_in: resolved.primitives.run.resident_borrow_slice_in,
-        resident_borrow_slice_mut: resolved.primitives.run.resident_borrow_slice_mut,
-        resident_borrow_slice_mut_in: resolved.primitives.run.resident_borrow_slice_mut_in,
-        resident_adopt_zeroed: resolved.primitives.run.resident_adopt_zeroed,
-        resident_retire_plain: resolved.primitives.run.resident_retire_plain
-    };
-    typed.sealed_primitives = resolved.primitives.sealed_primitives;
-    typed.intrinsic_decls = resolved.primitives.intrinsic_decls;
     extend_typed_side_table(resolved, typed, 0);
     match resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE {
         true -> |build_prelude|::seed_build_prelude_types(resolved, typed),
@@ -243,6 +233,9 @@ public machine extend_typed_side_table(
     let limit: u64 = resolved.symbol_count as u64;
     transition first <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
         true -> {
+            // A dependency can introduce installed operations after initial typing.
+            typed.sealed_primitives = resolved.primitives.sealed_primitives;
+            typed.intrinsic_decls = resolved.primitives.intrinsic_decls;
             // A later dependency can extend this module before the next reset.
             match limit > typed.symbol_limit {
                 true -> {

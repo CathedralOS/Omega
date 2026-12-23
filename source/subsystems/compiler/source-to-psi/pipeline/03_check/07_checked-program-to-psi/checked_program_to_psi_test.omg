@@ -347,29 +347,35 @@ public machine test_erased_field_and_independent_structural_twins()
     require_ok(!|storage_types|::independent_structural(@input, 3u64));
 }
 
+machine check_resident(
+    bindings: @mutable |declarations|::Primitives,
+    symbol: u32,
+    operation: u8
+)
+    crashes? Trap {
+    bindings.sealed_primitives.entries[0] = |declarations|::SealedPrimitiveEntry {
+        symbol: symbol,
+        kind: |declarations|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: operation
+    };
+    bindings.sealed_primitives.count = 1u64;
+    let hit: |boundary_calls|::CoreExecutionBinding = |boundary_calls|::lookup_core_memory_execution(bindings, symbol);
+    require_ok(hit.found && hit.tag == |boundary_exec|::CORE_RESIDENT && hit.operation == operation);
+}
+
 public machine test_stage07_core_resident_primitives_and_discharge()
     satisfies CheckedProgramToPsiTests::run
     crashes? Trap {
-    mutable bindings: |declarations|::Primitives = |declarations|::Primitives {
-        run: |declarations|::RunPrimitives {
-            resident_borrow_slice: 101u32,
-            resident_borrow_slice_in: 102u32,
-            resident_borrow_slice_mut: 103u32,
-            resident_borrow_slice_mut_in: 104u32,
-            resident_adopt_zeroed: 105u32,
-            resident_retire_plain: 106u32
-        },
-        ..
-    };
-    // Positive twins: legacy RunPrimitives map to wire ops 10/11/12/14.
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 101u32) == 10u8);
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 102u32) == 10u8);
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 103u32) == 11u8);
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 104u32) == 11u8);
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 105u32) == 12u8);
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 106u32) == 14u8);
-    // Negative twin: unknown symbol maps to not found / 0.
-    require_ok(|boundary_calls|::core_resident_operation(@bindings, 999u32) == 0u8);
+    mutable bindings: |declarations|::Primitives;
+    // Distinct declaration symbols can select the same resident operation.
+    check_resident(@mutable bindings, 101u32, 10u8);
+    check_resident(@mutable bindings, 102u32, 10u8);
+    check_resident(@mutable bindings, 103u32, 11u8);
+    check_resident(@mutable bindings, 104u32, 11u8);
+    check_resident(@mutable bindings, 105u32, 12u8);
+    check_resident(@mutable bindings, 106u32, 14u8);
+    bindings.sealed_primitives.count = 0u64;
+    require_ok(!|boundary_calls|::lookup_core_memory_execution(@bindings, 106u32).found);
     require_ok(!|boundary_calls|::lookup_core_memory_execution(@bindings, 999u32).found);
 
     // Sealed primitive table lookup covers CoreResident (0..=15), CoreResidentPinnedFieldMut (tag 22), and CoreEach (0..=24).

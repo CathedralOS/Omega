@@ -802,7 +802,6 @@ public machine test_sealed_primitives_and_intrinsic_decls(
     crashes? Trap {
     |kn|::mk_init(@mutable bufs.mk);
     mutable bindings: |pub_facts|::Primitives;
-    bindings.run.resident_adopt_zeroed = 40u32;
     bindings.sealed_primitives.entries[0u64] = |pub_facts|::SealedPrimitiveEntry {
         symbol: 101u32,
         kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
@@ -818,7 +817,12 @@ public machine test_sealed_primitives_and_intrinsic_decls(
         kind: |pub_facts|::PRIMITIVE_KIND_CORE_EACH,
         op: 24u8
     };
-    bindings.sealed_primitives.count = 3u64;
+    bindings.sealed_primitives.entries[3u64] = |pub_facts|::SealedPrimitiveEntry {
+        symbol: 40u32,
+        kind: |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT,
+        op: 12u8
+    };
+    bindings.sealed_primitives.count = 4u64;
     bindings.intrinsic_decls = |pub_facts|::CoreIntrinsicDecls {
         resident: 201u32,
         each_quantity: 202u32,
@@ -828,7 +832,7 @@ public machine test_sealed_primitives_and_intrinsic_decls(
         sparse_each_at: 206u32
     };
 
-    // Positive twins: CoreResident, CoreResidentPinnedFieldMut, CoreEach, and legacy RunPrimitives.
+    // Positive twins: CoreResident, CoreResidentPinnedFieldMut, and CoreEach.
     let resident_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 101u32);
     require_true(resident_hit.found && resident_hit.kind == |pub_facts|::PRIMITIVE_KIND_CORE_RESIDENT && resident_hit.op == 0u8);
     let pinned_hit: |pub_facts|::SealedPrimitiveMatch = |pub_facts|::lookup_sealed_primitive(@bindings, 102u32);
