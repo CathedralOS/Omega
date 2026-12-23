@@ -47,7 +47,10 @@ data LivenessScratch {
     stack: [u32; |selected_ir|::MAX_SELECTED_BLOCKS];
 }
 
-data VregAllocationState {
+// A caller that allocates several batches keeps one zeroed state. After a
+// completed batch only the last function's registers still hold homes.
+public data VregAllocationState {
+    maps_ready: bool8;
     liveness: LivenessScratch;
     incoming: |frame_proto|::ScalarInputs;
     outgoing: |frame_proto|::ScalarInputs;
@@ -75,6 +78,7 @@ data VregAllocationState {
     // just the largest result area, before assigning any spill homes.
     result_storage_bytes: u16;
     indirect_result: bool8;
+    hidden_result_register: u8;
     spill_slot_count: u64;
     allocated_vregs: u64;
     spilled_vregs: u64;
@@ -188,8 +192,10 @@ machine parameter_inputs(
     }
 }
 
-// The batch starts zeroed, but domain zero names the first definition.
-machine initialize_domain_map(
+// Domain zero names the first definition, so an empty map cannot be zeroed.
+// Register zero means no operand. It resolves to no home and is never defined
+// or cleared, so operand lookups need no separate case for it.
+machine initialize_vreg_maps(
     state: @mutable VregAllocationState,
     vreg: u64
 )
@@ -198,9 +204,15 @@ machine initialize_domain_map(
     transition vreg < MAX_TRACKED_VREGS {
         true -> {
             state.domain_of[vreg] = MAX_DOMAINS;
-            initialize_domain_map(state, vreg + 1)
+            state.defined[vreg] = false;
+            initialize_vreg_maps(state, vreg + 1)
         },
-        false -> {}
+        false -> {
+            state.defined[0] = true;
+            state.assigned_preg[0] = |bound_ir|::PHYS_REG_NONE;
+            state.assigned_spill[0] = |bound_ir|::SPILL_SLOT_NONE;
+            state.problem.domain_count = 0;
+        }
     }
 }
 
@@ -1361,14 +1373,14 @@ machine bind_call_arguments(
     transition i < vregs.length {
         false -> true,
         true -> {
-            let source: OperandBinding = resolve_operand_vreg(state, vregs[i]);
-            transition source.ok && i < state.outgoing.rows.length {
+            let source: u64 = vregs[i];
+            transition has_home(state, source) && i < state.outgoing.rows.length {
                 false -> false,
                 true -> {
                     arguments[i] = |bound_ir|::CallArgument {
                         target: state.outgoing.rows[i],
-                        preg: source.preg,
-                        spill_slot: source.spill_slot
+                        preg: home_register(state, source),
+                        spill_slot: home_slot(state, source)
                     };
                     bind_call_arguments(state, vregs, arguments, i + 1)
                 }
@@ -1377,30 +1389,32 @@ machine bind_call_arguments(
     }
 }
 
-machine resolve_operand_vreg(
+machine has_home(
     state: @VregAllocationState,
     vreg_id: u64
-) -> OperandBinding {
-    transition vreg_id == 0u64 {
-        true -> OperandBinding {
-                ok: true,
-                preg: |bound_ir|::PHYS_REG_NONE,
-                spill_slot: |bound_ir|::SPILL_SLOT_NONE
-            },
-        false -> {
-            transition vreg_id >= MAX_TRACKED_VREGS || !state.defined[vreg_id] {
-                true -> OperandBinding {
-                        ok: false,
-                        preg: |bound_ir|::PHYS_REG_NONE,
-                        spill_slot: |bound_ir|::SPILL_SLOT_NONE
-                    },
-                false -> OperandBinding {
-                        ok: true,
-                        preg: state.assigned_preg[vreg_id],
-                        spill_slot: state.assigned_spill[vreg_id]
-                    }
-            }
-        }
+) -> bool8 {
+    vreg_id < MAX_TRACKED_VREGS && state.defined[vreg_id]
+}
+
+// Read each half of a home directly. Returning both in one small struct
+// writes narrow fields and reads them back as a wider word, which stalls.
+machine home_register(
+    state: @VregAllocationState,
+    vreg_id: u64
+) -> u8 {
+    match vreg_id < MAX_TRACKED_VREGS {
+        true -> state.assigned_preg[vreg_id],
+        false -> |bound_ir|::PHYS_REG_NONE
+    }
+}
+
+machine home_slot(
+    state: @VregAllocationState,
+    vreg_id: u64
+) -> u16 {
+    match vreg_id < MAX_TRACKED_VREGS {
+        true -> state.assigned_spill[vreg_id],
+        false -> |bound_ir|::SPILL_SLOT_NONE
     }
 }
 
@@ -1793,6 +1807,16 @@ public machine allocate_selected_instructions(
     abi: u8,
     out_program: @mutable |bound_ir|::BoundFramedMachineProgram
 ) -> u32 {
+    mutable state: VregAllocationState;
+    allocate_with_state(selected, abi, out_program, @mutable state)
+}
+
+public machine allocate_with_state(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    abi: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    vstate: @mutable VregAllocationState
+) -> u32 {
     out_program.admitted = false;
     out_program.refusal_code = |bound_ir|::ALLOC_OK;
     out_program.refusal_site = 0u64;
@@ -1831,20 +1855,25 @@ public machine allocate_selected_instructions(
                                         false -> {
                                             out_program.frame_protocol_codec = codec;
                                             out_program.scalar_calls = |frame_proto|::scalar_call_layout(abi);
-                                            mutable vstate: VregAllocationState;
-                                            initialize_domain_map(@mutable vstate, 0);
+                                            // A refused batch can leave any register mapped.
+                                            match vstate.maps_ready {
+                                                true -> {},
+                                                false -> initialize_vreg_maps(vstate, 0)
+                                            };
+                                            vstate.maps_ready = false;
                                             let res: AllocStepResult = allocate_functions(
                                                 selected,
                                                 abi,
                                                 codec,
                                                 0u64,
                                                 selected.function_count,
-                                                @mutable vstate,
+                                                vstate,
                                                 out_program
                                             );
                                             transition res.status != |bound_ir|::ALLOC_OK {
                                                 true -> fail_bound_program(out_program, res.status, res.site),
                                                 false -> {
+                                                    vstate.maps_ready = true;
                                                     out_program.function_count = selected.function_count;
                                                     out_program.block_count = selected.block_count;
                                                     out_program.instruction_count = selected.instruction_count;
@@ -1957,7 +1986,7 @@ public machine allocate_selected_instructions(
     // Domains have already been bound. Distinct address definitions
     // get disjoint, word-aligned slots above spills and outgoing storage.
     machine bind_local(
-        inst: |selected_ir|::SelectedInstructionEntry,
+        inst: @|selected_ir|::SelectedInstructionEntry,
         state: @mutable VregAllocationState,
         displacement: @mutable u32
     ) -> bool8 {
@@ -1975,6 +2004,74 @@ public machine allocate_selected_instructions(
         }
     }
 
+    // Fill the published row in place. The table is reused between batches,
+    // so every field must be written. Building the row on the stack first
+    // mixes one- and two-byte stores with a word-wide copy, which stalls.
+    machine write_bound_instruction(
+        inst: @|selected_ir|::SelectedInstructionEntry,
+        state: @VregAllocationState,
+        target_arch: u8,
+        capture: bool8,
+        displacement: u32,
+        argument_start: u64,
+        argument_count: u64,
+        row: @mutable |bound_ir|::BoundInstructionEntry
+    ) {
+        let left: u64 = inst.source_left_vreg;
+        let right: u64 = inst.source_right_vreg;
+        let destination: u64 = inst.destination_vreg;
+        let high: u64 = inst.high_result_vreg;
+        let fixed: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(target_arch, inst.opcode, inst.trapping.form, inst.saturating);
+        row.literal.start = inst.literal.start;
+        row.literal.length = inst.literal.length;
+        row.result_storage_bytes = inst.result_storage_bytes;
+        row.integer_registers.left = fixed.left;
+        row.integer_registers.right = fixed.right;
+        row.integer_registers.scratch = fixed.scratch;
+        row.integer_registers.fixed_pair = fixed.fixed_pair;
+        row.trapping.psi_operation = inst.trapping.psi_operation;
+        row.trapping.form.operation = inst.trapping.form.operation;
+        row.trapping.form.carrier = inst.trapping.form.carrier;
+        row.trapping.operand_carrier = inst.trapping.operand_carrier;
+        row.saturating.operation = inst.saturating.operation;
+        row.saturating.carrier = inst.saturating.carrier;
+        row.word_extension.signed = inst.word_extension.signed;
+        row.word_extension.bits = inst.word_extension.bits;
+        row.register_class = inst.register_class;
+        row.destination_preg = home_register(state, destination);
+        row.destination_spill_slot = home_slot(state, destination);
+        row.high_result.present = high != 0;
+        row.high_result.preg = home_register(state, high);
+        row.high_result.spill_slot = home_slot(state, high);
+        row.source_right_preg = home_register(state, right);
+        row.source_right_spill_slot = home_slot(state, right);
+        match capture {
+            true -> {
+                row.opcode = |selected_ir|::SEL_OP_COPY_I64;
+                row.source_left_preg = state.hidden_result_register;
+                row.source_left_spill_slot = |bound_ir|::SPILL_SLOT_NONE;
+            },
+            false -> {
+                row.opcode = inst.opcode;
+                row.source_left_preg = home_register(state, left);
+                row.source_left_spill_slot = home_slot(state, left);
+            }
+        };
+        row.immediate_value = inst.immediate_value;
+        row.auxiliary_kind = inst.auxiliary_kind;
+        row.shift_amount = inst.shift_amount;
+        row.memory_offset = displacement;
+        row.memory_width_bytes = inst.memory_width_bytes;
+        row.logical_imm_encoded = inst.logical_imm_encoded;
+        row.logical_imm_bits = inst.logical_imm_bits;
+        row.call_target_id = inst.call_target_id;
+        row.outgoing_bytes = state.outgoing.stack_bytes;
+        row.call_arg_start = argument_start;
+        row.call_arg_count = argument_count;
+        row.reads_flags = inst.reads_flags;
+        row.writes_flags = inst.writes_flags;
+    }
+
     machine allocate_block_instructions(
         src: @|selected_ir|::SelectedInstructionProgram,
         istart: u64,
@@ -1989,23 +2086,19 @@ public machine allocate_selected_instructions(
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let islot: u64 = istart + ioffset;
-                let inst: |selected_ir|::SelectedInstructionEntry = src.instructions[islot];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @src.instructions[islot];
                 let capture: bool8 = inst.opcode == |selected_ir|::SEL_OP_RESULT_POINTER;
-                let hidden: u8 = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
-                let left_bind: OperandBinding = match capture {
-                    true ->
-                        OperandBinding {
-                            ok: state.indirect_result && hidden != |bound_ir|::PHYS_REG_NONE && inst.destination_vreg != 0,
-                            preg: hidden,
-                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
-                        },
-                    false -> resolve_operand_vreg(state, inst.source_left_vreg)
+                let hidden: u8 = state.hidden_result_register;
+                let left: u64 = inst.source_left_vreg;
+                let right: u64 = inst.source_right_vreg;
+                let left_ok: bool8 = match capture {
+                    true -> state.indirect_result && hidden != |bound_ir|::PHYS_REG_NONE && inst.destination_vreg != 0,
+                    false -> has_home(state, left)
                 };
-                transition !left_bind.ok {
+                transition !left_ok {
                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                     false -> {
-                        let right_bind: OperandBinding = resolve_operand_vreg(state, inst.source_right_vreg);
-                        transition !right_bind.ok {
+                        transition !has_home(state, right) {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                             false -> {
                                 let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
@@ -2039,67 +2132,28 @@ public machine allocate_selected_instructions(
                                 transition !args_ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
-                                        let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);
-                                        let high: OperandBinding = resolve_operand_vreg(state, inst.high_result_vreg);
+                                        let destination: u64 = inst.destination_vreg;
+                                        let high: u64 = inst.high_result_vreg;
                                         let invalid_pair: bool8 = inst.high_result_vreg != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
                                             || inst.destination_vreg == 0 || inst.high_result_vreg == inst.destination_vreg);
                                         let invalid_storage: bool8 = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
                                             || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result_vreg != 0 || inst.destination_vreg == 0);
                                         mutable displacement: u32 = inst.memory_offset;
-                                        transition !dst_bind.ok || !high.ok || invalid_pair || invalid_storage || !bind_local(
-                                                inst,
-                                                state,
-                                                @mutable displacement
-                                            ) {
+                                        transition !has_home(state, destination) || !has_home(state, high) || invalid_pair || invalid_storage
+                                                || !bind_local(inst, state, @mutable displacement) {
                                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                             false -> {
                                                 out_prog.arguments.count = first + count;
-                                                out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
-                                                    opcode: match capture {
-                                                        true -> |selected_ir|::SEL_OP_COPY_I64,
-                                                        false -> inst.opcode
-                                                    },
-                                                    result_storage_bytes: inst.result_storage_bytes,
-                                                    integer_registers: |machine_forms|::integer_registers(
-                                                        src.target_arch,
-                                                        inst.opcode,
-                                                        inst.trapping.form,
-                                                        inst.saturating
-                                                    ),
-                                                    saturating: inst.saturating,
-                                                    word_extension: inst.word_extension,
-                                                    trapping: |bound_ir|::TrappingInteger {
-                                                        psi_operation: inst.trapping.psi_operation,
-                                                        form: inst.trapping.form,
-                                                        operand_carrier: inst.trapping.operand_carrier
-                                                    },
-                                                    register_class: inst.register_class,
-                                                    destination_preg: dst_bind.preg,
-                                                    high_result: |bound_ir|::ResultHome {
-                                                        present: inst.high_result_vreg != 0,
-                                                        preg: high.preg,
-                                                        spill_slot: high.spill_slot
-                                                    },
-                                                    source_left_preg: left_bind.preg,
-                                                    source_right_preg: right_bind.preg,
-                                                    destination_spill_slot: dst_bind.spill_slot,
-                                                    source_left_spill_slot: left_bind.spill_slot,
-                                                    source_right_spill_slot: right_bind.spill_slot,
-                                                    immediate_value: inst.immediate_value,
-                                                    literal: inst.literal,
-                                                    auxiliary_kind: inst.auxiliary_kind,
-                                                    shift_amount: inst.shift_amount,
-                                                    memory_offset: displacement,
-                                                    memory_width_bytes: inst.memory_width_bytes,
-                                                    logical_imm_encoded: inst.logical_imm_encoded,
-                                                    logical_imm_bits: inst.logical_imm_bits,
-                                                    call_target_id: inst.call_target_id,
-                                                    call_arg_count: count,
-                                                    outgoing_bytes: state.outgoing.stack_bytes,
-                                                    call_arg_start: first,
-                                                    reads_flags: inst.reads_flags,
-                                                    writes_flags: inst.writes_flags
-                                                };
+                                                write_bound_instruction(
+                                                    inst,
+                                                    state,
+                                                    src.target_arch,
+                                                    capture,
+                                                    displacement,
+                                                    first,
+                                                    count,
+                                                    @mutable out_prog.instructions[islot]
+                                                );
                                                 allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
                                             }
                                         }
@@ -2138,16 +2192,13 @@ public machine allocate_selected_instructions(
                             true -> ires,
                             false -> {
                                 let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
-                                let cond_bind: OperandBinding = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
-                                    true -> OperandBinding {
-                                            ok: true,
-                                            preg: |bound_ir|::PHYS_REG_NONE,
-                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
-                                        },
-                                    false -> resolve_operand_vreg(state, term.condition_vreg)
+                                // A fused branch reads flags. Register zero stands for no operand.
+                                let condition: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
+                                    true -> 0,
+                                    false -> term.condition_vreg
                                 };
-                                let high: OperandBinding = resolve_operand_vreg(state, term.high_result_vreg);
-                                transition !cond_bind.ok || !high.ok || (term.high_result_vreg != 0 && (term.terminator_kind != |selected_ir|::SEL_TERM_RETURN_VALUE
+                                let high: u64 = term.high_result_vreg;
+                                transition !has_home(state, condition) || !has_home(state, high) || (term.high_result_vreg != 0 && (term.terminator_kind != |selected_ir|::SEL_TERM_RETURN_VALUE
                                         || term.condition_vreg == 0)) {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
                                     false -> {
@@ -2159,13 +2210,13 @@ public machine allocate_selected_instructions(
                                         };
                                         out_prog.terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
                                             terminator_kind: term.terminator_kind,
-                                            condition_preg: cond_bind.preg,
+                                            condition_preg: home_register(state, condition),
                                             high_result: |bound_ir|::ResultHome {
                                                 present: term.high_result_vreg != 0,
-                                                preg: high.preg,
-                                                spill_slot: high.spill_slot
+                                                preg: home_register(state, high),
+                                                spill_slot: home_slot(state, high)
                                             },
-                                            condition_spill_slot: cond_bind.spill_slot,
+                                            condition_spill_slot: home_slot(state, condition),
                                             branch_condition_kind: term.branch_condition_kind,
                                             taken_target_block: term.taken_target_block,
                                             fallthrough_target_block: term.fallthrough_target_block,
@@ -2210,6 +2261,7 @@ public machine allocate_selected_instructions(
                     false -> {
                         init_vreg_state(selected_abi, state);
                         state.indirect_result = func.indirect_result;
+                        state.hidden_result_register = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
                         state.spills = |bound_ir|::spill_registers(src.target_arch);
                         state.graph.dense_base = dense_span_base(src, func.blocks_start, func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;

@@ -354,7 +354,7 @@ machine lower_operation_entry(
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32
     requires operation_index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-    let source_op: |abstract_ir|::AdmittedOpInput = input.operations[operation_index];
+    let source_op: @|abstract_ir|::AdmittedOpInput = @input.operations[operation_index];
     let op_kind: u8 = source_op.operation_kind;
     transition op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD || op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
         true -> {
@@ -386,7 +386,7 @@ machine lower_operation_entry(
                                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                 _ -> {
                                     out_program.operations[operation_index] = admitted_operation(
-                                        @source_op,
+                                        source_op,
                                         op_kind,
                                         |integer|::OptIntegerArithmetic { .. }.value,
                                         0u64,
@@ -460,7 +460,7 @@ machine lower_operation_entry(
                         true -> {
                             let shift_ok: bool8 = match {
                                 !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
-                                op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
+                                op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(source_op),
                                 source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT -> false,
                                 is_shift ->
                                     source_op.psi_operation != 0 && |scalar_lower|::admit_integer_shift(
@@ -474,7 +474,7 @@ machine lower_operation_entry(
                             match shift_ok {
                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
                                 true -> {
-                                    match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(@source_op) {
+                                    match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(source_op) {
                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
                                         true -> {
                                             let call_ok: bool8 = match is_call {
@@ -490,7 +490,7 @@ machine lower_operation_entry(
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                                 true -> {
                                                     out_program.operations[operation_index] = admitted_operation(
-                                                        @source_op,
+                                                        source_op,
                                                         match is_arithmetic {
                                                             true -> |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
                                                             false -> op_kind

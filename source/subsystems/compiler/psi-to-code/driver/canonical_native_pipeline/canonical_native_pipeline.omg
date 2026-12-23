@@ -53,6 +53,8 @@ public data CanonicalNativeWorkspace {
     selected_program: |selected_ir|::SelectedInstructionProgram;
     bound_program: |bound_ir|::BoundFramedMachineProgram;
     emit_workspace: |stage04_emit|::EmitPipelineWorkspace;
+    front_half: |front_half|::FrontHalfWorkspace;
+    allocation: |stage03_allocate|::VregAllocationState;
 }
 
 // After a successful emission the caller can inspect the completed
@@ -136,12 +138,13 @@ machine run_canonical_native_pipeline(
         stack_target -> |stack|::compile_stack(selected_profile, input, @mutable workspace.abstract_program, image_output),
         _ -> {
             let limit: u64 = batch_end(0, input.function_count, selected_profile);
-            let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
+            let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch_with_workspace(
                 input,
                 selections,
                 @mutable workspace.abstract_program,
                 @mutable workspace.selected_program,
-                limit
+                limit,
+                @mutable workspace.front_half
             );
 
             mutable result: CanonicalNativeResult = compile_batches(
@@ -257,7 +260,12 @@ machine compile_batches(
             },
         false -> {
             let abi: u8 = abi_for_profile(selected_profile);
-            let alloc_status: u32 = |stage03_allocate|::allocate_selected_instructions(@workspace.selected_program, abi, @mutable workspace.bound_program);
+            let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
+                @workspace.selected_program,
+                abi,
+                @mutable workspace.bound_program,
+                @mutable workspace.allocation
+            );
             transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
                 true ->
                     CanonicalNativeResult {
@@ -297,12 +305,13 @@ machine compile_batches(
                     transition {
                         emitted.status == |stage04_emit|::EMIT_BATCH_PENDING && limit < input.function_count -> {
                             let next: u64 = batch_end(limit, input.function_count, selected_profile);
-                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::select_batch(
+                            let batch: |front_half|::FrontHalfPipelineResult = |front_half|::select_batch_with_workspace(
                                 @workspace.abstract_program,
                                 selections,
                                 @mutable workspace.selected_program,
                                 limit,
-                                next
+                                next,
+                                @mutable workspace.front_half
                             );
                             let selected: u64 = instructions +% front.selected_instruction_count;
                             let allocated: u64 = registers +% workspace.bound_program.allocated_vreg_count;
