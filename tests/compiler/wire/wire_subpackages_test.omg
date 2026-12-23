@@ -403,15 +403,18 @@ machine validate_empty_theorem_roles(
 
 machine validate_empty_identity_catalog(
 ) -> u64 {
-    mutable cat: |w_idf|::IdentityCatalog;
-    cat.row_count = 0u64;
-    cat.proof_evidence_present = 0u64;
-    cat.level_arity = 0u64;
-    cat.context_len = 0u64;
-    cat.root_term = 0u64;
-    cat.root_expected = 0u64;
-    cat.kernel_check_ok = 1u64;
-    cat.signature_count = 0u64;
-    cat.term_count = 0u64;
-    |w_idf|::validate_identity_formations(@cat)
+    let header: |w_idf|::IdentityCatalogHeader = |w_idf|::IdentityCatalogHeader {
+        proof_evidence_present: 0u64,
+        level_arity: 0u64,
+        context_len: 0u64,
+        root_term: 0u64,
+        root_expected: 0u64,
+        kernel_check_ok: 1u64
+    };
+    let rows: [|w_idf|::FlatIdentityFormationRow; 0] = [];
+    let carriers: [u64; 0] = [];
+    let origins: [|w_idf|::SubjectOrigin; 0] = [];
+    let sig: [|w_idf|::KernelDeclaration; 0] = [];
+    let terms: [|w_idf|::TermNode; 0] = [];
+    |w_idf|::validate_identity_formations_flat(@header, @rows[..], @carriers[..], @origins[..], @sig[..], @terms[..])
 }
