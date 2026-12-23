@@ -73,6 +73,21 @@ impl RegionScratch {
         }
     }
 
+    pub(super) fn prepare(&mut self, vreg_cap: usize) {
+        if self.internal_uses.len() < vreg_cap {
+            self.internal_uses.resize(vreg_cap, 0u32);
+            self.defined_in_region.resize(vreg_cap, false);
+            self.vreg_to_class.resize(vreg_cap, NO_REGION_POS);
+            self.orig_last_ext_use.resize(vreg_cap, NO_REGION_POS);
+            self.new_last_ext_use.resize(vreg_cap, NO_REGION_POS);
+            self.peak_live.resize(vreg_cap, false);
+        }
+        if self.peak_rem_uses.len() < vreg_cap {
+            self.peak_rem_uses.resize(vreg_cap, 0u32);
+        }
+        self.region_live_units.clear();
+    }
+
     #[inline]
     fn vreg_class_at(&self, index: usize) -> Option<EClassId> {
         self.vreg_to_class
@@ -1458,9 +1473,10 @@ pub(super) fn optimize_pure_region_with_lanes(
     // Use real placements on both sides. The schedule before placement
     // cannot account for all copies or their additional live ranges.
     let bottleneck = if vector_region {
-        scratch
-            .peak_rem_uses
-            .resize(vreg_cap.max(proposed_register as usize), 0);
+        let needed = vreg_cap.max(proposed_register as usize);
+        if scratch.peak_rem_uses.len() < needed {
+            scratch.peak_rem_uses.resize(needed, 0);
+        }
         let (original, proposed) = scratch.simd_costs.split_at(original_cost_count);
         let mut score = |instructions: &[SelectedInstruction], costs: &[dp_extract::OpCost]| {
             dp_extract::placed_score(
@@ -1480,9 +1496,10 @@ pub(super) fn optimize_pure_region_with_lanes(
             .iter()
             .all(|&register| !is_vec128[register as usize])
     {
-        scratch
-            .peak_rem_uses
-            .resize(vreg_cap.max(proposed_register as usize), 0);
+        let needed = vreg_cap.max(proposed_register as usize);
+        if scratch.peak_rem_uses.len() < needed {
+            scratch.peak_rem_uses.resize(needed, 0);
+        }
         let mut pressure = |instructions: &[SelectedInstruction]| {
             dp_extract::placed_gpr_pressure(
                 model,

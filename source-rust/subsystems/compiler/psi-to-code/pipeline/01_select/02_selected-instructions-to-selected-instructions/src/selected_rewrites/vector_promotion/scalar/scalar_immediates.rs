@@ -358,7 +358,7 @@ pub(super) fn fold_scalar_immediates(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-) {
+) -> bool {
     let multi_def_vregs = MultiDefLookup(is_multi_def);
     let vreg_cap = function.virtual_registers.len();
     let mat_row = environment.constraint(keys.materialize_i64);
@@ -502,6 +502,7 @@ pub(super) fn fold_scalar_immediates(
     let mut linear_offset: VregStampMap<(VirtualRegisterId, u64)> = VregStampMap::new();
     let mut indexed_bva = BvaTable::new();
 
+    let mut changed = false;
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         consts.clear();
         clean_bits.clear();
@@ -549,6 +550,7 @@ pub(super) fn fold_scalar_immediates(
                 inst.implicit_uses.clone_from(&row.implicit_uses);
                 inst.implicit_defs.clone_from(&row.implicit_defs);
                 inst.clobbers.clone_from(&row.clobbers);
+                changed = true;
             };
             let has_fixed_or_tied = inst.operands.iter().any(|o| {
                 o.fixed_view.is_some()
@@ -2513,6 +2515,7 @@ pub(super) fn fold_scalar_immediates(
                     && !multi_def_vregs.contains(&raw_cnt)
                 {
                     inst.operands[1].virtual_register = raw_cnt;
+                    changed = true;
                     if let Some(&(mask_b, _)) = mask6_defs.get(&rhs)
                         && mask_b == b_idx
                     {
@@ -2549,6 +2552,7 @@ pub(super) fn fold_scalar_immediates(
             cmp_inst.implicit_uses.clone_from(&new_row.implicit_uses);
             cmp_inst.implicit_defs.clone_from(&new_row.implicit_defs);
             cmp_inst.clobbers.clone_from(&new_row.clobbers);
+            changed = true;
         }
     }
 
@@ -2609,6 +2613,7 @@ pub(super) fn fold_scalar_immediates(
             transfer_folded_provenance(&mut function.blocks, mask_b, mask_i, cons_b, cons_i);
         }
     }
+    changed
 }
 
 #[cfg(test)]

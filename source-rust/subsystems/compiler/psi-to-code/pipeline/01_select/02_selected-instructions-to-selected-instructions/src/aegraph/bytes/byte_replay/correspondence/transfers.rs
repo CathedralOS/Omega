@@ -555,7 +555,8 @@ pub(crate) fn verify(
                         4 if bits <= u64::from(u16::MAX) => 4,
                         _ => return Err(Invalid("unsupported transfer literal cost")),
                     };
-                    alternatives.insert(0, format!("Const({bits})~1@{cost}"));
+                    alternatives.push(format!("Const({bits})~1@{cost}"));
+                    alternatives.rotate_right(1);
                 }
                 match (latest, value) {
                     (Some((_, source)), _) => ("CopyI64", vec![source]),

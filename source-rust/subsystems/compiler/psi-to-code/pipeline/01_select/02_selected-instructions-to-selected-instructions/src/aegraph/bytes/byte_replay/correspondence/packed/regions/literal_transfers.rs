@@ -172,7 +172,8 @@ pub(super) fn verify(
         }
         let pick = match class.value {
             Term::Scalar(bits) => {
-                forms.insert(0, format!("Const({bits})~1@4"));
+                forms.push(format!("Const({bits})~1@4"));
+                forms.rotate_right(1);
                 if winner.is_some() { "1" } else { "0" }
             }
             Term::VectorZero => {

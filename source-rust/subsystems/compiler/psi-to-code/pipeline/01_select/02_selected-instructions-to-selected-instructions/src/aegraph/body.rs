@@ -61,6 +61,31 @@ fn spill_register_of_memory_access(role: SelectedMemoryAccessRole) -> Option<Vir
     }
 }
 
+#[derive(Default)]
+pub(crate) struct AeGraphBodyScratch {
+    def_count: Vec<u32>,
+    is_gpr64: Vec<bool>,
+    is_vec128: Vec<bool>,
+    known_consts: Vec<Option<u64>>,
+    entry_ranges: Vec<Option<operation_evidence::value_ranges::ValueRange>>,
+    total_uses: Vec<u32>,
+    is_edge_transfer_arg: Vec<bool>,
+    initial_def_inst: Vec<Option<SelectedInstructionId>>,
+    entry_range_lanes: Vec<VectorLaneWidth>,
+    mem_inst_ids: Vec<SelectedInstructionId>,
+    new_scratch_vregs: Vec<VirtualRegister>,
+    region_scratch: Option<RegionScratch>,
+    live_implicit: LiveImplicitUnits,
+    saved_ranges: Vec<(
+        usize,
+        Option<operation_evidence::value_ranges::ValueRange>,
+        VectorLaneWidth,
+    )>,
+    defining_inst: Vec<Option<(SelectedInstructionId, u16)>>,
+    surviving_insts: Vec<bool>,
+}
+
+#[cfg(any(test, feature = "dag-trial"))]
 pub(super) fn optimize_graph_body(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -69,6 +94,30 @@ pub(super) fn optimize_graph_body(
     proved_value_ranges: Option<EntryRanges<'_>>,
     model: &TargetCostModel,
     machine: &selected_instruction_analyses::FunctionMachineContext,
+) -> bool {
+    let mut scratch = AeGraphBodyScratch::default();
+    optimize_graph_body_with_scratch(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        proved_value_ranges,
+        model,
+        machine,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn optimize_graph_body_with_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    proved_value_ranges: Option<EntryRanges<'_>>,
+    model: &TargetCostModel,
+    machine: &selected_instruction_analyses::FunctionMachineContext,
+    body_scratch: &mut AeGraphBodyScratch,
 ) -> bool {
     let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
     graph_event(format_args!(
@@ -97,14 +146,23 @@ pub(super) fn optimize_graph_body(
         return false;
     }
 
-    // Dense per-vreg tables (zero HashMap/BTreeMap).
+    // Dense per-vreg tables (zero HashMap/BTreeMap), recycled across functions.
     let vec128_class = emit_rows.vec128_class;
-    let mut def_count = vec![0u32; vreg_cap];
-    let mut is_gpr64 = vec![false; vreg_cap];
-    let mut is_vec128 = vec![false; vreg_cap];
-    let mut known_consts: Vec<Option<u64>> = vec![None; vreg_cap];
-    let mut entry_ranges: Vec<Option<operation_evidence::value_ranges::ValueRange>> =
-        vec![None; vreg_cap];
+    let def_count = &mut body_scratch.def_count;
+    def_count.clear();
+    def_count.resize(vreg_cap, 0u32);
+    let is_gpr64 = &mut body_scratch.is_gpr64;
+    is_gpr64.clear();
+    is_gpr64.resize(vreg_cap, false);
+    let is_vec128 = &mut body_scratch.is_vec128;
+    is_vec128.clear();
+    is_vec128.resize(vreg_cap, false);
+    let known_consts = &mut body_scratch.known_consts;
+    known_consts.clear();
+    known_consts.resize(vreg_cap, None);
+    let entry_ranges = &mut body_scratch.entry_ranges;
+    entry_ranges.clear();
+    entry_ranges.resize(vreg_cap, None);
 
     for vr in &function.virtual_registers {
         let idx = vr.id.0 as usize;
@@ -130,7 +188,9 @@ pub(super) fn optimize_graph_body(
         }
     }
 
-    let mut total_uses = vec![0u32; vreg_cap];
+    let total_uses = &mut body_scratch.total_uses;
+    total_uses.clear();
+    total_uses.resize(vreg_cap, 0u32);
     for vr in &function.virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
             let vr_idx = vr.id.0 as usize;
@@ -159,8 +219,12 @@ pub(super) fn optimize_graph_body(
             }
         }
     }
-    let mut is_edge_transfer_arg = vec![false; vreg_cap];
-    let mut initial_def_inst: Vec<Option<SelectedInstructionId>> = vec![None; vreg_cap];
+    let is_edge_transfer_arg = &mut body_scratch.is_edge_transfer_arg;
+    is_edge_transfer_arg.clear();
+    is_edge_transfer_arg.resize(vreg_cap, false);
+    let initial_def_inst = &mut body_scratch.initial_def_inst;
+    initial_def_inst.clear();
+    initial_def_inst.resize(vreg_cap, None);
     let mut next_inst_id = 0u32;
 
     for block in &function.blocks {
@@ -260,13 +324,15 @@ pub(super) fn optimize_graph_body(
     // Forward single-def SSA interval propagation across blocks and pure-region
     // barriers so loop bodies and multi-region blocks preserve proved scalar and
     // SIMD lane ranges on `External` / `ExternalVec` leaves.
-    let mut entry_range_lanes = vec![VectorLaneWidth::Any; vreg_cap];
+    let entry_range_lanes = &mut body_scratch.entry_range_lanes;
+    entry_range_lanes.clear();
+    entry_range_lanes.resize(vreg_cap, VectorLaneWidth::Any);
     propagate_function_vreg_ranges(
         function,
-        &def_count,
-        &is_vec128,
-        &mut entry_ranges,
-        &mut entry_range_lanes,
+        def_count,
+        is_vec128,
+        entry_ranges,
+        entry_range_lanes,
     );
 
     // Sorted barrier instruction IDs from memory_accesses, boundary_settlements,
@@ -277,11 +343,9 @@ pub(super) fn optimize_graph_body(
         crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops(
             function,
         );
-    let mut mem_inst_ids: Vec<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
+    let mem_inst_ids = &mut body_scratch.mem_inst_ids;
+    mem_inst_ids.clear();
+    mem_inst_ids.extend(function.memory_accesses.iter().map(|a| a.instruction));
     for vr in &function.virtual_registers {
         if vr.entry_fixed_view.is_none()
             && let Some(anchor) = vr.origin.origin_instruction()
@@ -320,11 +384,13 @@ pub(super) fn optimize_graph_body(
     );
 
     let mut next_vreg_id = vreg_cap as u32;
-    let mut new_scratch_vregs: Vec<VirtualRegister> = Vec::new();
-    let mut region_scratch: Option<RegionScratch> = None;
+    let new_scratch_vregs = &mut body_scratch.new_scratch_vregs;
+    new_scratch_vregs.clear();
+    let region_scratch = &mut body_scratch.region_scratch;
     let mut fn_implicit_liveness: Option<FunctionImplicitLiveness> = None;
-    let mut live_implicit = LiveImplicitUnits::default();
-    let mut saved_ranges = Vec::new();
+    let live_implicit = &mut body_scratch.live_implicit;
+    let saved_ranges = &mut body_scratch.saved_ranges;
+    saved_ranges.clear();
     let mut any_changed = false;
 
     for block_idx in 0..function.blocks.len() {
@@ -362,11 +428,11 @@ pub(super) fn optimize_graph_body(
                 );
                 let facts = bitwise::Facts {
                     features,
-                    uses: &total_uses,
-                    definitions: &def_count,
-                    constants: &known_consts,
-                    ranges: &entry_ranges,
-                    live: &live_implicit,
+                    uses: total_uses,
+                    definitions: def_count,
+                    constants: known_consts,
+                    ranges: entry_ranges,
+                    live: live_implicit,
                     environment,
                 };
                 if let Some(replacement) = facts.extract(&block.instructions, |row| {
@@ -392,11 +458,11 @@ pub(super) fn optimize_graph_body(
             .position(|inst| {
                 is_pure_aegraph_inst(
                     inst,
-                    &def_count,
-                    &is_gpr64,
-                    &is_vec128,
-                    &is_edge_transfer_arg,
-                    &mem_inst_ids,
+                    def_count,
+                    is_gpr64,
+                    is_vec128,
+                    is_edge_transfer_arg,
+                    mem_inst_ids,
                     &protected_foreign_ops,
                     &emit_rows,
                 )
@@ -405,9 +471,9 @@ pub(super) fn optimize_graph_body(
             #[cfg(feature = "dag-profile")]
             profile.report(
                 &function.blocks[block_idx].instructions,
-                &mem_inst_ids,
-                &is_edge_transfer_arg,
-                &def_count,
+                mem_inst_ids,
+                is_edge_transfer_arg,
+                def_count,
             );
             continue;
         };
@@ -447,6 +513,7 @@ pub(super) fn optimize_graph_body(
         }
 
         let scratch = region_scratch.get_or_insert_with(|| RegionScratch::new(vreg_cap));
+        scratch.prepare(vreg_cap);
 
         // Backward scan for live implicit register units (e.g. NZCV / RFLAGS /
         // ABI-preserved units) across successor blocks and within this block.
@@ -464,11 +531,11 @@ pub(super) fn optimize_graph_body(
         while i < block_len {
             if !is_pure_aegraph_inst(
                 &function.blocks[block_idx].instructions[i],
-                &def_count,
-                &is_gpr64,
-                &is_vec128,
-                &is_edge_transfer_arg,
-                &mem_inst_ids,
+                def_count,
+                is_gpr64,
+                is_vec128,
+                is_edge_transfer_arg,
+                mem_inst_ids,
                 &protected_foreign_ops,
                 &emit_rows,
             ) {
@@ -491,11 +558,11 @@ pub(super) fn optimize_graph_body(
             while i < block_len
                 && is_pure_aegraph_inst(
                     &function.blocks[block_idx].instructions[i],
-                    &def_count,
-                    &is_gpr64,
-                    &is_vec128,
-                    &is_edge_transfer_arg,
-                    &mem_inst_ids,
+                    def_count,
+                    is_gpr64,
+                    is_vec128,
+                    is_edge_transfer_arg,
+                    mem_inst_ids,
                     &protected_foreign_ops,
                     &emit_rows,
                 )
@@ -533,8 +600,8 @@ pub(super) fn optimize_graph_body(
             {
                 known_flag_outcome_from_compare(
                     &function.blocks[block_idx].instructions[start - 1],
-                    &known_consts,
-                    &def_count,
+                    known_consts,
+                    def_count,
                     &select_row.implicit_uses,
                 )
             } else {
@@ -547,8 +614,8 @@ pub(super) fn optimize_graph_body(
             capture.begin(
                 arch,
                 region_slice,
-                &total_uses,
-                &known_consts,
+                total_uses,
+                known_consts,
                 &scratch.region_live_units,
                 gpr64_class,
             );
@@ -574,11 +641,11 @@ pub(super) fn optimize_graph_body(
                         input,
                         known_flags,
                         vreg_cap,
-                        &total_uses,
-                        &known_consts,
-                        &entry_ranges,
-                        Some(&entry_range_lanes),
-                        &is_vec128,
+                        total_uses,
+                        known_consts,
+                        entry_ranges,
+                        Some(entry_range_lanes),
+                        is_vec128,
                         &emit_rows,
                         model,
                         gpr64_class,
@@ -601,7 +668,7 @@ pub(super) fn optimize_graph_body(
                 region_slice,
                 &mut next_inst_id,
                 &mut next_vreg_id,
-                &mut new_scratch_vregs,
+                new_scratch_vregs,
                 #[cfg(any(feature = "dag-profile", feature = "dag-bytes"))]
                 true,
             );
@@ -616,10 +683,10 @@ pub(super) fn optimize_graph_body(
                     start,
                     region_slice,
                     new_block_insts.as_deref(),
-                    &def_count,
-                    &total_uses,
-                    &is_edge_transfer_arg,
-                    &live_implicit,
+                    def_count,
+                    total_uses,
+                    is_edge_transfer_arg,
+                    live_implicit,
                     &protected_foreign_ops,
                 )
             {
@@ -741,7 +808,7 @@ pub(super) fn optimize_graph_body(
     if any_changed {
         let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         if !new_scratch_vregs.is_empty() {
-            contracts.virtual_registers.extend(new_scratch_vregs);
+            contracts.virtual_registers.append(new_scratch_vregs);
         }
         // Sync every instruction-origin virtual register to its surviving defining
         // instruction ID so downstream compaction (`prune_dead_metadata` /
@@ -752,8 +819,12 @@ pub(super) fn optimize_graph_body(
         // their anchor instruction was folded away, re-anchor them to the entry
         // block's first surviving instruction.
         let total_vregs = next_vreg_id as usize;
-        let mut defining_inst: Vec<Option<(SelectedInstructionId, u16)>> = vec![None; total_vregs];
-        let mut surviving_insts = vec![false; next_inst_id as usize];
+        let defining_inst = &mut body_scratch.defining_inst;
+        defining_inst.clear();
+        defining_inst.resize(total_vregs, None);
+        let surviving_insts = &mut body_scratch.surviving_insts;
+        surviving_insts.clear();
+        surviving_insts.resize(next_inst_id as usize, false);
         for block in &function.blocks {
             for inst in &block.instructions {
                 if let Some(slot) = surviving_insts.get_mut(inst.id.0 as usize) {
