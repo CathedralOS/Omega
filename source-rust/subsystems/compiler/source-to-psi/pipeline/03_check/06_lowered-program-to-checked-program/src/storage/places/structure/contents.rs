@@ -435,11 +435,21 @@ impl<'a> Storage<'a> {
             .locate(ProgramPoint::AfterOperation(operation.id))?;
         let mut premises = Vec::new();
         let mut last_root_quals: Option<(PlaceId, bool, bool)> = None;
+        let mut clause_free_types = InlineBitset::new();
         for owner in owners {
             let Shape::Typed(data) = self.shape(&owner, concerns)? else {
                 continue;
             };
-            let clauses = self.clauses_of(data, concerns)?;
+            let data_slot = usize::try_from(data.get() - 1).unwrap_or(usize::MAX);
+            let clauses = if clause_free_types.contains(data_slot) {
+                &[][..]
+            } else {
+                let found = self.clauses_of(data, concerns)?;
+                if found.is_empty() {
+                    clause_free_types.insert(data_slot);
+                }
+                found
+            };
             let has_case_segment = owner
                 .segments
                 .iter()

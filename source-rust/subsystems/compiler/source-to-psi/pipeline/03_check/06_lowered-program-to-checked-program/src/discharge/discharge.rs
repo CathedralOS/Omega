@@ -228,6 +228,7 @@ pub(crate) struct PassOneCapturedMachineHints {
     pub(crate) context: Option<semantic_vocabulary::PropositionContext>,
     pub(crate) proof_hints: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
     pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+    pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
 }
 
 /// Proof hints and settled inferred join predicates captured for one machine
@@ -237,6 +238,7 @@ pub(crate) struct PassOneMachineHints {
     context: Option<semantic_vocabulary::PropositionContext>,
     entries: Vec<(ObligationId, ProgramPoint, PassOneProofHint)>,
     pub(crate) settled_joins: Option<Vec<(BlockId, Proposition)>>,
+    pub(crate) settled_preserving: Option<std::sync::Arc<[ObligationId]>>,
 }
 
 impl PassOneMachineHints {
@@ -252,8 +254,9 @@ impl PassOneMachineHints {
             context,
             mut proof_hints,
             settled_joins,
+            settled_preserving,
         } = captured;
-        if proof_hints.is_empty() && settled_joins.is_none() {
+        if proof_hints.is_empty() && settled_joins.is_none() && settled_preserving.is_none() {
             return None;
         }
         proof_hints.sort_by_key(|(obligation, point, _)| (*obligation, *point));
@@ -287,6 +290,7 @@ impl PassOneMachineHints {
             context,
             entries: compacted,
             settled_joins,
+            settled_preserving,
         })
     }
 
@@ -2206,8 +2210,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let pass2_hints_ref = reuse_ref
                 .and_then(|reuse| reuse.machine_hints.get(machine_slot))
                 .and_then(Option::as_ref);
-            let used_settled_joins =
-                pass2_hints_ref.is_some_and(|hints| hints.settled_joins.is_some());
+            let used_settled_joins = pass2_hints_ref.is_some_and(|hints| {
+                hints.settled_joins.is_some() || hints.settled_preserving.is_some()
+            });
             let machine_proof_hints = if let Some(sink) = local_hint_sink.as_ref() {
                 Some(MachineProofHints::Capture(sink))
             } else if let Some(hints) = pass2_hints_ref {
