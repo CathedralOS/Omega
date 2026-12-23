@@ -127,37 +127,56 @@ public machine install(
         true -> names(source, @tables.type_references.generated_names, @tables.type_references.names[0..used], 0, resolved),
         false -> |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, 0, 0, 0, 0)
     };
-    expressions(source, @tables.expressions, 0, resolved);
-    arguments(source, @tables.expressions, 0, resolved);
+    let expr_limit: u64 = match tables.expressions.count < tables.expressions.nodes.length {
+        true -> tables.expressions.count,
+        false -> tables.expressions.nodes.length
+    };
+    let arg_count: u64 = tables.expressions.static_count as u64;
+    let arg_limit: u64 = match arg_count < tables.expressions.static_arguments.length {
+        true -> arg_count,
+        false -> tables.expressions.static_arguments.length
+    };
+    expressions(source, @tables.expressions, 0, expr_limit, resolved);
+    arguments(source, @tables.expressions, 0, arg_limit, resolved);
 
     machine expressions(
         source: @[u8],
         table: @|values|::ExpressionTable,
         index: u64,
+        limit: u64,
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
-        requires index <= table.nodes.length
-        terminates by table.nodes.length - index {
-        transition index < table.count && index < table.nodes.length && |side|::is_ok(resolved) {
+        requires index <= limit && limit <= table.nodes.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                match table.nodes[index] {
+                let keep_going: bool8 = match table.nodes[index] {
                     |values|::ExpressionNode::Name { members, application,.. } -> {
                         let include_last: bool8 = |values|::has_application(application) || application.member.arena_index != 0;
                         match members.count > 1u32 || (members.count == 1u32 && include_last) {
-                            true -> selection(source, table, members, include_last, resolved),
-                            false -> {}
-                        };
+                            true -> {
+                                selection(source, table, members, include_last, resolved);
+                                |side|::is_ok(resolved)
+                            },
+                            false -> true
+                        }
                     },
                     |values|::ExpressionNode::Integer { value, digits, spelling_end } -> {
                         let suffix: u64 = digits.end;
                         match value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && suffix < spelling_end && spelling_end <= source.length {
-                            true -> record(@source[suffix..spelling_end], resolved),
-                            false -> {}
-                        };
+                            true -> {
+                                record(@source[suffix..spelling_end], resolved);
+                                |side|::is_ok(resolved)
+                            },
+                            false -> true
+                        }
                     },
-                    _ -> {}
+                    _ -> true
                 };
-                expressions(source, table, index + 1, resolved)
+                transition keep_going {
+                    true -> expressions(source, table, index + 1, limit, resolved),
+                    false -> {}
+                }
             },
             false -> {}
         }
@@ -167,17 +186,24 @@ public machine install(
         source: @[u8],
         table: @|values|::ExpressionTable,
         index: u64,
+        limit: u64,
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
-        requires index <= table.static_arguments.length
-        terminates by table.static_arguments.length - index {
-        transition index < (table.static_count as u64) && index < table.static_arguments.length && |side|::is_ok(resolved) {
+        requires index <= limit && limit <= table.static_arguments.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                match table.static_arguments[index] {
-                    |values|::StaticMachineArgument::Name { path,.. } -> selection(source, table, path, true, resolved),
-                    _ -> {}
+                let keep_going: bool8 = match table.static_arguments[index] {
+                    |values|::StaticMachineArgument::Name { path,.. } -> {
+                        selection(source, table, path, true, resolved);
+                        |side|::is_ok(resolved)
+                    },
+                    _ -> true
                 };
-                arguments(source, table, index + 1, resolved)
+                transition keep_going {
+                    true -> arguments(source, table, index + 1, limit, resolved),
+                    false -> {}
+                }
             },
             false -> {}
         }

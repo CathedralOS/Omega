@@ -1827,26 +1827,27 @@ public machine is_non_inheritable_data_value_param(
     resolved.non_inheritable_data_value_param_count != 0u64 && symbol > 0u32 && slot < MAX_SYMBOLS && resolved.symbol_non_inheritable_data_value_param[slot]
 }
 
-machine find_lexical_child_in_scope(
+machine find_lexical_child_in_scope_with_limit(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
     name_id: u32,
     bloom_mask: u64,
     namespace_mask: u32,
     allow_runtime: bool8,
-    crossed_data_boundary: bool8
-) -> u32 {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition {
-        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
-        symbol_index_fresh(resolved) -> {
+    crossed_data_boundary: bool8,
+    limit: u64,
+    index_fresh: bool8
+) -> u32
+    requires limit > 0u64 && limit <= MAX_SYMBOLS && name_id != 0u32 {
+    transition index_fresh {
+        true -> {
             let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, bloom_mask);
             transition bucket < SYMBOL_HASH_BUCKETS {
                 true -> walk_reverse(resolved, resolved.parent_name_last[bucket], namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
                 false -> SYMBOL_NONE
             }
         },
-        _ -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, limit)
+        false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, limit)
     }
 
     machine walk_reverse(
@@ -2062,9 +2063,22 @@ public machine lexical_candidate(
     name_id: u32,
     namespace_mask: u32
 ) -> u32 {
-    transition name_id == 0u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition name_id == 0u32 || limit == 0u64 || limit > MAX_SYMBOLS {
         true -> SYMBOL_NONE,
-        false -> walk_scopes(resolved, scope_symbol, name_id, name_bloom_mask(name_id), namespace_mask, true, false, MAX_WALK_DEPTH)
+        false ->
+            walk_scopes(
+                resolved,
+                scope_symbol,
+                name_id,
+                name_bloom_mask(name_id),
+                namespace_mask,
+                true,
+                false,
+                limit,
+                symbol_index_fresh(resolved),
+                MAX_WALK_DEPTH
+            )
     }
 
     machine walk_scopes(
@@ -2075,18 +2089,31 @@ public machine lexical_candidate(
         namespace_mask: u32,
         allow_runtime: bool8,
         crossed_data_boundary: bool8,
+        limit: u64,
+        index_fresh: bool8,
         fuel: u64
     ) -> u32
+        requires name_id != 0u32 && limit > 0u64 && limit <= MAX_SYMBOLS
         terminates by fuel {
         transition fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
-                let found: u32 = find_lexical_child_in_scope(resolved, current_scope, name_id, bloom_mask, namespace_mask, allow_runtime, crossed_data_boundary);
+                let found: u32 = find_lexical_child_in_scope_with_limit(
+                    resolved,
+                    current_scope,
+                    name_id,
+                    bloom_mask,
+                    namespace_mask,
+                    allow_runtime,
+                    crossed_data_boundary,
+                    limit,
+                    index_fresh
+                );
                 transition found != SYMBOL_NONE {
                     true -> found,
                     false -> {
                         let scope_index: u64 = (current_scope - 1u32) as u64;
-                        transition scope_index < (resolved.symbol_count as u64) && scope_index < MAX_SYMBOLS {
+                        transition scope_index < limit {
                             true -> {
                                 // Helpers inherit static declarations, including generics
                                 // and sibling machines, but never enclosing runtime bindings.
@@ -2115,6 +2142,8 @@ public machine lexical_candidate(
                                             namespace_mask,
                                             inherit_runtime,
                                             next_crossed_data,
+                                            limit,
+                                            index_fresh,
                                             fuel - 1u64
                                         )
                                 }
