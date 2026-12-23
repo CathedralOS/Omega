@@ -5,7 +5,7 @@
 // `project_callable_values` starts from the module's reference descriptor
 // graph, narrows conservative package-call write footprints via
 // `local_call_writes::refine_package_writes`, and then projects each machine
-// (in parallel when `worker_budget` permits) into a `CallableValueBody` holding
+// sequentially into a `CallableValueBody` holding
 // its SSA definitions, call invocations, cleanup calls, package sites, and
 // unexposed exclusive inputs. `boundary_call_reach` and `boundary_call_reach_in`
 // run `reachable_callable_invocations` over that projection to report the exact
@@ -706,20 +706,11 @@ fn project_callable_values<'m>(
         }
         Ok((machine.id, body))
     };
-    let mut bodies = if worker_budget::current_workers() > 1 && module.machines.len() >= 2 {
-        use worker_budget::prelude::*;
-        module
-            .machines
-            .par_iter()
-            .map(project_machine)
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        module
-            .machines
-            .iter()
-            .map(project_machine)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let mut bodies = module
+        .machines
+        .iter()
+        .map(project_machine)
+        .collect::<Result<Vec<_>, _>>()?;
     if !bodies.is_sorted_by_key(|(id, _)| *id) {
         bodies.sort_unstable_by_key(|(id, _)| *id);
     }

@@ -221,22 +221,12 @@ pub(super) fn macho_ad_hoc_code_signature_for_container(
     let page_hashes_len = layout.page_count * 32;
     bytes.resize(page_hashes_start + page_hashes_len, 0);
     let slots = &mut bytes[page_hashes_start..page_hashes_start + page_hashes_len];
-    if worker_budget::current_workers() > 1 && layout.page_count >= 16 {
-        use worker_budget::prelude::*;
-        slots
-            .par_chunks_mut(32)
-            .zip(code_bytes.par_chunks(layout.page_size))
-            .for_each(|(slot, page)| {
-                slot.copy_from_slice(&sha256_macho_page(page));
-            });
-    } else {
-        let (slot_arrays, _) = slots.as_chunks_mut::<32>();
-        for (slot, page) in slot_arrays
-            .iter_mut()
-            .zip(code_bytes.chunks(layout.page_size))
-        {
-            *slot = sha256_macho_page(page);
-        }
+    let (slot_arrays, _) = slots.as_chunks_mut::<32>();
+    for (slot, page) in slot_arrays
+        .iter_mut()
+        .zip(code_bytes.chunks(layout.page_size))
+    {
+        *slot = sha256_macho_page(page);
     }
     debug_assert_eq!(bytes.len(), layout.requirements_offset);
 

@@ -289,24 +289,10 @@ fn capture_source_publication_with_sources(
             owns_boundary,
         ))
     };
-    let captured: Vec<(NativeFunctionPublication, bool)> =
-        if worker_budget::current_workers() > 1 && sources.len() >= 2 {
-            use worker_budget::prelude::*;
-            sources
-                .par_iter()
-                .map_init(
-                    || StructuralLayouts::new(plan.structural_types.as_slice()).ok(),
-                    |worker_layouts, &(function, ops)| {
-                        capture_one(worker_layouts.as_ref(), function, ops)
-                    },
-                )
-                .collect::<Result<Vec<_>, String>>()?
-        } else {
-            sources
-                .iter()
-                .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
-                .collect::<Result<Vec<_>, String>>()?
-        };
+    let captured: Vec<(NativeFunctionPublication, bool)> = sources
+        .iter()
+        .map(|&(function, ops)| capture_one(layouts.as_ref(), function, ops))
+        .collect::<Result<Vec<_>, String>>()?;
     let mut functions = Vec::with_capacity(captured.len());
     let mut boundary_owners = Vec::new();
     for (publication, owns_boundary) in captured {
@@ -594,15 +580,7 @@ fn analyze_shared_borrow_escapes(
         (directly_escapes, forward, reverse)
     };
     let scanned: Vec<(bool, Vec<MachineId>, Vec<u32>)> =
-        if worker_budget::current_workers() > 1 && function_count >= 2 {
-            use worker_budget::prelude::*;
-            sources
-                .par_iter()
-                .map(|&(_, ops)| scan_function(ops))
-                .collect()
-        } else {
-            sources.iter().map(|&(_, ops)| scan_function(ops)).collect()
-        };
+        sources.iter().map(|&(_, ops)| scan_function(ops)).collect();
     let mut escape_worklist: Vec<MachineId> = Vec::new();
     let mut reverse_edges: Vec<(u32, MachineId)> = Vec::new();
     let mut forward_offsets: Vec<u32> = Vec::with_capacity(function_count + 1);

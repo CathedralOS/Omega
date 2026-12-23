@@ -4314,20 +4314,11 @@ fn closed_callers(
                 .map(|row| row.machine),
         )
         .chain(addresses);
-    let has_dynamic_call = if worker_budget::current_workers() > 1 && module.machines.len() >= 256 {
-        use worker_budget::prelude::*;
-        module.machines.par_iter().any(|machine| {
-            machine
-                .operations()
-                .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
-        })
-    } else {
-        module.machines.iter().any(|machine| {
-            machine
-                .operations()
-                .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
-        })
-    };
+    let has_dynamic_call = module.machines.iter().any(|machine| {
+        machine
+            .operations()
+            .any(|op| matches!(op.kind, OperationKind::CallMachine { .. }))
+    });
     if !has_dynamic_call {
         let analyses = rows.analyses().ok()?;
         let machine_slots = analyses.machine_slots();
@@ -4626,35 +4617,34 @@ fn validate_collecting(
     }
     let (routed_providers, review_members) =
         boundary_accesses::routed_provider_bodies(module, review_members);
-    let (live, ()) = worker_budget::join(
-        || closed_callers(rows, !routed_providers.is_empty(), source_witnesses),
-        || {
-            if !routed_providers.is_empty() || !review_members.is_empty() {
-                let mut bodies: Vec<_> = routed_providers
-                    .iter()
-                    .chain(&review_members)
-                    .map(|(_, body)| *body)
-                    .collect();
-                bodies.sort_unstable();
-                bodies.dedup();
-                roots.extend(bodies.iter().copied());
-                // Include public dispatches and direct callers even when the caller's
-                // own places have no qualification. Only the former carry authority.
-                use worker_budget::prelude::*;
-                let callers: Vec<_> = module.machines.par_iter().filter_map(|machine| {
-                    let routed = machine.operations().any(|operation| {
-                        matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
-                            if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some())
-                    });
-                    let calls_body = || machine.module_invocations().any(|call| {
-                        sorted_index_by_u64_id(&bodies, call.inputs.callee.get(), |id| id.get()).is_some()
-                    });
-                    (routed || calls_body()).then_some(machine.id)
-                }).collect();
-                roots.extend(callers);
+    let live = closed_callers(rows, !routed_providers.is_empty(), source_witnesses);
+    if !routed_providers.is_empty() || !review_members.is_empty() {
+        let mut bodies: Vec<_> = routed_providers
+            .iter()
+            .chain(&review_members)
+            .map(|(_, body)| *body)
+            .collect();
+        bodies.sort_unstable();
+        bodies.dedup();
+        roots.extend(bodies.iter().copied());
+        // Include public dispatches and direct callers even when the caller's
+        // own places have no qualification. Only the former carry authority.
+        for machine in &module.machines {
+            let routed = machine.operations().any(|operation| {
+                matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. }
+                    if boundary_accesses::routed_bodies(&routed_providers, *boundary).is_some())
+            });
+            let calls_body = || {
+                machine.module_invocations().any(|call| {
+                    sorted_index_by_u64_id(&bodies, call.inputs.callee.get(), |id| id.get())
+                        .is_some()
+                })
+            };
+            if routed || calls_body() {
+                roots.push(machine.id);
             }
-        },
-    );
+        }
+    }
     if let Some(live) = &live {
         roots.retain(|id| sorted_index_by_u64_id(live, id.get(), |row| row.get()).is_some());
     }
@@ -5012,30 +5002,7 @@ fn validate_collecting(
     let new_analysis = || analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graph);
     let states = crate::descriptors::dataflow::engine::PermissionStates::new(&new_analysis());
     let new_permissions = || Permissions::new(ctx, new_analysis().with_permission_states(&states));
-    if worker_budget::current_workers() > 1 && work.len() >= 2 {
-        use worker_budget::prelude::*;
-        let results: Vec<Judged<()>> = work
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(new_permissions, |permissions, entry| {
-                let identity = entry?;
-                let result = permissions.check_machine(
-                    identity,
-                    check_reads,
-                    only_memory_rules,
-                    static_parameters,
-                );
-                permissions.subject_callers.clear();
-                permissions.analysis.release_storage_snapshots();
-                result
-            })
-            .collect();
-        for result in results {
-            if let Err(error) = result {
-                errors.push(error);
-            }
-        }
-    } else {
+    {
         let mut permissions = new_permissions();
         for entry in work {
             let identity = match entry {

@@ -482,35 +482,10 @@ impl DescriptorRowFamily {
             return;
         }
         self.identity = RowFamilyIdentity::next();
-        if worker_budget::current_workers() > 1 && slots.len() >= 64 {
-            use worker_budget::prelude::*;
-            let mut evicted = Vec::with_capacity(slots.len());
-            for &slot in slots {
-                if let Some(entry) = self.by_slot.get_mut(slot)
-                    && entry.get().is_some()
-                {
-                    evicted.push(std::mem::replace(entry, OnceLock::new()));
-                }
+        for &slot in slots {
+            if let Some(entry) = self.by_slot.get_mut(slot) {
+                *entry = OnceLock::new();
             }
-            if evicted.len() >= 64 {
-                evicted.into_par_iter().for_each(drop);
-            }
-        } else {
-            for &slot in slots {
-                if let Some(entry) = self.by_slot.get_mut(slot) {
-                    *entry = OnceLock::new();
-                }
-            }
-        }
-    }
-}
-
-impl Drop for DescriptorRowFamily {
-    fn drop(&mut self) {
-        if self.by_slot.len() >= 256 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            let entries = std::mem::take(&mut self.by_slot);
-            entries.into_vec().into_par_iter().for_each(drop);
         }
     }
 }
@@ -1240,15 +1215,11 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Result<DescriptorRows<'_>, DescriptorGraphError> {
         let roots = roots.into_iter().collect::<Vec<_>>();
         let family = self.family(kind);
-        let reached = if worker_budget::current_workers() > 1 && roots.len() >= 2 {
-            self.reach_shared_parallel(kind, family, roots.iter().copied())
-        } else {
-            self.reach(roots.iter().copied(), |slot, pending| {
-                if let Ok(row) = self.shared_row(kind, family, slot) {
-                    pending.extend_from_slice(row.callees.as_slice());
-                }
-            })
-        };
+        let reached = self.reach(roots.iter().copied(), |slot, pending| {
+            if let Ok(row) = self.shared_row(kind, family, slot) {
+                pending.extend_from_slice(row.callees.as_slice());
+            }
+        });
         let dynamic_slots = self.dynamic_slots();
         if !dynamic_slots.is_empty()
             && reached.slots.iter().any(|slot| {
@@ -1469,12 +1440,7 @@ impl<'m> ModuleAnalyses<'m> {
         let kind = DescriptorSlotKind::References;
         let adapt = |slot| self.adapt(kind, slot, &[], GenericCallInputs::default(), None);
         let slots = 0..self.module.machines.len();
-        let mut rows: Vec<_> = if slots.len() > 1 && worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            slots.into_par_iter().map(adapt).collect()
-        } else {
-            slots.map(adapt).collect()
-        };
+        let mut rows: Vec<_> = slots.map(adapt).collect();
         let mut missing = Vec::new();
         let mut callees = Vec::new();
         for row in rows.iter().flatten() {
@@ -1580,20 +1546,8 @@ impl<'m> ModuleAnalyses<'m> {
         let kind = DescriptorSlotKind::BorrowedStorage;
         let family = self.family(kind);
         let machine_count = self.module.machines.len();
-        if worker_budget::current_workers() > 1 && machine_count >= 16 {
-            use worker_budget::prelude::*;
-            let pending: Vec<usize> = (0..machine_count)
-                .filter(|&slot| family.by_slot[slot].get().is_none())
-                .collect();
-            if !pending.is_empty() {
-                pending.par_iter().with_min_len(8).for_each(|&slot| {
-                    let _ = self.shared_row(kind, family, slot);
-                });
-            }
-        } else {
-            for slot in 0..machine_count {
-                let _ = self.shared_row(kind, family, slot);
-            }
+        for slot in 0..machine_count {
+            let _ = self.shared_row(kind, family, slot);
         }
         let mut members = Vec::with_capacity(machine_count);
         let mut missing: Option<MachineId> = None;
@@ -1743,24 +1697,13 @@ impl<'m> ModuleAnalyses<'m> {
 
     fn dynamic_slots(&self) -> &[usize] {
         self.dynamic_slots.get_or_init(|| {
-            if worker_budget::current_workers() > 1 && self.module.machines.len() >= 256 {
-                use worker_budget::prelude::*;
-                self.module
-                    .machines
-                    .par_iter()
-                    .enumerate()
-                    .filter_map(|(slot, body)| body_calls_dynamically(body).then_some(slot))
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            } else {
-                self.module
-                    .machines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, body)| body_calls_dynamically(body))
-                    .map(|(slot, _)| slot)
-                    .collect()
-            }
+            self.module
+                .machines
+                .iter()
+                .enumerate()
+                .filter(|(_, body)| body_calls_dynamically(body))
+                .map(|(slot, _)| slot)
+                .collect()
         })
     }
 
@@ -1814,81 +1757,6 @@ impl<'m> ModuleAnalyses<'m> {
             }
             reached.slots.push(slot);
             visit(slot, &mut pending);
-        }
-        if reached.slots.len() > 1 && !reached.slots.is_sorted() {
-            reached.slots.sort_unstable();
-        }
-        if reached.missing.len() > 1 {
-            if !reached.missing.is_sorted() {
-                reached.missing.sort_unstable();
-            }
-            reached.missing.dedup();
-        }
-        reached
-    }
-
-    /// Breadth-first reach for shared rows: adapts each newly discovered
-    /// frontier's uninitialized slots in parallel before collecting callees.
-    fn reach_shared_parallel(
-        &self,
-        kind: DescriptorSlotKind,
-        family: &DescriptorRowFamily,
-        roots: impl IntoIterator<Item = MachineId>,
-    ) -> ReachedMachines {
-        use worker_budget::prelude::*;
-
-        let mut frontier: Vec<MachineId> = roots.into_iter().collect();
-        let mut visited = vec![false; self.module.machines.len()];
-        let mut reached = ReachedMachines {
-            slots: Vec::new(),
-            missing: Vec::new(),
-        };
-        let mut batch_slots = Vec::new();
-        let mut to_adapt = Vec::new();
-        while !frontier.is_empty() {
-            batch_slots.clear();
-            to_adapt.clear();
-            for machine in frontier.drain(..) {
-                let Some(slot) = self.machine_slots.slot(machine) else {
-                    reached.missing.push(machine);
-                    continue;
-                };
-                if std::mem::replace(&mut visited[slot], true) {
-                    continue;
-                }
-                reached.slots.push(slot);
-                batch_slots.push(slot);
-                if family.by_slot[slot].get().is_none() {
-                    to_adapt.push(slot);
-                }
-            }
-            if to_adapt.len() >= 2 {
-                if to_adapt.len() >= 16 {
-                    to_adapt.sort_unstable_by(|&left, &right| {
-                        self.module.machines[right]
-                            .blocks
-                            .len()
-                            .cmp(&self.module.machines[left].blocks.len())
-                            .then_with(|| left.cmp(&right))
-                    });
-                }
-                to_adapt.par_iter().with_max_len(1).for_each(|&slot| {
-                    let _ = self.shared_row(kind, family, slot);
-                });
-            } else {
-                for &slot in &to_adapt {
-                    let _ = self.shared_row(kind, family, slot);
-                }
-            }
-            for &slot in &batch_slots {
-                let row = match family.by_slot[slot].get() {
-                    Some(existing) => existing,
-                    None => self.shared_row(kind, family, slot),
-                };
-                if let Ok(row) = row {
-                    frontier.extend_from_slice(row.callees.as_slice());
-                }
-            }
         }
         if reached.slots.len() > 1 && !reached.slots.is_sorted() {
             reached.slots.sort_unstable();

@@ -205,12 +205,7 @@ pub(crate) fn validate_boundary_origins(
             }
             validation.check_terminators(function)
         };
-    if worker_budget::current_workers() > 1 && native.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        native.functions.par_iter().try_for_each(check_function)?;
-    } else {
-        native.functions.iter().try_for_each(check_function)?;
-    }
+    native.functions.iter().try_for_each(check_function)?;
     Ok(())
 }
 
@@ -245,19 +240,7 @@ pub(crate) fn validate_qualified_numeric_executions(
             })
             .collect()
     };
-    let rows: Vec<_> = if worker_budget::current_workers() > 1 && native.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        native
-            .functions
-            .par_iter()
-            .map(scan_rows)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .flatten()
-            .collect()
-    } else {
-        native.functions.iter().flat_map(scan_rows).collect()
-    };
+    let rows: Vec<_> = native.functions.iter().flat_map(scan_rows).collect();
     validate_qualified_numeric_executions_with_rows(declarations, module, &rows)
 }
 

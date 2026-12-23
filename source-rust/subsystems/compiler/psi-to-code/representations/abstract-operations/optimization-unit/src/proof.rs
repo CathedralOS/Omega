@@ -456,16 +456,8 @@ pub fn attach_verified_module_context(
         function.declared_service_reach = source.declared_service_reach.clone().unwrap_or_default();
         Ok(())
     };
-    if worker_budget::current_workers() > 1 && unit.functions.rows.len() >= 2 {
-        use worker_budget::prelude::*;
-        unit.functions
-            .rows
-            .par_iter_mut()
-            .try_for_each(attach_function)?;
-    } else {
-        for function in &mut unit.functions.rows {
-            attach_function(function)?;
-        }
+    for function in &mut unit.functions.rows {
+        attach_function(function)?;
     }
     unit.identity = super::recompute_psi_optimization_unit_identity(unit);
     Ok(())

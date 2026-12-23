@@ -2,7 +2,7 @@
 // We validate the target environment and baseline constraint keys, build
 // shared native geometries and foreign-scalar backing indices, lower every
 // legalized scalar function into a `SelectedFunctionBundle` (in parallel via
-// `worker_budget` when multiple workers and functions are available), sort the
+// sequential iteration over functions), sort the
 // resulting bundles by `machine` for deterministic order, and run
 // `caller_ranges::refine` to narrow closed direct-call parameter ranges before
 // packaging the final `SelectedInstructionPlan`.
@@ -70,58 +70,20 @@ pub(super) fn build_plan(
         target.target,
     )
     .map_err(|_| SelectedInstructionError::custody())?;
-    let ((backings_result, call_key_index), ((dispatch, external_entries), contracts_result)) =
-        if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 128 {
-            worker_budget::join(
-                || {
-                    worker_budget::join(
-                        || {
-                            super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
-                                target,
-                                legalized.callable_invocations(),
-                            )
-                        },
-                        || super::call_abi::key_index::CallKeyIndex::new(environment),
-                    )
-                },
-                || {
-                    worker_budget::join(
-                        || scan_entry_and_dispatch_facts(legalized),
-                        || {
-                            selected_instructions::SelectedProgramContracts::new(
-                                target.borrowed_storage_layouts.clone(),
-                                target.profile,
-                                std::sync::Arc::clone(&target.function_abis),
-                                target.publication.clone(),
-                                target.execution.clone(),
-                            )
-                            .map_err(SelectedInstructionError::custody_because)
-                        },
-                    )
-                },
-            )
-        } else {
-            (
-                (
-                    super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
-                        target,
-                        legalized.callable_invocations(),
-                    ),
-                    super::call_abi::key_index::CallKeyIndex::new(environment),
-                ),
-                (
-                    scan_entry_and_dispatch_facts(legalized),
-                    selected_instructions::SelectedProgramContracts::new(
-                        target.borrowed_storage_layouts.clone(),
-                        target.profile,
-                        std::sync::Arc::clone(&target.function_abis),
-                        target.publication.clone(),
-                        target.execution.clone(),
-                    )
-                    .map_err(SelectedInstructionError::custody_because),
-                ),
-            )
-        };
+    let backings_result = super::foreign_scalar_backings::ForeignScalarBackingsIndex::new(
+        target,
+        legalized.callable_invocations(),
+    );
+    let call_key_index = super::call_abi::key_index::CallKeyIndex::new(environment);
+    let (dispatch, external_entries) = scan_entry_and_dispatch_facts(legalized);
+    let contracts_result = selected_instructions::SelectedProgramContracts::new(
+        target.borrowed_storage_layouts.clone(),
+        target.profile,
+        std::sync::Arc::clone(&target.function_abis),
+        target.publication.clone(),
+        target.execution.clone(),
+    )
+    .map_err(SelectedInstructionError::custody_because);
     let backings_index = backings_result?;
     let base_contracts = contracts_result?
         .with_opportunistic_vector_registers(legalized.allow_opportunistic_vector_registers)
@@ -134,103 +96,7 @@ pub(super) fn build_plan(
         && legalized.allow_auto_vectorize
         && legalized.allow_opportunistic_vector_registers;
     selection.allow_auto_vectorize &= !defer_loops;
-    let workers = worker_budget::current_workers();
-    let mut bundles = if workers > 1 && target.scalar_functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let mut ranked: Vec<(usize, usize)> = target
-            .scalar_functions
-            .iter()
-            .enumerate()
-            .map(|(index, source)| {
-                let weight: usize = source
-                    .blocks
-                    .iter()
-                    .map(|block| block.instructions.len() + 1)
-                    .sum();
-                (weight, index)
-            })
-            .collect();
-        ranked.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        let total_weight: usize = ranked.iter().map(|&(weight, _)| weight).sum();
-        let batch_target = (total_weight / (workers * 16)).max(64);
-        let mut batches: Vec<Vec<usize>> = Vec::new();
-        let mut current_batch: Vec<usize> = Vec::new();
-        let mut current_weight = 0usize;
-        for (weight, index) in ranked {
-            if weight >= batch_target {
-                if !current_batch.is_empty() {
-                    batches.push(std::mem::take(&mut current_batch));
-                    current_weight = 0;
-                }
-                batches.push(vec![index]);
-                continue;
-            }
-            if !current_batch.is_empty()
-                && (current_weight + weight > batch_target || current_batch.len() >= 64)
-            {
-                batches.push(std::mem::take(&mut current_batch));
-                current_weight = 0;
-            }
-            current_batch.push(index);
-            current_weight += weight;
-        }
-        if !current_batch.is_empty() {
-            batches.push(current_batch);
-        }
-        let nested = batches
-            .into_par_iter()
-            .with_max_len(1)
-            .map_init(
-                || {
-                    (
-                        crate::instruction_selection::native_geometry::NativeGeometries::new(
-                            unique_catalogs.iter().map(|&(_, entry)| entry),
-                            target.target,
-                        )
-                        .expect("native geometries already validated"),
-                        super::view_descriptor_loads::CleanupScratch::new(),
-                    )
-                },
-                |(geometries, cleanup_scratch), batch| {
-                    let backings =
-                        super::foreign_scalar_backings::ForeignScalarBackings::with_index(
-                            std::sync::Arc::clone(&backings_index),
-                            geometries,
-                        );
-                    let mut out = Vec::with_capacity(batch.len());
-                    for index in batch {
-                        let source = &target.scalar_functions[index];
-                        let (declarations, inputs) = source.native_layout_inputs();
-                        let normalize_entry_integers =
-                            base_contracts.requires_entry_integer_normalization(source.machine);
-                        out.push(scalar_graph::build_with_environment(
-                            index,
-                            source,
-                            geometries
-                                .get(declarations, inputs)
-                                .ok_or_else(SelectedInstructionError::custody)?,
-                            constraints,
-                            environment,
-                            &call_key_index,
-                            &backings,
-                            &selection,
-                            None,
-                            normalize_entry_integers,
-                            cleanup_scratch,
-                        )?);
-                    }
-                    Ok::<_, SelectedInstructionError>(out)
-                },
-            )
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut flat = Vec::with_capacity(target.scalar_functions.len());
-        for mut part in nested {
-            flat.append(&mut part);
-        }
-        flat
-    } else {
+    let mut bundles = {
         let backings = super::foreign_scalar_backings::ForeignScalarBackings::with_index(
             std::sync::Arc::clone(&backings_index),
             &native_geometry,
@@ -428,23 +294,10 @@ fn scan_entry_and_dispatch_facts(
         (has_avx_probe, local_entries)
     };
     let mut has_avx_probe = false;
-    if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let results: Vec<_> = target
-            .scalar_functions
-            .par_iter()
-            .map(scan_function)
-            .collect();
-        for (found_probe, local_entries) in results {
-            has_avx_probe |= found_probe;
-            entries.extend(local_entries);
-        }
-    } else {
-        for function in &target.scalar_functions {
-            let (found_probe, local_entries) = scan_function(function);
-            has_avx_probe |= found_probe;
-            entries.extend(local_entries);
-        }
+    for function in &target.scalar_functions {
+        let (found_probe, local_entries) = scan_function(function);
+        has_avx_probe |= found_probe;
+        entries.extend(local_entries);
     }
     (has_avx_probe, entries)
 }

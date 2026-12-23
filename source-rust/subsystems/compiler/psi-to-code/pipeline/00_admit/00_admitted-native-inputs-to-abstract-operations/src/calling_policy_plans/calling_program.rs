@@ -236,17 +236,12 @@ impl CallingProgram {
             canonical.validate_opaque_movements(&plan, dispatch_only)?;
             canonical.native_application_with_owner(&plan, dispatch_only, owner)
         };
-        if worker_budget::current_workers() > 1 {
-            let (a, b) = worker_budget::join(|| run_one(first), || run_one(second));
-            Ok((a?, b?))
-        } else {
-            Ok((run_one(first)?, run_one(second)?))
-        }
+        Ok((run_one(first)?, run_one(second)?))
     }
 
     /// Evaluate multiple declarations against the same calling policy, target, and
     /// provider admission, hoisting `prepare_terminal_calling_policy` once across the
-    /// batch and running per-declaration evaluation in parallel via `worker_budget`.
+    /// batch and running per-declaration evaluation sequentially.
     pub fn evaluate_batch(
         &self,
         analysis: &terminal_interpreter::TerminalCallableAnalysis<'_, '_>,
@@ -343,12 +338,7 @@ impl CallingProgram {
             canonical.validate_opaque_movements(&plan, dispatch_only)?;
             canonical.native_application_with_owner(&plan, dispatch_only, owner)
         };
-        if worker_budget::current_workers() > 1 {
-            use worker_budget::prelude::*;
-            declarations.par_iter().map(|&decl| run_one(decl)).collect()
-        } else {
-            declarations.iter().map(|&decl| run_one(decl)).collect()
-        }
+        declarations.iter().map(|&decl| run_one(decl)).collect()
     }
 
     pub(crate) fn materialize_default(

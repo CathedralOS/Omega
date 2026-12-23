@@ -59,20 +59,7 @@ fn surviving_installations(
             })
             .collect()
     };
-    let mut operations: Vec<_> =
-        if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            target
-                .functions
-                .par_iter()
-                .map(scan_function)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .flatten()
-                .collect()
-        } else {
-            target.functions.iter().flat_map(scan_function).collect()
-        };
+    let mut operations: Vec<_> = target.functions.iter().flat_map(scan_function).collect();
     if operations.len() > 1 {
         if !operations.is_sorted() {
             operations.sort_unstable();
@@ -148,19 +135,9 @@ fn function_abis(
         }
         local
     };
-    if worker_budget::current_workers() > 1 && target.functions.len() >= 256 {
-        use worker_budget::prelude::*;
-        let found: Vec<Vec<_>> = target.functions.par_iter().map(collect_workers).collect();
-        for chunk in found {
-            for worker in chunk {
-                workers.insert(worker);
-            }
-        }
-    } else {
-        for function in &target.functions {
-            for worker in collect_workers(function) {
-                workers.insert(worker);
-            }
+    for function in &target.functions {
+        for worker in collect_workers(function) {
+            workers.insert(worker);
         }
     }
     let build_abi = |function: &target_operations::TargetFunction| -> Result<
@@ -210,20 +187,11 @@ fn function_abis(
         }
         Ok(abi)
     };
-    let mut abis: Vec<_> = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        target
-            .functions
-            .par_iter()
-            .map(build_abi)
-            .collect::<Result<Vec<_>, LegalizationError>>()?
-    } else {
-        target
-            .functions
-            .iter()
-            .map(build_abi)
-            .collect::<Result<Vec<_>, LegalizationError>>()?
-    };
+    let mut abis: Vec<_> = target
+        .functions
+        .iter()
+        .map(build_abi)
+        .collect::<Result<Vec<_>, LegalizationError>>()?;
     if !abis.is_sorted_by_key(|row| row.machine) {
         abis.sort_unstable_by_key(|row| row.machine);
     }

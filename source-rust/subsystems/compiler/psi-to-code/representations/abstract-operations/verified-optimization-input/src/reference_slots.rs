@@ -382,44 +382,17 @@ pub(super) fn catalog(
     let candidates = indexed_candidates(functions.values().copied(), types.catalog, &types.index);
     let mut observations_needed = FlatIdSet::new();
     let mut borrow_at_machines = FlatIdSet::new();
-    let workers = worker_budget::current_workers();
-    if workers > 1 && plan.functions.len() >= 64 {
-        use worker_budget::prelude::*;
-        let flags: Vec<(MachineId, bool, bool)> = plan
-            .functions
-            .par_iter()
-            .filter_map(|function| {
-                let &unit_function = unit_functions.get(&function.machine)?;
-                let (needs_observations, has_borrow_at) =
-                    function_reference_demand(function, unit_function, types);
-                (needs_observations || has_borrow_at).then_some((
-                    function.machine,
-                    needs_observations,
-                    has_borrow_at,
-                ))
-            })
-            .collect();
-        for (machine, needs_observations, has_borrow_at) in flags {
-            if needs_observations {
-                observations_needed.insert(machine);
-            }
-            if has_borrow_at {
-                borrow_at_machines.insert(machine);
-            }
+    for &function in functions.values() {
+        let Some(&unit_function) = unit_functions.get(&function.machine) else {
+            continue;
+        };
+        let (needs_observations, has_borrow_at) =
+            function_reference_demand(function, unit_function, types);
+        if needs_observations {
+            observations_needed.insert(function.machine);
         }
-    } else {
-        for &function in functions.values() {
-            let Some(&unit_function) = unit_functions.get(&function.machine) else {
-                continue;
-            };
-            let (needs_observations, has_borrow_at) =
-                function_reference_demand(function, unit_function, types);
-            if needs_observations {
-                observations_needed.insert(function.machine);
-            }
-            if has_borrow_at {
-                borrow_at_machines.insert(function.machine);
-            }
+        if has_borrow_at {
+            borrow_at_machines.insert(function.machine);
         }
     }
     let mut effects = StoredEffects {
@@ -634,54 +607,7 @@ pub(super) fn catalog(
             effects.access_results.insert(function.machine, None);
         }
     }
-    let workers = worker_budget::current_workers();
-    if workers > 1
-        && borrow_at_machines.is_empty()
-        && !has_access_views
-        && candidates.is_empty()
-        && observations_needed.len() >= 4
-    {
-        use worker_budget::prelude::*;
-        // LPT-schedule observed machines by flow size so the heaviest machines
-        // start immediately instead of trapping behind unweighted chunk stragglers.
-        let mut target_machines: Vec<(usize, MachineId)> = graph
-            .iter()
-            .filter(|machine| observations_needed.contains(&machine.id))
-            .map(|machine| (machine.flow.len(), machine.id))
-            .collect();
-        target_machines.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        let shared = terminal_semantics::descriptor_results::ModuleSummaries::reference_slots(
-            types.catalog,
-            graph,
-        );
-        let mut computed: Vec<(
-            MachineId,
-            terminal_semantics::descriptor_results::DescriptorSourceObservations,
-        )> = target_machines
-            .par_iter()
-            .map_init(
-                || {
-                    let mut analysis =
-                        DescriptorAnalysis::with_reference_slots(types.catalog, graph);
-                    let _ = analysis.share_summaries(&shared, &[]);
-                    analysis
-                },
-                |analysis, &(_, machine_id)| (machine_id, analysis.source_observations(machine_id)),
-            )
-            .collect();
-        computed.sort_unstable_by_key(|(machine_id, _)| *machine_id);
-        for (machine_id, observation) in computed {
-            effects.observations.insert(machine_id, observation);
-        }
-        if scoped_functions.is_none() {
-            for machine in graph {
-                effects.access_results.insert(machine.id, None);
-            }
-        }
-        return (std::sync::Arc::new(effects), Some(reusable_graph));
-    }
+
     let mut analysis = DescriptorAnalysis::with_reference_slots(types.catalog, graph);
     for machine in graph {
         if borrow_at_machines.contains(&machine.id)

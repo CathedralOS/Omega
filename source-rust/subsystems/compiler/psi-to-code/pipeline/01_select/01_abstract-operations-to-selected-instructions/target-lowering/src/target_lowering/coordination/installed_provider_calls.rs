@@ -97,37 +97,19 @@ pub(crate) fn scan_fma_and_boundary_calls(
         }
         (earliest_fma, local_calls)
     }
-    let (earliest_fma, entries) =
-        if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            let results = unit
-                .functions
-                .par_iter()
-                .map(scan_function)
-                .collect::<Vec<_>>();
-            let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
-            let mut entries = Vec::new();
-            for (function_fma, local_calls) in results {
-                earliest_fma = match (earliest_fma, function_fma) {
-                    (Some(left), Some(right)) => Some(left.min(right)),
-                    (left, right) => left.or(right),
-                };
-                entries.extend(local_calls);
-            }
-            (earliest_fma, entries)
-        } else {
-            let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
-            let mut entries = Vec::new();
-            for function in &unit.functions {
-                let (function_fma, local_calls) = scan_function(function);
-                earliest_fma = match (earliest_fma, function_fma) {
-                    (Some(left), Some(right)) => Some(left.min(right)),
-                    (left, right) => left.or(right),
-                };
-                entries.extend(local_calls);
-            }
-            (earliest_fma, entries)
-        };
+    let (earliest_fma, entries) = {
+        let mut earliest_fma: Option<semantic_vocabulary::OperationId> = None;
+        let mut entries = Vec::new();
+        for function in &unit.functions {
+            let (function_fma, local_calls) = scan_function(function);
+            earliest_fma = match (earliest_fma, function_fma) {
+                (Some(left), Some(right)) => Some(left.min(right)),
+                (left, right) => left.or(right),
+            };
+            entries.extend(local_calls);
+        }
+        (earliest_fma, entries)
+    };
     (earliest_fma, SortedMap::from_unsorted(entries))
 }
 

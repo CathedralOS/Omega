@@ -99,21 +99,6 @@ fn build_geometries_from<'a>(
     .map_err(LegalizationError::custody_with_cause)
 }
 
-fn function_work_weight(function: &target_operations::TargetFunction) -> usize {
-    let ops: usize = function
-        .graph
-        .blocks
-        .iter()
-        .map(|block| block.operations.len())
-        .sum();
-    function
-        .graph
-        .blocks
-        .len()
-        .saturating_mul(16)
-        .saturating_add(ops)
-}
-
 fn project_function_borrowed(
     target: &TargetOperationPlan,
     evidence: crate::preparation::PreparationEvidence<'_>,
@@ -483,48 +468,7 @@ pub(crate) fn derive_target_function_rosters_validated(
 > {
     let catalogs = collect_unique_catalogs(&target.functions);
     let _ = build_geometries_from(&catalogs, target.target)?;
-    let projected = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<(usize, usize)> = target
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, function)| (function_work_weight(function), index))
-            .collect();
-        order.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        let results = order
-            .par_iter()
-            .map_init(
-                || {
-                    build_geometries_from(&catalogs, target.target)
-                        .expect("native geometries already validated")
-                },
-                |geometries, &(_, index)| {
-                    let row = project_function_borrowed(
-                        target,
-                        evidence,
-                        types,
-                        geometries,
-                        &target.functions[index],
-                        eliminate_invariant_block_parameters,
-                        validation,
-                    )?;
-                    Ok::<_, LegalizationError>((index, row))
-                },
-            )
-            .collect::<Result<Vec<_>, LegalizationError>>()?;
-        let mut ordered: Vec<Option<ProjectedFunctionWithScalarSubstitutions>> =
-            (0..target.functions.len()).map(|_| None).collect();
-        for (index, row) in results {
-            ordered[index] = Some(row);
-        }
-        ordered
-            .into_iter()
-            .map(|row| row.expect("every function projected exactly once"))
-            .collect::<Vec<_>>()
-    } else {
+    let projected = {
         let geometries = build_geometries_from(&catalogs, target.target)?;
         target
             .functions
@@ -567,60 +511,7 @@ pub(crate) fn derive_target_function_rosters_taking_validated(
     let result = {
         let catalogs = collect_unique_catalogs(&owned_functions);
         let _ = build_geometries_from(&catalogs, target.target)?;
-        if worker_budget::current_workers() > 1 && function_count >= 2 {
-            let mut order: Vec<(usize, usize)> = owned_functions
-                .iter()
-                .enumerate()
-                .map(|(index, function)| (function_work_weight(function), index))
-                .collect();
-            order.sort_unstable_by(|left, right| {
-                right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-            });
-            let mut slots: Vec<Option<target_operations::TargetFunction>> =
-                owned_functions.into_iter().map(Some).collect();
-            let mut work_pairs: Vec<(usize, target_operations::TargetFunction)> =
-                Vec::with_capacity(function_count);
-            for &(_, index) in &order {
-                work_pairs.push((index, slots[index].take().expect("unique index")));
-            }
-            use worker_budget::prelude::*;
-            let projected_pairs = work_pairs
-                .into_par_iter()
-                .map_init(
-                    || {
-                        build_geometries_from(&catalogs, target.target)
-                            .expect("native geometries already validated")
-                    },
-                    |geometries, (index, mut function)| {
-                        let projected = project_function_taking(
-                            target,
-                            evidence,
-                            types,
-                            geometries,
-                            &mut function,
-                            eliminate_invariant_block_parameters,
-                            validation,
-                        )?;
-                        Ok::<_, LegalizationError>((index, function, projected))
-                    },
-                )
-                .collect::<Result<Vec<_>, LegalizationError>>()?;
-            let mut ordered: Vec<Option<ProjectedFunctionWithScalarSubstitutions>> =
-                (0..function_count).map(|_| None).collect();
-            for (index, function, projected) in projected_pairs {
-                slots[index] = Some(function);
-                ordered[index] = Some(projected);
-            }
-            owned_functions = slots
-                .into_iter()
-                .map(|row| row.expect("every target function restored"))
-                .collect();
-            let projected = ordered
-                .into_iter()
-                .map(|row| row.expect("every function projected"))
-                .collect();
-            finalize_rosters(projected)
-        } else {
+        {
             let geometries = build_geometries_from(&catalogs, target.target)?;
             let mut projected = Vec::with_capacity(function_count);
             for function in &mut owned_functions {

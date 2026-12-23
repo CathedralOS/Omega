@@ -90,19 +90,8 @@ pub fn validate_frame_root(
             policy.preservation
                 == frame_admission::frame_layout::FramePreservationPlacement::BelowLocals
         });
-    if worker_budget::current_workers() > 1 && frame.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        frame
-            .functions
-            .par_iter()
-            .zip(machine.functions.par_iter())
-            .try_for_each(|(row, source)| {
-                validate_function_frame_root(row, source, machine, low_preservation)
-            })?;
-    } else {
-        for (row, source) in frame.functions.iter().zip(&machine.functions) {
-            validate_function_frame_root(row, source, machine, low_preservation)?;
-        }
+    for (row, source) in frame.functions.iter().zip(&machine.functions) {
+        validate_function_frame_root(row, source, machine, low_preservation)?;
     }
     Ok(())
 }

@@ -18,7 +18,6 @@
 // behavior-exclusion verification, and executable entry custody live in the
 // sibling `admit_providers` and `entry_receiver` modules.
 use abstract_operations::AbstractOperationPlan;
-use worker_budget::prelude::*;
 mod error;
 type StructuralLiteral<'a> = (
     &'a terminal_psi::StructuralPlaceDeclaration,
@@ -239,15 +238,10 @@ pub(crate) fn lower_selected_module(
         }
         Ok(function)
     };
-    let mut functions = if machines.len() > 1 && worker_budget::current_workers() > 1 {
-        let rows: Vec<_> = machines.into_par_iter().map(lower).collect();
-        rows.into_iter().collect::<Result<Vec<_>, _>>()?
-    } else {
-        machines
-            .into_iter()
-            .map(lower)
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let mut functions = machines
+        .into_iter()
+        .map(lower)
+        .collect::<Result<Vec<_>, _>>()?;
     if fuse_loops {
         let mut exposed_machines: Vec<semantic_vocabulary::MachineId> = module
             .interfaces
@@ -270,11 +264,7 @@ pub(crate) fn lower_selected_module(
         loop_fusion::fuse_tail_chained_loop_machines(&mut functions, entry, &exposed_machines);
     }
     if hoist_loop_lengths {
-        if functions.len() > 1 && worker_budget::current_workers() > 1 {
-            functions.par_iter_mut().for_each(loop_lengths::hoist);
-        } else {
-            functions.iter_mut().for_each(loop_lengths::hoist);
-        }
+        functions.iter_mut().for_each(loop_lengths::hoist);
     }
     Ok(AbstractOperationPlan {
         psi: closed.identity(),

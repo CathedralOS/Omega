@@ -36,35 +36,7 @@ pub(crate) fn encode_target_frame_protocols<Origin>(
         };
         Ok::<_, TargetFrameProtocolEncodingError>((machine, encoded))
     };
-    let (functions, bytes, steps) = if worker_budget::current_workers() > 1 && planned.len() >= 2 {
-        use worker_budget::prelude::*;
-        let encoded_functions = planned
-            .par_iter()
-            .with_min_len(64)
-            .map(|function| encode_one(function.machine(), function.recipe()))
-            .collect::<Result<Vec<_>, _>>()?;
-        let total_bytes: usize = encoded_functions
-            .iter()
-            .map(|(_, encoded)| encoded.prologue.len() + encoded.epilogue.len())
-            .sum();
-        let total_steps: usize = encoded_functions
-            .iter()
-            .map(|(_, encoded)| encoded.prologue_steps.len() + encoded.epilogue_steps.len())
-            .sum();
-        let mut bytes = Vec::with_capacity(total_bytes);
-        let mut steps = Vec::with_capacity(total_steps);
-        let mut functions = Vec::with_capacity(encoded_functions.len());
-        for (machine, encoded) in encoded_functions {
-            functions.push(FunctionTargetFrameProtocolEncoding {
-                machine,
-                prologue: append(&mut bytes, &encoded.prologue)?,
-                epilogue: append(&mut bytes, &encoded.epilogue)?,
-                prologue_steps: append_steps(&mut steps, &encoded.prologue_steps)?,
-                epilogue_steps: append_steps(&mut steps, &encoded.epilogue_steps)?,
-            });
-        }
-        (functions, bytes, steps)
-    } else {
+    let (functions, bytes, steps) = {
         let mut bytes = Vec::with_capacity(planned.len().saturating_mul(16));
         let mut steps = Vec::with_capacity(planned.len().saturating_mul(4));
         let mut functions = Vec::with_capacity(planned.len());
@@ -189,13 +161,5 @@ pub(super) fn function_origins(
     functions: &selected_instructions::SelectedFunctions,
 ) -> Vec<machine_code::fragment_origins::FragmentFunctionOrigin> {
     use encoding_admission::fragment_origins::prepare_function_origin;
-    if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        (0..functions.len())
-            .into_par_iter()
-            .map(|index| prepare_function_origin(&functions[index]))
-            .collect()
-    } else {
-        functions.iter().map(prepare_function_origin).collect()
-    }
+    functions.iter().map(prepare_function_origin).collect()
 }

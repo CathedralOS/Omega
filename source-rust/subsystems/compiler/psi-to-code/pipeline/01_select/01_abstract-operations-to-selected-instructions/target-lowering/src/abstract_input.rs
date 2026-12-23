@@ -880,19 +880,11 @@ fn source_checked_obligation_facts(
         })
     };
 
-    let per_function: Vec<CheckedObligations> =
-        if worker_budget::current_workers() > 1 && unit.functions.len() >= 2 {
-            use worker_budget::prelude::*;
-            unit.functions
-                .par_iter()
-                .map(process_function)
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
-            unit.functions
-                .iter()
-                .map(process_function)
-                .collect::<Result<Vec<_>, _>>()?
-        };
+    let per_function: Vec<CheckedObligations> = unit
+        .functions
+        .iter()
+        .map(process_function)
+        .collect::<Result<Vec<_>, _>>()?;
     let total_fact_len: usize = per_function.iter().map(|part| part.facts.len()).sum();
     let mut index_orders = Vec::new();
     let mut facts = Vec::with_capacity(total_fact_len);

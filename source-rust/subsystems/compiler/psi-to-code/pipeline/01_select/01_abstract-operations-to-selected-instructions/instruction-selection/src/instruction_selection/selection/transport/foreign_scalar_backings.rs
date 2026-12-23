@@ -40,70 +40,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         program: &'program LegalizedOperationPlan,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
     ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
-        let workers = worker_budget::current_workers();
-        let function_count = program.scalar_functions.len();
-        let context = if workers > 1 && function_count >= 128 {
-            use worker_budget::prelude::*;
-            let chunk_size = (function_count / (workers * 4)).max(32);
-            let shards = program
-                .scalar_functions
-                .par_chunks(chunk_size)
-                .enumerate()
-                .map(|(chunk_index, functions)| {
-                    let base = chunk_index * chunk_size;
-                    let mut shard = Self {
-                        program,
-                        incoming: Vec::new(),
-                        unresolved_callable_ingress: false,
-                        callable_invocations,
-                    };
-                    for (offset, function) in functions.iter().enumerate() {
-                        let position = base + offset;
-                        for instruction in function.instructions() {
-                            if let I::Call(call) = &instruction.kind {
-                                shard.retain_call(
-                                    position,
-                                    target_vocabulary::CallSiteOwner::Operation(
-                                        instruction.operation,
-                                    ),
-                                    call,
-                                )?;
-                            }
-                        }
-                        for block in &function.blocks {
-                            if let T::InvokeNoNormal { psi_edge, call, .. } = &block.terminator {
-                                shard.retain_call(
-                                    position,
-                                    target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
-                                    call,
-                                )?;
-                            }
-                            for (owner, call) in block.terminator.cleanup_calls() {
-                                shard.retain_call(position, *owner, call)?;
-                            }
-                        }
-                    }
-                    Ok::<_, SelectedInstructionError>((
-                        shard.incoming,
-                        shard.unresolved_callable_ingress,
-                    ))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let total_incoming: usize = shards.iter().map(|(rows, _)| rows.len()).sum();
-            let mut incoming = Vec::with_capacity(total_incoming);
-            let mut unresolved_callable_ingress = false;
-            for (mut rows, unresolved) in shards {
-                incoming.append(&mut rows);
-                unresolved_callable_ingress |= unresolved;
-            }
-            incoming.sort_by_key(|(callee, _, _)| *callee);
-            Self {
-                program,
-                incoming,
-                unresolved_callable_ingress,
-                callable_invocations,
-            }
-        } else {
+        let context = {
             let mut context = Self {
                 program,
                 incoming: Vec::new(),

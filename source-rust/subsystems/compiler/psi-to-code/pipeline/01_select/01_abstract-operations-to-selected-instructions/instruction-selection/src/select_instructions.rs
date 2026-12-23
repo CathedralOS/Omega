@@ -155,53 +155,7 @@ fn parallel_drop_prepared_plan(
     let Ok(prepared) = std::sync::Arc::try_unwrap(plan_arc) else {
         return;
     };
-    let plan = prepared.into_plan();
-    if worker_budget::current_workers() <= 1 || plan.scalar_functions.len() < 128 {
-        drop(plan);
-        return;
-    }
-    let legalized_operations::LegalizedOperationPlan {
-        scalar_functions,
-        invariant_scalar_parameters,
-        installation_operations,
-        function_abis,
-        borrowed_storage_layouts,
-        publication,
-        execution,
-        proved_value_ranges,
-        place_facts,
-        inlined_origins,
-        ..
-    } = plan;
-    worker_budget::join(
-        || {
-            use worker_budget::prelude::*;
-            scalar_functions
-                .into_par_iter()
-                .with_min_len(64)
-                .for_each(drop);
-        },
-        || {
-            worker_budget::join(
-                || {
-                    use worker_budget::prelude::*;
-                    place_facts.into_par_iter().with_min_len(64).for_each(drop);
-                },
-                || {
-                    drop((
-                        inlined_origins,
-                        borrowed_storage_layouts,
-                        publication,
-                        execution,
-                        proved_value_ranges,
-                        invariant_scalar_parameters,
-                        installation_operations,
-                        function_abis,
-                    ));
-                },
-            );
-        },
-    );
+    drop(prepared.into_plan());
 }
 
 /// Computes `(allow_opportunistic_vector_registers, allow_vector128_copy)`.

@@ -43,12 +43,9 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::runtime_structural_path_tip;
 
-/// Drop independent per-machine flow tables on the same budget used to build them.
+/// Drop per-machine flow tables.
 pub fn release_reference_graph(graph: Vec<DescriptorMachine>) {
-    if worker_budget::current_workers() > 1 && graph.len() >= 2 {
-        use worker_budget::prelude::*;
-        graph.into_par_iter().for_each(drop);
-    }
+    drop(graph);
 }
 
 pub mod access_results;
@@ -83,20 +80,11 @@ fn abstract_graph_with_slots<'function, 'boundary>(
     slot_kind: kernel::DescriptorSlotKind,
 ) -> Option<Vec<DescriptorMachine>> {
     let raw_functions = functions.into_iter().collect::<Vec<_>>();
-    let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        raw_functions
-            .par_iter()
-            .map(|f| reconstruct_psi_optimization_function_seed(f))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?
-    } else {
-        raw_functions
-            .into_iter()
-            .map(reconstruct_psi_optimization_function_seed)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?
-    };
+    let functions = raw_functions
+        .into_iter()
+        .map(reconstruct_psi_optimization_function_seed)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
     catalog_graph(
         functions.iter(),
         boundaries,
@@ -379,17 +367,8 @@ fn catalog_graph_with_address_effects_and_tracking<'function, 'boundary>(
         }
         entries
     };
-    let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
     let track_native_address_effects = match known_native_address_effects {
         Some(known) => known,
-        None if parallel => {
-            use worker_budget::prelude::*;
-            functions.par_iter().any(|function| {
-                function
-                    .block_nodes()
-                    .any(|node| matches!(node.operation, O::BorrowAt { .. }))
-            })
-        }
         None => functions.iter().any(|function| {
             function
                 .block_nodes()
@@ -467,69 +446,24 @@ fn catalog_graph_with_address_effects_and_tracking<'function, 'boundary>(
         return Some((machines, reused_flags, track_native_address_effects));
     }
     let type_index = StructuralTypeIndex::new(types);
-    if parallel && pending_indices.len() >= 2 {
-        use worker_budget::prelude::*;
-        let mut order: Vec<(usize, usize)> = pending_indices
-            .iter()
-            .map(|&index| {
-                let function = functions[index];
-                let nodes: usize = function.blocks.iter().map(|block| block.nodes.len()).sum();
-                let weight = function
-                    .blocks
-                    .len()
-                    .saturating_mul(16)
-                    .saturating_add(nodes);
-                (weight, index)
-            })
-            .collect();
-        order.sort_unstable_by(|left, right| {
-            right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1))
-        });
-        let adapted = order
-            .par_iter()
-            .map(|&(_, index)| {
-                let (machine, adjusted) = adapt(
-                    types,
-                    &type_index,
-                    &boundaries,
-                    boundaries_strictly_sorted,
-                    &sorted_boundaries,
-                    callables,
-                    &functions,
-                    &sorted_functions,
-                    functions[index],
-                    &operation,
-                    slot_kind,
-                    &preserves_boundary,
-                    track_native_address_effects,
-                )?;
-                Some((index, machine, adjusted))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        for (index, machine, adjusted) in adapted {
-            reused_slots[index] = Some(machine);
-            reused_flags[index] = adjusted;
-        }
-    } else {
-        for index in pending_indices {
-            let (machine, adjusted) = adapt(
-                types,
-                &type_index,
-                &boundaries,
-                boundaries_strictly_sorted,
-                &sorted_boundaries,
-                callables,
-                &functions,
-                &sorted_functions,
-                functions[index],
-                &operation,
-                slot_kind,
-                &preserves_boundary,
-                track_native_address_effects,
-            )?;
-            reused_slots[index] = Some(machine);
-            reused_flags[index] = adjusted;
-        }
+    for index in pending_indices {
+        let (machine, adjusted) = adapt(
+            types,
+            &type_index,
+            &boundaries,
+            boundaries_strictly_sorted,
+            &sorted_boundaries,
+            callables,
+            &functions,
+            &sorted_functions,
+            functions[index],
+            &operation,
+            slot_kind,
+            &preserves_boundary,
+            track_native_address_effects,
+        )?;
+        reused_slots[index] = Some(machine);
+        reused_flags[index] = adjusted;
     }
     let machines = reused_slots.into_iter().collect::<Option<Vec<_>>>()?;
     Some((machines, reused_flags, track_native_address_effects))

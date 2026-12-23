@@ -77,21 +77,10 @@ impl PreparedCallableInvocations {
                 )?;
             Ok::<_, &'static str>((entry, std::sync::Arc::new(summary)))
         };
-        let entry_invocations =
-            if worker_budget::current_workers() > 1 && secondary_entries.len() >= 2 {
-                use worker_budget::prelude::*;
-                secondary_entries
-                    .par_iter()
-                    .copied()
-                    .with_max_len(1)
-                    .map(compute_entry)
-                    .collect::<Result<Vec<_>, _>>()?
-            } else {
-                secondary_entries
-                    .into_iter()
-                    .map(compute_entry)
-                    .collect::<Result<Vec<_>, _>>()?
-            };
+        let entry_invocations = secondary_entries
+            .into_iter()
+            .map(compute_entry)
+            .collect::<Result<Vec<_>, _>>()?;
         // `CallableValueRows::drop` releases descriptor flows, SSA bodies, and
         // site lists in parallel on the worker pool.
         drop(rows);

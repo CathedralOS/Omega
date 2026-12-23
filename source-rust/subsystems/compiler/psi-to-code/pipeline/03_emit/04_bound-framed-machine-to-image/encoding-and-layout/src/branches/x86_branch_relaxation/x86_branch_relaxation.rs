@@ -566,29 +566,11 @@ fn relax_branches_fast(
     let mut cond_branch_counts = vec![0_u64; functions.len()];
     let mut active_functions = vec![true; functions.len()];
     let mut block_offsets = Vec::new();
-    let parallel = worker_budget::current_workers() > 1 && functions.len() >= 2;
     let mut previous_bytes = total_bytes(functions)?;
     loop {
         charge_axis!(usage, budget, iterations, Iterations);
         let iteration = usage.iterations;
-        let scan_results = if parallel {
-            use worker_budget::prelude::*;
-            functions
-                .par_iter()
-                .enumerate()
-                .map_init(Vec::new, |local_offsets, (function_index, function)| {
-                    if !active_functions[function_index] {
-                        return Ok((cond_branch_counts[function_index], Vec::new()));
-                    }
-                    scan_function_branches(
-                        function_index,
-                        function,
-                        &controls[function_index],
-                        local_offsets,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else {
+        let scan_results = {
             let mut results = Vec::with_capacity(functions.len());
             for (function_index, function) in functions.iter().enumerate() {
                 if !active_functions[function_index] {
@@ -647,28 +629,7 @@ fn relax_branches_fast(
             budget.commits(),
             X86BranchRelaxationWorkAxis::Commits,
         )?;
-        if parallel {
-            use worker_budget::prelude::*;
-            functions
-                .par_iter_mut()
-                .zip(controls.par_iter())
-                .zip(scan_results.into_par_iter())
-                .map_init(
-                    Vec::new,
-                    |local_offsets, ((function, fn_controls), (_, fn_swept))| {
-                        if fn_swept.is_empty() {
-                            return Ok(());
-                        }
-                        for branch in &fn_swept {
-                            let row = &mut function.blocks[branch.block_index].instructions
-                                [branch.instruction_index];
-                            commit_short_form(row, branch.displacement, fn_controls)?;
-                        }
-                        reflow_production_function(function, fn_controls, local_offsets)
-                    },
-                )
-                .collect::<Result<Vec<_>, _>>()?;
-        } else {
+        {
             for (function_index, (_, fn_swept)) in scan_results.into_iter().enumerate() {
                 if fn_swept.is_empty() {
                     continue;

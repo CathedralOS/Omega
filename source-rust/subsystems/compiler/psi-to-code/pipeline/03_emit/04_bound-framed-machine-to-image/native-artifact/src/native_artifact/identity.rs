@@ -93,50 +93,8 @@ impl ParallelDigestEncoder {
     }
 
     fn bytes_parallel(&mut self, bytes: &[u8]) {
-        const PARALLEL_THRESHOLD: usize = 128 * 1024;
-        const BATCH_CHUNKS: usize = 256;
         self.len(bytes.len());
-        if worker_budget::current_workers() <= 1 || bytes.len() < PARALLEL_THRESHOLD {
-            self.raw(bytes);
-            return;
-        }
-        let chunk_len = wire::crypto::blake3::CHUNK_LEN_BYTES;
-        let remainder_in_chunk = self.byte_count % chunk_len;
-        let align_prefix_len = if remainder_in_chunk == 0 {
-            0
-        } else {
-            chunk_len - remainder_in_chunk
-        };
-        if bytes.len() <= align_prefix_len + chunk_len {
-            self.raw(bytes);
-            return;
-        }
-        self.raw(&bytes[..align_prefix_len]);
-        debug_assert_eq!(self.byte_count % chunk_len, 0);
-        let aligned_bytes = &bytes[align_prefix_len..];
-        let full_chunk_count = (aligned_bytes.len() - 1) / chunk_len;
-        let base_chunk_counter = (self.byte_count / chunk_len) as u64;
-        let mut chaining_values = vec![[0u32; 8]; full_chunk_count];
-        {
-            use worker_budget::prelude::*;
-            chaining_values
-                .par_chunks_mut(BATCH_CHUNKS)
-                .enumerate()
-                .for_each(|(batch_index, batch_cvs)| {
-                    let start_chunk = batch_index * BATCH_CHUNKS;
-                    let byte_start = start_chunk * chunk_len;
-                    let byte_end = (start_chunk + batch_cvs.len()) * chunk_len;
-                    wire::crypto::blake3::hash_full_chunks_range(
-                        &aligned_bytes[byte_start..byte_end],
-                        base_chunk_counter + start_chunk as u64,
-                        batch_cvs,
-                    );
-                });
-        }
-        self.hasher.add_full_chunk_chaining_values(&chaining_values);
-        let consumed_bytes = full_chunk_count * chunk_len;
-        self.byte_count += consumed_bytes;
-        self.raw(&aligned_bytes[consumed_bytes..]);
+        self.raw(bytes);
     }
 
     #[inline]

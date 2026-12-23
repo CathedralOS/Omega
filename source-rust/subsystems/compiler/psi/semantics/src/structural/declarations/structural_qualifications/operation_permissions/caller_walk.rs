@@ -43,16 +43,6 @@ pub(super) struct UnrestrictedBranches {
     pub(super) parameters: super::BareParameters,
 }
 
-impl Drop for UnrestrictedBranches {
-    fn drop(&mut self) {
-        if worker_budget::current_workers() > 1 && self.shards.len() >= 16 {
-            use worker_budget::prelude::*;
-            let shards = std::mem::take(&mut self.shards);
-            shards.into_vec().into_par_iter().for_each(drop);
-        }
-    }
-}
-
 impl UnrestrictedBranches {
     pub(super) fn new(machine_count: usize) -> Self {
         // Bound scratch by module size, independently of the number of

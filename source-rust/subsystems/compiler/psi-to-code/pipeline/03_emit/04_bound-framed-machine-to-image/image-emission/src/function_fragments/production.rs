@@ -189,26 +189,13 @@ pub fn prepare_object_for_image(
         }
         Ok((function, attributions))
     };
-    let (projected, (image_data, (port_effects, boundary_settlements))) = worker_budget::join(
-        || {
-            use worker_budget::prelude::*;
-            locations
-                .into_par_iter()
-                .map(project)
-                .collect::<Result<Vec<_>, Error>>()
-        },
-        || {
-            worker_budget::join(
-                || super::image_data::ObjectImageData::prepare(source),
-                || {
-                    worker_budget::join(
-                        || super::port_effects::produce(source, &rosters),
-                        || super::structural::settlements(source, &rosters),
-                    )
-                },
-            )
-        },
-    );
+    let projected = locations
+        .into_iter()
+        .map(project)
+        .collect::<Result<Vec<_>, Error>>();
+    let image_data = super::image_data::ObjectImageData::prepare(source);
+    let port_effects = super::port_effects::produce(source, &rosters);
+    let boundary_settlements = super::structural::settlements(source, &rosters);
     let projected = projected?;
     let mut functions = Vec::with_capacity(projected.len());
     let mut machine_attribution_ranges = Vec::with_capacity(projected.len());

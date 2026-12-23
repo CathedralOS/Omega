@@ -115,18 +115,9 @@ fn encode_program(
         Arc::clone(&input.frame_demands),
         machine_code::SelectedFormEncodingHandle::of(&program),
     ));
-    let (exit_requirements, layout_requirements) =
-        if worker_budget::current_workers() > 1 && input.instructions.functions.len() >= 2 {
-            worker_budget::join(
-                || exit_requirements::prepare_exit_requirements(&input.instructions, &program),
-                || layout_requirements::prepare_layout_requirements(&input.instructions),
-            )
-        } else {
-            (
-                exit_requirements::prepare_exit_requirements(&input.instructions, &program),
-                layout_requirements::prepare_layout_requirements(&input.instructions),
-            )
-        };
+    let exit_requirements =
+        exit_requirements::prepare_exit_requirements(&input.instructions, &program);
+    let layout_requirements = layout_requirements::prepare_layout_requirements(&input.instructions);
     let exit_requirements =
         Arc::new(exit_requirements.map_err(OptimizedSelectedFormEncodingError::ExitRequirements)?);
     let layout_requirements = Arc::new(layout_requirements);
@@ -157,90 +148,7 @@ fn encode_program(
 fn parallel_drop_post_allocation_program(
     program: post_allocation_machine::PostAllocationMachineProgram,
 ) {
-    if worker_budget::current_workers() <= 1 || program.functions.len() < 2 {
-        drop(program);
-        return;
-    }
-    use worker_budget::prelude::*;
-    let post_allocation_machine::PostAllocationMachineProgram {
-        contracts,
-        psi: _,
-        work_schedule: _,
-        entry: _,
-        machine,
-        environment,
-        preservation,
-        publication,
-        phase: _,
-        mut functions,
-        identity: _,
-    } = program;
-    // Release this handle's shared function pages first so `machine.selected`
-    // can unwrap its pages uniquely when no audit snapshot retains them.
-    let direct_functions = functions.take_owned_entries();
-    drop(functions);
-    worker_budget::join(
-        || {
-            if let Some(plan) = Arc::into_inner(machine) {
-                let post_allocation_machine::PostAllocationMachinePlan {
-                    selected,
-                    homes: _,
-                    post_allocation_manifest,
-                    target: _,
-                    register_environment: _,
-                    physical_register_model: _,
-                    register_constraints: _,
-                    machine_effect_catalog: _,
-                    choice_rule: _,
-                    functions: machine_functions,
-                } = plan;
-                worker_budget::join(
-                    || {
-                        machine_functions
-                            .into_par_iter()
-                            .with_min_len(128)
-                            .for_each(drop)
-                    },
-                    || {
-                        worker_budget::join(
-                            || {
-                                if let Some(mut selected_plan) = Arc::into_inner(selected) {
-                                    let owned = selected_plan.functions.take_owned_entries();
-                                    worker_budget::join(
-                                        || owned.into_par_iter().with_min_len(128).for_each(drop),
-                                        || drop(selected_plan),
-                                    );
-                                }
-                            },
-                            || drop(post_allocation_manifest),
-                        );
-                    },
-                );
-            }
-        },
-        || {
-            worker_budget::join(
-                || {
-                    direct_functions
-                        .into_par_iter()
-                        .with_min_len(128)
-                        .for_each(drop)
-                },
-                || {
-                    worker_budget::join(
-                        || {
-                            drop(preservation);
-                            drop(environment);
-                        },
-                        || {
-                            drop(contracts);
-                            drop(publication);
-                        },
-                    );
-                },
-            );
-        },
-    );
+    drop(program);
 }
 
 fn compute(
@@ -328,112 +236,7 @@ fn encode_functions(
             }
             Ok(())
         };
-    let (rows, mut encoded, counts) = if worker_budget::current_workers() > 1
-        && functions.len() >= 2
-    {
-        use worker_budget::prelude::*;
-        // Adjacent small functions share the same byte arena and footprint
-        // table. Keep large functions independent and start the largest jobs
-        // first. Larger batches reduce serial footprint-table merges while
-        // keeping every core busy; counts are fused per batch.
-        let target_rows = row_count
-            .div_ceil(worker_budget::current_workers() * 4)
-            .min(65536);
-        let mut jobs = Vec::new();
-        let mut first = 0;
-        let mut pending = 0;
-        for (index, function) in machine.functions.iter().enumerate() {
-            let count = function
-                .blocks
-                .iter()
-                .map(|block| block.instructions.len())
-                .sum::<usize>();
-            if index > first && pending + count > target_rows {
-                jobs.push((first..index, pending));
-                first = index;
-                pending = 0;
-            }
-            pending += count;
-        }
-        jobs.push((first..functions.len(), pending));
-        jobs.sort_unstable_by_key(|(range, count)| (std::cmp::Reverse(*count), range.start));
-        let mut batches: Vec<_> = jobs
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|(mut range, count)| {
-                let start = range.start;
-                let mut local_rows = Vec::with_capacity(count);
-                let mut local_encoded = SelectedFormEncodedRowStore::with_row_capacity(count);
-                let mut control_forms = row_encoding::ControlFormTable::new();
-                let result = range.try_for_each(|index| {
-                    encode_function(
-                        &functions[index],
-                        &machine.functions[index],
-                        shared_frame.functions.get(index),
-                        &mut local_rows,
-                        &mut local_encoded,
-                        &mut control_forms,
-                    )
-                });
-                local_encoded.seal();
-                let outcome = result.and_then(|()| {
-                    let local_counts = counts_of(&local_rows)?;
-                    Ok((local_rows, local_encoded, local_counts))
-                });
-                (start, outcome)
-            })
-            .collect();
-        batches.sort_unstable_by_key(|(start, _)| *start);
-        let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
-        let mut counts = machine_code::SelectedFormEncodingCounts::default();
-        let mut ready = Vec::with_capacity(batches.len());
-        let mut total_encoded_bytes = 0usize;
-        let mut total_addresses = 0usize;
-        for (_, item) in batches {
-            let (local_rows, local_encoded, local_counts) = item?;
-            total_encoded_bytes += local_encoded.byte_len();
-            total_addresses += local_encoded.address_len();
-            ready.push((local_rows, local_encoded));
-            counts.ordinary_encoded += local_counts.ordinary_encoded;
-            counts.ordinary_deferred_control += local_counts.ordinary_deferred_control;
-            counts.ordinary_encoded_call_templates += local_counts.ordinary_encoded_call_templates;
-            counts.ordinary_deferred_internal_control +=
-                local_counts.ordinary_deferred_internal_control;
-            counts.ordinary_internal_fixups += local_counts.ordinary_internal_fixups;
-            counts.ordinary_normalized_foreign_import_fixups +=
-                local_counts.ordinary_normalized_foreign_import_fixups;
-            counts.ordinary_image_address_fixups += local_counts.ordinary_image_address_fixups;
-        }
-        encoded.reserve_bytes(total_encoded_bytes);
-        encoded.reserve_addresses(total_addresses);
-        let mut remaps = Vec::with_capacity(ready.len());
-        let mut encoded_shards = Vec::with_capacity(ready.len());
-        for (local_rows, local_encoded) in ready {
-            let (byte_base, address_base, handle_map) = encoded.merge_store(&local_encoded);
-            remaps.push((local_rows, byte_base, address_base, handle_map));
-            encoded_shards.push(local_encoded);
-        }
-        worker_budget::join(
-            || {
-                remaps.par_iter_mut().for_each(
-                    |(local_rows, byte_base, address_base, handle_map)| {
-                        SelectedFormEncodedRowStore::remap_rows(
-                            local_rows,
-                            *byte_base,
-                            *address_base,
-                            handle_map,
-                        );
-                    },
-                );
-            },
-            || encoded_shards.into_par_iter().for_each(drop),
-        );
-        let mut rows = Vec::with_capacity(row_count);
-        for (local_rows, _, _, _) in remaps {
-            rows.extend(local_rows);
-        }
-        (rows, encoded, counts)
-    } else {
+    let (rows, mut encoded, counts) = {
         let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
         let mut control_forms = row_encoding::ControlFormTable::new();

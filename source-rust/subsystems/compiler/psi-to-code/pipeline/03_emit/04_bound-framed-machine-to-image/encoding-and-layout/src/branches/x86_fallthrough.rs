@@ -67,16 +67,7 @@ pub(super) fn elide(
         iterations: 1,
         ..Default::default()
     };
-    let per_function = if worker_budget::current_workers() > 1 && functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        functions
-            .par_iter_mut()
-            .zip(controls.par_iter())
-            .map_init(Vec::new, |offsets, (function, controls)| {
-                elide_one_function(function, controls, budget, offsets)
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
+    let per_function = {
         let mut offsets = Vec::new();
         functions
             .iter_mut()

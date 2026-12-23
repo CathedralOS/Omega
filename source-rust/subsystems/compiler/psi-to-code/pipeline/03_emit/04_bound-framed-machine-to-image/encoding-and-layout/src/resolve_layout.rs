@@ -276,17 +276,14 @@ pub fn publish_function_body(
         .selections()
         .contains(optimization_core::Optimization::TailCallTrampolineBypass);
     // Both read the framed fragments and neither reads the other's result.
-    let (body, section) = worker_budget::join(
-        || {
-            Arc::new(frame_application::capture_placed_body_evidence(
-                program,
-                &application,
-                &branches,
-                contracts.check_installed_branches,
-            ))
-        },
-        || text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass),
-    );
+    let body = Arc::new(frame_application::capture_placed_body_evidence(
+        program,
+        &application,
+        &branches,
+        contracts.check_installed_branches,
+    ));
+    let section =
+        text_placement::place_fixed_frame(&application.fragments, tail_call_trampoline_bypass);
     let section = section.map_err(Placement)?;
     let native_layouts =
         code_layout::requested_native_code_layouts(&section, &application.functions);
@@ -332,171 +329,8 @@ fn parallel_drop_layout_and_exits(
     layout: machine_code::OptimizedMachineLayout,
     exits: crate::exit_contract::WholeFunctionExitContract,
 ) {
-    if worker_budget::current_workers() <= 1 || layout.program.encoding.rows.len() < 2 {
-        drop(exits);
-        drop(layout);
-        return;
-    }
-    use worker_budget::prelude::*;
-    let machine_code::OptimizedMachineLayout {
-        baseline: _,
-        program,
-        selections: _,
-        budget: _,
-        threading: _,
-        relaxation,
-        elision: _,
-        threaded_for_replay,
-    } = layout;
-    let machine_code::ResolvedMachineProgram {
-        control_alternatives,
-        bindings,
-        exit_requirements,
-        fragment_origins,
-        layout_requirements,
-        frame_demands,
-        context,
-        storage,
-        frame,
-        protocol,
-        encoding,
-        layout: resolved_layout,
-    } = program;
-    let crate::exit_contract::WholeFunctionExitContract {
-        post_allocation_machine: _,
-        register_environment: _,
-        physical_register_model: _,
-        pre_layout: _,
-        resolved_layout: exit_resolved_layout,
-        layout_custody: _,
-        target: _,
-        policy: _,
-        frame: _,
-        hardening: _,
-        entry_assumption: _,
-        stack_pointer: _,
-        stack_alignment: _,
-        red_zone_bytes: _,
-        result_view: _,
-        callee_saved_units,
-        functions: exit_functions,
-    } = exits;
-    drop(exit_resolved_layout);
-    worker_budget::join(
-        || {
-            worker_budget::join(
-                || {
-                    if let Some(requirements) = Arc::into_inner(layout_requirements) {
-                        let machine_code::layout_requirements::EncodedLayoutRequirements {
-                            machine: _,
-                            selected: _,
-                            target: _,
-                            functions,
-                            alternatives,
-                        } = requirements;
-                        worker_budget::join(
-                            || functions.into_par_iter().with_min_len(128).for_each(drop),
-                            || {
-                                alternatives
-                                    .into_par_iter()
-                                    .with_min_len(128)
-                                    .for_each(drop)
-                            },
-                        );
-                    }
-                },
-                || {
-                    if let Some(selected_encoding) = Arc::into_inner(encoding) {
-                        let machine_code::SelectedFormEncoding {
-                            machine: _,
-                            rows,
-                            encoded,
-                            frame: _,
-                            counts: _,
-                        } = selected_encoding;
-                        worker_budget::join(
-                            || rows.into_par_iter().with_min_len(16_384).for_each(drop),
-                            || drop(encoded),
-                        );
-                    }
-                },
-            );
-        },
-        || {
-            worker_budget::join(
-                || {
-                    worker_budget::join(
-                        || {
-                            (*exit_functions)
-                                .into_par_iter()
-                                .with_min_len(128)
-                                .for_each(drop)
-                        },
-                        || {
-                            if let Some(requirements) = Arc::into_inner(exit_requirements) {
-                                let machine_code::exit_requirements::EncodedExitRequirements {
-                                    encoding: exit_encoding,
-                                    abi: _,
-                                    functions,
-                                } = requirements;
-                                worker_budget::join(
-                                    || functions.into_par_iter().with_min_len(128).for_each(drop),
-                                    || drop(exit_encoding),
-                                );
-                            }
-                        },
-                    );
-                },
-                || {
-                    worker_budget::join(
-                        || {
-                            worker_budget::join(
-                                || {
-                                    drop(relaxation);
-                                    if let Some(resolved) = Arc::into_inner(resolved_layout) {
-                                        resolved
-                                            .functions
-                                            .into_par_iter()
-                                            .with_min_len(128)
-                                            .for_each(drop);
-                                    }
-                                },
-                                || {
-                                    if let Some(origins) = Arc::into_inner(fragment_origins) {
-                                        origins
-                                            .functions
-                                            .into_par_iter()
-                                            .with_min_len(128)
-                                            .for_each(drop);
-                                    }
-                                },
-                            );
-                        },
-                        || {
-                            worker_budget::join(
-                                || {
-                                    control_alternatives
-                                        .into_par_iter()
-                                        .with_min_len(128)
-                                        .for_each(drop);
-                                },
-                                || {
-                                    drop(bindings);
-                                    drop(frame_demands);
-                                    drop(context);
-                                    drop(storage);
-                                    drop(frame);
-                                    drop(protocol);
-                                    drop(threaded_for_replay);
-                                    drop(callee_saved_units);
-                                },
-                            );
-                        },
-                    );
-                },
-            );
-        },
-    );
+    drop(exits);
+    drop(layout);
 }
 
 #[derive(Debug)]
@@ -615,61 +449,7 @@ fn compute(
             pre_layout.encoded(),
         )
     };
-    let functions = if worker_budget::current_workers() > 1 && input.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        let slices: Vec<_> = input.functions.iter().map(&mut take_rows).collect();
-        let total_weight: usize = input
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(index, function)| {
-                function
-                    .blocks
-                    .len()
-                    .saturating_mul(16)
-                    .saturating_add(slices[index].len())
-            })
-            .sum();
-        let target_weight = total_weight
-            .div_ceil(worker_budget::current_workers() * 4)
-            .max(1);
-        let mut jobs = Vec::new();
-        let mut first = 0usize;
-        let mut pending = 0usize;
-        for (index, function) in input.functions.iter().enumerate() {
-            let weight = function
-                .blocks
-                .len()
-                .saturating_mul(16)
-                .saturating_add(slices[index].len());
-            if index > first && pending + weight > target_weight {
-                jobs.push((first..index, pending));
-                first = index;
-                pending = 0;
-            }
-            pending = pending.saturating_add(weight);
-        }
-        jobs.push((first..slices.len(), pending));
-        jobs.sort_unstable_by_key(|(range, weight)| (std::cmp::Reverse(*weight), range.start));
-        let mut batches = jobs
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|(range, _)| {
-                let start = range.start;
-                let mut local = Vec::with_capacity(range.len());
-                for index in range {
-                    local.push(resolve((index, slices[index]))?);
-                }
-                Ok::<_, OptimizedResolvedSelectedFormLayoutError>((start, local))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        batches.sort_unstable_by_key(|(start, _)| *start);
-        let mut ordered = Vec::with_capacity(slices.len());
-        for (_, batch) in batches {
-            ordered.extend(batch);
-        }
-        ordered
-    } else {
+    let functions = {
         input
             .functions
             .iter()

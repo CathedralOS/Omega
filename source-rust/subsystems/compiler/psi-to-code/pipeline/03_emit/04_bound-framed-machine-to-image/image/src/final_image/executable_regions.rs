@@ -198,67 +198,34 @@ fn place_executable_extent_iter<R: Region + Send>(
     + Send
     + Sync,
 ) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
-    let (placed, (text_digest, text_report_fingerprint)) =
-        if worker_budget::current_workers() > 1 && text_bytes.len() >= 64 * 1024 {
-            worker_budget::join(
-                || TEXT.place_parallel("executable", text_bytes, text_address, regions, build),
-                || {
-                    worker_budget::join(
-                        || TEXT.extent_digest(text_bytes),
-                        || byte_report_fingerprint(text_bytes),
-                    )
-                },
-            )
-        } else {
+    let (placed, (text_digest, text_report_fingerprint)) = {
+        (
+            TEXT.place_parallel("executable", text_bytes, text_address, regions, build),
             (
-                TEXT.place_parallel("executable", text_bytes, text_address, regions, build),
-                (
-                    TEXT.extent_digest(text_bytes),
-                    byte_report_fingerprint(text_bytes),
-                ),
-            )
-        };
+                TEXT.extent_digest(text_bytes),
+                byte_report_fingerprint(text_bytes),
+            ),
+        )
+    };
     let (regions, unclassified_gaps) = placed?;
-    let (inventory_digest, inventory_report_fingerprint) =
-        if worker_budget::current_workers() > 1 && regions.len() >= 256 {
-            worker_budget::join(
-                || {
-                    TEXT.inventory_digest(
-                        text_address,
-                        text_bytes.len(),
-                        text_digest,
-                        &regions,
-                        &unclassified_gaps,
-                    )
-                },
-                || {
-                    crate::region_extent::inventory_report_fingerprint(
-                        text_address,
-                        text_bytes.len(),
-                        text_report_fingerprint,
-                        &regions,
-                        &unclassified_gaps,
-                    )
-                },
-            )
-        } else {
-            (
-                TEXT.inventory_digest(
-                    text_address,
-                    text_bytes.len(),
-                    text_digest,
-                    &regions,
-                    &unclassified_gaps,
-                ),
-                crate::region_extent::inventory_report_fingerprint(
-                    text_address,
-                    text_bytes.len(),
-                    text_report_fingerprint,
-                    &regions,
-                    &unclassified_gaps,
-                ),
-            )
-        };
+    let (inventory_digest, inventory_report_fingerprint) = {
+        (
+            TEXT.inventory_digest(
+                text_address,
+                text_bytes.len(),
+                text_digest,
+                &regions,
+                &unclassified_gaps,
+            ),
+            crate::region_extent::inventory_report_fingerprint(
+                text_address,
+                text_bytes.len(),
+                text_report_fingerprint,
+                &regions,
+                &unclassified_gaps,
+            ),
+        )
+    };
     Ok(PlacedExecutableRegionInventory {
         text_address,
         text_byte_count: text_bytes.len(),
