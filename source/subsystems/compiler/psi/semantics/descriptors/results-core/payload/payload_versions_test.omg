@@ -1,5 +1,5 @@
-use versions.omg as ver;
-use scalar_captures.omg as cap;
+use payload/versions.omg as ver;
+use payload/scalar_captures.omg as cap;
 
 public trait PsiSemanticsPayloadVersionsTests {
     machine run()

@@ -1,7 +1,7 @@
 // A payload survives at a position only if every included incoming path
 // carries that version. Step writes happen before successor parameters bind.
 
-use {descriptor_results_core}/descriptor_results_core.omg as graph;
+use descriptor_results_core.omg as graph;
 
 public data VersionStart [copy] {
     case Entry;
