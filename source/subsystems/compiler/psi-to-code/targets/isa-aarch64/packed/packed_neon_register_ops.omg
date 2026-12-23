@@ -1168,3 +1168,30 @@ public machine encode_packed_from_gpr64_pair(
         }
     }
 }
+
+// Mirrors `selected_form_encoding/packed_neon/register_ops.rs` (`CountOnesU64` / `CountOnesU32`):
+// `fmov d31/s31, x(s)/w(s); cnt v31.8b, v31.8b; addv b31, v31.8b; umov w(d), v31.b[0]`.
+public machine encode_count_ones_neon(
+    is_64: bool8,
+    source_gpr: u8,
+    destination_gpr: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    transition source_gpr <= 30u8 && destination_gpr <= 30u8 {
+        false -> fail_at(0u64),
+        true -> {
+            let fmov_base: u32 = match is_64 {
+                true -> 0x9e670000u32,
+                false -> 0x1e270000u32
+            };
+            let words: [u32; 4] = [
+                fmov_base | ((source_gpr as u32) << 5u32) | 31u32,
+                0x0e205bffu32,
+                0x0e31bbffu32,
+                0x0e013fe0u32 | (destination_gpr as u32)
+            ];
+            append_words(output, 0u64, @words[..], 0u64, 4u64)
+        }
+    }
+}

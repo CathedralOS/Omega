@@ -2277,6 +2277,20 @@ public machine test_wired_all_isa_aarch64_entrypoints(
         && word_at(@bufs.buf_a[0u64..8u64], 4u64) == (0x4e181c00u32 | (2u32 << 5u32) | 3u32));
     assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(31u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|aarch64_entry|::aarch64_encode_packed_from_gpr64_pair(1u8, 2u8, 32u8, @mutable bufs.buf_a[..]).ok);
+
+    // 20. CountOnesU64 / CountOnesU32 (`fmov d31/s31, src; cnt v31.8b; addv b31; umov dst` + x31 rejection)
+    let cnt64: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_count_ones(true, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(cnt64.ok && cnt64.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == (0x9e670000u32 | (1u32 << 5u32) | 31u32) && word_at(
+        @bufs.buf_a[0u64..16u64],
+        4u64
+    ) == 0x0e205bffu32 && word_at(@bufs.buf_a[0u64..16u64], 8u64) == 0x0e31bbffu32 && word_at(@bufs.buf_a[0u64..16u64], 12u64) == (0x0e013fe0u32 | 2u32));
+    let cnt32: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_count_ones(false, 7u8, 7u8, @mutable bufs.buf_a[..]);
+    assert_true(cnt32.ok && cnt32.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == (0x1e270000u32 | (7u32 << 5u32) | 31u32) && word_at(
+        @bufs.buf_a[0u64..16u64],
+        12u64
+    ) == (0x0e013fe0u32 | 7u32));
+    assert_true(!|aarch64_entry|::aarch64_encode_count_ones(true, 31u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_count_ones(false, 1u8, 31u8, @mutable bufs.buf_a[..]).ok);
 }
 
 machine init_300_aarch64_plan(

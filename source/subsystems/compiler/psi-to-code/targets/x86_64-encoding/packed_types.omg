@@ -286,6 +286,7 @@ public const OP_VMOVUPS_ZMM: u16 = 282u16;
 public const OP_VMOVUPS_LOAD_ZMM: u16 = 283u16;
 public const OP_VMOVUPS_STORE_ZMM: u16 = 284u16;
 public const OP_EVEX_VPDPBUSD_YMM: u16 = 285u16;
+public const OP_VPMOVMSKB_YMM: u16 = 286u16;
 
 public data PackedInstruction [copy] {
     op: u16;
@@ -502,21 +503,7 @@ public machine encoded_fail(
         ok: false,
         len: 0u8,
         bytes: [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ]
     }
 }

@@ -207,3 +207,13 @@ public machine aarch64_encode_packed_from_gpr64_pair(
     ensures result.next_len <= output.length {
     |pnro|::encode_packed_from_gpr64_pair(low_gpr, high_gpr, destination_vec, output)
 }
+
+public machine aarch64_encode_count_ones(
+    is_64: bool8,
+    source_gpr: u8,
+    destination_gpr: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |pnro|::encode_count_ones_neon(is_64, source_gpr, destination_gpr, output)
+}

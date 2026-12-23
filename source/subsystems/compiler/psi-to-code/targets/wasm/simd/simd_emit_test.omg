@@ -111,23 +111,7 @@ public machine test_packed_integer_unary_exact_bytecode(
     require_true(shift_result.status == |se|::SIMD_STATUS_OK);
     require_true(shift_result.allocated_local_count == 0u64);
     let expected_shr_i16x8: [u8; 17] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x41u8,
-        0x03u8,
-        0xFDu8,
-        0x8Cu8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x41u8, 0x03u8, 0xFDu8, 0x8Cu8, 0x01u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], shift_result.next_cursor, @expected_shr_i16x8[..]);
 
@@ -146,25 +130,7 @@ public machine test_packed_integer_unary_exact_bytecode(
     require_true(narrow_result.next_local_index == 3u32);
     require_true(bufs.local_types[0u64] == |simd|::VALTYPE_V128);
     let expected_narrow: [u8; 19] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x22u8,
-        0x02u8,
-        0x20u8,
-        0x02u8,
-        0xFDu8,
-        0x66u8,
-        0xFDu8,
-        0x5Bu8,
-        0x00u8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x22u8, 0x02u8, 0x20u8, 0x02u8, 0xFDu8, 0x66u8, 0xFDu8, 0x5Bu8, 0x00u8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], narrow_result.next_cursor, @expected_narrow[..]);
 
@@ -180,21 +146,48 @@ public machine test_packed_integer_unary_exact_bytecode(
     );
     require_true(movemask_result.status == |se|::SIMD_STATUS_OK);
     let expected_movemask: [u8; 13] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0x64u8,
-        0x36u8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0x64u8, 0x36u8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], movemask_result.next_cursor, @expected_movemask[..]);
+
+    // 3b. MovemaskU8x32 (src=0, dst=1): paired i8x16.bitmask + (hi << 16) | lo + i32.store (25 bytes).
+    let movemask256_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(|se|::OP_INT_UNARY_MOVEMASK_U8X32),
+        0u32,
+        1u32
+    );
+    require_true(movemask256_result.status == |se|::SIMD_STATUS_OK);
+    let expected_movemask256: [u8; 25] = [
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0x64u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x10u8, 0xFDu8, 0x64u8, 0x41u8,
+        0x10u8, 0x74u8, 0x72u8, 0x36u8, 0x00u8, 0x00u8
+    ];
+    require_bytes_match(@bufs.output_bytes[..], movemask256_result.next_cursor, @expected_movemask256[..]);
+
+    // 3c. ShiftRightLogicalI16x16 { count: 4 } (paired i16x8.shr_u) and BitcastU8x32ToI16x16 (paired copy).
+    let srl_i16x16: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary_imm(|se|::OP_INT_UNARY_SHIFT_RIGHT_LOGICAL_I16X16, 4u8),
+        0u32,
+        1u32
+    );
+    require_true(srl_i16x16.status == |se|::SIMD_STATUS_OK && srl_i16x16.next_cursor == 34u64);
+    let bc_u8x32_i16x16: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
+        @mutable bufs.output_bytes[..],
+        0u64,
+        @mutable bufs.local_types[..],
+        initial_scratch,
+        |se|::packed_int_unary(|se|::OP_INT_UNARY_BITCAST_U8X32_TO_I16X16),
+        0u32,
+        1u32
+    );
+    require_true(bc_u8x32_i16x16.status == |se|::SIMD_STATUS_OK && bc_u8x32_i16x16.next_cursor == 24u64);
 
     // 4. RoundingShiftRightArithmeticI32x4 { count: 4 } (src=0, dst=1): 34 exact bytes.
     let rounding_shr_result: |se|::SimdEmitResult = |se|::emit_packed_integer_unary(
@@ -209,40 +202,8 @@ public machine test_packed_integer_unary_exact_bytecode(
     require_true(rounding_shr_result.status == |se|::SIMD_STATUS_OK);
     require_true(rounding_shr_result.allocated_local_count == 1u64);
     let expected_rounding_shr: [u8; 34] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x22u8,
-        0x02u8,
-        0x41u8,
-        0x04u8,
-        0xFDu8,
-        0xACu8,
-        0x01u8,
-        0x20u8,
-        0x02u8,
-        0x41u8,
-        0x1Cu8,
-        0xFDu8,
-        0xABu8,
-        0x01u8,
-        0x41u8,
-        0x1Fu8,
-        0xFDu8,
-        0xADu8,
-        0x01u8,
-        0xFDu8,
-        0xAEu8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x22u8, 0x02u8, 0x41u8, 0x04u8, 0xFDu8, 0xACu8, 0x01u8, 0x20u8, 0x02u8, 0x41u8, 0x1Cu8,
+        0xFDu8, 0xABu8, 0x01u8, 0x41u8, 0x1Fu8, 0xFDu8, 0xADu8, 0x01u8, 0xFDu8, 0xAEu8, 0x01u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], rounding_shr_result.next_cursor, @expected_rounding_shr[..]);
 
@@ -259,24 +220,7 @@ public machine test_packed_integer_unary_exact_bytecode(
     require_true(shift_bytes_result.status == |se|::SIMD_STATUS_OK);
     require_true(shift_bytes_result.next_cursor == 48u64);
     let expected_shift_mask: [u8; 18] = [
-        0xFDu8,
-        0x0Du8,
-        16u8,
-        16u8,
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8
+        0xFDu8, 0x0Du8, 16u8, 16u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], shift_bytes_result.next_cursor, 26u64, @expected_shift_mask[..]);
 
@@ -293,24 +237,7 @@ public machine test_packed_integer_unary_exact_bytecode(
     require_true(shuffle_result.status == |se|::SIMD_STATUS_OK);
     require_true(shuffle_result.next_cursor == 36u64);
     let expected_rev_mask: [u8; 18] = [
-        0xFDu8,
-        0x0Du8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        0u8,
-        1u8,
-        2u8,
-        3u8
+        0xFDu8, 0x0Du8, 12u8, 13u8, 14u8, 15u8, 8u8, 9u8, 10u8, 11u8, 4u8, 5u8, 6u8, 7u8, 0u8, 1u8, 2u8, 3u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], shuffle_result.next_cursor, 14u64, @expected_rev_mask[..]);
 
@@ -350,27 +277,8 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     );
     require_true(add_result.status == |se|::SIMD_STATUS_OK);
     let expected_add_i16x8: [u8; 21] = [
-        0x20u8,
-        0x02u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0x8Eu8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x02u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0x8Eu8, 0x01u8, 0xFDu8, 0x0Bu8,
+        0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], add_result.next_cursor, @expected_add_i16x8[..]);
 
@@ -387,25 +295,7 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     );
     require_true(andnot_result.status == |se|::SIMD_STATUS_OK);
     let expected_andnot: [u8; 20] = [
-        0x20u8,
-        0x02u8,
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0x4Fu8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
+        0x20u8, 0x02u8, 0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0x4Fu8, 0xFDu8, 0x0Bu8, 0x00u8,
         0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], andnot_result.next_cursor, @expected_andnot[..]);
@@ -441,24 +331,7 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     require_true(shuffle_i16_result.status == |se|::SIMD_STATUS_OK);
     require_true(shuffle_i16_result.next_cursor == 36u64);
     let expected_i16_mask: [u8; 18] = [
-        0xFDu8,
-        0x0Du8,
-        0u8,
-        1u8,
-        16u8,
-        17u8,
-        2u8,
-        3u8,
-        18u8,
-        19u8,
-        4u8,
-        5u8,
-        20u8,
-        21u8,
-        6u8,
-        7u8,
-        22u8,
-        23u8
+        0xFDu8, 0x0Du8, 0u8, 1u8, 16u8, 17u8, 2u8, 3u8, 18u8, 19u8, 4u8, 5u8, 20u8, 21u8, 6u8, 7u8, 22u8, 23u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], shuffle_i16_result.next_cursor, 14u64, @expected_i16_mask[..]);
 
@@ -476,28 +349,8 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     require_true(permute_32_result.status == |se|::SIMD_STATUS_OK);
     require_true(permute_32_result.next_cursor == 176u64);
     let expected_permute_32_lane0: [u8; 22] = [
-        0x20u8,
-        0x02u8,
-        0x20u8,
-        0x00u8,
-        0x20u8,
-        0x01u8,
-        0x28u8,
-        0x01u8,
-        0x00u8,
-        0x41u8,
-        0x07u8,
-        0x71u8,
-        0x41u8,
-        0x02u8,
-        0x74u8,
-        0x6Au8,
-        0x28u8,
-        0x01u8,
-        0x00u8,
-        0x36u8,
-        0x01u8,
-        0x00u8
+        0x20u8, 0x02u8, 0x20u8, 0x00u8, 0x20u8, 0x01u8, 0x28u8, 0x01u8, 0x00u8, 0x41u8, 0x07u8, 0x71u8, 0x41u8, 0x02u8, 0x74u8, 0x6Au8, 0x28u8, 0x01u8, 0x00u8,
+        0x36u8, 0x01u8, 0x00u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], permute_32_result.next_cursor, 0u64, @expected_permute_32_lane0[..]);
 
@@ -531,16 +384,7 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     require_true(permute2x128_result.status == |se|::SIMD_STATUS_OK);
     require_true(permute2x128_result.allocated_local_count == 2u64);
     let expected_p2x128_head: [u8; 10] = [
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x10u8,
-        0x21u8,
-        0x04u8,
-        0xFDu8,
-        0x0Cu8
+        0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8, 0x10u8, 0x21u8, 0x04u8, 0xFDu8, 0x0Cu8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], permute2x128_result.next_cursor, 0u64, @expected_p2x128_head[..]);
 
@@ -558,36 +402,8 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     );
     require_true(mul_add_result.status == |se|::SIMD_STATUS_OK);
     let expected_mul_add: [u8; 30] = [
-        0x20u8,
-        0x03u8,
-        0x20u8,
-        0x02u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0x95u8,
-        0x01u8,
-        0xFDu8,
-        0x8Eu8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x03u8, 0x20u8, 0x02u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8,
+        0x00u8, 0xFDu8, 0x95u8, 0x01u8, 0xFDu8, 0x8Eu8, 0x01u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], mul_add_result.next_cursor, @expected_mul_add[..]);
 
@@ -627,21 +443,7 @@ public machine test_packed_float_unary_binary_ternary_exact_bytecode(
     );
     require_true(sqrt_result.status == |se|::SIMD_STATUS_OK);
     let expected_sqrt: [u8; 15] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0xE3u8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0xE3u8, 0x01u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], sqrt_result.next_cursor, @expected_sqrt[..]);
 
@@ -676,16 +478,7 @@ public machine test_packed_float_unary_binary_ternary_exact_bytecode(
     require_true(min_f32_result.allocated_local_count == 2u64);
     require_true(min_f32_result.next_cursor == 49u64);
     let expected_min_tail: [u8; 10] = [
-        0x20u8,
-        0x04u8,
-        0xFDu8,
-        0x41u8,
-        0xFDu8,
-        0x52u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x04u8, 0xFDu8, 0x41u8, 0xFDu8, 0x52u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], min_f32_result.next_cursor, 39u64, @expected_min_tail[..]);
 
@@ -703,36 +496,8 @@ public machine test_packed_float_unary_binary_ternary_exact_bytecode(
     );
     require_true(fma4_result.status == |se|::SIMD_STATUS_OK);
     let expected_fma4: [u8; 30] = [
-        0x20u8,
-        0x03u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0xE6u8,
-        0x01u8,
-        0x20u8,
-        0x02u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0xE4u8,
-        0x01u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x03u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0xE6u8, 0x01u8, 0x20u8, 0x02u8,
+        0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0xFDu8, 0xE4u8, 0x01u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], fma4_result.next_cursor, @expected_fma4[..]);
 
@@ -767,32 +532,8 @@ public machine test_packed_float_unary_binary_ternary_exact_bytecode(
     );
     require_true(bitselect_result.status == |se|::SIMD_STATUS_OK);
     let expected_bitselect: [u8; 26] = [
-        0x20u8,
-        0x03u8,
-        0x20u8,
-        0x01u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x02u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0xFDu8,
-        0x52u8,
-        0xFDu8,
-        0x0Bu8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x03u8, 0x20u8, 0x01u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x02u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8,
+        0x00u8, 0xFDu8, 0x52u8, 0xFDu8, 0x0Bu8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], bitselect_result.next_cursor, @expected_bitselect[..]);
 }
@@ -817,24 +558,7 @@ public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
     require_true(de3_result.allocated_local_count == 3u64);
     require_true(de3_result.next_cursor == 168u64);
     let expected_de3_ch0_mask: [u8; 18] = [
-        0xFDu8,
-        0x0Du8,
-        0u8,
-        3u8,
-        6u8,
-        9u8,
-        12u8,
-        15u8,
-        18u8,
-        21u8,
-        24u8,
-        27u8,
-        30u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0xFDu8, 0x0Du8, 0u8, 3u8, 6u8, 9u8, 12u8, 15u8, 18u8, 21u8, 24u8, 27u8, 30u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     require_bytes_slice_at(@bufs.output_bytes[..], de3_result.next_cursor, 30u64, @expected_de3_ch0_mask[..]);
 
@@ -902,20 +626,7 @@ public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
     let expected_clmul_head: [u8; 8] = [0x42u8, 0x00u8, 0x21u8, 0x05u8, 0x42u8, 0x00u8, 0x21u8, 0x06u8];
     require_bytes_slice_at(@bufs.output_bytes[..], clmul_result.next_cursor, 0u64, @expected_clmul_head[..]);
     let expected_clmul_tail: [u8; 14] = [
-        0x20u8,
-        0x02u8,
-        0x20u8,
-        0x05u8,
-        0x37u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x02u8,
-        0x20u8,
-        0x06u8,
-        0x37u8,
-        0x00u8,
-        0x08u8
+        0x20u8, 0x02u8, 0x20u8, 0x05u8, 0x37u8, 0x00u8, 0x00u8, 0x20u8, 0x02u8, 0x20u8, 0x06u8, 0x37u8, 0x00u8, 0x08u8
     ];
     match clmul_result.next_cursor >= 14u64 {
         true -> {
@@ -968,20 +679,7 @@ public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
     require_true(reduce_u8_result.status == |se|::SIMD_STATUS_OK);
     require_true(reduce_u8_result.allocated_local_count == 1u64);
     let expected_reduce_u8_tail: [u8; 14] = [
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x03u8,
-        0xFDu8,
-        0x16u8,
-        0x00u8,
-        0x41u8,
-        0xFFu8,
-        0x01u8,
-        0x71u8,
-        0x36u8,
-        0x01u8,
-        0x00u8
+        0x20u8, 0x01u8, 0x20u8, 0x03u8, 0xFDu8, 0x16u8, 0x00u8, 0x41u8, 0xFFu8, 0x01u8, 0x71u8, 0x36u8, 0x01u8, 0x00u8
     ];
     match reduce_u8_result.next_cursor >= 14u64 {
         true -> {
@@ -1005,48 +703,8 @@ public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
     require_true(hsum_f64_result.status == |se|::SIMD_STATUS_OK);
     require_true(hsum_f64_result.allocated_local_count == 2u64);
     let expected_hsum_f64: [u8; 42] = [
-        0x20u8,
-        0x00u8,
-        0xFDu8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x21u8,
-        0x03u8,
-        0x20u8,
-        0x01u8,
-        0x20u8,
-        0x03u8,
-        0x20u8,
-        0x03u8,
-        0x20u8,
-        0x03u8,
-        0xFDu8,
-        0x0Du8,
-        8u8,
-        9u8,
-        10u8,
-        11u8,
-        12u8,
-        13u8,
-        14u8,
-        15u8,
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        4u8,
-        5u8,
-        6u8,
-        7u8,
-        0xFDu8,
-        0xF0u8,
-        0x01u8,
-        0xFDu8,
-        0x5Bu8,
-        0x00u8,
-        0x00u8,
-        0x00u8
+        0x20u8, 0x00u8, 0xFDu8, 0x00u8, 0x00u8, 0x00u8, 0x21u8, 0x03u8, 0x20u8, 0x01u8, 0x20u8, 0x03u8, 0x20u8, 0x03u8, 0x20u8, 0x03u8, 0xFDu8, 0x0Du8, 8u8,
+        9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 0xFDu8, 0xF0u8, 0x01u8, 0xFDu8, 0x5Bu8, 0x00u8, 0x00u8, 0x00u8
     ];
     require_bytes_match(@bufs.output_bytes[..], hsum_f64_result.next_cursor, @expected_hsum_f64[..]);
 }
