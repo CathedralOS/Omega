@@ -333,11 +333,12 @@ fn scalar_argument_for_call(
             }
             let output = builder.register(value, site, scalar_type)?;
             builder.registers[output.0 as usize].class = vec128_class;
+            let prov = builder.value_provenance(value);
             builder.emit(
                 SelectedInstructionKind::PackedCopy128Reg,
                 copy_128_key,
                 &[vec_input, output],
-                super::super::value_provenance(value),
+                prov,
             )?;
             return Ok(Some(output));
         }
@@ -349,11 +350,12 @@ fn scalar_argument_for_call(
             }
             let output = builder.register(value, site, scalar_type)?;
             builder.registers[output.0 as usize].class = vec128_class;
+            let prov = builder.value_provenance(value);
             builder.emit(
                 SelectedInstructionKind::Float64ToVector128,
                 f64_to_vec_key,
                 &[f64_input, output],
-                super::super::value_provenance(value),
+                prov,
             )?;
             return Ok(Some(output));
         }
@@ -375,19 +377,15 @@ fn scalar_argument_for_call(
             .get(1)
             .ok_or_else(invalid)?
             .class;
-        builder.emit(
-            kind,
-            key,
-            &[input, f64_reg],
-            super::super::value_provenance(value),
-        )?;
+        let prov = builder.value_provenance(value);
+        builder.emit(kind, key, &[input, f64_reg], prov.clone())?;
         let output = builder.register(value, site, scalar_type)?;
         builder.registers[output.0 as usize].class = vec128_class;
         builder.emit(
             SelectedInstructionKind::Float64ToVector128,
             f64_to_vec_key,
             &[f64_reg, output],
-            super::super::value_provenance(value),
+            prov,
         )?;
         return Ok(Some(output));
     }
@@ -404,12 +402,8 @@ fn scalar_argument_for_call(
         let output = builder.register(value, site, scalar_type)?;
         builder.registers[output.0 as usize].class = reg_keys.float64_class;
         let (bridge_kind, bridge_key) = reg_keys.arith_bridge_to_float64();
-        builder.emit(
-            bridge_kind,
-            bridge_key,
-            &[vec_input, output],
-            super::super::value_provenance(value),
-        )?;
+        let prov = builder.value_provenance(value);
+        builder.emit(bridge_kind, bridge_key, &[vec_input, output], prov)?;
         return Ok(Some(output));
     }
     if let Some(reg_keys) = builder.scalar_float_plan.keys
@@ -424,11 +418,12 @@ fn scalar_argument_for_call(
         }
         let output = builder.register(value, site, scalar_type)?;
         builder.registers[output.0 as usize].class = reg_keys.float64_class;
+        let prov = builder.value_provenance(value);
         builder.emit(
             SelectedInstructionKind::CopyFloat64,
             copy_key,
             &[f64_input, output],
-            super::super::value_provenance(value),
+            prov,
         )?;
         return Ok(Some(output));
     }
@@ -456,12 +451,8 @@ fn scalar_argument_for_call(
             .get(1)
             .ok_or_else(invalid)?
             .class;
-        builder.emit(
-            kind,
-            key,
-            &[input, output],
-            super::super::value_provenance(value),
-        )?;
+        let prov = builder.value_provenance(value);
+        builder.emit(kind, key, &[input, output], prov)?;
         output
     } else {
         builder.copy(input, value, site, scalar_type)?

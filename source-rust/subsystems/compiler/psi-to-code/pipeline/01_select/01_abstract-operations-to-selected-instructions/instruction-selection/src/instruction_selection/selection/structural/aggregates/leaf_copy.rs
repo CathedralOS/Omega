@@ -6,12 +6,81 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::aggregate_result_input::block_home;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::invalid;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::local_storage;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
-    case_projection, leaf_copy_geometry, reference_formation_geometry_at,
+    ReferenceSourceGeometry, case_projection, leaf_copy_geometry, reference_formation_geometry_at,
     reference_source_geometry_at,
 };
 use selected_instructions::VirtualRegisterId;
+
+// Lazily computes per-`copy()` source metadata at most once across the four
+// alias checks, vector-SSA path, fallback copy body, and owned-copy check.
+struct CopyLookup<'input> {
+    root_type: Option<Option<semantic_vocabulary::StructuralTypeId>>,
+    parameter: Option<Option<&'input terminal_psi::StructuralParameterDeclaration>>,
+    ordinary_geometry: Option<Option<ReferenceSourceGeometry>>,
+    source_unique_pointer: Option<Option<VirtualRegisterId>>,
+}
+
+impl<'input> CopyLookup<'input> {
+    fn new() -> Self {
+        Self {
+            root_type: None,
+            parameter: None,
+            ordinary_geometry: None,
+            source_unique_pointer: None,
+        }
+    }
+
+    fn root_type(
+        &mut self,
+        function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+        source: semantic_vocabulary::PlaceId,
+    ) -> Option<semantic_vocabulary::StructuralTypeId> {
+        *self.root_type.get_or_insert_with(|| {
+            crate::instruction_selection::selection::reference_input::root_type(function, source)
+        })
+    }
+
+    fn parameter(
+        &mut self,
+        function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+        source: semantic_vocabulary::PlaceId,
+    ) -> Option<&'input terminal_psi::StructuralParameterDeclaration> {
+        *self.parameter.get_or_insert_with(|| {
+            crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                function, source,
+            )
+        })
+    }
+
+    fn ordinary_geometry(
+        &mut self,
+        function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
+        source: semantic_vocabulary::PlaceId,
+        segments: &[terminal_psi::StructuralPathSegment],
+        result_type: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<&ReferenceSourceGeometry> {
+        if self.ordinary_geometry.is_none() {
+            let root = self.root_type(function, source);
+            let parameter = self.parameter(function, source);
+            let computed = root.and_then(|root| {
+                leaf_copy_geometry(root, parameter, segments, result_type, function.geometry())
+            });
+            self.ordinary_geometry = Some(computed);
+        }
+        self.ordinary_geometry.as_ref().and_then(Option::as_ref)
+    }
+
+    fn source_unique_pointer(
+        &mut self,
+        pointers: &[(semantic_vocabulary::PlaceId, VirtualRegisterId)],
+        source: semantic_vocabulary::PlaceId,
+    ) -> Option<VirtualRegisterId> {
+        *self
+            .source_unique_pointer
+            .get_or_insert_with(|| unique_pointer(pointers, source))
+    }
+}
 
 pub(crate) fn copy(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -30,6 +99,7 @@ pub(crate) fn copy(
     else {
         return Err(invalid());
     };
+    let mut lookup = CopyLookup::new();
     // Try four zero-copy alias paths before allocating a fresh local slot:
     // 1) shared-borrow parameter descriptors,
     // 2) immutable plain aggregates (or constant-offset sub-fields),
@@ -37,11 +107,13 @@ pub(crate) fn copy(
     // 4) same-block unmutated leaf copies with no intervening memory writes.
     // Whenever an alias emits zero instructions, fold the operation and its
     // work settlements into `pending_provenance` so accounting is preserved.
-    if let Some(pointer) = shared_parameter_alias(function, row, builder) {
+    if let Some(pointer) = shared_parameter_alias(function, row, builder, &mut lookup) {
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
-    if let Some((pointer, emitted_instruction)) = immutable_copy_alias(function, row, builder)? {
+    if let Some((pointer, emitted_instruction)) =
+        immutable_copy_alias(function, row, builder, &mut lookup)?
+    {
         if !emitted_instruction {
             builder.pending_provenance.operations.push(row.operation);
             builder
@@ -61,7 +133,7 @@ pub(crate) fn copy(
         return Ok(());
     }
     if let Some((pointer, emitted_instruction)) =
-        same_block_leaf_copy_alias(function, row, builder)?
+        same_block_leaf_copy_alias(function, row, builder, &mut lookup)?
     {
         if !emitted_instruction {
             builder.pending_provenance.operations.push(row.operation);
@@ -100,21 +172,10 @@ pub(crate) fn copy(
             operation_operands::structural_stores::StructuralCopyPath::Ordinary(segs)
                 if !segs.is_empty() =>
             {
-                let root = crate::instruction_selection::selection::reference_input::root_type(
-                    function, *source,
-                )
-                .ok_or(invalid())?;
-                let geometry = leaf_copy_geometry(
-                    root,
-                    crate::instruction_selection::selection::arrival_parameter_input::parameter(
-                        function, *source,
-                    ),
-                    segs,
-                    result.structural_type,
-                    function.geometry(),
-                )
-                .filter(|g| g.readable)
-                .ok_or(invalid())?;
+                let geometry = lookup
+                    .ordinary_geometry(function, *source, segs, result.structural_type)
+                    .filter(|g| g.readable)
+                    .ok_or(invalid())?;
                 let (input, remaining) = projection_origin(
                     function,
                     builder,
@@ -172,43 +233,41 @@ pub(crate) fn copy(
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
     }
-    let geometry = match path {
+    let case_geometry = match path {
         operation_operands::structural_stores::StructuralCopyPath::Ordinary(path)
             if !path.is_empty() =>
         {
             function.structural.as_ref().ok_or(invalid())?;
-            let root = crate::instruction_selection::selection::reference_input::root_type(
-                function, *source,
-            )
-            .ok_or(invalid())?;
-            Some(
-                leaf_copy_geometry(
-                    root,
-                    crate::instruction_selection::selection::arrival_parameter_input::parameter(
-                        function, *source,
-                    ),
-                    path,
-                    result.structural_type,
-                    function.geometry(),
-                )
+            lookup
+                .ordinary_geometry(function, *source, path, result.structural_type)
                 .filter(|geometry| geometry.readable)
-                .ok_or(invalid())?,
-            )
+                .ok_or(invalid())?;
+            None
         }
         operation_operands::structural_stores::StructuralCopyPath::Case(path) => {
             function.structural.as_ref().ok_or(invalid())?;
-            let root = crate::instruction_selection::selection::reference_input::root_type(
-                function, *source,
-            )
-            .ok_or(invalid())?;
+            let root = lookup.root_type(function, *source).ok_or(invalid())?;
             Some(case_projection(root, path, function.geometry()).ok_or(invalid())?)
         }
         _ => None,
     };
-    let pointer_slots = geometry
-        .as_ref()
-        .map_or(&[][..], |geometry| geometry.pointer_slots.as_slice());
-    let (input, pointer_slots) = if geometry.is_some() {
+    let has_geometry = matches!(
+        path,
+        operation_operands::structural_stores::StructuralCopyPath::Ordinary(segments)
+            if !segments.is_empty()
+    ) || case_geometry.is_some();
+    let pointer_slots = if let Some(ref geometry) = case_geometry {
+        geometry.pointer_slots.as_slice()
+    } else if has_geometry {
+        lookup
+            .ordinary_geometry
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or(&[][..], |geometry| geometry.pointer_slots.as_slice())
+    } else {
+        &[][..]
+    };
+    let (input, pointer_slots) = if has_geometry {
         projection_origin(function, builder, row, *source, *byte_offset, pointer_slots)?
     } else {
         let input = builder
@@ -280,7 +339,7 @@ pub(crate) fn copy(
         },
         shape.byte_size,
     )?;
-    if owned_parameter_copy(function, row) {
+    if owned_parameter_copy(function, row, &mut lookup) {
         let range = |at: usize| u32::try_from(at).map_err(|_| invalid());
         builder
             .transport
@@ -299,9 +358,10 @@ pub(crate) fn copy(
 
 /// A whole copy of an owned block parameter of a copyable type, the
 /// candidate `shared_parameters::share` may dissolve.
-fn owned_parameter_copy(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+fn owned_parameter_copy<'input>(
+    function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     row: &LegalizedScalarInstruction,
+    lookup: &mut CopyLookup<'input>,
 ) -> bool {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
         result,
@@ -328,7 +388,8 @@ fn owned_parameter_copy(
     {
         return false;
     }
-    crate::instruction_selection::selection::arrival_parameter_input::parameter(function, *source)
+    lookup
+        .parameter(function, *source)
         .is_some_and(|parameter| {
             parameter.access == terminal_psi::StructuralAccess::Owned
                 && parameter.structural_type == result.structural_type
@@ -364,10 +425,11 @@ fn unique_pointer(
 /// through the parameter's pointer see the copied bytes. The edge that
 /// passes the copy back to the same parameter then becomes an identity
 /// transfer (see `descriptors::store_direct`).
-fn shared_parameter_alias(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+fn shared_parameter_alias<'input>(
+    function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     row: &LegalizedScalarInstruction,
     builder: &Builder<'_>,
+    lookup: &mut CopyLookup<'input>,
 ) -> Option<VirtualRegisterId> {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
         result,
@@ -393,31 +455,32 @@ fn shared_parameter_alias(
     {
         return None;
     }
-    let parameter = crate::instruction_selection::selection::arrival_parameter_input::parameter(
-        function, *source,
-    )?;
+    let parameter = lookup.parameter(function, *source)?;
+    if parameter.access != terminal_psi::StructuralAccess::SharedBorrow
+        || parameter.structural_type != result.structural_type
+    {
+        return None;
+    }
     let signature = function.structural.as_ref()?;
     let copied = terminal_semantics::descriptor_results::descriptor_value_access(
         signature.structural_types.iter(),
         result.structural_type,
         result.multiplicity,
     )?;
-    if parameter.access != terminal_psi::StructuralAccess::SharedBorrow
-        || copied != terminal_psi::StructuralAccess::SharedBorrow
-        || parameter.structural_type != result.structural_type
-    {
+    if copied != terminal_psi::StructuralAccess::SharedBorrow {
         return None;
     }
-    unique_pointer(&builder.transport.pointers, *source)
+    lookup.source_unique_pointer(&builder.transport.pointers, *source)
 }
 
 /// A whole-place or constant-offset sub-field copy of an immutable plain
 /// aggregate reuses the source's pointer (adjusted by `byte_offset` when
 /// non-zero) instead of allocating a fresh stack slot and copying its bytes.
-fn immutable_copy_alias(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+fn immutable_copy_alias<'input>(
+    function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
+    lookup: &mut CopyLookup<'input>,
 ) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
         result,
@@ -443,7 +506,6 @@ fn immutable_copy_alias(
             terminal_psi::StructuralMultiplicity::Unrestricted
                 | terminal_psi::StructuralMultiplicity::Affine
         )
-        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
         || !builder
             .transport
             .place_aliasing
@@ -452,12 +514,11 @@ fn immutable_copy_alias(
             .transport
             .place_aliasing
             .is_immutable_source(*source)
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
     {
         return Ok(None);
     }
-    let Some(root) =
-        crate::instruction_selection::selection::reference_input::root_type(function, *source)
-    else {
+    let Some(root) = lookup.root_type(function, *source) else {
         return Ok(None);
     };
     if super::place_aliasing::is_view_descriptor(function, root) {
@@ -477,15 +538,9 @@ fn immutable_copy_alias(
         if function.structural.is_none() {
             return Ok(None);
         }
-        let Some(geometry) = leaf_copy_geometry(
-            root,
-            crate::instruction_selection::selection::arrival_parameter_input::parameter(
-                function, *source,
-            ),
-            segments,
-            result.structural_type,
-            function.geometry(),
-        ) else {
+        let Some(geometry) =
+            lookup.ordinary_geometry(function, *source, segments, result.structural_type)
+        else {
             return Ok(None);
         };
         if !geometry.readable
@@ -501,7 +556,7 @@ fn immutable_copy_alias(
             return Ok(None);
         }
     }
-    let Some(pointer) = unique_pointer(&builder.transport.pointers, *source) else {
+    let Some(pointer) = lookup.source_unique_pointer(&builder.transport.pointers, *source) else {
         return Ok(None);
     };
     if *byte_offset == 0 {
@@ -521,10 +576,11 @@ fn immutable_copy_alias(
 /// defining block and sees no intervening memory mutation before its last use
 /// aliases the computed source projection address directly, avoiding both the
 /// local stack slot and the intermediate byte copy.
-fn same_block_leaf_copy_alias(
-    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+fn same_block_leaf_copy_alias<'input>(
+    function: &'input crate::instruction_selection::native_geometry::NativeFunction<'input>,
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
+    lookup: &mut CopyLookup<'input>,
 ) -> Result<Option<(VirtualRegisterId, bool)>, SelectedInstructionError> {
     let LegalizedScalarInstructionKind::StructuralLeafCopy {
         result,
@@ -549,21 +605,19 @@ fn same_block_leaf_copy_alias(
             terminal_psi::StructuralMultiplicity::Unrestricted
                 | terminal_psi::StructuralMultiplicity::Affine
         )
-        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
         || !builder
             .transport
             .place_aliasing
             .is_same_block_unmutated_leaf_copy(row.operation, result.place)
         || function.structural.is_none()
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
     {
         return Ok(None);
     }
-    let Some(root) =
-        crate::instruction_selection::selection::reference_input::root_type(function, *source)
-    else {
+    let Some(root) = lookup.root_type(function, *source) else {
         return Ok(None);
     };
-    let geometry = if segments.is_empty() {
+    let has_geometry = if segments.is_empty() {
         if *byte_offset != 0
             || !indices.is_empty()
             || super::place_aliasing::is_view_descriptor(function, root)
@@ -576,18 +630,12 @@ fn same_block_leaf_copy_alias(
         if src_shape.byte_size < shape.byte_size || src_shape.alignment < shape.alignment {
             return Ok(None);
         }
-        None
+        false
     } else {
-        let Some(geom) = leaf_copy_geometry(
-            root,
-            crate::instruction_selection::selection::arrival_parameter_input::parameter(
-                function, *source,
-            ),
-            segments,
-            result.structural_type,
-            function.geometry(),
-        )
-        .filter(|geom| geom.readable) else {
+        let Some(geom) = lookup
+            .ordinary_geometry(function, *source, segments, result.structural_type)
+            .filter(|geom| geom.readable)
+        else {
             return Ok(None);
         };
         if geom.byte_offset != *byte_offset
@@ -650,20 +698,23 @@ fn same_block_leaf_copy_alias(
         if backing_alignment < shape.alignment {
             return Ok(None);
         }
-        Some(geom)
+        true
     };
 
     let before_instructions = builder.instructions.len();
-    let pointer_slots = geometry
-        .as_ref()
-        .map_or(&[][..], |geom| geom.pointer_slots.as_slice());
-    let (input, pointer_slots) = if geometry.is_some() {
+    let (input, pointer_slots) = if has_geometry {
+        let pointer_slots = lookup
+            .ordinary_geometry
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or(&[][..], |geom| geom.pointer_slots.as_slice());
         projection_origin(function, builder, row, *source, *byte_offset, pointer_slots)?
     } else {
-        let Some(pointer) = unique_pointer(&builder.transport.pointers, *source) else {
+        let Some(pointer) = lookup.source_unique_pointer(&builder.transport.pointers, *source)
+        else {
             return Ok(None);
         };
-        (Some(pointer), pointer_slots)
+        (Some(pointer), &[][..])
     };
     let Some(input) = input else {
         return Ok(None);
@@ -724,7 +775,6 @@ fn fragment_copy_alias(
             terminal_psi::StructuralMultiplicity::Unrestricted
                 | terminal_psi::StructuralMultiplicity::Affine
         )
-        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
         || !builder
             .transport
             .place_aliasing
@@ -733,6 +783,7 @@ fn fragment_copy_alias(
             .transport
             .place_aliasing
             .is_immutable_source(*source)
+        || super::place_aliasing::is_view_descriptor(function, result.structural_type)
         || builder
             .transport
             .pointers
@@ -829,28 +880,41 @@ pub(crate) fn reseat(
     if row.result.is_some() {
         return Err(invalid());
     }
-    let destination_admits = match destination {
+    let (destination_admits, destination_parameter) = match destination {
         operation_operands::structural_stores::StructuralWindowRoot::Parameter(destination) => {
-            matches!(
+            let parameter =
+                crate::instruction_selection::selection::arrival_parameter_input::parameter(
+                    source,
+                    destination.place,
+                );
+            let admits = matches!(
                 destination.access,
                 terminal_psi::StructuralAccess::Owned
                     | terminal_psi::StructuralAccess::MutableBorrow
                     | terminal_psi::StructuralAccess::WriteOnlyBorrow
-            ) && (source.structural.as_ref().is_some_and(|signature| {
-                signature
-                    .parameters
-                    .iter()
-                    .any(|parameter| parameter.semantic == *destination)
-            }) || source
-                .blocks
-                .iter()
-                .any(|block| block.structural_parameters.contains(destination)))
+            ) && (parameter == Some(destination)
+                || (parameter.is_none()
+                    && (source.structural.as_ref().is_some_and(|signature| {
+                        signature
+                            .parameters
+                            .iter()
+                            .any(|candidate| candidate.semantic == *destination)
+                    }) || source
+                        .blocks
+                        .iter()
+                        .any(|block| block.structural_parameters.contains(destination)))));
+            (admits, parameter)
         }
-        operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. } => true,
+        operation_operands::structural_stores::StructuralWindowRoot::OwnedResult { .. } => {
+            (true, None)
+        }
         operation_operands::structural_stores::StructuralWindowRoot::OwnedBlockParameter {
             block,
             parameter,
-        } => block_home(source, parameter.place) == Some((*block, parameter)),
+        } => {
+            let matched = block_home(source, parameter.place) == Some((*block, parameter));
+            (matched, matched.then_some(parameter))
+        }
     };
     if !destination_admits {
         return Err(invalid());
@@ -936,10 +1000,7 @@ pub(crate) fn reseat(
     .ok_or(invalid())?;
     let geometry = reference_source_geometry_at(
         destination.structural_type(),
-        crate::instruction_selection::selection::arrival_parameter_input::parameter(
-            source,
-            destination.place(),
-        ),
+        destination_parameter,
         &projection.path,
         types,
     )
@@ -986,10 +1047,11 @@ pub(crate) fn reseat(
         return super::super::zero_fill::zero_copy_end(builder, row, destination, shape.byte_size);
     }
     let Some(home) = home else {
+        let store_provenance = super::super::provenance_for(builder, row);
         if super::super::vector_ssa::emit_store_from_packed_vectors(
             builder,
             crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-            provenance(row),
+            store_provenance,
             *value,
             &destination,
             shape.byte_size,
@@ -1005,10 +1067,11 @@ pub(crate) fn reseat(
         elements: &[],
     };
     if *streaming && builder.constraints.streaming_copy.is_some() {
+        let copy_provenance = super::super::provenance_for(builder, row);
         return super::super::byte_copy::bulk(
             builder,
             crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),
-            provenance(row),
+            copy_provenance,
             from,
             destination,
             shape.byte_size,
@@ -1176,12 +1239,13 @@ fn copy_bytes(
     to: CopyEnd<'_>,
     byte_size: u32,
 ) -> Result<(), SelectedInstructionError> {
+    let copy_provenance = super::super::provenance_for(builder, row);
     super::super::byte_copy::copy(
         builder,
         crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(
             row,
         ),
-        provenance(row),
+        copy_provenance,
         from,
         to,
         byte_size,

@@ -39,6 +39,7 @@ pub(crate) fn establish(
             .constraints
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
+        let addr_prov = super::super::provenance_for(builder, row);
         builder.emit(
             selected_instructions::SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -48,7 +49,7 @@ pub(crate) fn establish(
             },
             key,
             &[pointer],
-            super::super::provenance(row),
+            addr_prov,
         )?;
         builder.transport.pointers.push((result.place, pointer));
         return Ok(());
@@ -99,10 +100,11 @@ pub(crate) fn establish(
         record::initialize_storage_with_covered(row, builder, result.place, *shape, covered)?;
     if let Some(length) = input.live_length {
         let value = super::super::transport_register(builder, result.place, 0)?;
+        let len_prov = super::super::provenance_for(builder, row);
         builder.emit_materialize_i64(
             semantic_vocabulary::IntegerValue::Unsigned(u128::from(length)),
             value,
-            super::super::provenance(row),
+            len_prov,
         )?;
         record::store(
             builder,

@@ -7,7 +7,6 @@ use super::super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin;
-use crate::instruction_selection::selection::construction::scalar_graph::structural::provenance;
 use crate::instruction_selection::selection::construction::scalar_graph::structural::runtime_address::{
     Written, footprint_at_origin,
 };
@@ -133,7 +132,7 @@ pub(crate) fn emit_zero_chunks(
             _ => needs_gpr = true,
         }
     }
-    let row_provenance = provenance(row);
+    let row_provenance = super::super::provenance_for(builder, row);
     let zero_vec256 = if needs_vec256 {
         let (mat_zero_key, store_256_key) =
             vector256_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
@@ -230,7 +229,7 @@ pub(crate) fn whole_home(
         }
         return emit_zero_chunks(builder, row, place, pointer, &chunks[..len], role);
     }
-    let row_provenance = provenance(row);
+    let row_provenance = super::super::provenance_for(builder, row);
     let count = transport_register(builder, place, 0)?;
     builder.emit_materialize_i64(
         IntegerValue::Unsigned(u128::from(byte_size)),
@@ -263,7 +262,7 @@ pub(crate) fn zero_copy_end(
         return Ok(());
     }
     let origin = invocation_memory_origin(row);
-    let row_provenance = provenance(row);
+    let row_provenance = super::super::provenance_for(builder, row);
     let max_width = vector_zero_max_width(builder);
     let inline_max_width = if max_width >= 16 && byte_size <= INLINE_HOME_MAX_BYTES {
         Some(max_width)

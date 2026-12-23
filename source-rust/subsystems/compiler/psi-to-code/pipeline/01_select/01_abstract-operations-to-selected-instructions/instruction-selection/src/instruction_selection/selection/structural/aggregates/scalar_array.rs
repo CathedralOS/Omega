@@ -464,6 +464,7 @@ pub(crate) fn establish(
             .constraints
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
+        let addr_prov = super::super::provenance_for(builder, row);
         builder.emit(
             selected_instructions::SelectedInstructionKind::ImageAddress {
                 reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
@@ -473,7 +474,7 @@ pub(crate) fn establish(
             },
             key,
             &[pointer],
-            super::super::provenance(row),
+            addr_prov,
         )?;
         builder
             .transport
@@ -495,12 +496,8 @@ pub(crate) fn establish(
         )?;
         let base_pointer = if let Some(view) = builder.transport.view(alias.sequence).copied() {
             let pointer = super::super::transport_register(builder, established.place, 0)?;
-            builder.emit_byte_view_address(
-                backing,
-                view.byte_offset,
-                pointer,
-                super::super::provenance(row),
-            )?;
+            let addr_prov = super::super::provenance_for(builder, row);
+            builder.emit_byte_view_address(backing, view.byte_offset, pointer, addr_prov)?;
             pointer
         } else {
             if alias.base_offset == 0 {
@@ -517,12 +514,13 @@ pub(crate) fn establish(
         } else {
             let shifted =
                 super::super::transport_register(builder, established.place, alias.base_offset)?;
+            let addr_prov = super::super::provenance_for(builder, row);
             super::super::transport_at_byte_offset(
                 builder,
                 base_pointer,
                 shifted,
                 alias.base_offset,
-                super::super::provenance(row),
+                addr_prov,
             )?
         };
         builder
