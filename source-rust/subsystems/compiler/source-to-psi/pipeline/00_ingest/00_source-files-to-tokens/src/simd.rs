@@ -269,6 +269,28 @@ pub(crate) fn compact_and_fill_non_trivia_with_ends(
         resolve_fast,
         resolve_special,
     );
+    compact_and_fill_non_trivia_with_ends_generic(
+        bytes,
+        starts_masks,
+        non_trivia_masks,
+        non_trivia_count,
+        starts,
+        ends,
+        kinds,
+    )
+}
+
+#[inline(always)]
+pub(crate) fn compact_and_fill_non_trivia_with_ends_generic(
+    bytes: &[u8],
+    starts_masks: &[u64],
+    non_trivia_masks: &[u64],
+    non_trivia_count: usize,
+    starts: &mut Vec<u32>,
+    ends: &mut Vec<u32>,
+    kinds: &mut Vec<u8>,
+) -> usize {
+    starts.clear();
     compact_masks_into(non_trivia_masks, non_trivia_count, starts);
     let source_len = bytes.len();
     ends.clear();
@@ -2036,10 +2058,6 @@ mod aarch64_impl {
                             prev_f = zero;
                             *out_ptr.add(chunk_idx) = string_starts;
                             token_count += string_starts.count_ones() as usize;
-                            if WITH_NON_TRIVIA {
-                                *non_trivia_ptr.add(chunk_idx) = string_starts;
-                                non_trivia_count += string_starts.count_ones() as usize;
-                            }
                             chunk_idx += 1;
                             continue;
                         }
@@ -4635,6 +4653,11 @@ mod x86_64_impl {
 
                         *out_ptr.add(chunk_idx) = starts;
                         token_count += starts.count_ones() as usize;
+                        if WITH_NON_TRIVIA {
+                            let non_trivia_mask = starts & !ws;
+                            *non_trivia_ptr.add(chunk_idx) = non_trivia_mask;
+                            non_trivia_count += non_trivia_mask.count_ones() as usize;
+                        }
                         chunk_idx += 1;
                         continue;
                     }
