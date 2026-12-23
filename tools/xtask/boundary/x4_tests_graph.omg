@@ -1302,6 +1302,24 @@ public machine test_portable_psi_cross_layer_rejections()
     |x4_tests_helpers|::require_true(cross_layer_matched);
 }
 
+public machine test_native_binding_execution_dependency()
+    satisfies GraphSuite::run
+    crashes? Trap {
+    let admission: @[u8] = "source/subsystems/compiler/psi-to-code/verification/native-bindings";
+    let digest: @[u8] = "source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg";
+    let physical: @[u8] = "source/subsystems/compiler/psi-to-code/verification/native-bindings/realization.omg";
+    let sibling: @[u8] = "source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg";
+    let forms: @[u8] = "source/subsystems/compiler/psi-to-code/representations/target-operations";
+    let vocabulary: @[u8] = "source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary";
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, vocabulary, digest, false, ""));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, vocabulary, digest, true, "calling/boundary.omg"));
+    |x4_tests_helpers|::require_true(|source_packages_contracts|::permits(admission, vocabulary, physical, true, "calling/boundary.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, vocabulary, sibling, true, "calling/boundary.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, vocabulary, digest, true, "calling/fixed_activation.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(admission, forms, physical, true, "target_operations.omg"));
+    |x4_tests_helpers|::require_true(!|source_packages_contracts|::permits(vocabulary, admission, digest, true, "bindings.omg"));
+}
+
 public machine test_provider_admission_dependencies()
     satisfies GraphSuite::run
     crashes? Trap {
