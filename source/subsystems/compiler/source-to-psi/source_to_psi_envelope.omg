@@ -2290,7 +2290,7 @@ machine publish_callable(
     output: @mutable [u8]
 ) -> ApplicationPublication
     crashes? Trap {
-    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
     let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
         @workspace.lowered,
         @workspace.verdict,
@@ -2503,7 +2503,7 @@ machine publish_adapter_entry(
     transition entry.adapter == 0 {
         true -> ApplicationPublication { .. },
         false -> {
-            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_adapter(
                 @workspace.lowered,
                 @workspace.verdict,
@@ -2598,7 +2598,7 @@ public machine publish_checked_imported_test(
                             refused,
                         _ -> {
                             let id: u32 = entries[root].machine_id;
-                            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+                            let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
                             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_test(
                                 @workspace.lowered,
                                 @workspace.verdict,
@@ -2623,15 +2623,16 @@ public machine publish_checked_imported_test(
 }
 
 machine application_custody(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    program: @|lpir|::LoweredProgram,
     target: u8
 ) -> |stage07_canonical|::CanonicalPublicationCustody {
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    match resolved.has_file_selection && |provenance|::package_key_is_valid(resolved.product_package) {
+    let owner: |provenance|::PackageKeyIdentity = program.types.publication.product_package;
+    match |provenance|::package_key_is_valid(owner) {
         true -> {
-            custody.package_key = resolved.product_package.digest;
+            custody.package_key = owner.digest;
         },
         false -> {}
     };
@@ -2647,7 +2648,7 @@ machine publish_direct(
     output: @mutable [u8]
 ) -> ApplicationPublication
     crashes? Trap {
-    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.lowered, target);
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     transition entry_name.length > 0 && target != 0 && direct_application(name_id, entries, @workspace.parsed.roots, workspace, 0) {
         true -> {

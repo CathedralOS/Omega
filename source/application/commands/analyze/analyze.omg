@@ -15,6 +15,7 @@ use saved_program/input.omg as saved;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
+use project_build/source_owner.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/project_build.omg as project;
@@ -4025,6 +4026,7 @@ data SourceAnalyzeWorkspace {
     bound: |bound|::Workspace;
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
+    owner: |source_owner|::Workspace;
     roots: |planner|::EntryDeclarations;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
@@ -4047,7 +4049,7 @@ machine product_lines(
 machine publish_and_analyze_checked(
     trace: @mutable |timings|::Trace,
     workspace: @|frontend|::Stage06Workspace,
-    target_profile: u8,
+    publication_request: |publication_api|::InspectionRequest,
     pages: @|build_sources|::Workspace,
     req: |args|::AnalyzeRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -4060,7 +4062,7 @@ machine publish_and_analyze_checked(
     |timings|::begin(trace, |timings|::Stage::Publication);
     let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(
         workspace,
-        |publication_api|::inspection_request(target_profile),
+        publication_request,
         |publication_api|::InspectionSubject::Program,
         publication,
         @mutable analysis.artifact_bytes[..]
@@ -4094,6 +4096,7 @@ machine compile_and_analyze_source(
     display_path: @[u8],
     logical_path: @[u8],
     source: @[u8],
+    executable: bool8,
     target_profile: u8,
     req: |args|::AnalyzeRequest,
     ws: @mutable SourceAnalyzeWorkspace,
@@ -4181,16 +4184,27 @@ machine compile_and_analyze_source(
                                     |project|::report_check_refusal(check, display_path, frontend_workspace, req.verbose);
                                     1i32
                                 },
-                                true ->
-                                    blocks? publish_and_analyze_checked(
-                                        trace,
-                                        frontend_workspace,
-                                        target_profile,
-                                        @ws.build_inputs,
-                                        req,
-                                        @mutable ws.publication_workspace,
-                                        @mutable ws.analysis
-                                    )
+                                true -> {
+                                    transition blocks? |source_owner|::direct(
+                                            executable,
+                                            @ws.build_inputs,
+                                            @mutable ws.children,
+                                            @mutable ws.owner,
+                                            req.verbose
+                                        ) {
+                                        |source_owner|::Capture::Refused -> 1i32,
+                                        |source_owner|::Capture::Captured { key } ->
+                                            blocks? publish_and_analyze_checked(
+                                                trace,
+                                                frontend_workspace,
+                                                |publication_api|::InspectionRequest { target: target_profile, package_key: key },
+                                                @ws.build_inputs,
+                                                req,
+                                                @mutable ws.publication_workspace,
+                                                @mutable ws.analysis
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -4281,7 +4295,7 @@ machine analyze_build_with_slabs(
                     blocks? publish_and_analyze_checked(
                         trace,
                         @ws.bound.checked,
-                        target_profile,
+                        |publication_api|::bound_request(@ws.bound.checked, target_profile),
                         @ws.child.query.inputs,
                         req,
                         @mutable ws.publication_workspace,
@@ -4330,7 +4344,8 @@ machine execute_analyze_source(
                                     1i32
                                 },
                                 true -> {
-                                    transition blocks? |pages|::read(@resolved_path[..end]) {
+                                    mutable executable: bool8 = false;
+                                    transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                                         |pages|::Result::Loaded { buffer, length } -> {
                                             let storage: @[u8] = |pages|::as_slice(@buffer);
                                             let code: i32 = match length <= storage.length {
@@ -4343,6 +4358,7 @@ machine execute_analyze_source(
                                                         @resolved_path[..end],
                                                         @resolved_path[name_start..end],
                                                         @storage[..length],
+                                                        executable,
                                                         target_profile,
                                                         req,
                                                         ws,

@@ -21,11 +21,12 @@ public data InspectionArtifact [copy] {
     optimizations: [u8; 32];
 }
 
-public machine inspection_request(
+public machine bound_request(
+    checked: @|driver|::CheckedSource,
     target: u8
 ) -> InspectionRequest {
-    let defaults: |driver|::InspectionRequest = |driver|::inspection_request(target);
-    InspectionRequest { target: target, package_key: defaults.package_key }
+    let bound: |driver|::InspectionRequest = |driver|::bound_request(checked, target);
+    InspectionRequest { target: target, package_key: bound.package_key }
 }
 
 public machine publish_for_inspection(

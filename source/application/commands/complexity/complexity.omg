@@ -13,6 +13,7 @@ use commands/complexity/measurements.omg;
 use project_build/activation.omg;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
+use project_build/source_owner.omg;
 use project_build/page_slabs.omg;
 use project_build/bundled_input.omg as bundled;
 use project_build/project_build.omg as project;
@@ -50,6 +51,7 @@ data ComplexityWorkspace {
     bound: |bound|::Workspace;
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
+    owner: |source_owner|::Workspace;
     roots: |planner|::EntryDeclarations;
     publication_workspace: |frontend|::ApplicationPublicationWorkspace;
     runtime: |activation|::InterpreterWorkspace;
@@ -112,7 +114,7 @@ data AnalysisPublication [copy] {
 
 machine publish_for_analysis(
     checked: @|frontend|::Stage06Workspace,
-    target: u8,
+    publication_request: |publication_api|::InspectionRequest,
     request: |args|::ComplexityRequest,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8]
@@ -177,7 +179,7 @@ machine publish_for_analysis(
             };
             let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(
                 checked,
-                |publication_api|::inspection_request(target),
+                publication_request,
                 subject,
                 publication,
                 artifact_bytes
@@ -203,7 +205,7 @@ machine publish_for_analysis(
 
 machine analyze_checked_workspace(
     use_bound: bool8,
-    target: u8,
+    publication_request: |publication_api|::InspectionRequest,
     request: |args|::ComplexityRequest,
     effective_limit: u64,
     write_baseline: bool8,
@@ -215,7 +217,13 @@ machine analyze_checked_workspace(
         true -> @ws.bound.checked,
         false -> frontend_workspace
     };
-    let publication: AnalysisPublication = publish_for_analysis(checked_ref, target, request, @mutable ws.publication_workspace, @mutable ws.artifact_bytes[..]);
+    let publication: AnalysisPublication = publish_for_analysis(
+        checked_ref,
+        publication_request,
+        request,
+        @mutable ws.publication_workspace,
+        @mutable ws.artifact_bytes[..]
+    );
     transition publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint, optimizations } -> {
@@ -504,7 +512,16 @@ machine build_and_analyze_inner(
             );
             transition ready {
                 false -> fail_analysis(),
-                true -> analyze_checked_workspace(true, target, request, effective_limit, write_baseline, ws, frontend_workspace)
+                true ->
+                    analyze_checked_workspace(
+                        true,
+                        |publication_api|::bound_request(@ws.bound.checked, target),
+                        request,
+                        effective_limit,
+                        write_baseline,
+                        ws,
+                        frontend_workspace
+                    )
             }
         }
     }
@@ -515,6 +532,7 @@ machine check_product_and_analyze_with_slabs(
     logical_path: @[u8],
     prefix: @[u8],
     source: @[u8],
+    executable: bool8,
     inventory: @|capture|::Inventory,
     target: u8,
     request: |args|::ComplexityRequest,
@@ -523,7 +541,7 @@ machine check_product_and_analyze_with_slabs(
     ws: @mutable ComplexityWorkspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> SingleAnalysisOutcome
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -551,12 +569,26 @@ machine check_product_and_analyze_with_slabs(
                 frontend_workspace
             );
             |page_slabs|::release(move owned_pages);
-            transition !|project|::accepted(check) {
-                true -> {
+            transition |project|::accepted(check) {
+                false -> {
                     |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     fail_analysis()
                 },
-                false -> analyze_checked_workspace(false, target, request, effective_limit, write_baseline, ws, frontend_workspace)
+                true -> {
+                    transition blocks? |source_owner|::direct(executable, @ws.build_inputs, @mutable ws.children, @mutable ws.owner, request.verbose) {
+                        |source_owner|::Capture::Refused -> fail_analysis(),
+                        |source_owner|::Capture::Captured { key } ->
+                            analyze_checked_workspace(
+                                false,
+                                |publication_api|::InspectionRequest { target: target, package_key: key },
+                                request,
+                                effective_limit,
+                                write_baseline,
+                                ws,
+                                frontend_workspace
+                            )
+                    }
+                }
             }
         }
     }
@@ -587,7 +619,8 @@ machine compile_and_analyze_path(
                     fail_analysis()
                 },
                 true -> {
-                    transition blocks? |pages|::read(@resolved_path[..end]) {
+                    mutable executable: bool8 = false;
+                    transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                         |pages|::Result::Loaded { buffer, length } -> {
                             let storage: @[u8] = |pages|::as_slice(@buffer);
                             let outcome: SingleAnalysisOutcome = match length <= storage.length {
@@ -639,6 +672,7 @@ machine compile_and_analyze_path(
                                                         logical_path,
                                                         prefix,
                                                         source,
+                                                        executable,
                                                         inventory,
                                                         target,
                                                         request,

@@ -1,3 +1,4 @@
+use driver/source_batch/inspection.omg;
 use source_to_psi_envelope.omg as frontend;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
@@ -34,12 +35,24 @@ public machine test_application_publication_uses_the_selected_package()
     check(publish(@mutable storage));
     let original: u8 = storage.application.publication.input.machines[0].package_key[0];
 
-    // The same checked body can belong to two distinct packages.
+    // The resolver can already be working on another package. Application
+    // publication and inspection must use the owner frozen during lowering.
     storage.source.resolved.has_file_selection = true;
-    storage.source.resolved.product_package.digest[0] = 17;
+    storage.source.resolved.product_package.digest[0] = 19;
+    storage.source.lowered.types.publication.product_package.digest[0] = 17;
     check(publish(@mutable storage));
     check(storage.application.publication.input.machines[0].package_key[0] == 17);
-    storage.source.resolved.product_package.digest[0] = 18;
+    let request: |inspection|::InspectionRequest = |inspection|::bound_request(@storage.source, 2);
+    check(request.target == 2 && request.package_key[0] == 17);
+    let result: |inspection|::InspectionArtifact = |inspection|::publish_for_inspection(
+        @storage.source,
+        request,
+        |inspection|::InspectionSubject::Program,
+        @mutable storage.application,
+        @mutable storage.bytes[..]
+    );
+    check(result.ok && storage.application.publication.input.machines[0].package_key[0] == 17);
+    storage.source.lowered.types.publication.product_package.digest[0] = 18;
     check(publish(@mutable storage));
     check(storage.application.publication.input.machines[0].package_key[0] == 18);
 
