@@ -175,9 +175,11 @@ machine OmegaScalarCompiler::matches_selection(@mutable self, owner: i32, select
     }
 }
 
+// A predicate constrains calls or returns, not the identity of the
+// static binder. Ordinary specializations use the state's existing
+// predicate checks. The fixture callback profile remains predicate-free.
 machine OmegaScalarCompiler::static_named_header(@mutable self, row: OmegaMachineStateSyntax) -> i32 {
-    transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) &&
-        (row.requirement_count == 0) {
+    transition (row.static_parameter_count == 1) && (row.lexical_parent < 0) {
         true -> binder(self.parser.static_parameters[row.first_static_parameter])
         _ -> 0
     }
@@ -238,7 +240,8 @@ machine OmegaScalarCompiler::check_static_body(@mutable self, source: @[u8], own
         return 1;
     }
     machine callable() {
-        transition (row.has_return_type == 0) && (self.parser.machine_items[owner].state_count == 1) &&
+        transition (row.requirement_count == 0) && (row.has_return_type == 0) &&
+            (self.parser.machine_items[owner].state_count == 1) &&
             (row.statement_count > 0) && (self.parser.type_alias_count > 0) {
             true -> lookup(self.parser.type_references[param.type_reference])
             _ -> unsupported()
@@ -443,7 +446,8 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         }
     }
     machine header(item: OmegaMachineSyntax, row: OmegaMachineStateSyntax) {
-        transition (row.parameter_count == 0) && (row.has_return_type == 0) && (self.static_named_header(row) == 1) {
+        transition (row.requirement_count == 0) && (row.parameter_count == 0) &&
+            (row.has_return_type == 0) && (self.static_named_header(row) == 1) {
             true -> binder(item, self.parser.static_parameters[row.first_static_parameter])
             _ -> 0
         }

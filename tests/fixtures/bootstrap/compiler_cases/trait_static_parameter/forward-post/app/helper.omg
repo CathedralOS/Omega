@@ -1,0 +1,21 @@
+public boundary trait Power {}
+trait ArgumentFile {
+    machine open(
+    ) -> u64
+        reaches Power;
+}
+
+machine open_command_line<const File: ArgumentFile>(
+) -> u64
+    reaches Power {
+    File::open()
+}
+
+machine read<const File: ArgumentFile>(
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+    reaches Power {
+    let fd: u64 = open_command_line::<File>();
+    0
+}
