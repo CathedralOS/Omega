@@ -362,17 +362,10 @@ public data ResolvedSyntaxSideTable {
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
     occurrence_count: u64;
-    occurrence_symbols: [u32; RETAINED_EXPRESSIONS];
-    occurrence_owners: [u32; RETAINED_EXPRESSIONS];
-    occurrence_routes: [CallRoute; RETAINED_EXPRESSIONS];
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
     active_module: u32;
-    file_aliases: [FileAlias; MAX_FILE_ALIASES];
     file_alias_count: u64;
-    // One-based row links. Zero ends the importer's chain.
-    first_file_alias: [u16; MAX_IMPORTED_FILES];
-    next_file_alias: [u16; MAX_FILE_ALIASES];
     indexed_file_alias_count: u64;
     has_file_selection: bool8;
     // Owner of the selected Product entry and its same-instance paths.
@@ -382,21 +375,56 @@ public data ResolvedSyntaxSideTable {
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
     shared_end: u32;
-    // Only the authenticated layout module supplies atomic result declarations.
-    atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
     build_plan: u32;
     build_names: BuildNames;
     build_target: u32;
     build_payloads: BuildPayloadSymbols;
-    build_targets: [BuildTargetBinding; BUILD_TARGET_COUNT];
     request_protocol: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
     selection_target: u32;
     primitives: |primitives|::Bindings;
-    names: NamePool;
     symbol_count: u32;
+    // High-water mark of symbols ever populated in this table (never reset by `init_side_table`).
+    // Fresh slots at `>= high_water_symbol_count` rely on Omega zero-initialization instead of faulting cold columns.
+    high_water_symbol_count: u32;
+    indexed_symbol_count: u32;
+    symbol_epoch: u16;
+    imported_file_count: u64;
+    first_fixed_core: u32;
+    boundary_parent_count: u64;
+    non_inheritable_data_value_param_count: u64;
+    deferred_bodies: |sources|::DeferredBodies;
+    outstanding_bodies: u64;
+    // Authored domains only. Constraint seeds are not membership targets.
+    domain_count: u64;
+    refusal: ResolveRefusal;
+    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    type_syms: [u32; MAX_TYPE_SYMS];
+    // Local declarations belong to the active statement page. Their
+    // symbols live in the shared module, like the uses in expr_syms.
+    local_syms: [u32; MAX_LOCAL_SYMS];
+    // A result reference belongs to the enclosing callable, never to a local.
+    result_owner: [u32; MAX_EXPR_SYMS];
+    expr_syms: [u32; MAX_EXPR_SYMS];
+    // Overload visibility and designated operands follow this page.
+    call_routes: [CallRoute; MAX_EXPR_SYMS];
+    // A single subject expression can serve several membership facts.
+    // The first fact of a resolved scalar guarantee names its owning machine.
+    scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
+    fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
+    occurrence_symbols: [u32; RETAINED_EXPRESSIONS];
+    occurrence_owners: [u32; RETAINED_EXPRESSIONS];
+    occurrence_routes: [CallRoute; RETAINED_EXPRESSIONS];
+    file_aliases: [FileAlias; MAX_FILE_ALIASES];
+    // One-based row links. Zero ends the importer's chain.
+    first_file_alias: [u16; MAX_IMPORTED_FILES];
+    next_file_alias: [u16; MAX_FILE_ALIASES];
+    // Only the authenticated layout module supplies atomic result declarations.
+    atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
+    build_targets: [BuildTargetBinding; BUILD_TARGET_COUNT];
+    names: NamePool;
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
@@ -417,11 +445,6 @@ public data ResolvedSyntaxSideTable {
     // 64-bit two-bit-per-name Bloom filter over direct named children of each scope.
     // L1/L2-resident for active symbols so lexical misses skip the 16 MiB `parent_name_first` table.
     symbol_child_bloom: [u64; MAX_SYMBOLS];
-    // High-water mark of symbols ever populated in this table (never reset by `init_side_table`).
-    // Fresh slots at `>= high_water_symbol_count` rely on Omega zero-initialization instead of faulting cold columns.
-    high_water_symbol_count: u32;
-    indexed_symbol_count: u32;
-    symbol_epoch: u16;
     module_is_toolchain: [bool8; MAX_SYMBOLS];
     module_is_foundation: [bool8; MAX_SYMBOLS];
     // Authenticated intrinsic catalog file of a module. Zero denotes no such file.
@@ -432,24 +455,20 @@ public data ResolvedSyntaxSideTable {
     // Imported packages do not participate in local Product filename
     // lookup. Each foreign scope requires at least one import.
     imported_files: [ModuleFile; MAX_IMPORTED_FILES];
-    imported_file_count: u64;
     // SourceOrigin::ToolchainContract keeps the catalog path without an
     // ISA prefix. Only the installed entry owner sets this on a file scope.
     module_contract: [bool8; MAX_SYMBOLS];
     build_prelude_data: [bool8; MAX_SYMBOLS];
     module_in_build_scope: [bool8; MAX_SYMBOLS];
-    first_fixed_core: u32;
     symbol_is_public: [bool8; MAX_SYMBOLS];
     symbol_is_boundary_trait: [bool8; MAX_SYMBOLS];
     // A concrete child can require an applied parent. Never publish its
     // plain edges as a complete service identity without substitution.
     has_applied_boundary_parent: [bool8; MAX_SYMBOLS];
     boundary_parents: [BoundaryParent; 1024];
-    boundary_parent_count: u64;
     // Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
     // which nested `data` declarations do not inherit across a `KIND_DATA` scope boundary.
     non_inheritable_data_value_params: [u32; 1024];
-    non_inheritable_data_value_param_count: u64;
     symbol_non_inheritable_data_value_param: [bool8; MAX_SYMBOLS];
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     // Per binder symbol, independent of the caller's syntax page.
@@ -479,8 +498,6 @@ public data ResolvedSyntaxSideTable {
     expression_references: [bool8; MAX_SYMBOLS];
     // Referencing a requirement in a reflected access policy does not call it.
     invoked_requirements: [bool8; MAX_SYMBOLS];
-    deferred_bodies: |sources|::DeferredBodies;
-    outstanding_bodies: u64;
     // Deferred candidates linked by operator spelling. A non-suffixed
     // expression consumes the chain once, before type selection.
     operator_heads: [u32; |semantics|::OP_COUNT];
@@ -491,8 +508,6 @@ public data ResolvedSyntaxSideTable {
     ranking_views: [RankingViewSelection; MAX_SYMBOLS];
     // Indexed by the supplying declaration, independently of callers' selections.
     natural_ranking_view: [u32; MAX_SYMBOLS];
-    // Authored domains only. Constraint seeds are not membership targets.
-    domain_count: u64;
     domains: [MembershipDomain; MAX_DOMAINS];
     alias_targets: [AliasTarget; MAX_SYMBOLS];
     // Only declarations indexed from the bundled layout file can carry a tag.
@@ -509,21 +524,6 @@ public data ResolvedSyntaxSideTable {
     // The caller can be on another page. Retain each named type's
     // property and each type binder's requirement under its own symbol.
     multiplicity: [u8; MAX_SYMBOLS];
-    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
-    type_syms: [u32; MAX_TYPE_SYMS];
-    // Local declarations belong to the active statement page. Their
-    // symbols live in the shared module, like the uses in expr_syms.
-    local_syms: [u32; MAX_LOCAL_SYMS];
-    // A result reference belongs to the enclosing callable, never to a local.
-    result_owner: [u32; MAX_EXPR_SYMS];
-    expr_syms: [u32; MAX_EXPR_SYMS];
-    // Overload visibility and designated operands follow this page.
-    call_routes: [CallRoute; MAX_EXPR_SYMS];
-    // A single subject expression can serve several membership facts.
-    // The first fact of a resolved scalar guarantee names its owning machine.
-    scalar_guarantee_owner: [u32; |machines|::CONTRACT_ROW_CAPACITY];
-    fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
-    refusal: ResolveRefusal;
 }
 
 public const LAYOUT_TYPE_NONE: u8 = 0;

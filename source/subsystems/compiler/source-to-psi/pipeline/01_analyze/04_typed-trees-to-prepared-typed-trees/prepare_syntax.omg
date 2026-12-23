@@ -4023,8 +4023,7 @@ machine finish_prep_expr(
                     && expr_slot < |tside|::MAX_EXPR_TYPES {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
-                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
-                    let evaluated: |pside|::ConstValue = match node {
+                    let evaluated: |pside|::ConstValue = match tables.expressions.nodes[expr_slot] {
                         |exprs|::ExpressionNode::Integer { value, digits,.. } ->
                             match {
                                 // Keep a runtime 128-bit literal in its source-backed form until
@@ -5156,8 +5155,7 @@ machine expand_expr_node_work(
 )
     requires expr_slot < tables.expressions.nodes.length && expr_slot < typed.selection_ids.length && expr_slot < |pside|::MAX_PREPARED_EXPRS {
     let fast_body: bool8 = !work.require_const && work.destination_symbol == 0u32;
-    let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
-    match node {
+    match tables.expressions.nodes[expr_slot] {
         |exprs|::ExpressionNode::Name { .. } -> expand_name_expr(tables, resolved, initializers, work, expr_slot, fast_body, prepared),
         |exprs|::ExpressionNode::Integer { value,.. } ->
             match fast_body && !value.is_large && !value.negative && (!value.has_landing || (!|numbers|::needs_integer128(value) && fits_integer_suffix(value))) {

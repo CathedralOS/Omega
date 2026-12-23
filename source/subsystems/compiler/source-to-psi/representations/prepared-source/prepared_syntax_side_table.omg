@@ -341,40 +341,54 @@ public data MachineWorkItem [copy] {
 }
 
 public data PreparedSyntaxSideTable {
+    pending_bodies: u64;
+    prepared_bodies: u64;
+    open_count: u32;
+    open_call_indexed_count: u32;
+    open_call_epoch: u16;
+    open_argument_count: u32;
+    closed_count: u32;
+    closed_call_indexed_count: u32;
+    closed_call_epoch: u16;
+    aggregate_operand_count: u64;
+    refusal: PrepareRefusal;
+    metrics: PreparedMetrics;
+    initialized: bool8;
+    exposed_symbols: PreparedExtent;
+    // A finished batch stores its expression facts in pages and leaves both
+    // columns empty. False means the columns can hold facts at any index.
+    expressions_empty: bool8;
+    // While they can hold facts, these are the rows that may do so.
+    expression_extent: PreparedExtent;
+    prep_work_length: u64;
+    machine_work_length: u64;
+    closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
+    expr_const: [ConstValue; MAX_PREPARED_EXPRS];
+    calls: [PreparedCall; MAX_PREPARED_EXPRS];
+    // Internal reusable worklist storage owned by the prepared table.
+    // Active prefix is always `0..prep_work_length` / `0..machine_work_length`.
+    prep_work_items: [PreparedWorkItem; PREP_WORKLIST_CAP];
+    machine_work_items: [MachineWorkItem; MACHINE_WORKLIST_CAP];
     // Plans have module lifetime. Loading a different syntax page must
     // not replace the targets selected for earlier declarations.
     record_plans: |record_layouts|::Plans;
     bodies: [BodyDemand; MAX_PREPARED_SYMS];
-    pending_bodies: u64;
-    prepared_bodies: u64;
     open_calls: [OpenCall; MAX_SPEC_ARGS];
-    open_count: u32;
     // Epoch-stamped per-caller intrusive chain over open_calls: upper 16 bits
     // hold open_call_epoch, lower 16 bits hold 1-based open_calls slot index.
     open_call_first: [u32; MAX_PREPARED_SYMS];
     open_call_last: [u32; MAX_PREPARED_SYMS];
     open_call_next: [u16; MAX_SPEC_ARGS];
-    open_call_indexed_count: u32;
-    open_call_epoch: u16;
     open_arguments: [OpenArgument; MAX_SPEC_ARGS];
-    open_argument_count: u32;
-    closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
-    closed_count: u32;
     // Epoch-stamped open-addressed (caller_spec, site) -> 1-based closed_calls slot index.
     closed_call_buckets: [u32; CLOSED_CALL_BUCKETS];
-    closed_call_indexed_count: u32;
-    closed_call_epoch: u16;
     sym_const: [ConstValue; MAX_PREPARED_SYMS];
     // Unlike expression slots, the operands of a constant aggregate
     // remain addressable when preparation advances to another syntax page.
     aggregate_operands: [AggregateOperand; MAX_PREPARED_SYMS];
-    aggregate_operand_count: u64;
-    expr_const: [ConstValue; MAX_PREPARED_EXPRS];
     sym_field_offset: [u32; MAX_PREPARED_SYMS];
     sym_field_count: [u32; MAX_PREPARED_SYMS];
-    calls: [PreparedCall; MAX_PREPARED_EXPRS];
     specs: SpecializationTable;
-    refusal: PrepareRefusal;
     // Additive Stage 04 canonical preparation side-tables (ZII-safe).
     const_eval_state: [u8; MAX_PREPARED_SYMS];
     sym_param_count: [u32; MAX_PREPARED_SYMS];
@@ -387,20 +401,6 @@ public data PreparedSyntaxSideTable {
     sym_lifetime_param_count: [u32; MAX_PREPARED_SYMS];
     sym_flags: [u8; MAX_PREPARED_SYMS];
     spec_hashes: [u64; MAX_SPECS];
-    metrics: PreparedMetrics;
-    initialized: bool8;
-    exposed_symbols: PreparedExtent;
-    // A finished batch stores its expression facts in pages and leaves both
-    // columns empty. False means the columns can hold facts at any index.
-    expressions_empty: bool8;
-    // While they can hold facts, these are the rows that may do so.
-    expression_extent: PreparedExtent;
-    // Internal reusable worklist storage owned by the prepared table.
-    // Active prefix is always `0..prep_work_length` / `0..machine_work_length`.
-    prep_work_items: [PreparedWorkItem; PREP_WORKLIST_CAP];
-    prep_work_length: u64;
-    machine_work_items: [MachineWorkItem; MACHINE_WORKLIST_CAP];
-    machine_work_length: u64;
 }
 
 public machine const_none(
