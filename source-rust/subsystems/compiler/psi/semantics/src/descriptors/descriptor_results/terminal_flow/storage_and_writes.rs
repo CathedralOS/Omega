@@ -345,7 +345,16 @@ impl FlowAdapter<'_> {
         // A scalar sibling does not observe the reference leaves
         // beside it. Retain the representation's projected uses;
         // reducing them to roots spuriously extends those loans.
-        for (ordinal, (used, access)) in operation.kind.storage_uses().into_iter().enumerate() {
+        let mut ordinal = 0usize;
+        let mut private_tag_obs: Vec<(PlaceId, Option<DescriptorLocation>)> = Vec::new();
+        let mut local_home_obs: Vec<PlaceId> = Vec::new();
+        let mut uses_ok = true;
+        operation.kind.visit_storage_uses_with_arguments(|_| true, |used, access| {
+            if !uses_ok {
+                return;
+            }
+            let current_ordinal = ordinal;
+            ordinal += 1;
             use terminal_psi::StructuralStorageUse;
             let root = match used {
                 StructuralStorageUse::Place(root)
@@ -356,7 +365,7 @@ impl FlowAdapter<'_> {
                     descriptor: projection,
                     ..
                 } => projection.root,
-                StructuralStorageUse::Type(_) => continue,
+                StructuralStorageUse::Type(_) => return,
             };
             let root_type = self.graph.place_types.get(&root).copied();
             let selected = match used {
@@ -400,17 +409,26 @@ impl FlowAdapter<'_> {
                     types.descriptor_location(root, root_type, projection.path, projection.field)
                 }),
                 StructuralStorageUse::Canonical { path, .. } => {
-                    types.canonical_descriptor_location(root, root_type?, path)
+                    let Some(root_type) = root_type else {
+                        uses_ok = false;
+                        return;
+                    };
+                    types.canonical_descriptor_location(root, root_type, path)
                 }
-                StructuralStorageUse::ObservedField { path, field, .. } => types
-                    .canonical_descriptor_location_with_field(root, root_type?, path, Some(field)),
+                StructuralStorageUse::ObservedField { path, field, .. } => {
+                    let Some(root_type) = root_type else {
+                        uses_ok = false;
+                        return;
+                    };
+                    types.canonical_descriptor_location_with_field(root, root_type, path, Some(field))
+                }
                 StructuralStorageUse::Type(_) => unreachable!(),
             };
             let exposed = match operation.kind {
                 OperationKind::StorageAddress { .. } => None,
                 _ => selected.as_ref(),
             };
-            self.private_tags.observe(root, exposed);
+            private_tag_obs.push((root, exposed.cloned()));
             // Initializing a local or moving a value out of it gives no
             // other machine an address into that local's inline storage.
             let inline = |path: &[StructuralPathSegment], field| {
@@ -511,8 +529,8 @@ impl FlowAdapter<'_> {
                 }
                 _ => false,
             };
-            if !value_only && !self.read_only_owner_input(operation, root, ordinal) {
-                self.local_homes.observe(root, None);
+            if !value_only && !self.read_only_owner_input(operation, root, current_ordinal) {
+                local_home_obs.push(root);
             }
             let selected = match selected {
                 Some(selected) => selected,
@@ -525,10 +543,12 @@ impl FlowAdapter<'_> {
                     let primitive = access.is_some()
                         && match used {
                             StructuralStorageUse::Projection(projection) => {
-                                crate::primitive_operation_projection_type(
-                                    types, root_type?, projection,
-                                )
-                                .is_some()
+                                root_type.is_some_and(|root_type| {
+                                    crate::primitive_operation_projection_type(
+                                        types, root_type, projection,
+                                    )
+                                    .is_some()
+                                })
                             }
                             _ => false,
                         };
@@ -553,6 +573,15 @@ impl FlowAdapter<'_> {
                 )
             });
             step.inputs.push((Some(selected), access));
+        });
+        if !uses_ok {
+            return None;
+        }
+        for (root, exposed) in private_tag_obs {
+            self.private_tags.observe(root, exposed.as_ref());
+        }
+        for root in local_home_obs {
+            self.local_homes.observe(root, None);
         }
         Some(())
     }
@@ -649,8 +678,12 @@ impl FlowAdapter<'_> {
                 if operation.result != terminal_psi::OperationResult::Unit {
                     return None;
                 }
-                crate::nominal_cleanup::decomposition(self.module, self.machine.id, subject)
-                    .ok()?;
+                crate::nominal_cleanup::decomposition_indexed(
+                    self.zeroed_cases.types(),
+                    self.machine,
+                    subject,
+                )
+                .ok()?;
                 // Partitioning ownership does not write the value
                 // or any backing reached through its descriptors.
             }

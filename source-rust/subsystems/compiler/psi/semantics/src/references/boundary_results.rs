@@ -529,7 +529,16 @@ pub fn boundary_result_slots(
     result: &terminal_psi::StructuralOperationResult,
 ) -> Result<Vec<DescriptorResultSlot>, &'static str> {
     let type_index = StructuralTypeIndex::new(types);
-    let (groups, leaves) = boundary_result_lifetimes_and_leaves_indexed(&type_index, boundary)?;
+    boundary_result_slots_indexed(&type_index, boundary, kind, result)
+}
+
+pub(crate) fn boundary_result_slots_indexed(
+    type_index: &StructuralTypeIndex<'_>,
+    boundary: &BoundaryMachineDeclaration,
+    kind: DescriptorSlotKind,
+    result: &terminal_psi::StructuralOperationResult,
+) -> Result<Vec<DescriptorResultSlot>, &'static str> {
+    let (groups, leaves) = boundary_result_lifetimes_and_leaves_indexed(type_index, boundary)?;
     let BoundaryMachineResult::Structural(declared) = &boundary.result else {
         return Err("boundary descriptor result has no structural declaration");
     };
@@ -539,7 +548,7 @@ pub fn boundary_result_slots(
         return Err("boundary descriptor result differs from its declaration");
     }
     let mut inventory = kind
-        .owned_slots(types, result.place, result.structural_type)
+        .slots_indexed(type_index, result.place, result.structural_type)
         .ok_or("boundary result has no complete descriptor inventory")?;
     if inventory.len() > 1 && !inventory.is_sorted() {
         inventory.sort_unstable();
@@ -571,7 +580,7 @@ pub fn boundary_result_slots(
     });
     for group in groups {
         let dependencies = provider_lifetime_debts_indexed(
-            &type_index,
+            type_index,
             &boundary.structural_parameters,
             &group.inputs,
         )?;

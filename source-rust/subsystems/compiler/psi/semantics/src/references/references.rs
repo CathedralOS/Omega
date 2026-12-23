@@ -25,7 +25,7 @@
 pub(crate) mod layout_properties;
 pub(crate) mod representation_geometry;
 
-mod boundary_results;
+pub(crate) mod boundary_results;
 #[path = "declared_results/declared_results.rs"]
 mod declared_results;
 pub(crate) use boundary_results::provider_lifetime_debts;
