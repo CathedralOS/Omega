@@ -555,6 +555,10 @@ impl MetadataInner {
     pub(super) fn ctime_nsec(&self) -> i64 {
         self.ctime_nsec
     }
+
+    pub(super) fn volume_serial_number(&self) -> Option<u32> {
+        None
+    }
 }
 
 pub(super) fn set_file_permissions(file: &std::fs::File, perm: PermissionsInner) -> io::Result<()> {

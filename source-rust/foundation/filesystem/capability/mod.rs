@@ -512,7 +512,7 @@ pub mod fs {
             self.0.file_attributes()
         }
 
-        #[cfg(windows)]
+        /// Windows volume serial number for object-identity checks; `None` on Unix.
         #[must_use]
         pub fn volume_serial_number(&self) -> Option<u32> {
             self.0.volume_serial_number()
