@@ -12,7 +12,6 @@ public const RECOVERY_DIR_NAME_LENGTH: u64 = 23u64;
 public const MANIFEST_NAME_LENGTH: u64 = 12u64;
 public const BACKUP_NAME_LENGTH: u64 = 18u64;
 public const MAX_BACKUP_INDEX: u64 = 999999u64;
-public const MAX_MANIFEST_ENTRIES: u64 = 64u64;
 
 public const TXN_OK: u8 = 0u8;
 public const TXN_ERR_PENDING_JOURNAL: u8 = 1u8;
@@ -41,11 +40,6 @@ public data ManifestEntryRow [copy] {
     backup_end: u64;
     target_start: u64;
     target_end: u64;
-}
-
-public data ManifestEntryTable {
-    entries: [ManifestEntryRow; 64];
-    entry_count: u64;
 }
 
 public data ManifestWriteResult [copy] {
@@ -402,16 +396,6 @@ public machine parse_manifest_entries_slice(
             }
         }
     }
-}
-
-public machine parse_manifest_entries(
-    manifest_bytes: @[u8],
-    table: @mutable ManifestEntryTable
-) -> u8
-    reaches none {
-    let outcome: ManifestParseSliceResult = parse_manifest_entries_slice(manifest_bytes, @mutable table.entries[..]);
-    table.entry_count = outcome.entry_count;
-    outcome.status
 }
 
 // Initializes a commit transaction after verifying no unfinished journal exists,

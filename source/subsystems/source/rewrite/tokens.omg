@@ -2,8 +2,6 @@
 // source offsets of words, literals and punctuation. See rewrite/tokens.rs.
 use {omega_source_text}/source_text.omg as st;
 
-public const MAX_CODE_TOKENS: u64 = 256u64;
-
 public const TOK_OTHER: u16 = 0u16;
 public const TOK_IDENT: u16 = 1u16;
 public const TOK_NUMBER: u16 = 2u16;
@@ -33,12 +31,6 @@ public data CodeToken [copy] {
     kind: u16;
     start: u64;
     len: u64;
-}
-
-public data CodeTokenTable [copy] {
-    tokens: [CodeToken; MAX_CODE_TOKENS];
-    token_count: u64;
-    overflowed: bool8;
 }
 
 public data CodeTokenScanResult [copy] {
@@ -235,16 +227,4 @@ public machine scan_code_tokens_slice(
             }
         }
     }
-}
-
-/// Scan `source` into non-trivia `CodeToken`s (skipping whitespace and `//`/`/* */` comments).
-public machine scan_code_tokens(
-    source: @[u8],
-    table: @mutable CodeTokenTable
-) -> bool8
-    reaches none {
-    let result: CodeTokenScanResult = scan_code_tokens_slice(source, @mutable table.tokens[..]);
-    table.token_count = result.token_count;
-    table.overflowed = result.overflowed;
-    !result.overflowed
 }

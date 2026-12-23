@@ -26,14 +26,6 @@ public machine rewrite_rule_is_valid(
     |rl|::rewrite_rule_is_valid(rule)
 }
 
-public machine rewrite_scan_code_tokens(
-    source: @[u8],
-    table: @mutable |tok|::CodeTokenTable
-) -> bool8
-    reaches none {
-    |tok|::scan_code_tokens(source, table)
-}
-
 public machine rewrite_scan_code_tokens_slice(
     source: @[u8],
     out_tokens: @mutable [|tok|::CodeToken]

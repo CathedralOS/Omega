@@ -12,9 +12,10 @@ use transaction.omg as txn;
 use rewrite.omg as entry;
 
 public data RewriteTestWorkspace {
-    stream: |tok|::CodeTokenTable;
-    edits: |plan|::PlannedEditTable;
-    manifest: |txn|::ManifestEntryTable;
+    tokens: [|tok|::CodeToken; 256];
+    line_starts: [u64; 256];
+    edits: [|plan|::PlannedEditRow; 64];
+    manifest: [|txn|::ManifestEntryRow; 64];
     output: [u8; 512];
 }
 
@@ -54,14 +55,43 @@ machine require_true(
     }
 }
 
-machine clamp_token_count(
-    count: u64
+machine scan_tokens_ok(
+    source: @[u8],
+    workspace: @mutable RewriteTestWorkspace
 ) -> u64
-    ensures result <= |tok|::MAX_CODE_TOKENS
-    reaches none {
-    match count <= |tok|::MAX_CODE_TOKENS {
-        true -> count,
-        false -> |tok|::MAX_CODE_TOKENS
+    ensures result <= 256u64
+    crashes? Trap {
+    let res: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.tokens[..]);
+    require_true(!res.overflowed && res.token_count <= workspace.tokens.length);
+    match res.token_count <= 256u64 {
+        true -> res.token_count,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine plan_edits_ok(
+    source: @[u8],
+    token_count: u64,
+    candidates: @[|plan|::RewriteCandidateRow],
+    workspace: @mutable RewriteTestWorkspace
+) -> |plan|::PlannedEditsSliceResult
+    requires token_count <= 256u64
+    ensures result.edit_count <= 64u64
+    crashes? Trap {
+    let res: |plan|::PlannedEditsSliceResult = |plan|::plan_file_edits_slices(
+        source,
+        @workspace.tokens[0u64..token_count],
+        candidates,
+        @mutable workspace.line_starts[..],
+        @mutable workspace.edits[..]
+    );
+    match res.edit_count <= 64u64 {
+        true -> res,
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -165,7 +195,6 @@ public machine test_rewrite_rule_name_lookup(
     require_true(|rules|::valid_rewrite_selection(15u8));
     require_true(!|rules|::valid_rewrite_selection(16u8));
     require_true(!|rules|::valid_rewrite_selection(17u8));
-    require_true(workspace.edits.edit_count == 0u64);
 
     let label: |rules|::RuleWriteResult = |rules|::write_rewrite_rule_name(|rules|::RULE_REDUNDANT_CALL_MARKERS, @mutable workspace.output[..], 0u64);
     require_true(label.ok && label.written_length == 22u64);
@@ -193,26 +222,30 @@ public machine test_rewrite_terminates_multiline_and_inline_with_comments(
     // 1. Multiline standalone `terminates?` line deleted completely.
     let multiline: [u8; 32] = "machine f()\n    terminates?\n{\n}\n";
     let expected_multiline: [u8; 16] = "machine f()\n{\n}\n";
-    require_true(|tok|::scan_code_tokens(@multiline[..], @mutable workspace.stream));
-    let token_count_1: u64 = clamp_token_count(workspace.stream.token_count);
+    let token_count_1: u64 = scan_tokens_ok(@multiline[..], workspace);
     let candidate_1: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_TERMINATES, target_kind: |plan|::TARGET_MACHINE_TERMINATES, anchor: |plan|::ByteSpan { start: 8u64, end: 9u64 }, strip_suspend: false, strip_block: false }];
-    require_true(|plan|::plan_file_edits(@multiline[..], @workspace.stream.tokens[0u64..token_count_1], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 1u64);
-    require_true(workspace.edits.edits[0u64].line == 2u64);
-    require_true(workspace.edits.edits[0u64].column == 5u64);
-    // Verify zero-table `line_col_at_offset` matches `line_col_from_starts` on boundaries.
-    mutable ls_check: |plan|::LineStartTable;
-    |plan|::compute_line_starts(@multiline[..], @mutable ls_check);
+    let p1: |plan|::PlannedEditsSliceResult = plan_edits_ok(@multiline[..], token_count_1, @candidate_1[..], workspace);
+    require_true(p1.status == |plan|::PLAN_OK && p1.edit_count == 1u64);
+    require_true(workspace.edits[0u64].line == 2u64);
+    require_true(workspace.edits[0u64].column == 5u64);
+    // Verify zero-table `line_col_at_offset` matches `line_col_from_starts_slice` on boundaries.
+    mutable ls_check: [u64; 256];
+    let ls_res: |plan|::LineStartsResult = |plan|::compute_line_starts_slice(@multiline[..], @mutable ls_check[..]);
+    require_true(!ls_res.overflowed);
     let lc0_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 0u64);
-    let lc0_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 0u64);
+    let lc0_table: |plan|::LineColumn = |plan|::line_col_from_starts_slice(@ls_check[..], ls_res.line_count, 32u64, 0u64);
     require_true(lc0_direct.line == lc0_table.line && lc0_direct.column == lc0_table.column);
     let lc_nl_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 11u64);
-    let lc_nl_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 11u64);
+    let lc_nl_table: |plan|::LineColumn = |plan|::line_col_from_starts_slice(@ls_check[..], ls_res.line_count, 32u64, 11u64);
     require_true(lc_nl_direct.line == lc_nl_table.line && lc_nl_direct.column == lc_nl_table.column);
     let lc_eof_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 99u64);
-    let lc_eof_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 99u64);
+    let lc_eof_table: |plan|::LineColumn = |plan|::line_col_from_starts_slice(@ls_check[..], ls_res.line_count, 32u64, 99u64);
     require_true(lc_eof_direct.line == lc_eof_table.line && lc_eof_direct.column == lc_eof_table.column);
-    let applied_1: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@multiline[..], @workspace.edits, @mutable workspace.output[..]);
+    let applied_1: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @multiline[..],
+        @workspace.edits[0u64..p1.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_1.status == |plan|::PLAN_OK);
     require_true(applied_1.written_length == 16u64);
     require_true(slice_bytes_equal(@workspace.output[0u64..16u64], @expected_multiline[..]));
@@ -220,19 +253,23 @@ public machine test_rewrite_terminates_multiline_and_inline_with_comments(
     // 2. Inline `terminates?` with trailing comment preserves the comment.
     let inline_src: [u8; 36] = "machine f() terminates? // keep\n{\n}\n";
     let expected_inline: [u8; 24] = "machine f() // keep\n{\n}\n";
-    require_true(|tok|::scan_code_tokens(@inline_src[..], @mutable workspace.stream));
-    let token_count_2: u64 = clamp_token_count(workspace.stream.token_count);
-    require_true(|plan|::plan_file_edits(@inline_src[..], @workspace.stream.tokens[0u64..token_count_2], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let applied_2: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@inline_src[..], @workspace.edits, @mutable workspace.output[..]);
+    let token_count_2: u64 = scan_tokens_ok(@inline_src[..], workspace);
+    let p2: |plan|::PlannedEditsSliceResult = plan_edits_ok(@inline_src[..], token_count_2, @candidate_1[..], workspace);
+    require_true(p2.status == |plan|::PLAN_OK);
+    let applied_2: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @inline_src[..],
+        @workspace.edits[0u64..p2.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_2.status == |plan|::PLAN_OK);
     require_true(applied_2.written_length == 24u64);
     require_true(slice_bytes_equal(@workspace.output[0u64..24u64], @expected_inline[..]));
 
     // 3. Negative twin: machine without `terminates?` refused.
     let missing_term: [u8; 16] = "machine f()\n{\n}\n";
-    require_true(|tok|::scan_code_tokens(@missing_term[..], @mutable workspace.stream));
-    let token_count_3: u64 = clamp_token_count(workspace.stream.token_count);
-    require_true(|plan|::plan_file_edits(@missing_term[..], @workspace.stream.tokens[0u64..token_count_3], @candidate_1[..], @mutable workspace.edits) == |plan|::PLAN_ERR_TERMINATES_NOT_FOUND);
+    let token_count_3: u64 = scan_tokens_ok(@missing_term[..], workspace);
+    let p3: |plan|::PlannedEditsSliceResult = plan_edits_ok(@missing_term[..], token_count_3, @candidate_1[..], workspace);
+    require_true(p3.status == |plan|::PLAN_ERR_TERMINATES_NOT_FOUND);
 }
 
 public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
@@ -242,8 +279,7 @@ public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
     crashes? Trap {
     let source: [u8; 80] = "machine f()\n    suspends?\n    blocks?\n    crashes? Trap\n    invokes on_ev\n{\n}\n  ";
     let expected: [u8; 18] = "machine f()\n{\n}\n  ";
-    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
-    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let token_count: u64 = scan_tokens_ok(@source[..], workspace);
 
     let kw_suspends: [u8; 8] = "suspends";
     let kw_blocks: [u8; 6] = "blocks";
@@ -284,23 +320,26 @@ public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 4u64);
-    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    let p_eff: |plan|::PlannedEditsSliceResult = plan_edits_ok(@source[..], token_count, @candidates[..], workspace);
+    require_true(p_eff.status == |plan|::PLAN_OK && p_eff.edit_count == 4u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @source[..],
+        @workspace.edits[0u64..p_eff.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied.status == |plan|::PLAN_OK);
     require_true(applied.written_length == 18u64);
     require_true(slice_bytes_equal(@workspace.output[0u64..18u64], @expected[..]));
 
     // Negative twins: guaranteed `suspends` / `crashes Trap` (missing `?`) refused.
     let guaranteed: [u8; 42] = "machine g()\n    suspends\n    crashes T\n{\n}";
-    require_true(|tok|::scan_code_tokens(@guaranteed[..], @mutable workspace.stream));
-    let guaranteed_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let guaranteed_count: u64 = scan_tokens_ok(@guaranteed[..], workspace);
     let g_susp: u64 = find_substring(@guaranteed[..], @kw_suspends[..]);
     let g_crash: u64 = find_substring(@guaranteed[..], @kw_crashes[..]);
     let bad_susp: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_SUSPENDS, anchor: make_test_span(g_susp, 8u64), strip_suspend: false, strip_block: false }];
     let bad_crash: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(g_crash, 7u64), strip_suspend: false, strip_block: false }];
-    require_true(|plan|::plan_file_edits(@guaranteed[..], @workspace.stream.tokens[0u64..guaranteed_count], @bad_susp[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
-    require_true(|plan|::plan_file_edits(@guaranteed[..], @workspace.stream.tokens[0u64..guaranteed_count], @bad_crash[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+    require_true(plan_edits_ok(@guaranteed[..], guaranteed_count, @bad_susp[..], workspace).status == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+    require_true(plan_edits_ok(@guaranteed[..], guaranteed_count, @bad_crash[..], workspace).status == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
 }
 
 public machine test_call_marker_selection_stays_with_the_prefix_inside_the_span(
@@ -311,16 +350,14 @@ public machine test_call_marker_selection_stays_with_the_prefix_inside_the_span(
     let source: @[u8] = "machine caller() -> u64 { suspends? blocks? work() }\n";
     let prefix: @[u8] = "blocks? work()";
     let start: u64 = find_substring(source, prefix);
-    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
-    let count: u64 = clamp_token_count(workspace.stream.token_count);
-    let tokens: @[|tok|::CodeToken] = @workspace.stream.tokens[..count];
+    let count: u64 = scan_tokens_ok(source, workspace);
     mutable candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(start, prefix.length), strip_suspend: true, strip_block: false }];
-    require_true(|plan|::plan_file_edits(source, tokens, @candidates[..], @mutable workspace.edits) == |plan|::PLAN_ERR_MARKER_NOT_FOUND);
-    require_true(workspace.edits.edit_count == 0u64);
+    let miss: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, count, @candidates[..], workspace);
+    require_true(miss.status == |plan|::PLAN_ERR_MARKER_NOT_FOUND && miss.edit_count == 0u64);
     candidates[0u64].strip_block = true;
-    require_true(|plan|::plan_file_edits(source, tokens, @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 1u64);
-    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+    let hit: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, count, @candidates[..], workspace);
+    require_true(hit.status == |plan|::PLAN_OK && hit.edit_count == 1u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(source, @workspace.edits[0u64..hit.edit_count], @mutable workspace.output[..]);
     require_true(applied.status == |plan|::PLAN_OK);
     transition applied.written_length <= workspace.output.length {
         true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { suspends? work() }\n")),
@@ -336,22 +373,27 @@ public machine test_call_marker_anchors_preserve_intervening_comments(
     satisfies RewriteTests::run
     crashes? Trap {
     let source: @[u8] = "machine caller() -> u64 { suspends? // keep\n    blocks? work() }\n";
-    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
-    verify_anchor(workspace, source, "suspends? // keep\n    blocks? work()");
-    verify_anchor(workspace, source, "work()")
+    let count: u64 = scan_tokens_ok(source, workspace);
+    verify_anchor(workspace, source, count, "suspends? // keep\n    blocks? work()");
+    verify_anchor(workspace, source, count, "work()")
 
     machine verify_anchor(
         workspace: @mutable RewriteTestWorkspace,
         source: @[u8],
+        count: u64,
         anchor: @[u8]
     )
+        requires count <= 256u64
         crashes? Trap {
-        let count: u64 = clamp_token_count(workspace.stream.token_count);
         let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(find_substring(source, anchor), anchor.length), strip_suspend: true, strip_block: true }];
-        require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[..count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-        require_true(workspace.edits.edit_count == 2u64);
-        require_true(workspace.edits.edits[0u64].line == 1u64 && workspace.edits.edits[1u64].line == 2u64);
-        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+        let planned: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, count, @candidates[..], workspace);
+        require_true(planned.status == |plan|::PLAN_OK && planned.edit_count == 2u64);
+        require_true(workspace.edits[0u64].line == 1u64 && workspace.edits[1u64].line == 2u64);
+        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+            source,
+            @workspace.edits[0u64..planned.edit_count],
+            @mutable workspace.output[..]
+        );
         transition applied.status == |plan|::PLAN_OK && applied.written_length <= workspace.output.length {
             true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { // keep\n    work() }\n")),
             false -> {
@@ -368,8 +410,7 @@ public machine test_rewrite_call_markers_dedup_and_refusals(
     crashes? Trap {
     let source: [u8; 40] = "machine f() { suspends? blocks foo(); }\n";
     let expected: [u8; 30] = "machine f() { blocks foo(); }\n";
-    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
-    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let token_count: u64 = scan_tokens_ok(@source[..], workspace);
 
     let kw_foo: [u8; 3] = "foo";
     let foo_pos: u64 = find_substring(@source[..], @kw_foo[..]);
@@ -391,43 +432,40 @@ public machine test_rewrite_call_markers_dedup_and_refusals(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @dup_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 1u64);
-    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    let p_dup: |plan|::PlannedEditsSliceResult = plan_edits_ok(@source[..], token_count, @dup_candidates[..], workspace);
+    require_true(p_dup.status == |plan|::PLAN_OK && p_dup.edit_count == 1u64);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @source[..],
+        @workspace.edits[0u64..p_dup.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied.status == |plan|::PLAN_OK);
     require_true(applied.written_length == 30u64);
     require_true(slice_bytes_equal(@workspace.output[0u64..30u64], @expected[..]));
 
     // 2. Negative twin: no call-site marker before `bar()` refused.
     let plain_call: [u8; 22] = "machine f() { bar(); }";
-    require_true(|tok|::scan_code_tokens(@plain_call[..], @mutable workspace.stream));
-    let plain_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let plain_count: u64 = scan_tokens_ok(@plain_call[..], workspace);
     let kw_bar: [u8; 3] = "bar";
     let bar_pos: u64 = find_substring(@plain_call[..], @kw_bar[..]);
     let missing_marker: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(bar_pos, 5u64), strip_suspend: true, strip_block: true }];
-    require_true(|plan|::plan_file_edits(@plain_call[..], @workspace.stream.tokens[0u64..plain_count], @missing_marker[..], @mutable workspace.edits) == |plan|::PLAN_ERR_MARKER_NOT_FOUND);
+    require_true(plan_edits_ok(@plain_call[..], plain_count, @missing_marker[..], workspace).status == |plan|::PLAN_ERR_MARKER_NOT_FOUND);
 
-    // 3. Negative twin: overlapping spans rejected by `apply_deletion_edits`.
-    workspace.edits.edits[0u64] = |plan|::PlannedEditRow {
+    // 3. Negative twin: overlapping spans rejected by `apply_deletion_edits_slice`.
+    workspace.edits[0u64] = |plan|::PlannedEditRow {
         span: |plan|::ByteSpan { start: 2u64, end: 6u64 },
         rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
         line: 1u64,
         column: 3u64
     };
-    workspace.edits.edits[1u64] = |plan|::PlannedEditRow {
+    workspace.edits[1u64] = |plan|::PlannedEditRow {
         span: |plan|::ByteSpan { start: 4u64, end: 8u64 },
         rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
         line: 1u64,
         column: 5u64
     };
-    workspace.edits.edit_count = 2u64;
-    let bad_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
+    let bad_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(@plain_call[..], @workspace.edits[0u64..2u64], @mutable workspace.output[..]);
     require_true(bad_apply.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS);
-
-    // 4. Negative twin: edit_count > MAX_PLANNED_EDITS fails closed instead of clamping to 64.
-    workspace.edits.edit_count = |plan|::MAX_PLANNED_EDITS + 1u64;
-    let over_cap: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@plain_call[..], @workspace.edits, @mutable workspace.output[..]);
-    require_true(over_cap.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED);
 }
 
 machine require_subslice_equal(
@@ -469,14 +507,17 @@ public machine test_transaction_manifest_roundtrip_and_refusals(
         true -> second_write.next_offset,
         false -> 512u64
     };
-    require_true(|txn|::parse_manifest_entries(@workspace.output[0u64..total_length], @mutable workspace.manifest) == |txn|::TXN_OK);
-    require_true(workspace.manifest.entry_count == 2u64);
+    let parsed_two: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(
+        @workspace.output[0u64..total_length],
+        @mutable workspace.manifest[..]
+    );
+    require_true(parsed_two.status == |txn|::TXN_OK && parsed_two.entry_count == 2u64);
 
-    let row_0: |txn|::ManifestEntryRow = workspace.manifest.entries[0u64];
+    let row_0: |txn|::ManifestEntryRow = workspace.manifest[0u64];
     require_subslice_equal(@workspace.output[0u64..total_length], row_0.backup_start, row_0.backup_end, @expected_first_backup[..]);
     require_subslice_equal(@workspace.output[0u64..total_length], row_0.target_start, row_0.target_end, @target_first[..]);
 
-    let row_1: |txn|::ManifestEntryRow = workspace.manifest.entries[1u64];
+    let row_1: |txn|::ManifestEntryRow = workspace.manifest[1u64];
     require_subslice_equal(@workspace.output[0u64..total_length], row_1.backup_start, row_1.backup_end, @expected_second_backup[..]);
     require_subslice_equal(@workspace.output[0u64..total_length], row_1.target_start, row_1.target_end, @target_second[..]);
 
@@ -496,29 +537,29 @@ public machine test_transaction_manifest_roundtrip_and_refusals(
     let blank_manifest: [u8; 3] = "\r\n\n";
     let duplicate_backup_manifest: [u8; 50] = "backup_000000.orig\ta.omg\nbackup_000000.orig\tb.omg\n";
     let duplicate_target_manifest: [u8; 50] = "backup_000000.orig\ta.omg\nbackup_000001.orig\ta.omg\n";
-    require_true(|txn|::parse_manifest_entries(@traversal_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries(@slash_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries(@missing_tab_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries(@empty_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries("", @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(workspace.manifest.entry_count == 0u64);
-    require_true(|txn|::parse_manifest_entries(@blank_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(workspace.manifest.entry_count == 0u64);
-    require_true(|txn|::parse_manifest_entries(@duplicate_backup_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries(@duplicate_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@traversal_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@slash_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@missing_tab_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@empty_target_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    let empty_res: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice("", @mutable workspace.manifest[..]);
+    require_true(empty_res.status == |txn|::TXN_ERR_CORRUPT_MANIFEST && empty_res.entry_count == 0u64);
+    let blank_res: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@blank_manifest[..], @mutable workspace.manifest[..]);
+    require_true(blank_res.status == |txn|::TXN_ERR_CORRUPT_MANIFEST && blank_res.entry_count == 0u64);
+    require_true(|txn|::parse_manifest_entries_slice(@duplicate_backup_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@duplicate_target_manifest[..], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
 
     // 4. Positive twin: CRLF and blank lines parse cleanly under fuel-free structural termination.
     let crlf_manifest: [u8; 29] = "\r\nbackup_000007.orig\ta.omg\r\n\n";
-    require_true(|txn|::parse_manifest_entries(@crlf_manifest[..], @mutable workspace.manifest) == |txn|::TXN_OK);
-    require_true(workspace.manifest.entry_count == 1u64);
+    let crlf_res: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@crlf_manifest[..], @mutable workspace.manifest[..]);
+    require_true(crlf_res.status == |txn|::TXN_OK && crlf_res.entry_count == 1u64);
 
     // Only CRLF can consume a carriage return. An ordinary final row needs no newline.
     let interrupted: [u8; 49] = "one\tsingle.omg\r\n\r\ntwo\tempty.omg\nend\tsrc/last.omg\r";
-    require_true(|txn|::parse_manifest_entries(@interrupted[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(workspace.manifest.entry_count == 2u64);
-    require_true(|txn|::parse_manifest_entries(@interrupted[0u64..48u64], @mutable workspace.manifest) == |txn|::TXN_OK);
-    require_true(workspace.manifest.entry_count == 3u64);
-    let last_row: |txn|::ManifestEntryRow = workspace.manifest.entries[2u64];
+    let bad_cr: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@interrupted[..], @mutable workspace.manifest[..]);
+    require_true(bad_cr.status == |txn|::TXN_ERR_CORRUPT_MANIFEST && bad_cr.entry_count == 2u64);
+    let good_last: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@interrupted[0u64..48u64], @mutable workspace.manifest[..]);
+    require_true(good_last.status == |txn|::TXN_OK && good_last.entry_count == 3u64);
+    let last_row: |txn|::ManifestEntryRow = workspace.manifest[2u64];
     require_true(last_row.target_start == 36u64 && last_row.target_end == 48u64);
 }
 
@@ -576,7 +617,7 @@ public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
     require_true(|txn|::transaction_finish_staging(@mutable state, 2u64, true) == |txn|::TXN_OK);
     require_true(|txn|::transaction_apply_write_step(@mutable state, false, false) == |txn|::TXN_ERR_ROLLBACK_FAILED);
     require_true(state.phase == |txn|::PHASE_RECOVERY_RETAINED && state.journal_exists);
-    require_true(workspace.edits.edit_count == 0u64);
+    let _touch_out: u8 = workspace.output[0u64];
 }
 
 public machine test_wired_all_rewrite_entrypoints(
@@ -587,8 +628,8 @@ public machine test_wired_all_rewrite_entrypoints(
     let lc: |plan|::LineColumn = |entry|::rewrite_line_col_at_offset("a\nb", 2u64);
     require_true(lc.line == 2u64 && lc.column == 1u64);
     require_true(|entry|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
-    require_true(|entry|::rewrite_scan_code_tokens("let x = 1;", @mutable workspace.stream));
-    require_true(workspace.stream.token_count > 0u64);
+    let scanned: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice("let x = 1;", @mutable workspace.tokens[..]);
+    require_true(!scanned.overflowed && scanned.token_count > 0u64);
     require_true(|entry|::rewrite_is_control_or_delimiter_byte(10u8));
     require_true(!|entry|::rewrite_is_control_or_delimiter_byte(65u8));
 }
@@ -605,15 +646,15 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
     let unit: [u8; 29] = "machine f() terminates?\n{\n}\n\n";
     fill_units(@mutable src[..], @mutable candidates[..], @unit[..], 0u64);
 
-    // 1. Token scan exceeds legacy MAX_CODE_TOKENS (256): 576 tokens succeed in 600-slot slice,
+    // 1. Token scan exceeds 256 tokens: 576 tokens succeed in 600-slot slice,
     //    while 256-slot slice fails closed with overflowed = true.
     mutable big_tokens: [|tok|::CodeToken; 600];
     let tok_ok: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice(@src[..], @mutable big_tokens[..]);
     require_true(!tok_ok.overflowed && tok_ok.token_count == 576u64);
-    let tok_small: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice(@src[..], @mutable workspace.stream.tokens[..]);
+    let tok_small: |tok|::CodeTokenScanResult = |entry|::rewrite_scan_code_tokens_slice(@src[..], @mutable workspace.tokens[..]);
     require_true(tok_small.overflowed);
 
-    // 2. Line starts exceed legacy MAX_LINE_STARTS (256): 289 lines succeed in 320-slot slice,
+    // 2. Line starts exceed 256 lines: 289 lines succeed in 320-slot slice,
     //    and O(log L) lookup matches full-scan line_col_at_offset past line 256.
     mutable big_lines: [u64; 320];
     let line_ok: |plan|::LineStartsResult = |entry|::rewrite_compute_line_starts_slice(@src[..], @mutable big_lines[..]);
@@ -622,7 +663,7 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
     let exp_late: |plan|::LineColumn = |entry|::rewrite_line_col_at_offset(@src[..], 2059u64);
     require_true(pos_late.line == exp_late.line && pos_late.column == exp_late.column && pos_late.line == 285u64);
 
-    // 3. Edit planning exceeds legacy MAX_PLANNED_EDITS (64): 72 edits succeed cleanly.
+    // 3. Edit planning exceeds 64 edits: 72 edits succeed cleanly.
     mutable big_edits: [|plan|::PlannedEditRow; 80];
     let plan_ok: |plan|::PlannedEditsSliceResult = |entry|::rewrite_plan_file_edits_slices(
         @src[..],
@@ -647,7 +688,7 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
         @big_tokens[0u64..576u64],
         @candidates[..],
         @mutable big_lines[..],
-        @mutable workspace.edits.edits[..]
+        @mutable workspace.edits[..]
     );
     require_true(plan_cap.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED);
 
@@ -712,7 +753,7 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
 )
     satisfies RewriteTests::run
     crashes? Trap {
-    // Build a 72-entry manifest (> legacy MAX_MANIFEST_ENTRIES = 64):
+    // Build a 72-entry manifest (> 64 entries):
     // each entry is "backup_NNNNNN.orig\tf_NN.omg\n" (28 bytes * 72 = 2016 bytes).
     mutable manifest_buf: [u8; 2016];
     let total_len: u64 = fill_manifest(@mutable manifest_buf[..], 0u64, 0u64);
@@ -734,9 +775,9 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
     require_true(slice_bytes_equal(@manifest_buf[1988u64..2006u64], "backup_000071.orig"));
     require_true(slice_bytes_equal(@manifest_buf[2007u64..2015u64], "f_71.omg"));
 
-    // Negative twin: legacy 64-entry table fails closed with TXN_ERR_CAPACITY_EXCEEDED.
-    let cap_status: u8 = |txn|::parse_manifest_entries(@manifest_buf[0u64..2016u64], @mutable workspace.manifest);
-    require_true(cap_status == |txn|::TXN_ERR_CAPACITY_EXCEEDED && workspace.manifest.entry_count == 64u64);
+    // Negative twin: undersized 64-entry slice fails closed with TXN_ERR_CAPACITY_EXCEEDED.
+    let cap_res: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@manifest_buf[0u64..2016u64], @mutable workspace.manifest[..]);
+    require_true(cap_res.status == |txn|::TXN_ERR_CAPACITY_EXCEEDED && cap_res.entry_count == 64u64);
 
     machine fill_manifest(
         buf: @mutable [u8],
@@ -767,17 +808,17 @@ public machine test_rewrite_scanner_at_exact_capacity(
     satisfies RewriteTests::run
     crashes? Trap {
     let source: @[u8] = "stack /* 1 /* blocks? */ 2 */ 0x1_000 bytes // terminates?\n";
-    let exact: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.stream.tokens[..3]);
+    let exact: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.tokens[..3]);
     require_true(!exact.overflowed && exact.token_count == 3);
-    let number: |tok|::CodeToken = workspace.stream.tokens[1];
+    let number: |tok|::CodeToken = workspace.tokens[1];
     require_true(number.kind == |tok|::TOK_NUMBER && number.start == find_substring(source, "0x1_000") && number.len == 7);
-    let short: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.stream.tokens[..2]);
+    let short: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.tokens[..2]);
     require_true(short.overflowed && short.token_count == 2);
 
     let quoted: @[u8] = "\"blocks? \\\" 42\" /* stack */";
-    let literal: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(quoted, @mutable workspace.stream.tokens[..1]);
+    let literal: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(quoted, @mutable workspace.tokens[..1]);
     require_true(!literal.overflowed && literal.token_count == 1);
-    require_true(workspace.stream.tokens[0].kind == |tok|::TOK_OTHER && workspace.stream.tokens[0].len == 15);
+    require_true(workspace.tokens[0].kind == |tok|::TOK_OTHER && workspace.tokens[0].len == 15);
 }
 
 public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
@@ -817,12 +858,16 @@ public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
         expected: @[u8]
     )
         crashes? Trap {
-        require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
-        let count: u64 = clamp_token_count(workspace.stream.token_count);
+        let count: u64 = scan_tokens_ok(source, workspace);
         let keyword: u64 = find_substring(source, "crashes");
         let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(keyword, 7),.. }];
-        require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[..count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable workspace.output[..]);
+        let planned: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, count, @candidates[..], workspace);
+        require_true(planned.status == |plan|::PLAN_OK);
+        let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+            source,
+            @workspace.edits[0u64..planned.edit_count],
+            @mutable workspace.output[..]
+        );
         require_true(applied.status == |plan|::PLAN_OK && applied.written_length == expected.length);
         match expected.length <= workspace.output.length {
             true -> require_true(slice_bytes_equal(@workspace.output[..expected.length], expected)),
@@ -840,24 +885,32 @@ public machine test_crashes_and_invokes_clause_boundaries_with_comparisons_and_s
     crashes? Trap {
     let source: [u8; 116] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    crashes? Trap blocks < 4u64\n    stack 4096 bytes\n{\n    1\n}";
     let expected: [u8; 84] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    stack 4096 bytes\n{\n    1\n}";
-    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
-    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let token_count: u64 = scan_tokens_ok(@source[..], workspace);
     let crashes_pos: u64 = find_substring(@source[..], "crashes");
     let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(crashes_pos, 7u64), strip_suspend: false, strip_block: false }];
-    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    let planned: |plan|::PlannedEditsSliceResult = plan_edits_ok(@source[..], token_count, @candidates[..], workspace);
+    require_true(planned.status == |plan|::PLAN_OK);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @source[..],
+        @workspace.edits[0u64..planned.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied.status == |plan|::PLAN_OK && applied.written_length == expected.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..expected.length], @expected[..]));
 
     // Following `blocks?` clause still terminates `crashes?` cleanly after `<`.
     let adjacent: [u8; 67] = "machine c(x: u64) -> u64\n    crashes? Trap x < 10u64\n    blocks?\n{}";
     let adjacent_expected: [u8; 39] = "machine c(x: u64) -> u64\n    blocks?\n{}";
-    require_true(|tok|::scan_code_tokens(@adjacent[..], @mutable workspace.stream));
-    let adjacent_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let adjacent_count: u64 = scan_tokens_ok(@adjacent[..], workspace);
     let adjacent_pos: u64 = find_substring(@adjacent[..], "crashes");
     let adjacent_candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(adjacent_pos, 7u64), strip_suspend: false, strip_block: false }];
-    require_true(|plan|::plan_file_edits(@adjacent[..], @workspace.stream.tokens[0u64..adjacent_count], @adjacent_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let adjacent_applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@adjacent[..], @workspace.edits, @mutable workspace.output[..]);
+    let adjacent_planned: |plan|::PlannedEditsSliceResult = plan_edits_ok(@adjacent[..], adjacent_count, @adjacent_candidates[..], workspace);
+    require_true(adjacent_planned.status == |plan|::PLAN_OK);
+    let adjacent_applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @adjacent[..],
+        @workspace.edits[0u64..adjacent_planned.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(adjacent_applied.status == |plan|::PLAN_OK && adjacent_applied.written_length == adjacent_expected.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..adjacent_expected.length], @adjacent_expected[..]));
 }
@@ -870,8 +923,7 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
     // 1. Multiple clauses alone on an indented line delete the entire line without conflict.
     let standalone_group: [u8; 48] = "machine f()\n    suspends? blocks? terminates?\n{}";
     let expected_standalone: [u8; 14] = "machine f()\n{}";
-    require_true(|tok|::scan_code_tokens(@standalone_group[..], @mutable workspace.stream));
-    let standalone_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let standalone_tokens: u64 = scan_tokens_ok(@standalone_group[..], workspace);
     let suspends_pos: u64 = find_substring(@standalone_group[..], "suspends");
     let blocks_pos: u64 = find_substring(@standalone_group[..], "blocks");
     let standalone_candidates: [|plan|::RewriteCandidateRow; 3] = [
@@ -897,22 +949,20 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(
+    let p_standalone: |plan|::PlannedEditsSliceResult = plan_edits_ok(@standalone_group[..], standalone_tokens, @standalone_candidates[..], workspace);
+    require_true(p_standalone.status == |plan|::PLAN_OK && p_standalone.edit_count == 3u64);
+    let applied_standalone: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
         @standalone_group[..],
-        @workspace.stream.tokens[0u64..standalone_tokens],
-        @standalone_candidates[..],
-        @mutable workspace.edits
-    ) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 3u64);
-    let applied_standalone: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@standalone_group[..], @workspace.edits, @mutable workspace.output[..]);
+        @workspace.edits[0u64..p_standalone.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_standalone.status == |plan|::PLAN_OK && applied_standalone.written_length == expected_standalone.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..expected_standalone.length], @expected_standalone[..]));
 
     // 2. Indented same-line clauses before a trailing comment preserve indentation and comment.
     let with_comment: [u8; 46] = "machine f()\n    suspends? blocks? // keep\n{\n}\n";
     let expected_comment: [u8; 28] = "machine f()\n    // keep\n{\n}\n";
-    require_true(|tok|::scan_code_tokens(@with_comment[..], @mutable workspace.stream));
-    let comment_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let comment_tokens: u64 = scan_tokens_ok(@with_comment[..], workspace);
     let comment_suspends: u64 = find_substring(@with_comment[..], "suspends");
     let comment_blocks: u64 = find_substring(@with_comment[..], "blocks");
     let comment_candidates: [|plan|::RewriteCandidateRow; 2] = [
@@ -931,16 +981,20 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@with_comment[..], @workspace.stream.tokens[0u64..comment_tokens], @comment_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let applied_comment: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@with_comment[..], @workspace.edits, @mutable workspace.output[..]);
+    let p_comment: |plan|::PlannedEditsSliceResult = plan_edits_ok(@with_comment[..], comment_tokens, @comment_candidates[..], workspace);
+    require_true(p_comment.status == |plan|::PLAN_OK);
+    let applied_comment: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @with_comment[..],
+        @workspace.edits[0u64..p_comment.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_comment.status == |plan|::PLAN_OK && applied_comment.written_length == expected_comment.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..expected_comment.length], @expected_comment[..]));
 
     // 3. Same-line clauses separated by a kept clause keep the middle clause intact.
     let split_line: [u8; 57] = "machine f(x: u64)\n    suspends? requires x > 0 blocks?\n{}";
     let expected_split: [u8; 39] = "machine f(x: u64)\n    requires x > 0\n{}";
-    require_true(|tok|::scan_code_tokens(@split_line[..], @mutable workspace.stream));
-    let split_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let split_tokens: u64 = scan_tokens_ok(@split_line[..], workspace);
     let split_suspends: u64 = find_substring(@split_line[..], "suspends");
     let split_blocks: u64 = find_substring(@split_line[..], "blocks");
     let split_candidates: [|plan|::RewriteCandidateRow; 2] = [
@@ -959,16 +1013,20 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@split_line[..], @workspace.stream.tokens[0u64..split_tokens], @split_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let applied_split: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@split_line[..], @workspace.edits, @mutable workspace.output[..]);
+    let p_split: |plan|::PlannedEditsSliceResult = plan_edits_ok(@split_line[..], split_tokens, @split_candidates[..], workspace);
+    require_true(p_split.status == |plan|::PLAN_OK);
+    let applied_split: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @split_line[..],
+        @workspace.edits[0u64..p_split.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_split.status == |plan|::PLAN_OK && applied_split.written_length == expected_split.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..expected_split.length], @expected_split[..]));
 
     // 4. Inline header clauses plus a same-line call marker in the body coordinate cleanly.
     let single_line: [u8; 52] = "machine f() suspends? blocks? { suspends? work(); }\n";
     let expected_single: [u8; 24] = "machine f() { work(); }\n";
-    require_true(|tok|::scan_code_tokens(@single_line[..], @mutable workspace.stream));
-    let single_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let single_tokens: u64 = scan_tokens_ok(@single_line[..], workspace);
     let single_suspends: u64 = find_substring(@single_line[..], "suspends");
     let single_blocks: u64 = find_substring(@single_line[..], "blocks");
     let single_work: u64 = find_substring(@single_line[..], "work");
@@ -995,15 +1053,19 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@single_line[..], @workspace.stream.tokens[0u64..single_tokens], @single_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    let applied_single: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@single_line[..], @workspace.edits, @mutable workspace.output[..]);
+    let p_single: |plan|::PlannedEditsSliceResult = plan_edits_ok(@single_line[..], single_tokens, @single_candidates[..], workspace);
+    require_true(p_single.status == |plan|::PLAN_OK);
+    let applied_single: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        @single_line[..],
+        @workspace.edits[0u64..p_single.edit_count],
+        @mutable workspace.output[..]
+    );
     require_true(applied_single.status == |plan|::PLAN_OK && applied_single.written_length == expected_single.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..expected_single.length], @expected_single[..]));
 
     // 5. Negative twin: guaranteed bare clause on the same line as an opt-out is still refused.
     let mixed_guaranteed: [u8; 32] = "machine g()\n    suspends? blocks";
-    require_true(|tok|::scan_code_tokens(@mixed_guaranteed[..], @mutable workspace.stream));
-    let mixed_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let mixed_tokens: u64 = scan_tokens_ok(@mixed_guaranteed[..], workspace);
     let mixed_suspends: u64 = find_substring(@mixed_guaranteed[..], "suspends");
     let mixed_blocks: u64 = find_substring(@mixed_guaranteed[..], "blocks");
     let mixed_candidates: [|plan|::RewriteCandidateRow; 2] = [
@@ -1022,8 +1084,8 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(@mixed_guaranteed[..], @workspace.stream.tokens[0u64..mixed_tokens], @mixed_candidates[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
-    require_true(workspace.edits.edit_count == 0u64);
+    let p_mixed: |plan|::PlannedEditsSliceResult = plan_edits_ok(@mixed_guaranteed[..], mixed_tokens, @mixed_candidates[..], workspace);
+    require_true(p_mixed.status == |plan|::PLAN_ERR_GUARANTEED_CLAUSE && p_mixed.edit_count == 0u64);
 }
 
 machine fill_rewrite_sentinel_loop(
@@ -1070,8 +1132,7 @@ public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
     // 1. `apply_deletion_edits_slice` 1-byte-short vs exact-fit and out-of-bounds edit #1 preserve output sentinel bytes.
     let source: @[u8] = "machine f() suspends? blocks? { work(); }\n";
     let expected: @[u8] = "machine f() { work(); }\n";
-    require_true(|tok|::scan_code_tokens(source, @mutable workspace.stream));
-    let tok_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let tok_count: u64 = scan_tokens_ok(source, workspace);
     let susp_pos: u64 = find_substring(source, "suspends");
     let blk_pos: u64 = find_substring(source, "blocks");
     let cands: [|plan|::RewriteCandidateRow; 2] = [
@@ -1090,19 +1151,27 @@ public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
             strip_block: false
         }
     ];
-    require_true(|plan|::plan_file_edits(source, @workspace.stream.tokens[0u64..tok_count], @cands[..], @mutable workspace.edits) == |plan|::PLAN_OK);
-    require_true(workspace.edits.edit_count == 2u64);
+    let p_atom: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, tok_count, @cands[..], workspace);
+    require_true(p_atom.status == |plan|::PLAN_OK && p_atom.edit_count == 2u64);
 
     mutable sentinel_out: [u8; 64];
     fill_rewrite_sentinel_loop(@mutable sentinel_out[..], 165u8, 0u64);
 
     // 1a. 1 byte short of exact output (23 < 24): fails with PLAN_ERR_CAPACITY_EXCEEDED, written_length == 0, all sentinels intact!
-    let short_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable sentinel_out[0u64..23u64]);
+    let short_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        source,
+        @workspace.edits[0u64..p_atom.edit_count],
+        @mutable sentinel_out[0u64..23u64]
+    );
     require_true(short_apply.status == |plan|::PLAN_ERR_CAPACITY_EXCEEDED && short_apply.written_length == 0u64);
     require_true(all_rewrite_bytes_equal_loop(@sentinel_out[..], 165u8, 0u64));
 
     // 1b. Exact fit (24 bytes): succeeds identically and leaves trailing sentinels untouched!
-    let exact_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(source, @workspace.edits, @mutable sentinel_out[0u64..24u64]);
+    let exact_apply: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(
+        source,
+        @workspace.edits[0u64..p_atom.edit_count],
+        @mutable sentinel_out[0u64..24u64]
+    );
     require_true(exact_apply.status == |plan|::PLAN_OK && exact_apply.written_length == 24u64);
     require_true(slice_bytes_equal(@sentinel_out[0u64..24u64], expected));
     require_true(all_rewrite_bytes_equal_loop(@sentinel_out[24u64..64u64], 165u8, 0u64));
@@ -1132,7 +1201,7 @@ public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
     mutable one_edit: [|plan|::PlannedEditRow; 1];
     let cap_plan: |plan|::PlannedEditsSliceResult = |plan|::plan_file_edits_slices(
         source,
-        @workspace.stream.tokens[0u64..tok_count],
+        @workspace.tokens[0u64..tok_count],
         @cands[..],
         @mutable line_scratch[..],
         @mutable one_edit[..]
@@ -1164,12 +1233,12 @@ public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
 
     let ok_utf8_append: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(1u64, @valid_kanji_path[..], @mutable sentinel_out[..], 0u64);
     require_true(ok_utf8_append.status == |txn|::TXN_OK && ok_utf8_append.next_offset == 27u64);
-    require_true(|txn|::parse_manifest_entries(@sentinel_out[0u64..27u64], @mutable workspace.manifest) == |txn|::TXN_OK);
-    require_true(workspace.manifest.entry_count == 1u64);
+    let parsed_utf8: |txn|::ManifestParseSliceResult = |txn|::parse_manifest_entries_slice(@sentinel_out[0u64..27u64], @mutable workspace.manifest[..]);
+    require_true(parsed_utf8.status == |txn|::TXN_OK && parsed_utf8.entry_count == 1u64);
 
     // Corrupting target byte in manifest to invalid UTF-8 fails parse cleanly.
     sentinel_out[20u64] = 255u8;
-    require_true(|txn|::parse_manifest_entries(@sentinel_out[0u64..27u64], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    require_true(|txn|::parse_manifest_entries_slice(@sentinel_out[0u64..27u64], @mutable workspace.manifest[..]).status == |txn|::TXN_ERR_CORRUPT_MANIFEST);
 
     // 5. `transaction_finish_staging` refuses forced zero-file staging state.
     mutable forced_zero: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
@@ -1279,5 +1348,5 @@ public machine test_rewrite_clause_inversion_utf8_boundaries_and_transaction_pha
     };
     require_true(|txn|::transaction_apply_write_step(@mutable overapplied_apply, true, true) == |txn|::TXN_ERR_INVALID_PHASE);
     require_true(overapplied_apply.phase == |txn|::PHASE_APPLYING_WRITES && overapplied_apply.journal_exists && overapplied_apply.applied_writes == 2u64);
-    require_true(workspace.edits.edit_count == 0u64);
+    let _touch_out: u8 = workspace.output[0u64];
 }

@@ -8,6 +8,7 @@ use source.omg as entry;
 use format/format.omg as fmt;
 use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/rules.omg as rw_rules;
+use {source_rewrite}/tokens.omg as rw_tokens;
 use {source_rewrite}/transaction.omg as rw_txn;
 use {source_complexity}/inputs_and_estimate.omg as cx_est;
 use {source_complexity}/lengths_and_summaries.omg as cx_len;
@@ -33,10 +34,12 @@ public data SourceTestWorkspace {
     source_workspace: |src|::SourceWorkspace;
     diagnostic_buffer: [u8; 256];
     format_output: [u8; 512];
-    rewrite_edits: |rw_plan|::PlannedEditTable;
+    rewrite_tokens: [|rw_tokens|::CodeToken; 256];
+    rewrite_line_starts: [u64; 256];
+    rewrite_edits: [|rw_plan|::PlannedEditRow; 64];
     rewrite_output: [u8; 512];
     manifest_buffer: [u8; 512];
-    manifest_table: |rw_txn|::ManifestEntryTable;
+    manifest_entries: [|rw_txn|::ManifestEntryRow; 64];
     roster_buffer: [u8; 512];
     summary_table: [|cx_len|::SummaryRecord; 8];
     text_pool: [u8; 512];
@@ -831,8 +834,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     let exec_ok: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
         @rewrite_source[..],
         @candidates[..],
-        @mutable workspace.source_workspace,
-        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..],
         @mutable workspace.rewrite_output[..]
     );
     require_true(exec_ok.status == |src|::REWRITE_EXEC_OK && exec_ok.changed && exec_ok.edit_count == 1u64);
@@ -848,8 +852,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     let exec_bad_utf8: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
         @bad_utf8_source[..],
         @candidates[..],
-        @mutable workspace.source_workspace,
-        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..],
         @mutable workspace.rewrite_output[..]
     );
     require_true(exec_bad_utf8.status == |src|::REWRITE_EXEC_ERR_INVALID_UTF8 && !exec_bad_utf8.changed);
@@ -860,8 +865,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     let exec_bad_clause: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
         @guaranteed_source[..],
         @bad_clause_candidates[..],
-        @mutable workspace.source_workspace,
-        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..],
         @mutable workspace.rewrite_output[..]
     );
     require_true(exec_bad_clause.status == |src|::REWRITE_EXEC_ERR_PLAN_FAILED && exec_bad_clause.plan_status == |rw_plan|::PLAN_ERR_GUARANTEED_CLAUSE);
@@ -870,8 +876,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     let exec_small_buf: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
         @rewrite_source[..],
         @candidates[..],
-        @mutable workspace.source_workspace,
-        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..],
         @mutable workspace.rewrite_output[0u64..8u64]
     );
     require_true(exec_small_buf.status == |src|::REWRITE_EXEC_ERR_APPLY_FAILED && exec_small_buf.plan_status == |rw_plan|::PLAN_ERR_CAPACITY_EXCEEDED);
@@ -885,13 +892,17 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
 
     let manifest_w: |rw_txn|::ManifestWriteResult = |src|::append_rewrite_manifest_entry(0u64, @target_path[..], @mutable workspace.manifest_buffer[..], 0u64);
     match manifest_w.status == |rw_txn|::TXN_OK && manifest_w.next_offset <= workspace.manifest_buffer.length {
-        true ->
-            require_true(|src|::parse_rewrite_manifest(@workspace.manifest_buffer[0u64..manifest_w.next_offset], @mutable workspace.manifest_table) == |rw_txn|::TXN_OK),
+        true -> {
+            let parsed: |rw_txn|::ManifestParseSliceResult = |src|::parse_rewrite_manifest(
+                @workspace.manifest_buffer[0u64..manifest_w.next_offset],
+                @mutable workspace.manifest_entries[..]
+            );
+            require_true(parsed.status == |rw_txn|::TXN_OK && parsed.entry_count == 1u64);
+        },
         false -> {
             crash Trap;
         }
     };
-    require_true(workspace.manifest_table.entry_count == 1u64);
 
     // Atomic commit happy path.
     mutable txn_ok: |rw_txn|::RewriteTransactionState;
@@ -923,7 +934,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
         @target_path[..],
         @unformatted[..],
         |src|::REWRITE_MASK_TERMINATES,
-        @mutable workspace.source_workspace
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..]
     );
     require_true(preflight_clean.status == |src|::REWRITE_EXEC_OK && !preflight_clean.has_candidates && preflight_clean.transaction_status == |rw_txn|::TXN_OK);
 
@@ -931,7 +944,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
         @target_path[..],
         @rewrite_source[..],
         |src|::REWRITE_MASK_TERMINATES,
-        @mutable workspace.source_workspace
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..]
     );
     require_true(preflight_candidate.status == |src|::REWRITE_EXEC_OK && preflight_candidate.has_candidates);
 
@@ -939,7 +954,9 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
         "bad\npath.omg",
         @unformatted[..],
         |src|::REWRITE_MASK_TERMINATES,
-        @mutable workspace.source_workspace
+        @mutable workspace.rewrite_tokens[..],
+        @mutable workspace.rewrite_line_starts[..],
+        @mutable workspace.rewrite_edits[..]
     );
     require_true(preflight_bad_path.status == |src|::REWRITE_EXEC_ERR_INVALID_TARGET_PATH);
 

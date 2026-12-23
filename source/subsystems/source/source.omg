@@ -57,7 +57,6 @@ public const REWRITE_MASK_INVOKES: u8 = |rewrite_rules|::REWRITE_MASK_INVOKES;
 
 public data SourceWorkspace {
     format_workspace: |source_format|::FormatWorkspace;
-    rewrite_tokens: |rewrite_tokens|::CodeTokenTable;
 }
 
 public data RewriteExecutionOutcome [copy] {
@@ -261,9 +260,9 @@ public machine write_rewrite_rule_label(
 
 public machine scan_rewrite_tokens(
     source_bytes: @[u8],
-    workspace: @mutable SourceWorkspace
-) -> bool8 {
-    |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens)
+    out_tokens: @mutable [|rewrite_tokens|::CodeToken]
+) -> |rewrite_tokens|::CodeTokenScanResult {
+    |rewrite_tokens|::scan_code_tokens_slice(source_bytes, out_tokens)
 }
 
 public machine validate_rewrite_target_path(
@@ -290,9 +289,9 @@ public machine append_rewrite_manifest_entry(
 
 public machine parse_rewrite_manifest(
     manifest_bytes: @[u8],
-    table: @mutable |rewrite_transaction|::ManifestEntryTable
-) -> u8 {
-    |rewrite_transaction|::parse_manifest_entries(manifest_bytes, table)
+    out_entries: @mutable [|rewrite_transaction|::ManifestEntryRow]
+) -> |rewrite_transaction|::ManifestParseSliceResult {
+    |rewrite_transaction|::parse_manifest_entries_slice(manifest_bytes, out_entries)
 }
 
 public machine begin_rewrite_transaction(
@@ -327,11 +326,11 @@ public machine step_rewrite_transaction(
 public machine plan_and_apply_source_rewrites(
     source_bytes: @[u8],
     candidates: @[|rewrite_plan|::RewriteCandidateRow],
-    workspace: @mutable SourceWorkspace,
-    edit_table: @mutable |rewrite_plan|::PlannedEditTable,
+    tokens_scratch: @mutable [|rewrite_tokens|::CodeToken],
+    line_starts_scratch: @mutable [u64],
+    out_edits: @mutable [|rewrite_plan|::PlannedEditRow],
     output_buffer: @mutable [u8]
 ) -> RewriteExecutionOutcome {
-    edit_table.edit_count = 0u64;
     transition validate_source_encoding(source_bytes) {
         SourceEncoding::Invalid { diagnostic as _ } ->
             RewriteExecutionOutcome {
@@ -342,9 +341,9 @@ public machine plan_and_apply_source_rewrites(
                 changed: false
             },
         SourceEncoding::Valid -> {
-            let scanned_ok: bool8 = |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens);
-            let token_count: u64 = workspace.rewrite_tokens.token_count;
-            transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
+            let scanned: |rewrite_tokens|::CodeTokenScanResult = |rewrite_tokens|::scan_code_tokens_slice(source_bytes, tokens_scratch);
+            let token_count: u64 = scanned.token_count;
+            transition scanned.overflowed || token_count > tokens_scratch.length {
                 true ->
                     RewriteExecutionOutcome {
                         status: REWRITE_EXEC_ERR_TOKEN_OVERFLOW,
@@ -354,29 +353,34 @@ public machine plan_and_apply_source_rewrites(
                         changed: false
                     },
                 false -> {
-                    let plan_status: u8 = |rewrite_plan|::plan_file_edits(
+                    let planned: |rewrite_plan|::PlannedEditsSliceResult = |rewrite_plan|::plan_file_edits_slices(
                         source_bytes,
-                        @workspace.rewrite_tokens.tokens[0u64..token_count],
+                        @tokens_scratch[0u64..token_count],
                         candidates,
-                        edit_table
+                        line_starts_scratch,
+                        out_edits
                     );
-                    transition plan_status != |rewrite_plan|::PLAN_OK {
+                    transition planned.status != |rewrite_plan|::PLAN_OK || planned.edit_count > out_edits.length {
                         true ->
                             RewriteExecutionOutcome {
                                 status: REWRITE_EXEC_ERR_PLAN_FAILED,
-                                plan_status: plan_status,
-                                edit_count: edit_table.edit_count,
+                                plan_status: planned.status,
+                                edit_count: planned.edit_count,
                                 written_length: 0u64,
                                 changed: false
                             },
                         false -> {
-                            let applied: |rewrite_plan|::ApplyEditsResult = |rewrite_plan|::apply_deletion_edits(source_bytes, edit_table, output_buffer);
+                            let applied: |rewrite_plan|::ApplyEditsResult = |rewrite_plan|::apply_deletion_edits_slice(
+                                source_bytes,
+                                @out_edits[0u64..planned.edit_count],
+                                output_buffer
+                            );
                             transition applied.status != |rewrite_plan|::PLAN_OK {
                                 true ->
                                     RewriteExecutionOutcome {
                                         status: REWRITE_EXEC_ERR_APPLY_FAILED,
                                         plan_status: applied.status,
-                                        edit_count: edit_table.edit_count,
+                                        edit_count: planned.edit_count,
                                         written_length: applied.written_length,
                                         changed: false
                                     },
@@ -384,7 +388,7 @@ public machine plan_and_apply_source_rewrites(
                                     RewriteExecutionOutcome {
                                         status: REWRITE_EXEC_OK,
                                         plan_status: |rewrite_plan|::PLAN_OK,
-                                        edit_count: edit_table.edit_count,
+                                        edit_count: planned.edit_count,
                                         written_length: applied.written_length,
                                         changed: applied.written_length != source_bytes.length
                                     }
@@ -1058,7 +1062,9 @@ public machine preflight_source_rewrite(
     target_path: @[u8],
     source_bytes: @[u8],
     rule_mask: u8,
-    workspace: @mutable SourceWorkspace
+    tokens_scratch: @mutable [|rewrite_tokens|::CodeToken],
+    line_starts_scratch: @mutable [u64],
+    edits_scratch: @mutable [|rewrite_plan|::PlannedEditRow]
 ) -> RewritePreflightOutcome {
     let path_status: u8 = validate_rewrite_target_path(target_path);
     transition path_status != |rewrite_transaction|::TXN_OK {
@@ -1079,9 +1085,9 @@ public machine preflight_source_rewrite(
                         transaction_status: |rewrite_transaction|::TXN_OK
                     },
                 SourceEncoding::Valid -> {
-                    let scanned_ok: bool8 = scan_rewrite_tokens(source_bytes, workspace);
-                    let token_count: u64 = workspace.rewrite_tokens.token_count;
-                    transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
+                    let scanned: |rewrite_tokens|::CodeTokenScanResult = scan_rewrite_tokens(source_bytes, tokens_scratch);
+                    let token_count: u64 = scanned.token_count;
+                    transition scanned.overflowed || token_count > tokens_scratch.length {
                         true ->
                             RewritePreflightOutcome {
                                 status: REWRITE_EXEC_ERR_TOKEN_OVERFLOW,
@@ -1091,14 +1097,14 @@ public machine preflight_source_rewrite(
                             },
                         false -> {
                             mutable empty_candidates: [|rewrite_plan|::RewriteCandidateRow; 1];
-                            mutable edit_table: |rewrite_plan|::PlannedEditTable;
-                            let plan_status: u8 = |rewrite_plan|::plan_file_edits(
+                            let planned: |rewrite_plan|::PlannedEditsSliceResult = |rewrite_plan|::plan_file_edits_slices(
                                 source_bytes,
-                                @workspace.rewrite_tokens.tokens[0u64..token_count],
+                                @tokens_scratch[0u64..token_count],
                                 @empty_candidates[0u64..0u64],
-                                @mutable edit_table
+                                line_starts_scratch,
+                                edits_scratch
                             );
-                            transition plan_status != |rewrite_plan|::PLAN_OK {
+                            transition planned.status != |rewrite_plan|::PLAN_OK {
                                 true ->
                                     RewritePreflightOutcome {
                                         status: REWRITE_EXEC_ERR_PLAN_FAILED,
@@ -1107,12 +1113,7 @@ public machine preflight_source_rewrite(
                                         transaction_status: |rewrite_transaction|::TXN_OK
                                     },
                                 false -> {
-                                    let has_candidates: bool8 = scan_tokens_for_rewrite_candidates(
-                                        @workspace.rewrite_tokens.tokens[..],
-                                        0u64,
-                                        token_count,
-                                        rule_mask
-                                    );
+                                    let has_candidates: bool8 = scan_tokens_for_rewrite_candidates(@tokens_scratch[..], 0u64, token_count, rule_mask);
                                     RewritePreflightOutcome {
                                         status: REWRITE_EXEC_OK,
                                         has_candidates: has_candidates,
