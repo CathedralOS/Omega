@@ -39,8 +39,13 @@ machine pack(
                     },
                     start < read_end || start < write -> Result::Invalid { block: index },
                     _ -> {
-                        move_left(instructions, start, write, length);
-                        blocks[index].instructions_start = write;
+                        match start != write {
+                            true -> {
+                                move_left(instructions, start, write, length);
+                                blocks[index].instructions_start = write;
+                            },
+                            false -> {}
+                        };
                         visit(blocks, instructions, index + 1, start + length, write + length)
                     }
                 }

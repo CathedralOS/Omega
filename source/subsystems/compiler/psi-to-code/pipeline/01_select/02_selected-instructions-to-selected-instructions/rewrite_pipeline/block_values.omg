@@ -10,23 +10,24 @@ const REGISTERS: u64 = |ir|::MAX_SELECTED_VREGS;
 const INSTRUCTIONS: u64 = |ir|::MAX_SELECTED_INSTRUCTIONS;
 
 public data Index {
-    expressions: [u64; REGISTERS];
-    accesses: [u64; REGISTERS];
-    defined: [u64; REGISTERS];
-    previous: [u64; INSTRUCTIONS];
-    barrier: u64;
+    expressions: [u16; REGISTERS];
+    accesses: [u16; REGISTERS];
+    defined: [u16; REGISTERS];
+    previous: [u16; INSTRUCTIONS];
+    barrier: u16;
 }
 
 public machine define(
     index: @mutable Index,
     reg: u64,
     position: u64
-) {
+)
+    requires position <= INSTRUCTIONS {
     match reg < REGISTERS {
         true -> {
-            index.accesses[reg] = 0;
-            index.expressions[reg] = 0;
-            index.defined[reg] = position;
+            index.accesses[reg] = 0u16;
+            index.expressions[reg] = 0u16;
+            index.defined[reg] = position as u16;
         },
         false -> {}
     }
@@ -51,7 +52,7 @@ machine record_access_row(
     let base: u64 = inst.source_left_vreg;
     match store {
         true -> {
-            index.barrier = cursor + 1;
+            index.barrier = (cursor + 1) as u16;
         },
         false -> {}
     };
@@ -59,10 +60,10 @@ machine record_access_row(
             || inst.high_result_vreg != base))) {
         true -> {
             index.previous[cursor] = match store {
-                true -> 0,
+                true -> 0u16,
                 false -> index.accesses[base]
             };
-            index.accesses[base] = cursor + 1;
+            index.accesses[base] = (cursor + 1) as u16;
         },
         false -> {}
     }
@@ -99,8 +100,8 @@ public machine forward_load(
     requires cursor < INSTRUCTIONS {
     let load: @|ir|::SelectedInstructionEntry = @program.instructions[cursor];
     let base: u64 = load.source_left_vreg;
-    match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && index.accesses[base] <= cursor {
-        true -> search(index, program, cursor, reuse_loads, index.accesses[base]),
+    match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (index.accesses[base] as u64) <= cursor {
+        true -> search(index, program, cursor, reuse_loads, index.accesses[base] as u64),
         false -> false
     }
 
@@ -113,7 +114,7 @@ public machine forward_load(
     ) -> bool8
         requires link <= target && target < INSTRUCTIONS
         terminates by link {
-        transition link == 0 || link < facts.barrier {
+        transition link == 0 || link < (facts.barrier as u64) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
@@ -126,7 +127,7 @@ public machine forward_load(
                 };
                 let bytes: u8 = width(request.memory_width_bytes);
                 let op: u8 = replacement(bytes, store);
-                let next: u64 = facts.previous[row];
+                let next: u64 = (facts.previous[row] as u64) as u64;
                 transition {
                     (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && facts.defined[value] <= link && op != |ir|::SEL_OP_NOP -> {
                         selected.instructions[target].opcode = op;
@@ -207,7 +208,7 @@ machine record_expression_row(
         inst.destination_vreg == args.left || (args.binary && inst.destination_vreg == args.right) -> Insertion::Skipped,
         _ -> {
             index.previous[cursor] = index.expressions[args.left];
-            index.expressions[args.left] = cursor + 1;
+            index.expressions[args.left] = (cursor + 1) as u16;
             Insertion::Indexed { reg: args.left }
         }
     }
@@ -233,8 +234,8 @@ public machine reuse_expression(
     let args: Inputs = inputs(request);
     transition {
         !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
-        index.expressions[args.left] > cursor -> false,
-        _ -> search(index, program, cursor, args, index.expressions[args.left])
+        (index.expressions[args.left] as u64) > cursor -> false,
+        _ -> search(index, program, cursor, args, index.expressions[args.left] as u64)
     }
 
     machine search(
@@ -248,16 +249,16 @@ public machine reuse_expression(
         terminates by link {
         // A definition of the left operand resets this chain. Once the
         // right operand has changed, every older match is stale as well.
-        transition link == 0 || (key.binary && facts.defined[key.right] >= link) {
+        transition link == 0 || (key.binary && (facts.defined[key.right] as u64) >= link) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
                 let wanted: @|ir|::SelectedInstructionEntry = @selected.instructions[target];
                 let source: @|ir|::SelectedInstructionEntry = @selected.instructions[row];
                 let dst: u64 = source.destination_vreg;
-                let next: u64 = facts.previous[row];
+                let next: u64 = (facts.previous[row] as u64) as u64;
                 transition {
-                    dst < REGISTERS && facts.defined[dst] == link && same_expression(source, wanted, key) -> {
+                    dst < REGISTERS && (facts.defined[dst] as u64) == link && same_expression(source, wanted, key) -> {
                         let result: u64 = wanted.destination_vreg;
                         let class: u8 = wanted.register_class;
                         selected.instructions[target] = |ir|::SelectedInstructionEntry {
