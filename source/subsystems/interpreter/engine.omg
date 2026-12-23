@@ -588,19 +588,13 @@ machine index_field_list_loop(
                     };
                     reader.offset = f.end;
                     let index: u64 = vm.field_map_count;
-                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_layout(@f)) {
+                    transition index < |st|::MAX_FIELD_MAP {
                         false -> INIT_ERR_CAPACITY,
                         true -> {
-                            transition index < |st|::MAX_FIELD_MAP {
+                            vm.field_case_ids[index] = case_id;
+                            match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_layout(@f)) {
                                 false -> INIT_ERR_CAPACITY,
                                 true -> {
-                                    vm.field_case_ids[index] = case_id;
-                                    match case_id != 0u64 {
-                                        true -> {
-                                            vm.field_target_index_dirty = true;
-                                        },
-                                        false -> {}
-                                    };
                                     vm.field_zeros[index] = zero_field_scalar(@f);
                                     vm.field_shared_byte_types[index] = shared_byte_type(@f);
                                     index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
@@ -1349,8 +1343,14 @@ machine push_call_frame(
                 false -> {
                     vm.next_root_id = root;
                     vm.cell_count = cells;
+                    vm.cell_indexed_count = 0u64;
+                    vm.cell_index_dirty = true;
                     vm.case_count = cases;
+                    vm.case_indexed_count = 0u64;
+                    vm.case_index_dirty = true;
                     vm.byte_field_count = fields;
+                    vm.byte_field_indexed_count = 0u64;
+                    vm.byte_field_index_dirty = true;
                     vm.scalar_top = vm.frames[fidx].scalar_base;
                     vm.place_top = vm.frames[fidx].place_base;
                     vm.frame_depth = fidx;
@@ -1804,15 +1804,28 @@ machine index_entry(
     input.root_id = 0;
     vm.block_total = 0u64;
     vm.structural_type_count = 0u64;
+    vm.struct_row_indexed_count = 0u64;
     vm.field_map_count = 0u64;
+    vm.field_id_indexed_count = 0u64;
+    vm.field_id_index_dirty = false;
+    vm.field_target_indexed_count = 0u64;
+    vm.field_target_index_dirty = false;
     vm.fields_resolved = false;
     vm.array_map_count = 0u64;
+    vm.array_indexed_count = 0u64;
+    vm.array_index_dirty = false;
     vm.frame_depth = 0u64;
     vm.scalar_top = 0u64;
     vm.place_top = 0u64;
     vm.cell_count = 0u64;
+    vm.cell_indexed_count = 0u64;
+    vm.cell_index_dirty = false;
     vm.case_count = 0u64;
+    vm.case_indexed_count = 0u64;
+    vm.case_index_dirty = false;
     vm.byte_field_count = 0u64;
+    vm.byte_field_indexed_count = 0u64;
+    vm.byte_field_index_dirty = false;
     vm.byte_arena_used = 0u64;
     vm.out_len = 0u64;
     vm.stdout_bytes_written = 0u64;
