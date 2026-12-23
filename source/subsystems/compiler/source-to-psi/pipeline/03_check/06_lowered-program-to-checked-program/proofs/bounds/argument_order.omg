@@ -1,6 +1,9 @@
 // Offsets from exact arithmetic preserve the caller's parameter order.
 // A match supplies one argument at the join. Every incoming value must
 // satisfy the same bound before the callee can rely on it.
+use proofs/bounds/projection_bounds.omg as projections;
+use proofs/bounds/record_limits.omg as records;
+use check_workspace.omg as flow;
 use proofs/bounds/branch_bounds.omg as branches;
 use proofs/bounds/parameter_order.omg as order;
 use {checked_program}/checked_program_verdict.omg as checks;
@@ -102,6 +105,151 @@ machine all_arrivals(
                     }
                 }
             }
+        }
+    }
+}
+
+// A dominating comparison is a directed edge from its lesser value
+// to its greater one. Two reads can connect edges only while the
+// entire access path is unchanged. Keep length and value distinct.
+data Read [copy] {
+    id: u32;
+    length: bool8;
+}
+
+data Step [copy] {
+    read: Read;
+    strict: bool8;
+}
+
+data Search [copy] {
+    // Each block contributes at most one edge, reachable once weakly
+    // and once strictly. Only a strict path can improve a weak one.
+    seen: [u8; |flow|::MAX_MACHINE_BLOCKS];
+    queue: [Step; |flow|::MAX_MACHINE_EDGES];
+    count: u64;
+}
+
+machine guarded(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    path: @|flow|::Dominators,
+    left: u32,
+    left_length: bool8,
+    right: u32,
+    right_length: bool8,
+    strict: bool8
+) -> bool8 {
+    mutable search: Search = Search { .. };
+    let start: Step = Step { read: Read { id: left, length: left_length }, strict: false };
+    let goal: Step = Step {
+        read: Read { id: right, length: right_length },
+        strict: strict
+    };
+    left != 0 && right != 0 && follow(program, workspace, path, start, goal, @mutable search, 0)
+}
+
+machine follow(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    path: @|flow|::Dominators,
+    current: Step,
+    goal: Step,
+    search: @mutable Search,
+    next: u64
+) -> bool8
+    requires next <= |flow|::MAX_MACHINE_EDGES
+    terminates by |flow|::MAX_MACHINE_EDGES - next {
+    transition {
+        extend(program, workspace, path, current, goal, search, 0) -> true,
+        next >= search.count || next >= |flow|::MAX_MACHINE_EDGES -> false,
+        _ -> {
+            let item: Step = search.queue[next];
+            follow(program, workspace, path, item, goal, search, next + 1)
+        }
+    }
+}
+
+machine extend(
+    program: @|ir|::LoweredProgram,
+    workspace: @|flow|::MachineCheckWorkspace,
+    path: @|flow|::Dominators,
+    current: Step,
+    goal: Step,
+    search: @mutable Search,
+    slot: u64
+) -> bool8
+    requires slot <= |flow|::MAX_MACHINE_BLOCKS
+    terminates by |flow|::MAX_MACHINE_BLOCKS - slot {
+    transition slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+        false -> false,
+        true -> {
+            let yes: bool8 = |branches|::has_block(@path.positive, slot);
+            let no: bool8 = |branches|::has_block(@path.negative, slot);
+            let branch: |branches|::Branch = workspace.branches[slot];
+            let edge: |records|::Comparison = |records|::comparison(branch, yes, no);
+            let order: |branches|::Order = |branches|::order(branch.op, yes, true);
+            let strict: bool8 = current.strict || !order.equal;
+            let strength: u8 = match strict {
+                true -> 2,
+                false -> 1
+            };
+            transition edge.low != 0 && edge.high != 0 && search.seen[slot] < strength && same(program, @workspace.history, edge.low, current.read) {
+                false -> extend(program, workspace, path, current, goal, search, slot + 1),
+                true -> {
+                    search.seen[slot] = strength;
+                    transition {
+                        (!goal.strict || strict) && same(program, @workspace.history, edge.high, goal.read) -> true,
+                        search.count >= search.queue.length -> false,
+                        _ -> {
+                            let pos: u64 = search.count;
+                            search.queue[pos] = Step { read: read(program, edge.high), strict: strict };
+                            search.count = pos + 1;
+                            extend(program, workspace, path, current, goal, search, slot + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read(
+    program: @|ir|::LoweredProgram,
+    id: u32
+) -> Read {
+    let row: |ir|::LoweredInst = |records|::instruction(program, id);
+    match row.op == |ir|::OP_COLLECTION_LENGTH {
+        true -> Read { id: row.arg_a, length: true },
+        false -> Read { id: id, length: false }
+    }
+}
+
+machine same(
+    program: @|ir|::LoweredProgram,
+    history: @|projections|::History,
+    observed: u32,
+    actual: Read
+) -> bool8 {
+    let value: Read = read(program, observed);
+    transition {
+        value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
+        value.id == actual.id -> true,
+        _ -> {
+            // A call can change the elements of a slice without changing
+            // the length carried by the parameter.
+            let owner: u32 = match value.length {
+                true -> |branches|::stable_collection_local(program, @program.types, value.id),
+                false -> 0
+            };
+            (owner != 0 && owner == |branches|::stable_collection_local(program, @program.types, actual.id)) || |projections|::same_path(
+                program,
+                history,
+                value.id,
+                actual.id,
+                0,
+                program.insts.length
+            )
         }
     }
 }
