@@ -54,72 +54,32 @@ machine select_direct_call(
             |rside|::SYMBOL_NONE
         },
         _ -> {
-            mutable candidates: [|call_select|::OverloadCandidateRow; 256];
-            mutable actuals: [|call_select|::CallArgumentRow; 256];
-            let members: u64 = collect(
-                resolved,
-                typed,
-                group,
-                resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY,
-                @mutable candidates[..],
-                0,
-                0,
-                symbols
-            );
-            transition members > candidates.length {
+            let public_only: bool8 = resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY;
+            transition count <= 16u64 {
                 true -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
-                    |rside|::SYMBOL_NONE
-                },
-                false -> {
-                    arguments(tables, resolved, typed, base, @mutable actuals[..], 0, count);
-                    let exact: |call_select|::OverloadSelectionResult = select_matching_overload(
-                        tables,
-                        resolved,
-                        @typed.pool,
-                        @candidates[..members],
-                        @actuals[..count],
-                        DirectCallQuery {
-                            expected_domain: expected_domain,
-                            argument_base: base,
-                            structural: false
-                        },
-                        0,
-                        |call_select|::begin_selection()
-                    );
-                    let selected: |call_select|::OverloadSelectionResult = match exact.status {
-                        |call_select|::OVERLOAD_STATUS_SELECTED -> exact,
-                        |call_select|::OVERLOAD_STATUS_AMBIGUOUS_ERROR -> exact,
-                        _ ->
-                            select_matching_overload(
+                    mutable small_candidates: [|call_select|::OverloadCandidateRow; 16];
+                    mutable small_actuals: [|call_select|::CallArgumentRow; 16];
+                    let small_members: u64 = collect(resolved, typed, group, public_only, @mutable small_candidates[..], 0, 0, symbols);
+                    transition small_members <= small_candidates.length {
+                        true ->
+                            finish_selection(
                                 tables,
                                 resolved,
-                                @typed.pool,
-                                @candidates[..members],
-                                @actuals[..count],
-                                DirectCallQuery {
-                                    expected_domain: expected_domain,
-                                    argument_base: base,
-                                    structural: true
-                                },
-                                0,
-                                |call_select|::begin_selection()
-                            )
-                    };
-                    transition selected.status == |call_select|::OVERLOAD_STATUS_SELECTED && selected.selected_symbol != |rside|::SYMBOL_NONE {
-                        false -> {
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
-                            |rside|::SYMBOL_NONE
-                        },
-                        true -> {
-                            let symbol: u32 = selected.selected_symbol;
-                            let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                            typed.call_targets[slot] = symbol;
-                            typed.expr_types[callee - 1] = signature;
-                            symbol
-                        }
+                                typed,
+                                slot,
+                                callee,
+                                base,
+                                count,
+                                expected_domain,
+                                start,
+                                end,
+                                @small_candidates[..small_members],
+                                @mutable small_actuals[..]
+                            ),
+                        false -> resolve_wide(tables, resolved, typed, group, public_only, symbols, slot, callee, base, count, expected_domain, start, end)
                     }
-                }
+                },
+                false -> resolve_wide(tables, resolved, typed, group, public_only, symbols, slot, callee, base, count, expected_domain, start, end)
             }
         }
     }
@@ -137,6 +97,112 @@ machine select_direct_call(
             result_dispatch_set: |type_declarations|::result_dispatch(typed, symbol),
             has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
             ..
+        }
+    }
+
+    machine resolve_wide(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool8,
+        symbols: u64,
+        slot: u64,
+        callee: u64,
+        base: u64,
+        count: u64,
+        expected_domain: u32,
+        start: u64,
+        end: u64
+    ) -> u32
+        requires symbols <= |rside|::MAX_SYMBOLS
+            && typed.pool.args_count as u64 <= typed.pool.args.length
+            && slot < |rside|::MAX_EXPR_SYMS
+            && callee > 0
+            && callee <= |tside|::MAX_EXPR_TYPES
+            && count <= 256u64
+            && base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - base {
+        mutable candidates: [|call_select|::OverloadCandidateRow; 256];
+        mutable actuals: [|call_select|::CallArgumentRow; 256];
+        let members: u64 = collect(resolved, typed, group, public_only, @mutable candidates[..], 0, 0, symbols);
+        transition members > candidates.length {
+            true -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
+                |rside|::SYMBOL_NONE
+            },
+            false ->
+                finish_selection(tables, resolved, typed, slot, callee, base, count, expected_domain, start, end, @candidates[..members], @mutable actuals[..])
+        }
+    }
+
+    machine finish_selection(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        callee: u64,
+        base: u64,
+        count: u64,
+        expected_domain: u32,
+        start: u64,
+        end: u64,
+        candidates: @[|call_select|::OverloadCandidateRow],
+        actuals: @mutable [|call_select|::CallArgumentRow]
+    ) -> u32
+        requires typed.pool.args_count as u64 <= typed.pool.args.length
+            && slot < |rside|::MAX_EXPR_SYMS
+            && callee > 0
+            && callee <= |tside|::MAX_EXPR_TYPES
+            && count <= actuals.length
+            && base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - base {
+        arguments(tables, resolved, typed, base, actuals, 0, count);
+        let exact: |call_select|::OverloadSelectionResult = select_matching_overload(
+            tables,
+            resolved,
+            @typed.pool,
+            candidates,
+            @actuals[..count],
+            DirectCallQuery {
+                expected_domain: expected_domain,
+                argument_base: base,
+                structural: false
+            },
+            0,
+            |call_select|::begin_selection()
+        );
+        let selected: |call_select|::OverloadSelectionResult = match exact.status {
+            |call_select|::OVERLOAD_STATUS_SELECTED -> exact,
+            |call_select|::OVERLOAD_STATUS_AMBIGUOUS_ERROR -> exact,
+            _ ->
+                select_matching_overload(
+                    tables,
+                    resolved,
+                    @typed.pool,
+                    candidates,
+                    @actuals[..count],
+                    DirectCallQuery {
+                        expected_domain: expected_domain,
+                        argument_base: base,
+                        structural: true
+                    },
+                    0,
+                    |call_select|::begin_selection()
+                )
+        };
+        transition selected.status == |call_select|::OVERLOAD_STATUS_SELECTED && selected.selected_symbol != |rside|::SYMBOL_NONE {
+            false -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0);
+                |rside|::SYMBOL_NONE
+            },
+            true -> {
+                let symbol: u32 = selected.selected_symbol;
+                let signature: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                typed.call_targets[slot] = symbol;
+                typed.expr_types[callee - 1] = signature;
+                symbol
+            }
         }
     }
 

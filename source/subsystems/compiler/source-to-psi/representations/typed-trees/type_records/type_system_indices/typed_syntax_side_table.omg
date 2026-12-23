@@ -509,14 +509,48 @@ public machine clear_expression_rows(
     typed: @mutable TypedSyntaxSideTable,
     count: u64
 )
-    requires count <= MAX_EXPR_TYPES
-    terminates by count {
-    transition count != 0 {
-        true -> {
-            clear_expression(typed, count - 1);
-            clear_expression_rows(typed, count - 1)
-        },
-        false -> {}
+    requires count <= MAX_EXPR_TYPES {
+    clear_u32_prefix(@mutable typed.expr_types[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.member_fields[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.initializer_fields[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.call_targets[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.selection_ids[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.inferred_calls[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.default_trait_applications[..], 0u64, count);
+    clear_u32_prefix(@mutable typed.membership_domains[..], 0u64, count);
+    clear_u8_prefix(@mutable typed.expr_meaning_kinds[..], 0u64, count);
+    clear_u8_prefix(@mutable typed.expr_result_routes[..], 0u64, count);
+
+    machine clear_u32_prefix(
+        rows: @mutable [u32],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = 0u32;
+                clear_u32_prefix(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_u8_prefix(
+        rows: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= rows.length
+        terminates by limit - index {
+        transition index < limit {
+            true -> {
+                rows[index] = 0u8;
+                clear_u8_prefix(rows, index + 1u64, limit)
+            },
+            false -> {}
+        }
     }
 }
 

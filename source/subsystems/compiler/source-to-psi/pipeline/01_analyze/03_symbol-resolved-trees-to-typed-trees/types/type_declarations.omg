@@ -1424,6 +1424,59 @@ public machine lower_type_or_application(
     lower_type_or_application_with_siblings(tables, resolved, handle, owner, arguments, @empty_siblings, typed)
 }
 
+// Fast path for type references whose type is already available without a 3 KiB TypeWorkStack.
+// Returns TYPE_NONE when full worklist lowering (or refusal handling) is required.
+machine try_lower_leaf_type_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < tables.type_references.nodes.length {
+    match tables.type_references.nodes[slot] {
+        |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
+        |types|::TypeReferenceNode::Named { .. } -> {
+            let sym: u32 = match slot < resolved.type_syms.length {
+                true -> resolved.type_syms[slot],
+                false -> |rside|::SYMBOL_NONE
+            };
+            transition sym == |rside|::SYMBOL_NONE {
+                true -> |tside|::TYPE_NONE,
+                false -> {
+                    let kind: u8 = lookup_symbol_kind(resolved, sym);
+                    let carrier: u32 = get_sym_type(typed, sym);
+                    transition carrier == |tside|::TYPE_NONE || (kind == |rside|::KIND_DATA && elided_lifetime_application(resolved, sym)) {
+                        true -> |tside|::TYPE_NONE,
+                        false -> named_argument(typed, kind, sym, carrier)
+                    }
+                }
+            }
+        },
+        |types|::TypeReferenceNode::Callable { .. } -> {
+            let sym: u32 = match slot < resolved.type_syms.length {
+                true -> resolved.type_syms[slot],
+                false -> |rside|::SYMBOL_NONE
+            };
+            get_sym_type(typed, sym)
+        },
+        |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
+            let inner_ty: u32 = get_type_ref_type(typed, referee);
+            transition inner_ty == |tside|::TYPE_NONE {
+                true -> |tside|::TYPE_NONE,
+                false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, access as u32, 0u32)
+            }
+        },
+        |types|::TypeReferenceNode::Slice { element_type } -> {
+            let elem_ty: u32 = get_type_ref_type(typed, element_type);
+            transition elem_ty == |tside|::TYPE_NONE {
+                true -> |tside|::TYPE_NONE,
+                false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
+            }
+        },
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
 machine lower_type_or_application_with_siblings(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1447,11 +1500,26 @@ machine lower_type_or_application_with_siblings(
             transition existing != |tside|::TYPE_NONE {
                 true -> existing,
                 false -> {
-                    mutable stack: TypeWorkStack;
-                    stack.len = 0u64;
-                    push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
-                    drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-                    get_type_ref_type(typed, handle)
+                    let slot: u64 = (handle.arena_index - 1u32) as u64;
+                    let fast: u32 = match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES
+                            && |tside|::is_ok(typed) {
+                        true -> try_lower_leaf_type_ref(tables, resolved, slot, typed),
+                        false -> |tside|::TYPE_NONE
+                    };
+                    transition fast != |tside|::TYPE_NONE {
+                        true -> {
+                            typed.type_ref_types[slot] = fast;
+                            typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
+                            fast
+                        },
+                        false -> {
+                            mutable stack: TypeWorkStack;
+                            stack.len = 0u64;
+                            push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
+                            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+                            get_type_ref_type(typed, handle)
+                        }
+                    }
                 }
             }
         }
@@ -1494,8 +1562,7 @@ machine lower_type_or_application_with_siblings(
                                                     true -> {},
                                                     false -> {
                                                         push_type_work(stack, TYPE_PHASE_FINISH, work.handle, typed);
-                                                        let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
-                                                        match node {
+                                                        match tables.type_references.nodes[slot] {
                                                             |types|::TypeReferenceNode::Constrained { base_type,.. } ->
                                                                 push_type_work(stack, TYPE_PHASE_EXPAND, base_type, typed),
                                                             |types|::TypeReferenceNode::Reference { referee,.. } ->
@@ -1533,8 +1600,7 @@ machine lower_type_or_application_with_siblings(
                                                 };
                                             },
                                             _ -> {
-                                                let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
-                                                let lowered: u32 = match node {
+                                                let lowered: u32 = match tables.type_references.nodes[slot] {
                                                     |types|::TypeReferenceNode::ConstExpression { expression } ->
                                                         value_argument(tables, expression, work.handle.generation, typed),
                                                     |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
