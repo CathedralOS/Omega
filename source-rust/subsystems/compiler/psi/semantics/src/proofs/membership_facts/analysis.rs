@@ -763,11 +763,15 @@ pub(super) fn analyze_observations(
             ));
         }
     }
-    let mut storage = DescriptorAnalysis::with_borrowed_storage_slots_indexed(
-        &module.types.structural_types,
-        type_index,
-        &graphs,
-    );
+    let mut storage = if let Ok(analyses) = rows.analyses() {
+        analyses.analysis(DescriptorSlotKind::BorrowedStorage, &graphs)
+    } else {
+        DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+            &module.types.structural_types,
+            type_index,
+            &graphs,
+        )
+    };
     let mut changes_by_machine: Vec<&terminal_psi::StructuralQualificationChange> = module
         .types
         .structural_qualification_changes
