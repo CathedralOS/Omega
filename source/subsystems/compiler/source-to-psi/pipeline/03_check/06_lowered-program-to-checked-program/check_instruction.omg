@@ -521,7 +521,8 @@ machine check_instruction(
                                             && inst.arg_b > 0 && ((inst.arg_b - 1) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
-                                            match program.insts[source_slot].op != |lpir|::OP_BORROW && workspace.val_origin_local[source_slot] != |lpir|::LOCAL_NONE {
+                                            match program.insts[source_slot].op != |lpir|::OP_BORROW && program.insts[source_slot].op != |lpir|::OP_COLLECTION_WINDOW
+                                                    && workspace.val_origin_local[source_slot] != |lpir|::LOCAL_NONE {
                                                 true ->
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
