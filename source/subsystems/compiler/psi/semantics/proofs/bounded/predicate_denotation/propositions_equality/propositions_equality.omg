@@ -71,47 +71,10 @@ public data EqArenaHeader [copy] {
     empty_ty: u32;
 }
 
-public data EqArena {
-    terms: [EqTerm; 128];
-    count: u32;
-    two: u32;
-    two_zero: u32;
-    two_one: u32;
-    int_ty: u32;
-    empty_ty: u32;
-}
-
 public data CoercionResult [copy] {
     term_id: u32;
     remaining_budget: u32;
     memo_fails: u32;
-}
-
-machine arena_to_header(
-    arena: @EqArena
-) -> EqArenaHeader
-    reaches none {
-    EqArenaHeader {
-        count: arena.count,
-        two: arena.two,
-        two_zero: arena.two_zero,
-        two_one: arena.two_one,
-        int_ty: arena.int_ty,
-        empty_ty: arena.empty_ty
-    }
-}
-
-machine header_to_arena(
-    arena: @mutable EqArena,
-    header: EqArenaHeader
-)
-    reaches none {
-    arena.count = header.count;
-    arena.two = header.two;
-    arena.two_zero = header.two_zero;
-    arena.two_one = header.two_one;
-    arena.int_ty = header.int_ty;
-    arena.empty_ty = header.empty_ty;
 }
 
 machine eq_term_equal(
@@ -209,17 +172,6 @@ public machine eq_intern_slice(
     }
 }
 
-public machine eq_intern(
-    arena: @mutable EqArena,
-    term: EqTerm
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let term_id: u32 = eq_intern_slice(@mutable header, @mutable arena.terms[..], term);
-    header_to_arena(arena, header);
-    term_id
-}
-
 public machine eq_arena_header_init(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm]
@@ -234,15 +186,6 @@ public machine eq_arena_header_init(
     header.two != INVALID_U32 && header.two_zero != INVALID_U32 && header.two_one != INVALID_U32 && header.int_ty != INVALID_U32 && header.empty_ty != INVALID_U32
 }
 
-public machine eq_arena_init(
-    arena: @mutable EqArena
-)
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let _initialized: bool8 = eq_arena_header_init(@mutable header, @mutable arena.terms[..]);
-    header_to_arena(arena, header);
-}
-
 public machine mk_int_lit_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -252,14 +195,6 @@ public machine mk_int_lit_slice(
     eq_intern_slice(header, terms, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
-public machine mk_int_lit(
-    arena: @mutable EqArena,
-    value: i64
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
-}
-
 public machine mk_atom_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -267,14 +202,6 @@ public machine mk_atom_slice(
 ) -> u32
     reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
-}
-
-public machine mk_atom(
-    arena: @mutable EqArena,
-    atom_id: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
 }
 
 public machine mk_id_slice(
@@ -288,16 +215,6 @@ public machine mk_id_slice(
     eq_intern_slice(header, terms, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
 }
 
-public machine mk_id(
-    arena: @mutable EqArena,
-    carrier: u32,
-    left: u32,
-    right: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
-}
-
 public machine mk_lt_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -306,15 +223,6 @@ public machine mk_lt_slice(
 ) -> u32
     reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
-}
-
-public machine mk_lt(
-    arena: @mutable EqArena,
-    left: u32,
-    right: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
 public machine mk_le_slice(
@@ -327,15 +235,6 @@ public machine mk_le_slice(
     eq_intern_slice(header, terms, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
-public machine mk_le(
-    arena: @mutable EqArena,
-    left: u32,
-    right: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
-}
-
 public machine mk_sigma_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -344,15 +243,6 @@ public machine mk_sigma_slice(
 ) -> u32
     reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_SIGMA, a: domain, b: codomain, c: 0u32, val: 0i64 })
-}
-
-public machine mk_sigma(
-    arena: @mutable EqArena,
-    domain: u32,
-    codomain: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_SIGMA, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
 public machine mk_tagged_sum_slice(
@@ -365,15 +255,6 @@ public machine mk_tagged_sum_slice(
     eq_intern_slice(header, terms, EqTerm { kind: TK_TAGGED_SUM, a: zero_branch, b: one_branch, c: 0u32, val: 0i64 })
 }
 
-public machine mk_tagged_sum(
-    arena: @mutable EqArena,
-    zero_branch: u32,
-    one_branch: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_TAGGED_SUM, a: zero_branch, b: one_branch, c: 0u32, val: 0i64 })
-}
-
 public machine mk_pi_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -382,15 +263,6 @@ public machine mk_pi_slice(
 ) -> u32
     reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_PI, a: domain, b: codomain, c: 0u32, val: 0i64 })
-}
-
-public machine mk_pi(
-    arena: @mutable EqArena,
-    domain: u32,
-    codomain: u32
-) -> u32
-    reaches none {
-    eq_intern(arena, EqTerm { kind: TK_PI, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
 machine get_term_slice(
@@ -521,19 +393,6 @@ public machine symmetry_evidence_slice(
     }
 }
 
-public machine symmetry_evidence(
-    arena: @mutable EqArena,
-    premise: u32,
-    goal: u32,
-    evidence: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let evidence_id: u32 = symmetry_evidence_slice(@mutable header, @mutable arena.terms[..], premise, goal, evidence);
-    header_to_arena(arena, header);
-    evidence_id
-}
-
 machine orient_equation_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -619,29 +478,6 @@ public machine transitivity_evidence_slice(
             }
         }
     }
-}
-
-public machine transitivity_evidence(
-    arena: @mutable EqArena,
-    first_type: u32,
-    first_evidence: u32,
-    second_type: u32,
-    second_evidence: u32,
-    goal: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let evidence_id: u32 = transitivity_evidence_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        first_type,
-        first_evidence,
-        second_type,
-        second_evidence,
-        goal
-    );
-    header_to_arena(arena, header);
-    evidence_id
 }
 
 public data IdVertSlot [copy] {
@@ -1154,35 +990,6 @@ public machine identity_chain_evidence_slice(
     }
 }
 
-public machine identity_chain_evidence(
-    arena: @mutable EqArena,
-    goal: u32,
-    id_types: @[u32],
-    id_evs: @[u32]
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    mutable verts: [IdVertSlot; 32];
-    mutable term_to_vert: [u32; 128];
-    mutable edges: [IdEdgeSlot; 64];
-    mutable queue: [u32; 32];
-    mutable path: [Equation; 32];
-    let evidence_id: u32 = identity_chain_evidence_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        goal,
-        id_types,
-        id_evs,
-        @mutable verts[..],
-        @mutable term_to_vert[..],
-        @mutable edges[..],
-        @mutable queue[..],
-        @mutable path[..]
-    );
-    header_to_arena(arena, header);
-    evidence_id
-}
-
 public machine weakening_evidence_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -1225,19 +1032,6 @@ public machine weakening_evidence_slice(
     }
 }
 
-public machine weakening_evidence(
-    arena: @mutable EqArena,
-    premise_type: u32,
-    evidence: u32,
-    goal_type: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let evidence_id: u32 = weakening_evidence_slice(@mutable header, @mutable arena.terms[..], premise_type, evidence, goal_type);
-    header_to_arena(arena, header);
-    evidence_id
-}
-
 public machine order_transitivity_evidence_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -1275,29 +1069,6 @@ public machine order_transitivity_evidence_slice(
             }
         }
     }
-}
-
-public machine order_transitivity_evidence(
-    arena: @mutable EqArena,
-    first_type: u32,
-    first_evidence: u32,
-    second_type: u32,
-    second_evidence: u32,
-    goal_type: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let evidence_id: u32 = order_transitivity_evidence_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        first_type,
-        first_evidence,
-        second_type,
-        second_evidence,
-        goal_type
-    );
-    header_to_arena(arena, header);
-    evidence_id
 }
 
 public machine order_substitution_evidence_slice(
@@ -1359,31 +1130,6 @@ public machine order_substitution_evidence_slice(
     }
 }
 
-public machine order_substitution_evidence(
-    arena: @mutable EqArena,
-    relation_type: u32,
-    relation_evidence: u32,
-    equation_type: u32,
-    equation_evidence: u32,
-    endpoint_side: u8,
-    goal_type: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let evidence_id: u32 = order_substitution_evidence_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        relation_type,
-        relation_evidence,
-        equation_type,
-        equation_evidence,
-        endpoint_side,
-        goal_type
-    );
-    header_to_arena(arena, header);
-    evidence_id
-}
-
 public machine closed_atomic_inhabitant_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -1432,17 +1178,6 @@ public machine closed_atomic_inhabitant_slice(
     }
 }
 
-public machine closed_atomic_inhabitant(
-    arena: @mutable EqArena,
-    term_id: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let inhabitant_id: u32 = closed_atomic_inhabitant_slice(@mutable header, @mutable arena.terms[..], term_id);
-    header_to_arena(arena, header);
-    inhabitant_id
-}
-
 public machine order_contradiction_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -1466,31 +1201,6 @@ public machine order_contradiction_slice(
             eq_intern_slice(header, terms, EqTerm { kind: TK_IRREFL, a: left_term, b: cyclic_order, c: 0u32, val: 0i64 })
         }
     }
-}
-
-public machine order_contradiction(
-    arena: @mutable EqArena,
-    strict: bool8,
-    left_term: u32,
-    right_term: u32,
-    left_value: i64,
-    right_value: i64,
-    evidence: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    let contradiction_id: u32 = order_contradiction_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        strict,
-        left_term,
-        right_term,
-        left_value,
-        right_value,
-        evidence
-    );
-    header_to_arena(arena, header);
-    contradiction_id
 }
 
 // Shallow atomic/non-recursive refutation (used by `closed_inhabitant` and `closed_relation_refutation`)
@@ -2084,27 +1794,6 @@ public machine closed_inhabitant_slice(
     )
 }
 
-public machine closed_inhabitant(
-    arena: @mutable EqArena,
-    goal: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    mutable stack: [InhFrame; 32];
-    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
-    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
-    let inhabitant_id: u32 = closed_inhabitant_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        goal,
-        @mutable stack[..],
-        @mutable term_state[..],
-        @mutable term_val[..]
-    );
-    header_to_arena(arena, header);
-    inhabitant_id
-}
-
 public machine closed_relation_refutation_slice(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm],
@@ -2131,31 +1820,6 @@ public machine closed_relation_refutation_slice(
         },
         _ -> closed_relation_refutation_core_slice(header, terms, premise, evidence, goal)
     }
-}
-
-public machine closed_relation_refutation(
-    arena: @mutable EqArena,
-    premise: u32,
-    evidence: u32,
-    goal: u32
-) -> u32
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    mutable stack: [InhFrame; 32];
-    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
-    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
-    let refutation_id: u32 = closed_relation_refutation_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        premise,
-        evidence,
-        goal,
-        @mutable stack[..],
-        @mutable term_state[..],
-        @mutable term_val[..]
-    );
-    header_to_arena(arena, header);
-    refutation_id
 }
 
 // Iterative oriented coercion with packed u64 failed-pair memo set
@@ -3855,41 +3519,4 @@ public machine oriented_coercion_slice(
         ref_e_stack,
         ref_visited
     )
-}
-
-public machine oriented_coercion(
-    arena: @mutable EqArena,
-    premise: u32,
-    goal: u32,
-    evidence: u32,
-    budget: u32
-) -> CoercionResult
-    reaches none {
-    mutable header: EqArenaHeader = arena_to_header(arena);
-    mutable frames: [CoerceFrame; 64];
-    mutable memo: [u64; 64];
-    mutable inh_stack: [InhFrame; 32];
-    mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
-    mutable term_val: [u32; 128] = zero_value::<[u32; 128]>();
-    mutable ref_p_stack: [u32; 64];
-    mutable ref_e_stack: [u32; 64];
-    mutable ref_visited: [bool8; 128] = zero_value::<[bool8; 128]>();
-    let coercion_result: CoercionResult = oriented_coercion_slice(
-        @mutable header,
-        @mutable arena.terms[..],
-        premise,
-        goal,
-        evidence,
-        budget,
-        @mutable frames[..],
-        @mutable memo[..],
-        @mutable inh_stack[..],
-        @mutable term_state[..],
-        @mutable term_val[..],
-        @mutable ref_p_stack[..],
-        @mutable ref_e_stack[..],
-        @mutable ref_visited[..]
-    );
-    header_to_arena(arena, header);
-    coercion_result
 }
