@@ -1,3 +1,4 @@
+use collections/byte_observation.omg as byte_obs;
 use cryptography/siphash.omg;
 use types/option.omg;
 use collections/dense.omg;
@@ -66,7 +67,7 @@ public machine initialize_with_policy<Tag, const Capacity: u64, const Bytes: u64
     clear(@mutable pool.buckets[..], capacity);
 }
 
-// Seeded FNV-1a for trusted inputs. This is not a cryptographic hash.
+// Word-width seeded hash for trusted inputs. This is not a cryptographic hash.
 machine hash(
     bytes: @[u8],
     index: u64,
@@ -74,9 +75,11 @@ machine hash(
 ) -> u64
     requires index <= bytes.length
     terminates by bytes.length - index {
-    transition index < bytes.length {
-        true -> hash(bytes, index + 1u64, (state ^ (bytes[index] as u64)) *% 1099511628211u64),
-        _ -> state
+    transition {
+        bytes.length - index >= 8u64 -> hash(bytes, index + 8u64, (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64),
+        bytes.length - index >= 4u64 -> hash(bytes, index + 4u64, (state ^ (|byte_obs|::load_u32_le(bytes, index) as u64)) *% 11400714819323198485u64),
+        index < bytes.length -> hash(bytes, index + 1u64, (state ^ (bytes[index] as u64)) *% 1099511628211u64),
+        _ -> state ^ (state >> 32u64)
     }
 }
 
@@ -87,13 +90,36 @@ machine equal(
 ) -> bool8
     requires index <= left.length, index <= right.length
     terminates by left.length - index {
-    transition index < left.length && index < right.length {
-        true ->
-            match left[index] == right[index] {
-                true -> equal(left, right, index + 1u64),
-                _ -> false
-            },
-        _ -> left.length == right.length
+    transition left.length != right.length {
+        true -> false,
+        false -> equal_same_length(left, right, index)
+    }
+
+    machine equal_same_length(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition {
+            left.length - index >= 8u64 ->
+                match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
+                    true -> equal_same_length(left, right, index + 8u64),
+                    false -> false
+                },
+            left.length - index >= 4u64 ->
+                match |byte_obs|::load_u32_le(left, index) == |byte_obs|::load_u32_le(right, index) {
+                    true -> equal_same_length(left, right, index + 4u64),
+                    false -> false
+                },
+            index < left.length ->
+                match left[index] == right[index] {
+                    true -> equal_same_length(left, right, index + 1u64),
+                    false -> false
+                },
+            _ -> true
+        }
     }
 }
 
@@ -106,7 +132,7 @@ machine matches_key(
     match index < spans.length {
         true -> {
             let span: Span = spans[index];
-            match span.start <= span.end && span.end <= keys.length {
+            match span.start <= span.end && span.end <= keys.length && span.end - span.start == key.length {
                 true -> equal(@keys[span.start..span.end], key, 0u64),
                 _ -> false
             }
@@ -209,9 +235,17 @@ machine store(
 )
     requires index <= key.length, offset <= bytes.length, key.length <= bytes.length - offset
     terminates by key.length - index {
-    transition index < key.length {
-        true -> {
-            let position: u64 = offset + index;
+    let position: u64 = offset + index;
+    transition {
+        key.length - index >= 8u64 && bytes.length >= 8u64 && position <= bytes.length - 8u64 -> {
+            |byte_obs|::store_u64_le(bytes, position, |byte_obs|::load_u64_le(key, index));
+            store(bytes, key, offset, index + 8u64)
+        },
+        key.length - index >= 4u64 && bytes.length >= 4u64 && position <= bytes.length - 4u64 -> {
+            |byte_obs|::store_u32_le(bytes, position, |byte_obs|::load_u32_le(key, index));
+            store(bytes, key, offset, index + 4u64)
+        },
+        index < key.length -> {
             bytes[position] = key[index];
             store(bytes, key, offset, index + 1u64)
         },
