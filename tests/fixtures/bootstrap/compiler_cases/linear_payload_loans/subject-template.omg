@@ -1,0 +1,18 @@
+public data Permission {}
+public data Proof [linear, erased] {}
+public data Ticket [linear] { seal [erased]: Proof; }
+
+public data Grant<Space, Access, Fill, Owner> [linear] {
+    base: address;
+    length: u64;
+    marker [erased]: Access;
+    ticket: Owner;
+}
+
+public data Store [linear] { field: Grant<Permission, Permission, Permission, Ticket>; }
+public data Outcome {
+    case Ready(mapping: Store);
+    case Failed(code: i32);
+}
+
+machine main() -> u8 { 42 }
