@@ -10,6 +10,8 @@
 // - `foundation/bounded-process/src/private_root/private_root.rs`
 // - `foundation/bounded-process/src/process_child/descriptors.rs`
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public const MAX_FDS: u64 = 16u64;
 public const MAX_SYSCALLS: u64 = 16u64;
 
@@ -859,12 +861,23 @@ machine copy_flat_bytes(
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires idx <= len
     terminates by len - idx {
-    transition idx < len {
-        false -> {},
-        true -> {
+    transition {
+        len >= 32u64 && idx <= len - 32u64 -> {
+            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
+            |byte_obs|::store_u64_le(dst, dst_start + idx + 8u64, |byte_obs|::load_u64_le(src, src_start + idx + 8u64));
+            |byte_obs|::store_u64_le(dst, dst_start + idx + 16u64, |byte_obs|::load_u64_le(src, src_start + idx + 16u64));
+            |byte_obs|::store_u64_le(dst, dst_start + idx + 24u64, |byte_obs|::load_u64_le(src, src_start + idx + 24u64));
+            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 32u64)
+        },
+        len >= 8u64 && idx <= len - 8u64 -> {
+            |byte_obs|::store_u64_le(dst, dst_start + idx, |byte_obs|::load_u64_le(src, src_start + idx));
+            copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 8u64)
+        },
+        idx < len -> {
             dst[dst_start + idx] = src[src_start + idx];
             copy_flat_bytes(src, src_start, dst, dst_start, len, idx + 1u64)
-        }
+        },
+        _ -> {}
     }
 }
 
@@ -879,6 +892,34 @@ machine compare_two_byte_slices(
     cmp_loop(left, right, 0u64, common)
 
     machine cmp_loop(
+        a: @[u8],
+        b: @[u8],
+        idx: u64,
+        limit: u64
+    ) -> u8
+        requires limit <= a.length && limit <= b.length
+        requires idx <= limit
+        terminates by limit - idx {
+        transition {
+            limit >= 8u64 && idx <= limit - 8u64 ->
+                match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
+                    true -> cmp_loop(a, b, idx + 8u64, limit),
+                    false -> cmp_byte_loop(a, b, idx, idx + 8u64)
+                },
+            idx < limit -> cmp_byte_loop(a, b, idx, limit),
+            _ ->
+                match a.length < b.length {
+                    true -> 0u8,
+                    false ->
+                        match a.length > b.length {
+                            true -> 2u8,
+                            false -> 1u8
+                        }
+                }
+        }
+    }
+
+    machine cmp_byte_loop(
         a: @[u8],
         b: @[u8],
         idx: u64,
@@ -905,7 +946,7 @@ machine compare_two_byte_slices(
                     false ->
                         match x > y {
                             true -> 2u8,
-                            false -> cmp_loop(a, b, idx + 1u64, limit)
+                            false -> cmp_byte_loop(a, b, idx + 1u64, limit)
                         }
                 }
             }

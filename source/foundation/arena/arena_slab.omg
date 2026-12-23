@@ -16,6 +16,8 @@ Dual-mode stack / extent / file SoA slice views (`arena_slab.omg`) with linear
     extents.
 */
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public const SLAB_MODE_STACK: u8 = 1u8;
 public const SLAB_MODE_EXTENT: u8 = 2u8;
 public const SLAB_MODE_FILE: u8 = 3u8;
@@ -1134,15 +1136,15 @@ machine copy_bytes_unrolled(
         requires byte_index <= copy_len && copy_len <= src_bytes.length && copy_len <= dst_window.length
         terminates by copy_len - byte_index {
         transition {
+            copy_len >= 32u64 && byte_index <= copy_len - 32u64 -> {
+                |byte_obs|::store_u64_le(dst_window, byte_index, |byte_obs|::load_u64_le(src_bytes, byte_index));
+                |byte_obs|::store_u64_le(dst_window, byte_index + 8u64, |byte_obs|::load_u64_le(src_bytes, byte_index + 8u64));
+                |byte_obs|::store_u64_le(dst_window, byte_index + 16u64, |byte_obs|::load_u64_le(src_bytes, byte_index + 16u64));
+                |byte_obs|::store_u64_le(dst_window, byte_index + 24u64, |byte_obs|::load_u64_le(src_bytes, byte_index + 24u64));
+                walk(dst_window, src_bytes, copy_len, byte_index + 32u64)
+            },
             copy_len >= 8u64 && byte_index <= copy_len - 8u64 -> {
-                dst_window[byte_index] = src_bytes[byte_index];
-                dst_window[byte_index + 1u64] = src_bytes[byte_index + 1u64];
-                dst_window[byte_index + 2u64] = src_bytes[byte_index + 2u64];
-                dst_window[byte_index + 3u64] = src_bytes[byte_index + 3u64];
-                dst_window[byte_index + 4u64] = src_bytes[byte_index + 4u64];
-                dst_window[byte_index + 5u64] = src_bytes[byte_index + 5u64];
-                dst_window[byte_index + 6u64] = src_bytes[byte_index + 6u64];
-                dst_window[byte_index + 7u64] = src_bytes[byte_index + 7u64];
+                |byte_obs|::store_u64_le(dst_window, byte_index, |byte_obs|::load_u64_le(src_bytes, byte_index));
                 walk(dst_window, src_bytes, copy_len, byte_index + 8u64)
             },
             byte_index < copy_len -> {
@@ -1458,49 +1460,14 @@ public machine img_view_zero_range(
         terminates by end_offset - byte_index {
         transition {
             end_offset >= 32u64 && byte_index <= end_offset - 32u64 -> {
-                bytes[byte_index] = 0u8;
-                bytes[byte_index + 1u64] = 0u8;
-                bytes[byte_index + 2u64] = 0u8;
-                bytes[byte_index + 3u64] = 0u8;
-                bytes[byte_index + 4u64] = 0u8;
-                bytes[byte_index + 5u64] = 0u8;
-                bytes[byte_index + 6u64] = 0u8;
-                bytes[byte_index + 7u64] = 0u8;
-                bytes[byte_index + 8u64] = 0u8;
-                bytes[byte_index + 9u64] = 0u8;
-                bytes[byte_index + 10u64] = 0u8;
-                bytes[byte_index + 11u64] = 0u8;
-                bytes[byte_index + 12u64] = 0u8;
-                bytes[byte_index + 13u64] = 0u8;
-                bytes[byte_index + 14u64] = 0u8;
-                bytes[byte_index + 15u64] = 0u8;
-                bytes[byte_index + 16u64] = 0u8;
-                bytes[byte_index + 17u64] = 0u8;
-                bytes[byte_index + 18u64] = 0u8;
-                bytes[byte_index + 19u64] = 0u8;
-                bytes[byte_index + 20u64] = 0u8;
-                bytes[byte_index + 21u64] = 0u8;
-                bytes[byte_index + 22u64] = 0u8;
-                bytes[byte_index + 23u64] = 0u8;
-                bytes[byte_index + 24u64] = 0u8;
-                bytes[byte_index + 25u64] = 0u8;
-                bytes[byte_index + 26u64] = 0u8;
-                bytes[byte_index + 27u64] = 0u8;
-                bytes[byte_index + 28u64] = 0u8;
-                bytes[byte_index + 29u64] = 0u8;
-                bytes[byte_index + 30u64] = 0u8;
-                bytes[byte_index + 31u64] = 0u8;
+                |byte_obs|::store_u64_le(bytes, byte_index, 0u64);
+                |byte_obs|::store_u64_le(bytes, byte_index + 8u64, 0u64);
+                |byte_obs|::store_u64_le(bytes, byte_index + 16u64, 0u64);
+                |byte_obs|::store_u64_le(bytes, byte_index + 24u64, 0u64);
                 walk(bytes, byte_index + 32u64, end_offset)
             },
             end_offset >= 8u64 && byte_index <= end_offset - 8u64 -> {
-                bytes[byte_index] = 0u8;
-                bytes[byte_index + 1u64] = 0u8;
-                bytes[byte_index + 2u64] = 0u8;
-                bytes[byte_index + 3u64] = 0u8;
-                bytes[byte_index + 4u64] = 0u8;
-                bytes[byte_index + 5u64] = 0u8;
-                bytes[byte_index + 6u64] = 0u8;
-                bytes[byte_index + 7u64] = 0u8;
+                |byte_obs|::store_u64_le(bytes, byte_index, 0u64);
                 walk(bytes, byte_index + 8u64, end_offset)
             },
             byte_index < end_offset -> {
