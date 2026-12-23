@@ -659,20 +659,34 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    #[inline]
     fn builtin_operand_type(
         &mut self,
         name: &syntax_trees::identifier::Identifier,
         selected: Option<SymbolId>,
     ) -> Option<TypeId> {
-        if selected.is_some_and(|symbol| {
-            self.resolved
-                .builtin_types
-                .binary_search_by_key(&symbol.raw(), |candidate| candidate.raw())
-                .is_err()
-        }) {
+        let spelling = name.as_str(self.ast);
+        let first_byte = *spelling.as_bytes().first()?;
+        if !matches!(
+            first_byte,
+            b'a' | b'b' | b'c' | b'f' | b'i' | b'n' | b's' | b'u' | b'I' | b'P' | b'U'
+        ) {
             return None;
         }
-        builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast))
+        if let Some(symbol) = selected {
+            let builtins = &self.resolved.builtin_types;
+            let raw = symbol.raw();
+            if builtins.is_empty()
+                || raw < builtins[0].raw()
+                || raw > builtins[builtins.len() - 1].raw()
+                || builtins
+                    .binary_search_by_key(&raw, |candidate| candidate.raw())
+                    .is_err()
+            {
+                return None;
+            }
+        }
+        builtin_type_from_name(&mut self.typed.type_pool, spelling)
     }
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {
@@ -703,13 +717,14 @@ impl<'input> SideTableTyper<'input> {
 
         let saved_carrier_families = self.push_machine_carrier_families(machine);
         let saved_states_len = self.active_machine_states.len();
+        let mut param_types = Vec::new();
         for &state_handle in self.ast.items.state_handles(machine.states) {
             let state = self.ast.items.state(state_handle);
             if !state.name.is_source_backed() {
                 continue;
             }
             let state_name = state.name.as_str(self.ast);
-            let mut param_types = Vec::new();
+            param_types.clear();
             for &param_handle in self.ast.items.state_parameters(state.parameters) {
                 let param = self.ast.items.state_parameter(param_handle);
                 let param_ty = self
@@ -730,7 +745,7 @@ impl<'input> SideTableTyper<'input> {
             {
                 let nested_entry = self.ast.items.state(nested_entry_handle);
                 let nested_name = nested_machine.name.as_str(self.ast);
-                let mut param_types = Vec::new();
+                param_types.clear();
                 for &param_handle in self.ast.items.state_parameters(nested_entry.parameters) {
                     let param = self.ast.items.state_parameter(param_handle);
                     let param_ty = self

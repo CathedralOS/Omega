@@ -2246,6 +2246,15 @@ impl<'input> SideTableTyper<'input> {
                                 .and_then(payload)
                         })
                         .or_else(|| {
+                            if self
+                                .data_variant_counts
+                                .get(owner_symbol)
+                                .copied()
+                                .unwrap_or(0)
+                                == 0
+                            {
+                                return None;
+                            }
                             self.data_variants
                                 .iter()
                                 .filter(|variant| variant.owner_symbol == owner_symbol)
