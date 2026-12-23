@@ -627,6 +627,54 @@ machine identity(
     }
 }
 
+public machine test_record_field_as_scalar_argument()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x <= end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 requires p.low <= end { take(p.low, end) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x <= end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 { transition p.low > end { true -> 0, false -> take(p.low, end) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x <= end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 requires p.low <= end { take(q.low, end) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x <= end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 requires p.low <= end { take(p.high, end) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x <= end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 requires p.low <= end { take(p.low, other) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, end: u64) -> u8 requires x < end { 0 } machine use_edge(p: Edge, q: Edge, end: u64, other: u64) -> u8 requires p.low <= end { take(p.low, end) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, s: @[u8]) -> u8 requires x <= s.length { 0 } machine use_edge(p: Edge, s: @[u8], t: @[u8]) -> u8 requires p.low <= s.length { take(p.low, s) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Edge [copy] { low: u64; high: u64; } machine take(x: u64, s: @[u8]) -> u8 requires x <= s.length { 0 } machine use_edge(p: Edge, s: @[u8], t: @[u8]) -> u8 requires p.low <= s.length { take(p.low, t) }",
+        call,
+        @mutable workspace
+    );
+}
+
 public machine test_returned_record_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
