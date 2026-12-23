@@ -69,6 +69,7 @@ machine count_summands_step(
     sp: u64,
     results: @mutable [u64],
     rp: u64,
+    eq_stack: @mutable [|abs|::EqPair],
     rem_pot: u64
 ) -> SummandCountResult
     requires len <= nodes.length
@@ -93,7 +94,7 @@ machine count_summands_step(
                         true ->
                             match frame.state == 0u8 {
                                 true -> {
-                                    let inner: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, inner_op, frame.term);
+                                    let inner: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, inner_op, frame.term, eq_stack);
                                     match inner.found {
                                         true ->
                                             match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
@@ -130,6 +131,7 @@ machine count_summands_step(
                                                                 top_idx + 2u64,
                                                                 results,
                                                                 rp,
+                                                                eq_stack,
                                                                 rem_pot - (w_old - w_new)
                                                             )
                                                         }
@@ -137,7 +139,7 @@ machine count_summands_step(
                                                 }
                                             },
                                         false -> {
-                                            let outer: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, outer_op, frame.term);
+                                            let outer: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, outer_op, frame.term, eq_stack);
                                             match outer.found {
                                                 true ->
                                                     match expands_mode == EXPAND_RIGHT {
@@ -166,6 +168,7 @@ machine count_summands_step(
                                                                                 sp,
                                                                                 results,
                                                                                 rp,
+                                                                                eq_stack,
                                                                                 rem_pot - (w_old - w_new)
                                                                             )
                                                                         }
@@ -199,6 +202,7 @@ machine count_summands_step(
                                                                                         sp,
                                                                                         results,
                                                                                         rp,
+                                                                                        eq_stack,
                                                                                         rem_pot - (w_old - w_new)
                                                                                     )
                                                                                 }
@@ -240,6 +244,7 @@ machine count_summands_step(
                                                                                         top_idx + 2u64,
                                                                                         results,
                                                                                         rp,
+                                                                                        eq_stack,
                                                                                         rem_pot - (w_old - w_new)
                                                                                     )
                                                                                 }
@@ -263,6 +268,7 @@ machine count_summands_step(
                                                                 top_idx,
                                                                 results,
                                                                 rp + 1u64,
+                                                                eq_stack,
                                                                 rem_pot - w_old
                                                             )
                                                         }
@@ -309,6 +315,7 @@ machine count_summands_step(
                                                                 top_idx + 2u64,
                                                                 results,
                                                                 rp - 1u64,
+                                                                eq_stack,
                                                                 rem_pot - (w_old - w_new)
                                                             )
                                                         }
@@ -336,6 +343,7 @@ machine count_summands_step(
                                                                         top_idx,
                                                                         results,
                                                                         rp,
+                                                                        eq_stack,
                                                                         rem_pot - w_old
                                                                     )
                                                                 }
@@ -355,6 +363,7 @@ machine count_summands_step(
                                                                         top_idx,
                                                                         results,
                                                                         rp,
+                                                                        eq_stack,
                                                                         rem_pot - w_old
                                                                     )
                                                                 }
@@ -379,10 +388,11 @@ public machine count_summands_with_scratch(
     expands_mode: u8,
     root: u64,
     stack_scratch: @mutable [SummandFrame],
-    results_scratch: @mutable [u64]
+    results_scratch: @mutable [u64],
+    eq_stack: @mutable [|abs|::EqPair]
 ) -> SummandCountResult
     requires len <= nodes.length {
-    match stack_scratch.length == 0u64 || results_scratch.length == 0u64 {
+    match stack_scratch.length == 0u64 || results_scratch.length == 0u64 || eq_stack.length == 0u64 {
         true -> SummandCountResult { ok: false, count: 0u64 },
         false -> {
             stack_scratch[0u64] = SummandFrame {
@@ -392,23 +402,21 @@ public machine count_summands_with_scratch(
                 state: 0u8,
                 left_count: 0u64
             };
-            count_summands_step(nodes, len, outer_op, inner_op, expands_mode, stack_scratch, 1u64, results_scratch, 0u64, |abs|::postorder_weight(0u64, 0u8))
+            count_summands_step(
+                nodes,
+                len,
+                outer_op,
+                inner_op,
+                expands_mode,
+                stack_scratch,
+                1u64,
+                results_scratch,
+                0u64,
+                eq_stack,
+                |abs|::postorder_weight(0u64, 0u8)
+            )
         }
     }
-}
-
-public machine count_summands(
-    nodes: @[|abs|::TermNode],
-    len: u64,
-    outer_op: u64,
-    inner_op: u64,
-    expands_mode: u8,
-    root: u64
-) -> SummandCountResult
-    requires len <= nodes.length {
-    mutable stack: [SummandFrame; 64];
-    mutable results: [u64; 64];
-    count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, @mutable stack[..], @mutable results[..])
 }
 
 public machine summands_within_budget(
@@ -723,17 +731,6 @@ public machine build_expansion_attempts_with_scratch(
     }
 }
 
-public machine build_expansion_attempts(
-    dists: @[DistributionLaw],
-    offsets_out: @mutable [u64],
-    entries_out: @mutable [u64]
-) -> ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64 {
-    mutable one_way: [u64; 32];
-    mutable dirs: [u64; 32];
-    build_expansion_attempts_with_scratch(dists, offsets_out, entries_out, @mutable one_way[..], @mutable dirs[..])
-}
-
 // Flattens an associative chain of `op` in left-to-right operand order.
 machine flatten_assoc_step(
     nodes: @[|abs|::TermNode],
@@ -743,6 +740,7 @@ machine flatten_assoc_step(
     sp: u64,
     out: @mutable [u64],
     out_len: u64,
+    eq_stack: @mutable [|abs|::EqPair],
     rem_pot: u64
 ) -> FlattenAssocResult
     requires len <= nodes.length
@@ -762,7 +760,7 @@ machine flatten_assoc_step(
                     match w_old <= rem_pot {
                         false -> FlattenAssocResult { ok: false, count: out_len },
                         true -> {
-                            let pair: |abs|::BinaryOperands = |abs|::operands_of(nodes, len, op, frame.term);
+                            let pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, len, op, frame.term, eq_stack);
                             match pair.found {
                                 true ->
                                     match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
@@ -774,7 +772,7 @@ machine flatten_assoc_step(
                                                     // Push right first so left is popped first (left-to-right order).
                                                     stack[top_idx] = FlattenFrame { term: pair.second, tree_depth: frame.tree_depth + 1u64 };
                                                     stack[top_idx + 1u64] = FlattenFrame { term: pair.first, tree_depth: frame.tree_depth + 1u64 };
-                                                    flatten_assoc_step(nodes, len, op, stack, top_idx + 2u64, out, out_len, rem_pot - (w_old - w_new))
+                                                    flatten_assoc_step(nodes, len, op, stack, top_idx + 2u64, out, out_len, eq_stack, rem_pot - (w_old - w_new))
                                                 },
                                                 false -> FlattenAssocResult { ok: false, count: out_len }
                                             }
@@ -785,7 +783,7 @@ machine flatten_assoc_step(
                                     match out_len < out.length {
                                         true -> {
                                             out[out_len] = frame.term;
-                                            flatten_assoc_step(nodes, len, op, stack, top_idx, out, out_len + 1u64, rem_pot - w_old)
+                                            flatten_assoc_step(nodes, len, op, stack, top_idx, out, out_len + 1u64, eq_stack, rem_pot - w_old)
                                         },
                                         false -> FlattenAssocResult { ok: false, count: out_len }
                                     }
@@ -943,10 +941,11 @@ public machine canonicalize_ac_operands_with_scratch(
     has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
-    stack_scratch: @mutable [FlattenFrame]
+    stack_scratch: @mutable [FlattenFrame],
+    eq_stack: @mutable [|abs|::EqPair]
 ) -> AcCanonicalResult
     requires len <= nodes.length {
-    match stack_scratch.length == 0u64 {
+    match stack_scratch.length == 0u64 || eq_stack.length == 0u64 {
         true -> AcCanonicalResult {
                 ok: false,
                 operand_count: 0u64,
@@ -956,7 +955,17 @@ public machine canonicalize_ac_operands_with_scratch(
             },
         false -> {
             stack_scratch[0u64] = FlattenFrame { term: root, tree_depth: 0u64 };
-            let flat: FlattenAssocResult = flatten_assoc_step(@nodes[..], len, op, stack_scratch, 1u64, operands_out, 0u64, |abs|::preorder_weight(0u64));
+            let flat: FlattenAssocResult = flatten_assoc_step(
+                @nodes[..],
+                len,
+                op,
+                stack_scratch,
+                1u64,
+                operands_out,
+                0u64,
+                eq_stack,
+                |abs|::preorder_weight(0u64)
+            );
             let count: u64 = flat.count;
             match !flat.ok || count == 0u64 {
                 true -> AcCanonicalResult {
@@ -983,17 +992,4 @@ public machine canonicalize_ac_operands_with_scratch(
             }
         }
     }
-}
-
-public machine canonicalize_ac_operands(
-    nodes: @mutable [|abs|::TermNode],
-    len: u64,
-    op: u64,
-    has_commutes: bool8,
-    root: u64,
-    operands_out: @mutable [u64]
-) -> AcCanonicalResult
-    requires len <= nodes.length {
-    mutable stack: [FlattenFrame; 64];
-    canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, @mutable stack[..])
 }

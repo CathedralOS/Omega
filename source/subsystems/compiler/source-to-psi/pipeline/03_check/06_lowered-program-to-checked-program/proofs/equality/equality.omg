@@ -110,10 +110,11 @@ public machine equality_count_summands_with_scratch(
     expands_mode: u8,
     root: u64,
     stack_scratch: @mutable [|rear|::SummandFrame],
-    results_scratch: @mutable [u64]
+    results_scratch: @mutable [u64],
+    eq_stack: @mutable [|abs|::EqPair]
 ) -> |rear|::SummandCountResult
     requires len <= nodes.length {
-    |rear|::count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch)
+    |rear|::count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch, eq_stack)
 }
 
 public machine equality_build_expansion_attempts_with_scratch(
@@ -134,10 +135,11 @@ public machine equality_canonicalize_ac_operands_with_scratch(
     has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
-    stack_scratch: @mutable [|rear|::FlattenFrame]
+    stack_scratch: @mutable [|rear|::FlattenFrame],
+    eq_stack: @mutable [|abs|::EqPair]
 ) -> |rear|::AcCanonicalResult
     requires len <= nodes.length {
-    |rear|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, stack_scratch)
+    |rear|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, stack_scratch, eq_stack)
 }
 
 // 3. declarations_and_search.omg
