@@ -237,6 +237,7 @@ pub(crate) fn build_with_environment(
     input: &crate::input::BoundExecutionPlan<'_>,
     wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let source = crate::instruction_selection::native_geometry::NativeInput::new(source, geometry);
     let mut current_operation = None;
@@ -251,6 +252,7 @@ pub(crate) fn build_with_environment(
         input,
         wide_features,
         normalize_entry_integers,
+        cleanup_scratch,
     )
     .map_err(|error| error.attributed(source.machine, current_operation))
 }
@@ -267,6 +269,7 @@ pub(crate) fn select_function(
     input: &crate::input::BoundExecutionPlan<'_>,
     wide_features: Option<WideFeatures<'_>>,
     normalize_entry_integers: bool,
+    cleanup_scratch: &mut crate::instruction_selection::selection::view_descriptor_loads::CleanupScratch,
 ) -> Result<fact_transport::SelectedFunctionBundle, SelectedInstructionError> {
     let _verified_places =
         crate::instruction_selection::selection::place_declaration::verify_function_places(source);
@@ -389,15 +392,29 @@ pub(crate) fn select_function(
         class,
         constraints,
         catalog,
-        registers: Vec::new(),
+        registers: Vec::with_capacity(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.instructions.len() + 1)
+                .sum::<usize>()
+                .saturating_mul(2),
+        ),
         activation_owner: None,
         pending_result_origins: Vec::new(),
-        instructions: Vec::new(),
+        instructions: Vec::with_capacity(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.instructions.len() + 1)
+                .sum::<usize>()
+                .saturating_mul(4),
+        ),
         implementation_blocks: Vec::new(),
         open_block: None,
         next_block: source.blocks.len().try_into().map_err(|_| invalid())?,
         block_body_end: None,
-        edge_work: Vec::new(),
+        edge_work: Vec::with_capacity(source.blocks.len()),
         definitions: ValueDefinitionTable::default(),
         float64_definitions: ValueDefinitionTable::default(),
         wide_definitions: ValueDefinitionTable::default(),
@@ -1454,10 +1471,11 @@ pub(crate) fn select_function(
         )?;
     }
     if input.target_scalar_cleanup {
-        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_register_flags(
+        crate::instruction_selection::selection::view_descriptor_loads::cleanup_for_target_with_scratch(
             &mut selected,
             environment.target(),
             &mut fact_tracking.canonical_registers,
+            cleanup_scratch,
         );
         crate::instruction_selection::selection::jump_contraction::forward_fixed_views_with_register_flags(
             &mut selected,

@@ -2,8 +2,8 @@
 // eliminate dead stores to non-escaping or pre-escape entry local slots.
 
 use super::{
-    CfgDominators, InstructionAccessIndex, RegisterUsage, SharedCleanupIndexes,
-    apply_substitutions, can_move_provenance_between, entry_block_without_predecessors,
+    CfgDominators, CleanupIndexPool, InstructionAccessIndex, RegisterUsage, apply_substitutions,
+    can_move_provenance_between, entry_block_without_predecessors,
     flush_merged_terminator_provenance, is_entry_fixed, is_non_writing_instruction,
     is_obligation_memory_role, is_plain_store_with_explicit_writes,
     preserves_exact_arithmetic_provenance, remove_deleted_instructions, resolve_substitution,
@@ -315,14 +315,14 @@ pub(super) fn forward_local_slot_loads(
     shared_cfg: &mut Option<CfgDominators>,
 ) -> bool {
     let foreign_ops = super::collect_sorted_foreign_call_operations(function);
-    let mut shared_indexes = None;
-    forward_local_slot_loads_with_indexes(function, shared_cfg, &mut shared_indexes, &foreign_ops)
+    let mut index_pool = CleanupIndexPool::default();
+    forward_local_slot_loads_with_indexes(function, shared_cfg, &mut index_pool, &foreign_ops)
 }
 
 pub(super) fn forward_local_slot_loads_with_indexes(
     function: &mut SelectedFunction,
     shared_cfg: &mut Option<CfgDominators>,
-    shared_indexes: &mut Option<SharedCleanupIndexes>,
+    index_pool: &mut CleanupIndexPool,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
@@ -377,15 +377,13 @@ pub(super) fn forward_local_slot_loads_with_indexes(
         return false;
     }
 
-    let mut indexes = shared_indexes
-        .take()
-        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let mut indexes = index_pool.take_or_rebuild(function);
     let _ = indexes.edge_transported(function);
     let _ = indexes.exact_arithmetic_operands(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let edge_transported = indexes.edge_transported.as_deref().unwrap_or(&[]);
-    let exact_arithmetic_operands = indexes.exact_arithmetic_operands.as_deref().unwrap_or(&[]);
+    let edge_transported = indexes.edge_transported_slice();
+    let exact_arithmetic_operands = indexes.exact_arithmetic_operands_slice();
     let known_zero_ext_bytes = if has_narrow_load {
         compute_known_zero_extended_bytes(function, usage)
     } else {
@@ -537,7 +535,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
         }
     }
     if !has_local_addr_root {
-        *shared_indexes = Some(indexes);
+        index_pool.store_valid(indexes);
         return false;
     }
     if !addr_edges.is_empty()
@@ -1083,7 +1081,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
     }
 
     if !any_forwarded {
-        *shared_indexes = Some(indexes);
+        index_pool.store_valid(indexes);
         return false;
     }
 
@@ -1096,6 +1094,7 @@ pub(super) fn forward_local_slot_loads_with_indexes(
     apply_substitutions(function, &substitutions);
     flush_merged_terminator_provenance(function, merged_term_prov);
     remove_deleted_instructions(function, &deleted);
+    index_pool.store_reusable(indexes);
     true
 }
 
@@ -1373,11 +1372,11 @@ pub(super) fn eliminate_dead_local_slot_stores(
     shared_cfg: Option<&CfgDominators>,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
-    let mut shared_indexes = None;
+    let mut index_pool = CleanupIndexPool::default();
     eliminate_dead_local_slot_stores_with_indexes(
         function,
         shared_cfg,
-        &mut shared_indexes,
+        &mut index_pool,
         sorted_foreign_ops,
     )
 }
@@ -1385,7 +1384,7 @@ pub(super) fn eliminate_dead_local_slot_stores(
 pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
     function: &mut SelectedFunction,
     shared_cfg: Option<&CfgDominators>,
-    shared_indexes: &mut Option<SharedCleanupIndexes>,
+    index_pool: &mut CleanupIndexPool,
     sorted_foreign_ops: &[semantic_vocabulary::OperationId],
 ) -> bool {
     let vreg_count = function.virtual_registers.len();
@@ -1451,13 +1450,11 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
             table.get(reg.0 as usize).copied().and_then(SlotOffset::get)
         };
 
-    let mut indexes = shared_indexes
-        .take()
-        .unwrap_or_else(|| SharedCleanupIndexes::new(function));
+    let mut indexes = index_pool.take_or_rebuild(function);
     let _ = indexes.edge_transported(function);
     let inst_accesses = &indexes.inst_accesses;
     let usage = &indexes.usage;
-    let edge_transported = indexes.edge_transported.as_deref().unwrap_or(&[]);
+    let edge_transported = indexes.edge_transported_slice();
     let const_u64 = if has_bulk_byte_op {
         compute_ssa_const_u64(function, usage)
     } else {
@@ -1604,7 +1601,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
         let Some((offsets, edge_indices)) =
             build_vreg_edge_csr(vreg_count, &addr_edges, |(src, _, _)| src.0 as usize)
         else {
-            *shared_indexes = Some(indexes);
+            index_pool.store_valid(indexes);
             return false;
         };
         let mut worklist: std::collections::VecDeque<u32> = std::collections::VecDeque::new();
@@ -2353,7 +2350,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
     }
 
     if !any_deleted {
-        *shared_indexes = Some(indexes);
+        index_pool.store_valid(indexes);
         return false;
     }
 
@@ -2361,7 +2358,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
     // `CopyI64`, `AddressOffset`) whose last uses were only the deleted dead
     // stores. Leave `FrameAddress` and its `AddressLocal` rows untouched for
     // Stage 07/09.
-    let live_usage = &mut indexes.usage;
+    let (live_usage, inst_accesses, edge_transported) = indexes.split_usage_and_context();
     for block in &function.blocks {
         for inst in &block.instructions {
             if deleted[inst.id.0 as usize] {
@@ -2545,6 +2542,7 @@ pub(super) fn eliminate_dead_local_slot_stores_with_indexes(
         }
     }
     remove_deleted_instructions(function, &deleted);
+    index_pool.store_reusable(indexes);
     true
 }
 
