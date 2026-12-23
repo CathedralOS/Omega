@@ -185,7 +185,7 @@ public machine push(
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    frame: Frame,
+    frame: @Frame,
     value: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> bool8 {

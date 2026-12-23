@@ -3,22 +3,25 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 const CAPACITY: u64 = 204800;
 const BYTE_CAPACITY: u64 = 4194304;
-const BUCKETS: u64 = 65536;
-// `CAPACITY < 2^18`, so each bucket packs `(epoch << 18) | (slot + 1)` with
-// 14-bit epochs (`1..=16383`), making `clear` O(1) between wraparounds.
-const BUCKET_SLOT_MASK: u32 = 262143u32;
-const BUCKET_EPOCH_SHIFT: u32 = 18u32;
+// Median file in the compiler corpus has 182 distinct spellings (p99=1418, max=2700),
+// so 8192 fused 16 B slots (128 KiB) keeps load <= 33% while staying L2-resident
+// (10x smaller than the previous split 256 KiB + 1 MiB tables).
+const BUCKETS: u64 = 8192;
+const BUCKET_SHIFT: u64 = 51u64;
 public const MAX_BUCKET_EPOCH: u32 = 16383u32;
 
-// `bucket_meta` packs `(tag20 << 44) | (offset22 << 22) | (length_minus_one22)`
-// alongside each epoch-gated bucket head so direct hits skip reading the
-// 3.2 MiB `entries` array and hash mismatches skip reading `bytes`.
-// `bucket_keys` holds the lossless 64-bit byte image for spellings of length
-// 1..=8 (71% of real Omega identifiers) so direct hits skip `bytes` and `same()`.
-const META_MASK_22: u64 = 4194303u64;
-const META_TAG_MASK: u64 = 1048575u64;
-const META_OFFSET_SHIFT: u64 = 22u64;
-const META_TAG_SHIFT: u64 = 44u64;
+// Fused `BucketSlot` packs `(epoch14 << 50) | (head18 << 32) | (offset22 << 10) | len_m1_10`
+// into `meta` so every lookup reads a single 16-byte cache-line entry instead of two
+// separate arrays. `len_m1_10 == 1023` marks spellings longer than 1023 bytes (chain scan).
+// `key` holds the lossless 64-bit byte image for lengths 1..=8, or the full 64-bit hash
+// for longer spellings.
+const META_LEN_MASK: u64 = 1023u64;
+const META_OFFSET_SHIFT: u64 = 10u64;
+const META_OFFSET_MASK: u64 = 4194303u64;
+const META_HEAD_SHIFT: u64 = 32u64;
+const META_HEAD_MASK: u64 = 262143u64;
+const META_EPOCH_SHIFT: u64 = 50u64;
+const META_LONG_SENTINEL: u64 = 1023u64;
 
 const FIB_HASH_PRIME: u64 = 11400714819323198485u64;
 const HASH_MIX_PRIME: u64 = 1609587929392839161u64;
@@ -40,15 +43,15 @@ public data StringPool {
     used: u64;
     count: u64;
     epoch: u32;
+    last_start: u32;
     bytes: [u8; BYTE_CAPACITY];
     entries: [Occurrence; CAPACITY];
-    buckets: [u32; BUCKETS];
     bucket_slots: [BucketSlot; BUCKETS];
     fixed_offsets: [u32; 256];
     fixed_epochs: [u32; 256];
 }
 
-// Assigning a whole zero column here would put its 256 KiB in the frame of
+// Assigning a whole zero column here would put its buffer in the frame of
 // every caller this is inlined into, and each clear would probe it. Write in
 // place instead. Machines with a loop are never inlined.
 machine clear_rows(
@@ -66,10 +69,25 @@ machine clear_rows(
     }
 }
 
+machine clear_bucket_slots(
+    slots: @mutable [BucketSlot],
+    end: u64
+)
+    requires end <= slots.length
+    terminates by end {
+    transition end > 0 {
+        false -> {},
+        true -> {
+            slots[end - 1] = BucketSlot { meta: 0u64, key: 0u64 };
+            clear_bucket_slots(slots, end - 1)
+        }
+    }
+}
+
 machine clear_all_buckets(
     pool: @mutable StringPool
 ) {
-    clear_rows(@mutable pool.buckets[..], BUCKETS);
+    clear_bucket_slots(@mutable pool.bucket_slots[..], BUCKETS);
     clear_rows(@mutable pool.fixed_epochs[..], 256);
 }
 
@@ -79,6 +97,7 @@ public machine clear(
     pool.length = 0;
     pool.used = 0;
     pool.count = 0;
+    pool.last_start = 0u32;
     transition {
         pool.epoch == 0u32 -> {
             // Fresh zero-initialized buckets hold epoch 0, so epoch 1 sees an empty table.
@@ -259,7 +278,7 @@ public machine intern_fixed(
         true -> 1u32,
         false -> pool.epoch
     };
-    transition pool.epoch <= MAX_BUCKET_EPOCH && slot < CAPACITY && text.length > 0u64 && text.length <= BYTE_CAPACITY && (slot == 0u64 || pool.entries[slot - 1u64].start < start) {
+    transition pool.epoch <= MAX_BUCKET_EPOCH && slot < CAPACITY && text.length > 0u64 && text.length <= BYTE_CAPACITY && (slot == 0u64 || pool.last_start < start) {
         false -> false,
         true -> {
             pool.epoch = epoch;
@@ -272,6 +291,7 @@ public machine intern_fixed(
                         previous: 0u32
                     };
                     pool.count = slot + 1u64;
+                    pool.last_start = start;
                     true
                 },
                 false -> {
@@ -292,32 +312,30 @@ public machine intern_fixed(
 machine lookup_head_long(
     pool: @StringPool,
     text: @[u8],
-    head: u32,
-    tag: u64,
-    bucket: u64,
+    slot_entry: BucketSlot,
+    head: u64,
+    full_hash: u64,
     slot: u64
 ) -> u64
-    requires text.length > 8u64 && text.length <= BYTE_CAPACITY && bucket < BUCKETS {
-    let head_index: u64 = head as u64;
+    requires text.length > 8u64 && text.length <= BYTE_CAPACITY {
     let size: u64 = text.length;
     transition {
-        head == 0u32 || head_index > slot || head_index > CAPACITY -> BYTE_CAPACITY,
+        head == 0u64 || head > slot || head > CAPACITY -> BYTE_CAPACITY,
         _ -> {
-            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
             let meta: u64 = slot_entry.meta;
-            let meta_tag: u64 = (meta >> META_TAG_SHIFT) & META_TAG_MASK;
-            let raw_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_MASK_22;
-            let meta_length: u64 = (meta & META_MASK_22) + 1u64;
+            let raw_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_OFFSET_MASK;
+            let meta_len_m1: u64 = meta & META_LEN_MASK;
             let meta_offset: u64 = match raw_offset < BYTE_CAPACITY {
                 true -> raw_offset,
                 false -> BYTE_CAPACITY
             };
-            transition meta_tag == tag && meta_length == size && meta_offset < BYTE_CAPACITY && size <= BYTE_CAPACITY - meta_offset {
-                false -> lookup(pool, text, head_index, head_index),
+            transition meta_len_m1 < META_LONG_SENTINEL && slot_entry.key == full_hash && meta_len_m1 + 1u64 == size && meta_offset < BYTE_CAPACITY
+                    && size <= BYTE_CAPACITY - meta_offset {
+                false -> lookup(pool, text, head, head),
                 true ->
                     match same(@pool.bytes[meta_offset..meta_offset + size], text) {
                         true -> meta_offset,
-                        false -> lookup(pool, text, head_index, head_index)
+                        false -> lookup(pool, text, head, head)
                     }
             }
         }
@@ -335,7 +353,7 @@ public machine intern(
     transition {
         pool.epoch > MAX_BUCKET_EPOCH -> false,
         slot >= CAPACITY || size == 0u64 || size > BYTE_CAPACITY -> false,
-        slot > 0u64 && pool.entries[slot - 1u64].start >= start -> false,
+        slot > 0u64 && pool.last_start >= start -> false,
         _ -> {
             let short_key: u64 = match size <= 8u64 {
                 true -> pack_short_key(text),
@@ -354,33 +372,31 @@ public machine intern(
                     (hash_words_loop(text, 8u64, first ^ size) +% last) *% FIB_HASH_PRIME
                 }
             };
-            let bucket: u64 = full_hash >> 48u64;
-            let tag: u64 = (full_hash >> 28u64) & META_TAG_MASK;
+            let bucket: u64 = full_hash >> BUCKET_SHIFT;
             let epoch: u32 = match pool.epoch == 0u32 {
                 true -> 1u32,
                 false -> pool.epoch
             };
             pool.epoch = epoch;
-            let word: u32 = pool.buckets[bucket];
-            let head: u32 = match (word >> BUCKET_EPOCH_SHIFT) == epoch {
-                true -> word & BUCKET_SLOT_MASK,
-                false -> 0u32
+            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
+            let meta: u64 = slot_entry.meta;
+            let head: u64 = match (meta >> META_EPOCH_SHIFT) == (epoch as u64) {
+                true -> (meta >> META_HEAD_SHIFT) & META_HEAD_MASK,
+                false -> 0u64
             };
-            let known: u64 = match head == 0u32 {
+            let known: u64 = match head == 0u64 {
                 true -> BYTE_CAPACITY,
                 false ->
                     match size <= 8u64 {
                         true -> {
-                            let slot_entry: BucketSlot = pool.bucket_slots[bucket];
-                            let meta: u64 = slot_entry.meta;
-                            let meta_length: u64 = (meta & META_MASK_22) + 1u64;
-                            let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_MASK_22;
-                            match meta_length == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
+                            let meta_len_m1: u64 = meta & META_LEN_MASK;
+                            let meta_offset: u64 = (meta >> META_OFFSET_SHIFT) & META_OFFSET_MASK;
+                            match meta_len_m1 + 1u64 == size && slot_entry.key == short_key && meta_offset < BYTE_CAPACITY {
                                 true -> meta_offset,
-                                false -> lookup(pool, text, head as u64, head as u64)
+                                false -> lookup(pool, text, head, head)
                             }
                         },
-                        false -> lookup_head_long(pool, text, head, tag, bucket, slot)
+                        false -> lookup_head_long(pool, text, slot_entry, head, full_hash, slot)
                     }
             };
             transition {
@@ -392,6 +408,7 @@ public machine intern(
                         previous: 0u32
                     };
                     pool.count = slot + 1u64;
+                    pool.last_start = start;
                     true
                 },
                 base >= BYTE_CAPACITY || size > BYTE_CAPACITY - base -> false,
@@ -401,15 +418,23 @@ public machine intern(
                         start: start,
                         offset: base as u32,
                         length: size as u32,
-                        previous: head
+                        previous: head as u32
                     };
-                    pool.buckets[bucket] = (epoch << BUCKET_EPOCH_SHIFT) | ((slot + 1u64) as u32);
+                    let stored_len_m1: u64 = match size <= META_LONG_SENTINEL {
+                        true -> size - 1u64,
+                        false -> META_LONG_SENTINEL
+                    };
+                    let stored_key: u64 = match size <= 8u64 {
+                        true -> short_key,
+                        false -> full_hash
+                    };
                     pool.bucket_slots[bucket] = BucketSlot {
-                        meta: (tag << META_TAG_SHIFT) | ((base & META_MASK_22) << META_OFFSET_SHIFT) | ((size - 1u64) & META_MASK_22),
-                        key: short_key
+                        meta: ((epoch as u64) << META_EPOCH_SHIFT) | (((slot + 1u64) & META_HEAD_MASK) << META_HEAD_SHIFT) | ((base & META_OFFSET_MASK) << META_OFFSET_SHIFT) | stored_len_m1,
+                        key: stored_key
                     };
                     pool.used = base + size;
                     pool.count = slot + 1u64;
+                    pool.last_start = start;
                     true
                 }
             }

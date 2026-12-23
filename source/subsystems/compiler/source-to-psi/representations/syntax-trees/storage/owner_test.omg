@@ -209,10 +209,10 @@ public machine test_string_pool_epoch_clear_and_wraparound(
     require_true(pool.epoch == 1u32 && pool.used == 5u64 && pool.count == 2u64);
 
     // Clear advances to epoch 2 without zeroing buckets; re-interning allocates fresh storage cleanly.
-    pool.buckets[7] = (1u32 << 18u32) | 1u32;
+    pool.bucket_slots[7].meta = (1u64 << 50u64) | (1u64 << 32u64);
     |strings|::clear(@mutable pool);
     require_true(pool.epoch == 2u32 && pool.used == 0u64 && pool.count == 0u64);
-    require_true(pool.buckets[7] == ((1u32 << 18u32) | 1u32));
+    require_true(pool.bucket_slots[7].meta == ((1u64 << 50u64) | (1u64 << 32u64)));
     require_true(|strings|::intern(@mutable pool, 0u32, "beta"));
     require_true(|strings|::intern(@mutable pool, 8u32, "alpha"));
     require_true(|strings|::intern(@mutable pool, 20u32, "alpha"));
@@ -226,9 +226,9 @@ public machine test_string_pool_epoch_clear_and_wraparound(
 
     // Epoch wraparound clears the bucket array and restarts at epoch 1.
     pool.epoch = |strings|::MAX_BUCKET_EPOCH;
-    pool.buckets[7] = (1u32 << 18u32) | 99u32;
+    pool.bucket_slots[7].meta = (1u64 << 50u64) | (99u64 << 32u64);
     |strings|::clear(@mutable pool);
-    require_true(pool.epoch == 1u32 && pool.buckets[7] == 0u32);
+    require_true(pool.epoch == 1u32 && pool.bucket_slots[7].meta == 0u64);
     require_true(|strings|::intern(@mutable pool, 0u32, "alpha"));
     require_true(pool.used == 5u64 && pool.count == 1u64);
 }
