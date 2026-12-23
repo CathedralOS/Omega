@@ -666,18 +666,7 @@ impl<'input> SideTableTyper<'input> {
                             return false;
                         }
                         if let Some(sym) = callee_symbol
-                            && let Some(machine) =
-                                self.ast.roots.items.iter().copied().find_map(|item| {
-                                    if self.resolved.item_symbol(self.dense_index, item)
-                                        != Some(sym)
-                                    {
-                                        return None;
-                                    }
-                                    let Item::Machine(machine) = self.ast.items.item(item) else {
-                                        return None;
-                                    };
-                                    Some(machine)
-                                })
+                            && let Some(Item::Machine(machine)) = self.root_declaration(sym)
                         {
                             let reaches_runtime_service = !machine.service_reaches.is_empty()
                                 || machine.service_reach_is_installation_bound
@@ -934,11 +923,7 @@ impl<'input> SideTableTyper<'input> {
     fn is_package_witness_slot(&self, owner: u32, position: usize) -> bool {
         // Type and const parameters are registered in separate passes.
         // Registration order need not be declaration order.
-        if self.generic_params.iter().any(|parameter| {
-            parameter.owner_symbol == owner
-                && parameter.param_index as usize == position
-                && parameter.public_index.is_none()
-        }) {
+        if self.generic_params.is_witness_at(owner, position as u32) {
             return true;
         }
         // Forward references can precede registration of the data binders.
@@ -1024,18 +1009,11 @@ impl<'input> SideTableTyper<'input> {
                         })
                         .cloned()
                     {
-                        let mut canonical_sym = symbol;
-                        for entry in self.generic_params.iter_mut() {
-                            if entry.owner_symbol == active_gp.owner_symbol
-                                && entry.param_index == active_gp.param_index
-                            {
-                                if let Some(existing) = entry.param_symbol {
-                                    canonical_sym = existing;
-                                } else {
-                                    entry.param_symbol = Some(symbol);
-                                }
-                            }
-                        }
+                        let canonical_sym = self.generic_params.backfill_param_symbol(
+                            active_gp.owner_symbol,
+                            active_gp.param_index,
+                            symbol,
+                        );
                         // Alias expansion and type-argument positions must preserve the
                         // generic parameter for substitution; ordinary value parameters
                         // keep their runtime carrier.
@@ -1103,9 +1081,7 @@ impl<'input> SideTableTyper<'input> {
                             || self.data_names.contains_key(symbol.raw());
                         if is_data_or_alias
                             && self.type_argument_owner.is_some()
-                            && self.generic_params.iter().any(|param| {
-                                param.owner_symbol == symbol.raw() && param.public_index.is_some()
-                            })
+                            && self.generic_params.has_public_param(symbol.raw())
                         {
                             self.record_refusal(
                                 TypeRefusalKind::ArityMismatch,
@@ -1283,8 +1259,8 @@ impl<'input> SideTableTyper<'input> {
                         } else {
                             if let Some(entry) = self
                                 .generic_params
-                                .iter()
-                                .find(|entry| entry.is_const && entry.param_symbol == Some(symbol))
+                                .by_param_symbol(symbol)
+                                .filter(|entry| entry.is_const)
                                 && let Some(ty) = entry.const_type
                                 && !self.is_unsigned_integer_type(ty)
                             {
@@ -1412,15 +1388,8 @@ impl<'input> SideTableTyper<'input> {
                                     })
                                     .or_else(|| {
                                         let return_type =
-                                            self.ast.roots.items.iter().find_map(|&item| {
-                                                if self.resolved.item_symbol(self.dense_index, item)
-                                                    != Some(callee_sym)
-                                                {
-                                                    return None;
-                                                }
-                                                let Item::Machine(machine) =
-                                                    self.ast.items.item(item)
-                                                else {
+                                            self.root_declaration(callee_sym).and_then(|item| {
+                                                let Item::Machine(machine) = item else {
                                                     return None;
                                                 };
                                                 let &entry = self
@@ -1648,13 +1617,10 @@ impl<'input> SideTableTyper<'input> {
                 // the names and metadata of every public parameter.
                 let mut parameter_indices: Vec<usize> = self
                     .generic_params
+                    .owner_indices(owner_symbol_id)
                     .iter()
-                    .enumerate()
-                    .filter(|(_, parameter)| {
-                        parameter.owner_symbol == owner_symbol_id
-                            && parameter.public_index.is_some()
-                    })
-                    .map(|(index, _)| index)
+                    .copied()
+                    .filter(|&index| self.generic_params[index].public_index.is_some())
                     .collect();
                 parameter_indices
                     .sort_unstable_by_key(|&index| self.generic_params[index].param_index);
@@ -1664,9 +1630,7 @@ impl<'input> SideTableTyper<'input> {
                     // Both kinds of value parameter can read as u64. Only the
                     // const declaration can supply a static carrier width.
                     if let Some(symbol) = self.resolved.type_symbol(self.dense_index, *width)
-                        && self.generic_params.iter().any(|parameter| {
-                            parameter.param_symbol == Some(symbol) && parameter.is_value_param
-                        })
+                        && self.generic_params.is_value_param_symbol(symbol)
                     {
                         self.record_diagnostic(
                             TypeRefusalKind::TypeMismatch,
@@ -1691,12 +1655,8 @@ impl<'input> SideTableTyper<'input> {
                 let mut inferred_trailing_const_args: Vec<TypeId> = Vec::new();
                 if !parameter_indices.is_empty() {
                     if public_count < parameter_indices.len() {
-                        let data_item = self.ast.roots.items.iter().copied().find(|&item| {
-                            self.resolved
-                                .item_symbol(self.dense_index, item)
-                                .map(SymbolId::raw)
-                                == Some(owner_symbol_id)
-                        });
+                        let data_item =
+                            SymbolId::new(owner_symbol_id).and_then(|sym| self.root_handle(sym));
                         if let Some(item_handle) = data_item
                             && let Item::Data(data_def) = self.ast.items.item(item_handle)
                         {
@@ -2423,11 +2383,9 @@ impl<'input> SideTableTyper<'input> {
                             if nested_symbol.is_some() {
                                 let expected_owner_args = self
                                     .generic_params
-                                    .iter()
+                                    .for_owner(symbol.raw())
                                     .filter(|param| {
-                                        param.owner_symbol == symbol.raw()
-                                            && param.public_index.is_some()
-                                            && !param.is_value_param
+                                        param.public_index.is_some() && !param.is_value_param
                                     })
                                     .count();
                                 if application.arguments.len() != expected_owner_args {

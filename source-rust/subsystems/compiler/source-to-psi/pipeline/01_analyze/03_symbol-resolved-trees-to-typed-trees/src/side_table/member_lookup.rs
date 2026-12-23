@@ -86,11 +86,8 @@ impl<'input> SideTableTyper<'input> {
                     .all(
                         |(idx, (&e_raw, &a_raw))| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
                             (Some(e), Some(a)) => {
-                                let is_const_param = self.generic_params.iter().any(|entry| {
-                                    entry.owner_symbol == owner_sym
-                                        && entry.param_index == idx as u32
-                                        && entry.is_const
-                                });
+                                let is_const_param =
+                                    self.generic_params.is_const_param(owner_sym, idx as u32);
                                 if is_const_param {
                                     self.const_arguments_compatible(e, a)
                                 } else {
@@ -711,9 +708,11 @@ impl<'input> SideTableTyper<'input> {
             }
             let param_index = index as u32;
             let param_name = parameter.name.as_str(self.ast).to_owned();
-            if !self.generic_params.iter().any(|existing| {
-                existing.owner_symbol == owner_symbol && existing.param_index == param_index
-            }) {
+            if self
+                .generic_params
+                .param_by_index(owner_symbol, param_index)
+                .is_none()
+            {
                 self.generic_params.push(GenericParamEntry {
                     owner_symbol,
                     param_index,
@@ -754,9 +753,10 @@ impl<'input> SideTableTyper<'input> {
                 self.callback_generic_owners
                     .insert((owner_symbol, param_index), signature_owner);
             }
-            if let Some(existing) = self.generic_params.iter_mut().find(|existing| {
-                existing.owner_symbol == owner_symbol && existing.param_index == param_index
-            }) {
+            if let Some(existing) = self
+                .generic_params
+                .get_mut_by_owner_and_index(owner_symbol, param_index)
+            {
                 if existing.const_type.is_none() && const_type.is_some() {
                     existing.const_type = const_type;
                 }

@@ -878,9 +878,7 @@ impl<'input> SideTableTyper<'input> {
                                     .resolved
                                     .type_symbol(self.dense_index, arg_ref)
                                     .is_some_and(|sym| {
-                                        self.generic_params
-                                            .iter()
-                                            .any(|gp| gp.param_symbol == Some(sym))
+                                        self.generic_params.by_param_symbol(sym).is_some()
                                     }))
                         };
                         if is_open_param(e_arg) || is_open_param(a_arg) {
@@ -893,10 +891,7 @@ impl<'input> SideTableTyper<'input> {
                                 self.data_names.get(owner_sym).copied().unwrap_or("value");
                             let param_name = self
                                 .generic_params
-                                .iter()
-                                .find(|p| {
-                                    p.owner_symbol == owner_sym && p.param_index as usize == index
-                                })
+                                .param_by_index(owner_sym, index as u32)
                                 .map(|p| p.param_name.clone())
                                 .unwrap_or_else(|| format!("T{index}"));
                             let e_desc = self.format_type_ref_with_domains(e_arg);
