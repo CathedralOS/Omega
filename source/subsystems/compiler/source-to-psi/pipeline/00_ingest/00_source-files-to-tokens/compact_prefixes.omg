@@ -508,8 +508,9 @@ public machine short_identifier_kind(
     let slot: u64 = short_slot(word, width);
     let padding_bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
     let prefix: u64 = word & (18446744073709551615u64 >> padding_bits);
+    let candidate: u8 = SHORT_KEYWORD_KINDS[slot];
     match prefix == SHORT_KEYWORD_WORDS[slot] {
-        true -> SHORT_KEYWORD_KINDS[slot],
+        true -> candidate,
         false -> |tokens_ir|::KIND_IDENTIFIER
     }
 }
