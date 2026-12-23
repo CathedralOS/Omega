@@ -333,11 +333,11 @@ impl<'a> DescriptorDataflow<'a> {
         let share_eligible = depth == 0
             && self.requested_frame_starts.is_empty()
             && !matches!(self.summaries.get(&identity), Some(None));
-        let shared_state_owner = self.shared.filter(|_| {
+        let shared_state_owner = self.shared.filter(|owner| {
             share_eligible
                 && self.slot_kind == DescriptorSlotKind::BorrowedStorage
                 && self.call_inputs.is_none()
-                && !self.follows_current_returns
+                && self.follows_current_returns == owner.follows_current_returns()
                 && self.precomputed.is_none()
         });
         if let Some(owner) = shared_state_owner

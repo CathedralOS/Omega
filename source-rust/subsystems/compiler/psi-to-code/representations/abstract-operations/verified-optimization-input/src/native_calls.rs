@@ -231,13 +231,15 @@ impl VerifiedPsiOptimizationInput {
                 && groups.len() >= 4
             {
                 use worker_budget::prelude::*;
+                let view_table =
+                    DescriptorAnalysis::new_returned_view_table(&plan.structural_types, &graph);
                 let chunk_size = groups.len().div_ceil(workers).max(1);
                 let chunk_results: Result<Vec<Vec<(usize, Vec<DescriptorCallOrigin>)>>, String> =
                     groups
                         .par_chunks(chunk_size)
                         .map(|chunk| {
-                            let mut analysis = DescriptorAnalysis::for_native_returned_views(
-                                &plan.structural_types,
+                            let mut analysis = DescriptorAnalysis::for_native_returned_views_shared(
+                                &view_table,
                                 &graph,
                             );
                             let mut local = Vec::new();
@@ -252,6 +254,7 @@ impl VerifiedPsiOptimizationInput {
                             Ok(local)
                         })
                         .collect();
+                drop(view_table);
                 chunk_results?.into_iter().flatten().collect()
             } else {
                 let mut analysis =
