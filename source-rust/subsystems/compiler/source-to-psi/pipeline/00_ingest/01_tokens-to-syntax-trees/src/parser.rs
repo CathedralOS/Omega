@@ -68,7 +68,7 @@ pub fn parse_into(
     source_id: SourceId,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(syntax_trees, source_id, None, tokens)
+    parse_stream_items(syntax_trees, source_id, None, tokens, None)
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] with an explicit shared source handle for batch file compilation.
@@ -78,7 +78,24 @@ pub fn parse_with_shared_source(
     shared_source: Arc<str>,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(syntax_trees, source_id, Some(shared_source), tokens)
+    parse_stream_items(syntax_trees, source_id, Some(shared_source), tokens, None)
+}
+
+/// Parses a trivia-free [`TokenStream`] whose exact token end offsets are supplied in `ends`.
+pub fn parse_non_trivia_with_shared_source(
+    syntax_trees: &mut SyntaxTrees,
+    source_id: SourceId,
+    shared_source: Arc<str>,
+    tokens: &TokenStream<'_>,
+    ends: &[u32],
+) -> Result<ParsedRootItems, ParseError> {
+    parse_stream_items(
+        syntax_trees,
+        source_id,
+        Some(shared_source),
+        tokens,
+        Some(ends),
+    )
 }
 
 /// Pull-parses one source file directly from declaration-sized token chunks produced on demand
@@ -119,7 +136,7 @@ where
                 types: std::cell::Cell::new(type_parser.take()),
                 nested_types: std::cell::RefCell::new(std::mem::take(&mut nested_type_parsers)),
             };
-            let mut input = Input::with_source_owner(source_id, &chunk, source_owner);
+            let mut input = Input::with_source_owner(source_id, &chunk, None, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
             if result.is_ok() {
@@ -159,10 +176,11 @@ fn parse_stream_items(
     source_id: SourceId,
     shared_source: Option<Arc<str>>,
     tokens: &TokenStream<'_>,
+    ends: Option<&[u32]>,
 ) -> Result<ParsedRootItems, ParseError> {
     syntax_trees.reserve_for_source_bytes(tokens.source_text().len());
     let file = FileContext::default();
-    let mut input = Input::with_shared_source(source_id, tokens, shared_source, syntax_trees);
+    let mut input = Input::with_shared_source(source_id, tokens, shared_source, ends, syntax_trees);
     input.file = Some(&file);
     parse_input_items(syntax_trees, input, &file, tokens.source_text())
 }

@@ -33,7 +33,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     // Do not mistake a `|alias|::Name` file-qualified path for the `|` operator.
     let (spelling, input) = if !input.at_name_like()
         && !(input.at_punctuation(PunctuationKind::Pipe)
-            && input.punctuation_at_raw(2) == Some(PunctuationKind::Pipe))
+            && input.punctuation_at_contiguous(2) == Some(PunctuationKind::Pipe))
         && input
             .first_punctuation()
             .is_some_and(|punctuation| punctuation != PunctuationKind::Semicolon)

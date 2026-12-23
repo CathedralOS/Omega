@@ -19,6 +19,78 @@ pub struct BitmaskTokenScratch {
     starts_masks: Vec<u64>,
 }
 
+/// Reusable scratch buffers for [`index_unit_non_trivia_bitmask_reusing`].
+#[derive(Default)]
+pub struct NonTriviaBitmaskScratch {
+    starts_masks: Vec<u64>,
+    non_trivia_masks: Vec<u64>,
+}
+
+/// Stage 00 dual-mask token index over a single Omega source unit (`2 bits/byte`:
+/// `starts_masks` marks every token boundary for lossless spans; `non_trivia_masks`
+/// clears whitespace and comment starts right inside the Stage 1 SIMD registers).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NonTriviaBitmaskIndex<'source> {
+    source: &'source str,
+    starts_masks: Vec<u64>,
+    non_trivia_masks: Vec<u64>,
+    token_count: usize,
+    non_trivia_count: usize,
+}
+
+impl<'source> NonTriviaBitmaskIndex<'source> {
+    /// Returns the indexed source slice.
+    #[inline(always)]
+    pub fn source(&self) -> &'source str {
+        self.source
+    }
+
+    /// Returns the exact total number of tokens (including trivia).
+    #[inline(always)]
+    pub fn len(&self) -> usize {
+        self.token_count
+    }
+
+    /// Returns the exact number of non-trivia tokens.
+    #[inline(always)]
+    pub fn non_trivia_len(&self) -> usize {
+        self.non_trivia_count
+    }
+
+    /// Returns `true` when the source has zero tokens.
+    #[inline(always)]
+    pub fn is_empty(&self) -> bool {
+        self.token_count == 0
+    }
+
+    /// Returns the raw 64-byte-chunk token-start boundary bitmasks (`1 bit/byte`).
+    #[inline(always)]
+    pub fn starts_masks(&self) -> &[u64] {
+        &self.starts_masks
+    }
+
+    /// Returns the raw 64-byte-chunk non-trivia token-start bitmasks (`1 bit/byte`).
+    #[inline(always)]
+    pub fn non_trivia_masks(&self) -> &[u64] {
+        &self.non_trivia_masks
+    }
+
+    /// Returns the combined bitmask footprint in bytes (`2 bits/byte`).
+    #[inline(always)]
+    pub fn bitmask_bytes(&self) -> usize {
+        (self.starts_masks.len() + self.non_trivia_masks.len()) * std::mem::size_of::<u64>()
+    }
+
+    /// Returns both backing `Vec<u64>` allocations to `scratch` for reuse across calls.
+    #[inline(always)]
+    pub fn recycle(mut self, scratch: &mut NonTriviaBitmaskScratch) {
+        self.starts_masks.clear();
+        self.non_trivia_masks.clear();
+        scratch.starts_masks = self.starts_masks;
+        scratch.non_trivia_masks = self.non_trivia_masks;
+    }
+}
+
 /// Stage 00 structural token index over a single Omega source unit.
 ///
 /// Every set bit in [`Self::starts_masks`] marks the exact byte start offset of a token in
@@ -268,6 +340,76 @@ pub(crate) fn scan_unit_bitmask_into(
     }
 }
 
+/// Scans `source` into paired `starts_masks` and `non_trivia_masks` (`2 bits/byte`) and
+/// returns `(total_token_count, non_trivia_token_count)`.
+pub(crate) fn scan_unit_bitmask_and_non_trivia_into(
+    source: &str,
+    starts_masks: &mut Vec<u64>,
+    non_trivia_masks: &mut Vec<u64>,
+) -> Result<(usize, usize), LexError> {
+    starts_masks.clear();
+    non_trivia_masks.clear();
+    if source.is_empty() {
+        return Ok((0, 0));
+    }
+    let chunk_count = source.len().div_ceil(64);
+    starts_masks.reserve(chunk_count);
+    non_trivia_masks.reserve(chunk_count);
+
+    #[cfg(target_arch = "x86_64")]
+    let fast_scan_result =
+        scan_bitmask_and_non_trivia_into_buf_fast(source, starts_masks, non_trivia_masks);
+    #[cfg(not(target_arch = "x86_64"))]
+    let fast_scan_result: Result<Option<(usize, usize)>, LexError> = Ok(None);
+
+    let scan_result = match fast_scan_result {
+        Ok(None) => {
+            scan_split_radix_chunks_with_non_trivia(source, |chunk_index, mask, non_trivia| {
+                simd::write_reserved_mask_slot(starts_masks, chunk_index, mask);
+                simd::write_reserved_mask_slot(non_trivia_masks, chunk_index, non_trivia);
+            })
+        }
+        Ok(Some(counts)) => Ok(counts),
+        Err(error) => Err(error),
+    };
+
+    match scan_result {
+        Ok((token_count, non_trivia_count)) => {
+            simd::set_initialized_mask_count(starts_masks, chunk_count);
+            simd::set_initialized_mask_count(non_trivia_masks, chunk_count);
+            Ok((token_count, non_trivia_count))
+        }
+        Err(err) => {
+            starts_masks.clear();
+            non_trivia_masks.clear();
+            Err(err)
+        }
+    }
+}
+
+/// Builds a 2-bit/byte [`NonTriviaBitmaskIndex`] for `source`, reusing `scratch`.
+pub fn index_unit_non_trivia_bitmask_reusing<'source>(
+    source: &'source str,
+    scratch: &mut NonTriviaBitmaskScratch,
+) -> Result<NonTriviaBitmaskIndex<'source>, LexError> {
+    let mut starts_masks = std::mem::take(&mut scratch.starts_masks);
+    let mut non_trivia_masks = std::mem::take(&mut scratch.non_trivia_masks);
+    match scan_unit_bitmask_and_non_trivia_into(source, &mut starts_masks, &mut non_trivia_masks) {
+        Ok((token_count, non_trivia_count)) => Ok(NonTriviaBitmaskIndex {
+            source,
+            starts_masks,
+            non_trivia_masks,
+            token_count,
+            non_trivia_count,
+        }),
+        Err(err) => {
+            scratch.starts_masks = starts_masks;
+            scratch.non_trivia_masks = non_trivia_masks;
+            Err(err)
+        }
+    }
+}
+
 /// Builds a 1-bit/byte [`BitmaskTokenIndex`] for `source`, reusing `scratch`.
 pub fn index_unit_bitmask_reusing<'source>(
     source: &'source str,
@@ -327,33 +469,54 @@ pub(crate) fn scan_split_radix_chunks(
     source: &str,
     mut emit_chunk: impl FnMut(usize, u64),
 ) -> Result<usize, LexError> {
+    let (count, _) = scan_split_radix_chunks_with_non_trivia(source, |chunk_index, mask, _| {
+        emit_chunk(chunk_index, mask);
+    })?;
+    Ok(count)
+}
+
+#[cold]
+pub(crate) fn scan_split_radix_chunks_with_non_trivia(
+    source: &str,
+    mut emit_chunk: impl FnMut(usize, u64, u64),
+) -> Result<(usize, usize), LexError> {
     let bytes = source.as_bytes();
     let mut scanner = ByteScanner::new(source);
     let mut chunk_idx = 0;
     let mut starts = 0;
+    let mut non_trivia = 0;
     let mut count = 0;
+    let mut non_trivia_count = 0;
     while scanner.offset < bytes.len() {
         let start = scanner.offset;
         while chunk_idx < start / 64 {
-            emit_chunk(chunk_idx, starts);
+            emit_chunk(chunk_idx, starts, non_trivia);
             chunk_idx += 1;
             starts = 0;
+            non_trivia = 0;
         }
-        starts |= 1u64 << (start % 64);
+        let bit = 1u64 << (start % 64);
+        starts |= bit;
         count += 1;
         scanner.offset += 1;
-        if bytes[start] == b'"' {
+        let is_trivia = if bytes[start] == b'"' {
             scanner.scan_quoted_validate(start)?;
+            false
         } else {
-            scanner.scan_token(start, bytes[start])?;
+            scanner.scan_token(start, bytes[start])?.is_trivia()
+        };
+        if !is_trivia {
+            non_trivia |= bit;
+            non_trivia_count += 1;
         }
     }
     while chunk_idx < bytes.len().div_ceil(64) {
-        emit_chunk(chunk_idx, starts);
+        emit_chunk(chunk_idx, starts, non_trivia);
         chunk_idx += 1;
         starts = 0;
+        non_trivia = 0;
     }
-    Ok(count)
+    Ok((count, non_trivia_count))
 }
 
 /// Runs the hoisted-register clean and special scanners over 64-byte chunks (AArch64 NEON
@@ -781,6 +944,208 @@ fn fixup_colon_runs(mut col: u64, starts: &mut u64) {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+fn scan_bitmask_and_non_trivia_into_buf_fast(
+    source: &str,
+    starts_masks: &mut Vec<u64>,
+    non_trivia_masks: &mut Vec<u64>,
+) -> Result<Option<(usize, usize)>, LexError> {
+    if source.starts_with('\u{feff}') {
+        return Ok(None);
+    }
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    if len == 0 {
+        return Ok(Some((0, 0)));
+    }
+
+    let full_chunks = len / 64;
+    let mut state = simd::FastScanState::default();
+    let mut pending_end: usize = 0;
+    let x86_tier = simd::resolve_x86_simd_tier();
+
+    while state.chunk_idx < full_chunks {
+        while state.chunk_idx < full_chunks && pending_end >= (state.chunk_idx + 1) * 64 {
+            simd::write_reserved_mask_slot(starts_masks, state.chunk_idx, 0);
+            simd::write_reserved_mask_slot(non_trivia_masks, state.chunk_idx, 0);
+            state.previous_byte_class = 0;
+            state.prev_byte = 0;
+            state.chunk_idx += 1;
+        }
+        if state.chunk_idx >= full_chunks {
+            break;
+        }
+
+        if pending_end <= state.chunk_idx * 64 {
+            let split_radix = simd::scan_run_x86_64_with_non_trivia(
+                x86_tier,
+                source,
+                full_chunks,
+                starts_masks,
+                non_trivia_masks,
+                &mut state,
+            );
+            if split_radix {
+                return Ok(None);
+            }
+            if state.chunk_idx >= full_chunks {
+                break;
+            }
+        }
+
+        let chunk_idx = state.chunk_idx;
+        let chunk_start = chunk_idx * 64;
+        let chunk_end = chunk_start + 64;
+
+        if state.prev_in_string != 0 {
+            let start_scan = if state.prev_escaped != 0 {
+                chunk_start - 1
+            } else {
+                chunk_start
+            };
+            let mut sc = ByteScanner::at(source, start_scan);
+            sc.scan_quoted_validate(state.open_string_start)?;
+            pending_end = sc.offset;
+            state.prev_in_string = 0;
+            state.prev_escaped = 0;
+            state.previous_byte_class = 0;
+            state.prev_byte = 0;
+        } else if state.prev_in_line_comment != 0 {
+            let rest = &bytes[chunk_start..];
+            pending_end = chunk_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+            state.prev_in_line_comment = 0;
+            state.previous_byte_class = 0;
+            state.prev_byte = 0;
+        } else if state.prev_slash != 0 {
+            let prev_pos = chunk_start - 1;
+            let mut sc = ByteScanner::at(source, chunk_start);
+            let _ = sc.scan_token(prev_pos, b'/')?;
+            pending_end = sc.offset;
+            state.prev_slash = 0;
+            state.previous_byte_class = 0;
+            state.prev_byte = 0;
+        }
+
+        if pending_end >= chunk_end {
+            simd::write_reserved_mask_slot(starts_masks, chunk_idx, 0);
+            simd::write_reserved_mask_slot(non_trivia_masks, chunk_idx, 0);
+            state.previous_byte_class = 0;
+            state.prev_byte = 0;
+            state.chunk_idx += 1;
+            continue;
+        }
+
+        let chunk: &[u8; 64] = bytes[chunk_start..chunk_end]
+            .try_into()
+            .expect("aligned 64-byte chunk");
+        let m = simd::classify_chunk64_sol(chunk);
+        let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
+        let previous_identifier_continuation_carry =
+            ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
+        let previous_colon_carry = ((state.previous_byte_class & simd::CLS_COLON) >> 2) as u64;
+        let previous_multibyte_punctuation_carry =
+            ((state.previous_byte_class & simd::CLS_MM) >> 3) as u64;
+
+        let boundary_mm =
+            (previous_multibyte_punctuation_carry & ((m.maybe_multi | m.ident_cont) & 1)) != 0
+                && (is_maybe_multi_non_colon(bytes[chunk_start])
+                    || (bytes[chunk_start - 1] == b'.' && bytes[chunk_start].is_ascii_digit()));
+        let boundary_float = (previous_identifier_continuation_carry & (m.maybe_multi & 1)) != 0
+            && matches!(bytes[chunk_start], b'.' | b'+' | b'-');
+
+        let (
+            starts,
+            non_trivia,
+            next_whitespace_carry,
+            next_identifier_continuation_carry,
+            next_multibyte_punctuation_carry,
+            next_colon_carry,
+        ) = process_masked_chunk_with_non_trivia(
+            source,
+            chunk_start,
+            chunk,
+            m,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_colon_carry,
+            boundary_mm,
+            boundary_float,
+            &mut pending_end,
+        )?;
+        if m.has_digit && has_split_radix_in_chunk(source, chunk_start, starts) {
+            return Ok(None);
+        }
+        simd::write_reserved_mask_slot(starts_masks, chunk_idx, starts);
+        simd::write_reserved_mask_slot(non_trivia_masks, chunk_idx, non_trivia);
+        state.token_count += starts.count_ones() as usize;
+        state.non_trivia_count += non_trivia.count_ones() as usize;
+        if (next_whitespace_carry
+            | next_identifier_continuation_carry
+            | next_multibyte_punctuation_carry
+            | next_colon_carry)
+            != 0
+        {
+            let last_b = bytes[chunk_end - 1];
+            state.prev_byte = last_b;
+            state.previous_byte_class = simd::ascii_class_byte(last_b);
+        } else {
+            state.prev_byte = 0;
+            state.previous_byte_class = 0;
+        }
+        state.chunk_idx += 1;
+    }
+
+    let tail_start = full_chunks * 64;
+    if state.prev_in_string != 0 {
+        let start_scan = if state.prev_escaped != 0 {
+            tail_start - 1
+        } else {
+            tail_start
+        };
+        let mut sc = ByteScanner::at(source, start_scan);
+        sc.scan_quoted_validate(state.open_string_start)?;
+        pending_end = sc.offset;
+        state.previous_byte_class = 0;
+        state.prev_byte = 0;
+    } else if state.prev_in_line_comment != 0 {
+        let rest = &bytes[tail_start..];
+        pending_end = tail_start + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
+        state.previous_byte_class = 0;
+        state.prev_byte = 0;
+    } else if state.prev_slash != 0 {
+        let prev_pos = tail_start - 1;
+        let mut sc = ByteScanner::at(source, tail_start);
+        let _ = sc.scan_token(prev_pos, b'/')?;
+        pending_end = sc.offset;
+        state.previous_byte_class = 0;
+        state.prev_byte = 0;
+    }
+
+    if tail_start < len {
+        let previous_whitespace_carry = (state.previous_byte_class & simd::CLS_WS) as u64;
+        let previous_identifier_continuation_carry =
+            ((state.previous_byte_class & simd::CLS_IDENT) >> 1) as u64;
+        let previous_punctuation_or_colon_carry =
+            (((state.previous_byte_class & simd::CLS_MM) >> 3)
+                | ((state.previous_byte_class & simd::CLS_COLON) >> 2)) as u64;
+        let (starts, non_trivia, _, _, _) = scan_tail_chunk_with_non_trivia(
+            source,
+            tail_start,
+            len,
+            previous_whitespace_carry,
+            previous_identifier_continuation_carry,
+            previous_punctuation_or_colon_carry,
+            &mut pending_end,
+        )?;
+        state.token_count += starts.count_ones() as usize;
+        state.non_trivia_count += non_trivia.count_ones() as usize;
+        simd::write_reserved_mask_slot(starts_masks, full_chunks, starts);
+        simd::write_reserved_mask_slot(non_trivia_masks, full_chunks, non_trivia);
+    }
+
+    Ok(Some((state.token_count, state.non_trivia_count)))
+}
+
 #[cold]
 #[inline(never)]
 fn process_masked_chunk(
@@ -795,6 +1160,35 @@ fn process_masked_chunk(
     boundary_float: bool,
     pending_end: &mut usize,
 ) -> Result<(u64, u64, u64, u64, u64), LexError> {
+    let (starts, _, ws, id, mm, col) = process_masked_chunk_with_non_trivia(
+        source,
+        chunk_start,
+        chunk,
+        m,
+        previous_whitespace_carry,
+        previous_identifier_continuation_carry,
+        previous_colon_carry,
+        boundary_mm,
+        boundary_float,
+        pending_end,
+    )?;
+    Ok((starts, ws, id, mm, col))
+}
+
+#[cold]
+#[inline(never)]
+fn process_masked_chunk_with_non_trivia(
+    source: &str,
+    chunk_start: usize,
+    chunk: &[u8; 64],
+    m: simd::SolChunkMasks,
+    previous_whitespace_carry: u64,
+    previous_identifier_continuation_carry: u64,
+    previous_colon_carry: u64,
+    boundary_mm: bool,
+    boundary_float: bool,
+    pending_end: &mut usize,
+) -> Result<(u64, u64, u64, u64, u64, u64), LexError> {
     let bytes = source.as_bytes();
     let chunk_end = chunk_start + 64;
 
@@ -807,7 +1201,7 @@ fn process_masked_chunk(
         let _ = sc.scan_token(prev_pos, bytes[prev_pos])?;
         if sc.offset >= chunk_end {
             *pending_end = sc.offset;
-            return Ok((0, 0, 0, 0, 0));
+            return Ok((0, 0, 0, 0, 0, 0));
         }
         sc.offset.saturating_sub(chunk_start)
     } else if boundary_float {
@@ -820,7 +1214,7 @@ fn process_masked_chunk(
             sc.scan_number(bytes[tok_start]);
             if sc.offset >= chunk_end {
                 *pending_end = sc.offset;
-                return Ok((0, 0, 0, 0, 0));
+                return Ok((0, 0, 0, 0, 0, 0));
             }
             sc.offset.saturating_sub(chunk_start)
         } else {
@@ -837,6 +1231,7 @@ fn process_masked_chunk(
         (1u64 << resume_bit) - 1
     };
     let mut complex_starts = 0u64;
+    let mut comment_starts = 0u64;
 
     if m.has_complex {
         let mut rem = simd::complex_mask64(chunk) & !mask_out;
@@ -849,6 +1244,7 @@ fn process_masked_chunk(
                     complex_starts |= 1u64 << p;
                     match bytes.get(abs + 1).copied() {
                         Some(b'/') => {
+                            comment_starts |= 1u64 << p;
                             let rest = &bytes[abs + 2..];
                             let end = abs + 2 + crate::find_byte(b'\n', rest).unwrap_or(rest.len());
                             let hi = end.min(chunk_end) - chunk_start;
@@ -860,6 +1256,7 @@ fn process_masked_chunk(
                             rem &= u64::MAX << hi;
                         }
                         Some(b'*') => {
+                            comment_starts |= 1u64 << p;
                             let mut sc = ByteScanner::at(source, abs + 2);
                             sc.scan_block_comment(abs)?;
                             let end = sc.offset;
@@ -989,11 +1386,13 @@ fn process_masked_chunk(
         fixup_floats_in_chunk(source, chunk_start, id, mm, &mut starts, pending_end);
     }
 
+    let non_trivia = starts & !(ws | comment_starts);
     if *pending_end > chunk_end {
-        Ok((starts, 0, 0, 0, 0))
+        Ok((starts, non_trivia, 0, 0, 0, 0))
     } else {
         Ok((
             starts,
+            non_trivia,
             ws >> 63,
             id >> 63,
             (mm & starts) >> 63,
@@ -1184,13 +1583,36 @@ fn scan_tail_chunk(
     previous_multibyte_punctuation_carry: u64,
     pending_end: &mut usize,
 ) -> Result<(u64, u64, u64, u64), LexError> {
+    let (starts, _, ws, id, mm) = scan_tail_chunk_with_non_trivia(
+        source,
+        chunk_start,
+        chunk_end,
+        previous_whitespace_carry,
+        previous_identifier_continuation_carry,
+        previous_multibyte_punctuation_carry,
+        pending_end,
+    )?;
+    Ok((starts, ws, id, mm))
+}
+
+#[cold]
+#[inline(never)]
+fn scan_tail_chunk_with_non_trivia(
+    source: &str,
+    chunk_start: usize,
+    chunk_end: usize,
+    previous_whitespace_carry: u64,
+    previous_identifier_continuation_carry: u64,
+    previous_multibyte_punctuation_carry: u64,
+    pending_end: &mut usize,
+) -> Result<(u64, u64, u64, u64, u64), LexError> {
     let bytes = source.as_bytes();
 
     // Step 1: Determine exact `byte_offset` where the first new token in `[chunk_start..chunk_end)` begins,
     // handling any token that started before `chunk_start` and extends into this chunk.
     let mut byte_offset = if *pending_end > chunk_start {
         if *pending_end >= chunk_end {
-            return Ok((0, 0, 0, 0));
+            return Ok((0, 0, 0, 0, 0));
         }
         *pending_end
     } else if previous_multibyte_punctuation_carry == 1 {
@@ -1199,7 +1621,7 @@ fn scan_tail_chunk(
         let _ = scanner.scan_token(previous_byte_offset, bytes[previous_byte_offset])?;
         if scanner.offset >= chunk_end {
             *pending_end = scanner.offset;
-            return Ok((0, 0, 0, 0));
+            return Ok((0, 0, 0, 0, 0));
         }
         scanner.offset.max(chunk_start)
     } else if previous_whitespace_carry == 1
@@ -1215,7 +1637,7 @@ fn scan_tail_chunk(
             continuation_byte_offset += 1;
         }
         if continuation_byte_offset >= chunk_end {
-            return Ok((0, 1, 0, 0));
+            return Ok((0, 0, 1, 0, 0));
         }
         continuation_byte_offset
     } else if previous_identifier_continuation_carry == 1 {
@@ -1247,7 +1669,7 @@ fn scan_tail_chunk(
                 scanner.scan_number(bytes[token_start_offset]);
                 if scanner.offset >= chunk_end {
                     *pending_end = scanner.offset;
-                    return Ok((0, 0, 0, 0));
+                    return Ok((0, 0, 0, 0, 0));
                 }
                 scanner.offset.max(chunk_start)
             } else if is_identifier_continue(bytes[chunk_start]) {
@@ -1258,7 +1680,7 @@ fn scan_tail_chunk(
                     continuation_byte_offset += 1;
                 }
                 if continuation_byte_offset >= chunk_end {
-                    return Ok((0, 0, 1, 0));
+                    return Ok((0, 0, 0, 1, 0));
                 }
                 continuation_byte_offset
             } else {
@@ -1273,12 +1695,14 @@ fn scan_tail_chunk(
 
     // Step 2: Scan tokens starting in `[byte_offset..chunk_end)` with `ByteScanner`.
     let mut starts = 0u64;
+    let mut non_trivia = 0u64;
     let mut last_token_start_offset = chunk_end;
     let mut last_kind = TokenKind::Whitespace;
     let mut scanner = ByteScanner::at(source, byte_offset);
 
     while byte_offset < chunk_end {
-        starts |= 1u64 << (byte_offset - chunk_start);
+        let bit = 1u64 << (byte_offset - chunk_start);
+        starts |= bit;
         last_token_start_offset = byte_offset;
         let first = bytes[byte_offset];
         scanner.offset = byte_offset + 1;
@@ -1288,12 +1712,15 @@ fn scan_tail_chunk(
         } else {
             scanner.scan_token(byte_offset, first)?
         };
+        if !last_kind.is_trivia() {
+            non_trivia |= bit;
+        }
         byte_offset = scanner.offset;
     }
 
     if byte_offset > chunk_end {
         *pending_end = byte_offset;
-        return Ok((starts, 0, 0, 0));
+        return Ok((starts, non_trivia, 0, 0, 0));
     }
 
     // `byte_offset == chunk_end`: compute carry flags from the last token that ended exactly at `chunk_end`.
@@ -1319,6 +1746,7 @@ fn scan_tail_chunk(
     }
     Ok((
         starts,
+        non_trivia,
         next_whitespace_carry,
         next_identifier_continuation_carry,
         next_multibyte_punctuation_carry,
