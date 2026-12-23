@@ -194,7 +194,6 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/passes/block_order_and_shared_params.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts/conversion_alias_plan.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts/integer_arithmetic_lowering.omg
-160 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/boolean_value_and_conversion/boolean_ieee_and_conversion_lowering.omg
 96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/call_marshaling_and_dispatch/lowering/aggregate_abi_lowering.omg
 136 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/call_marshaling_and_dispatch/lowering/call_lowering.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/control_flow_and_terminators/control_flow_lowering.omg
