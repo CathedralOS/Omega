@@ -488,7 +488,7 @@
 5 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.omg
 7 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
 1 source/subsystems/compiler/psi-to-code/verification/component-description/records.omg
-17 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
+15 source/subsystems/compiler/psi-to-code/verification/component-description/retained_plan/retained_plan.omg
 1 source/subsystems/compiler/psi-to-code/verification/component-description/verification.omg
 2 source/subsystems/compiler/psi-to-code/verification/component-description/wire_format.omg
 10 source/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations/bound_installations.omg
