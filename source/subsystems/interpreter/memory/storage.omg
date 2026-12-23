@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Off-stack, zero-heap execution state for the Terminal Psi (`PSITERM\0`)
 // interpreter. Caller allocates `InterpreterState` in OS virtual memory via
 // `virtual_memory/pages.omg` (`allocate_zeroed`) so execution stays well under
@@ -1054,20 +1055,69 @@ public machine arena_alloc(
     }
 }
 
+machine copy_region_words(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    src_off: u64,
+    remaining: u64
+)
+    requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+    terminates by remaining {
+    transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+        true -> {
+            let word0: u64 = |byte_obs|::load_u64_le(src, src_off);
+            let word1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
+            |byte_obs|::store_u64_le(dst, dst_off, word0);
+            |byte_obs|::store_u64_le(dst, dst_off + 8u64, word1);
+            |byte_obs|::store_u64_le(dst, dst_off + 16u64, word2);
+            |byte_obs|::store_u64_le(dst, dst_off + 24u64, word3);
+            copy_region_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+        },
+        false -> copy_region_tail(dst, dst_off, src, src_off, remaining)
+    }
+
+    machine copy_region_tail(
+        dst: @mutable [u8],
+        dst_off: u64,
+        src: @[u8],
+        src_off: u64,
+        remaining: u64
+    )
+        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        terminates by remaining {
+        transition {
+            remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
+                |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
+                copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+            },
+            remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
+                |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
+                copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+            },
+            remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
+                dst[dst_off] = src[src_off];
+                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine copy_slice_to_out(
     src: @[u8],
     dst: @mutable [u8],
     dst_off: u64,
     idx: u64
 )
-    requires dst_off <= dst.length, src.length <= dst.length - dst_off, idx <= src.length
-    terminates by src.length - idx {
-    transition idx >= src.length {
-        true -> {},
-        false -> {
-            dst[dst_off + idx] = src[idx];
-            copy_slice_to_out(src, dst, dst_off, idx + 1u64)
-        }
+    requires dst_off <= dst.length, src.length <= dst.length - dst_off, idx <= src.length {
+    let dst_pos: u64 = dst_off + idx;
+    let rem: u64 = src.length - idx;
+    transition dst_pos <= dst.length && rem <= dst.length - dst_pos && idx <= src.length && rem <= src.length - idx {
+        true -> copy_region_words(dst, dst_pos, src, idx, rem),
+        false -> {}
     }
 }
 

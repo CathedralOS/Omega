@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Leaf-allocated byte-addressable Psi memory arena with O(dirty) resets,
 // growable caller-owned spill slice (zero hard caps), and live Extent authority.
 // Mirrors Mark 3 M27 (`wiki/drafts/designs/mark3/32_m27_byte_psi_and_full_cli.md` §1).
@@ -354,6 +355,100 @@ public machine psi_mem_store_u16(
     }
 }
 
+machine copy_region_words(
+    dst: @mutable [u8],
+    dst_off: u64,
+    src: @[u8],
+    src_off: u64,
+    remaining: u64
+)
+    requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+    terminates by remaining {
+    transition remaining >= 32u64 && dst.length >= 32u64 && dst_off <= dst.length - 32u64 && src.length >= 32u64 && src_off <= src.length - 32u64 {
+        true -> {
+            let w0: u64 = |byte_obs|::load_u64_le(src, src_off);
+            let w1: u64 = |byte_obs|::load_u64_le(src, src_off + 8u64);
+            let w2: u64 = |byte_obs|::load_u64_le(src, src_off + 16u64);
+            let w3: u64 = |byte_obs|::load_u64_le(src, src_off + 24u64);
+            |byte_obs|::store_u64_le(dst, dst_off, w0);
+            |byte_obs|::store_u64_le(dst, dst_off + 8u64, w1);
+            |byte_obs|::store_u64_le(dst, dst_off + 16u64, w2);
+            |byte_obs|::store_u64_le(dst, dst_off + 24u64, w3);
+            copy_region_words(dst, dst_off + 32u64, src, src_off + 32u64, remaining - 32u64)
+        },
+        false -> copy_region_tail(dst, dst_off, src, src_off, remaining)
+    }
+
+    machine copy_region_tail(
+        dst: @mutable [u8],
+        dst_off: u64,
+        src: @[u8],
+        src_off: u64,
+        remaining: u64
+    )
+        requires dst_off <= dst.length, remaining <= dst.length - dst_off, src_off <= src.length, remaining <= src.length - src_off
+        terminates by remaining {
+        transition {
+            remaining >= 8u64 && dst.length >= 8u64 && dst_off <= dst.length - 8u64 && src.length >= 8u64 && src_off <= src.length - 8u64 -> {
+                |byte_obs|::store_u64_le(dst, dst_off, |byte_obs|::load_u64_le(src, src_off));
+                copy_region_tail(dst, dst_off + 8u64, src, src_off + 8u64, remaining - 8u64)
+            },
+            remaining >= 4u64 && dst.length >= 4u64 && dst_off <= dst.length - 4u64 && src.length >= 4u64 && src_off <= src.length - 4u64 -> {
+                |byte_obs|::store_u32_le(dst, dst_off, |byte_obs|::load_u32_le(src, src_off));
+                copy_region_tail(dst, dst_off + 4u64, src, src_off + 4u64, remaining - 4u64)
+            },
+            remaining > 0u64 && dst_off < dst.length && src_off < src.length -> {
+                dst[dst_off] = src[src_off];
+                copy_region_tail(dst, dst_off + 1u64, src, src_off + 1u64, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine zero_region_words(
+    dst: @mutable [u8],
+    offset: u64,
+    remaining: u64
+)
+    requires offset <= dst.length, remaining <= dst.length - offset
+    terminates by remaining {
+    transition remaining >= 32u64 && dst.length >= 32u64 && offset <= dst.length - 32u64 {
+        true -> {
+            |byte_obs|::store_u64_le(dst, offset, 0u64);
+            |byte_obs|::store_u64_le(dst, offset + 8u64, 0u64);
+            |byte_obs|::store_u64_le(dst, offset + 16u64, 0u64);
+            |byte_obs|::store_u64_le(dst, offset + 24u64, 0u64);
+            zero_region_words(dst, offset + 32u64, remaining - 32u64)
+        },
+        false -> zero_region_tail(dst, offset, remaining)
+    }
+
+    machine zero_region_tail(
+        dst: @mutable [u8],
+        offset: u64,
+        remaining: u64
+    )
+        requires offset <= dst.length, remaining <= dst.length - offset
+        terminates by remaining {
+        transition {
+            remaining >= 8u64 && dst.length >= 8u64 && offset <= dst.length - 8u64 -> {
+                |byte_obs|::store_u64_le(dst, offset, 0u64);
+                zero_region_tail(dst, offset + 8u64, remaining - 8u64)
+            },
+            remaining >= 4u64 && dst.length >= 4u64 && offset <= dst.length - 4u64 -> {
+                |byte_obs|::store_u32_le(dst, offset, 0u32);
+                zero_region_tail(dst, offset + 4u64, remaining - 4u64)
+            },
+            remaining > 0u64 && offset < dst.length -> {
+                dst[offset] = 0u8;
+                zero_region_tail(dst, offset + 1u64, remaining - 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
 public machine psi_mem_load_u32(
     arena: @PsiMemArena,
     spill: @[u8],
@@ -363,13 +458,27 @@ public machine psi_mem_load_u32(
     transition status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> {
-            let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
-            let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
-            let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
-            let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
-            MemLoadResult {
-                status: MEM_OK,
-                value: b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
+            transition {
+                address <= PSI_MEM_INLINE_CAPACITY - 4u64 ->
+                    MemLoadResult {
+                        status: MEM_OK,
+                        value: |byte_obs|::load_u32_le(@arena.inline_slab[..], address) as u64
+                    },
+                address >= PSI_MEM_INLINE_CAPACITY && spill.length >= 4u64 && address - PSI_MEM_INLINE_CAPACITY <= spill.length - 4u64 ->
+                    MemLoadResult {
+                        status: MEM_OK,
+                        value: |byte_obs|::load_u32_le(spill, address - PSI_MEM_INLINE_CAPACITY) as u64
+                    },
+                _ -> {
+                    let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
+                    let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
+                    let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
+                    let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
+                    MemLoadResult {
+                        status: MEM_OK,
+                        value: b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
+                    }
+                }
             }
         }
     }
@@ -385,11 +494,25 @@ public machine psi_mem_store_u32(
     transition status == MEM_OK {
         false -> status,
         true -> {
-            let wide: u64 = value as u64;
-            write_byte_unchecked(arena, spill, address, (wide & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 1u64, ((wide >> 8u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 2u64, ((wide >> 16u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 3u64, ((wide >> 24u64) & 255u64) as u8);
+            match address <= PSI_MEM_INLINE_CAPACITY - 4u64 {
+                true -> {
+                    |byte_obs|::store_u32_le(@mutable arena.inline_slab[..], address, value);
+                },
+                false -> {
+                    match address >= PSI_MEM_INLINE_CAPACITY && spill.length >= 4u64 && address - PSI_MEM_INLINE_CAPACITY <= spill.length - 4u64 {
+                        true -> {
+                            |byte_obs|::store_u32_le(spill, address - PSI_MEM_INLINE_CAPACITY, value);
+                        },
+                        false -> {
+                            let wide: u64 = value as u64;
+                            write_byte_unchecked(arena, spill, address, (wide & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 1u64, ((wide >> 8u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 2u64, ((wide >> 16u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 3u64, ((wide >> 24u64) & 255u64) as u8);
+                        }
+                    };
+                }
+            };
             mark_dirty_end(arena, address +| 4u64);
             MEM_OK
         }
@@ -405,16 +528,29 @@ public machine psi_mem_load_u64(
     transition status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> {
-            let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
-            let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
-            let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
-            let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
-            let b4: u64 = read_byte_unchecked(arena, spill, address +| 4u64) as u64;
-            let b5: u64 = read_byte_unchecked(arena, spill, address +| 5u64) as u64;
-            let b6: u64 = read_byte_unchecked(arena, spill, address +| 6u64) as u64;
-            let b7: u64 = read_byte_unchecked(arena, spill, address +| 7u64) as u64;
-            let combined: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
-            MemLoadResult { status: MEM_OK, value: combined }
+            transition {
+                address <= PSI_MEM_INLINE_CAPACITY - 8u64 -> MemLoadResult {
+                        status: MEM_OK,
+                        value: |byte_obs|::load_u64_le(@arena.inline_slab[..], address)
+                    },
+                address >= PSI_MEM_INLINE_CAPACITY && spill.length >= 8u64 && address - PSI_MEM_INLINE_CAPACITY <= spill.length - 8u64 ->
+                    MemLoadResult {
+                        status: MEM_OK,
+                        value: |byte_obs|::load_u64_le(spill, address - PSI_MEM_INLINE_CAPACITY)
+                    },
+                _ -> {
+                    let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
+                    let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
+                    let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
+                    let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
+                    let b4: u64 = read_byte_unchecked(arena, spill, address +| 4u64) as u64;
+                    let b5: u64 = read_byte_unchecked(arena, spill, address +| 5u64) as u64;
+                    let b6: u64 = read_byte_unchecked(arena, spill, address +| 6u64) as u64;
+                    let b7: u64 = read_byte_unchecked(arena, spill, address +| 7u64) as u64;
+                    let combined: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
+                    MemLoadResult { status: MEM_OK, value: combined }
+                }
+            }
         }
     }
 }
@@ -429,14 +565,28 @@ public machine psi_mem_store_u64(
     transition status == MEM_OK {
         false -> status,
         true -> {
-            write_byte_unchecked(arena, spill, address, (value & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 1u64, ((value >> 8u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 2u64, ((value >> 16u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 3u64, ((value >> 24u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 4u64, ((value >> 32u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 5u64, ((value >> 40u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 6u64, ((value >> 48u64) & 255u64) as u8);
-            write_byte_unchecked(arena, spill, address +| 7u64, ((value >> 56u64) & 255u64) as u8);
+            match address <= PSI_MEM_INLINE_CAPACITY - 8u64 {
+                true -> {
+                    |byte_obs|::store_u64_le(@mutable arena.inline_slab[..], address, value);
+                },
+                false -> {
+                    match address >= PSI_MEM_INLINE_CAPACITY && spill.length >= 8u64 && address - PSI_MEM_INLINE_CAPACITY <= spill.length - 8u64 {
+                        true -> {
+                            |byte_obs|::store_u64_le(spill, address - PSI_MEM_INLINE_CAPACITY, value);
+                        },
+                        false -> {
+                            write_byte_unchecked(arena, spill, address, (value & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 1u64, ((value >> 8u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 2u64, ((value >> 16u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 3u64, ((value >> 24u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 4u64, ((value >> 32u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 5u64, ((value >> 40u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 6u64, ((value >> 48u64) & 255u64) as u8);
+                            write_byte_unchecked(arena, spill, address +| 7u64, ((value >> 56u64) & 255u64) as u8);
+                        }
+                    };
+                }
+            };
             mark_dirty_end(arena, address +| 8u64);
             MEM_OK
         }
@@ -458,28 +608,40 @@ public machine psi_mem_write_slice(
             transition end > arena.used_bytes || end > total_capacity {
                 true -> MEM_ERR_OUT_OF_BOUNDS,
                 false -> {
-                    copy_in(arena, spill, address, bytes, 0u64);
+                    match address < PSI_MEM_INLINE_CAPACITY {
+                        true -> {
+                            let inline_end: u64 = match end <= PSI_MEM_INLINE_CAPACITY {
+                                true -> end,
+                                false -> PSI_MEM_INLINE_CAPACITY
+                            };
+                            let inline_len: u64 = inline_end - address;
+                            match inline_len <= bytes.length {
+                                true -> {
+                                    copy_region_words(@mutable arena.inline_slab[..], address, bytes, 0u64, inline_len);
+                                    let spill_len: u64 = bytes.length - inline_len;
+                                    match spill_len > 0u64 && spill_len <= spill.length {
+                                        true -> {
+                                            copy_region_words(spill, 0u64, bytes, inline_len, spill_len);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            let spill_off: u64 = address - PSI_MEM_INLINE_CAPACITY;
+                            match spill_off <= spill.length && bytes.length <= spill.length - spill_off {
+                                true -> {
+                                    copy_region_words(spill, spill_off, bytes, 0u64, bytes.length);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
                     mark_dirty_end(arena, end);
                     MEM_OK
                 }
-            }
-        }
-    }
-
-    machine copy_in(
-        arena: @mutable PsiMemArena,
-        spill: @mutable [u8],
-        base: u64,
-        bytes: @[u8],
-        index: u64
-    )
-        requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
-            false -> {},
-            true -> {
-                write_byte_unchecked(arena, spill, base +| index, bytes[index]);
-                copy_in(arena, spill, base, bytes, index + 1u64)
             }
         }
     }
@@ -500,27 +662,39 @@ public machine psi_mem_read_slice(
             transition end > arena.used_bytes || end > total_capacity {
                 true -> MEM_ERR_OUT_OF_BOUNDS,
                 false -> {
-                    copy_out(arena, spill, address, destination, 0u64);
+                    match address < PSI_MEM_INLINE_CAPACITY {
+                        true -> {
+                            let inline_end: u64 = match end <= PSI_MEM_INLINE_CAPACITY {
+                                true -> end,
+                                false -> PSI_MEM_INLINE_CAPACITY
+                            };
+                            let inline_len: u64 = inline_end - address;
+                            match inline_len <= destination.length {
+                                true -> {
+                                    copy_region_words(destination, 0u64, @arena.inline_slab[..], address, inline_len);
+                                    let spill_len: u64 = destination.length - inline_len;
+                                    match spill_len > 0u64 && spill_len <= spill.length {
+                                        true -> {
+                                            copy_region_words(destination, inline_len, spill, 0u64, spill_len);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {
+                            let spill_off: u64 = address - PSI_MEM_INLINE_CAPACITY;
+                            match spill_off <= spill.length && destination.length <= spill.length - spill_off {
+                                true -> {
+                                    copy_region_words(destination, 0u64, spill, spill_off, destination.length);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
                     MEM_OK
                 }
-            }
-        }
-    }
-
-    machine copy_out(
-        arena: @PsiMemArena,
-        spill: @[u8],
-        base: u64,
-        destination: @mutable [u8],
-        index: u64
-    )
-        requires index <= destination.length
-        terminates by destination.length - index {
-        transition index < destination.length {
-            false -> {},
-            true -> {
-                destination[index] = read_byte_unchecked(arena, spill, base +| index);
-                copy_out(arena, spill, base, destination, index + 1u64)
             }
         }
     }
@@ -544,8 +718,8 @@ public machine psi_mem_reset(
                 true -> arena.spill_dirty,
                 false -> spill.length
             };
-            zero_inline_prefix(@mutable arena.inline_slab[..], 0u64, inline_limit);
-            zero_slice_prefix(spill, 0u64, spill_limit);
+            zero_region_words(@mutable arena.inline_slab[..], 0u64, inline_limit);
+            zero_region_words(spill, 0u64, spill_limit);
             arena.total_bytes_cleared = arena.total_bytes_cleared +| inline_limit +| spill_limit;
             arena.activated = false;
             arena.used_bytes = 0u64;
@@ -553,38 +727,6 @@ public machine psi_mem_reset(
             arena.inline_dirty = 0u64;
             arena.spill_dirty = 0u64;
             arena.alloc_count = 0u64;
-        }
-    }
-
-    machine zero_inline_prefix(
-        slab: @mutable [u8],
-        index: u64,
-        limit: u64
-    )
-        requires index <= limit && limit <= slab.length
-        terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
-                slab[index] = 0u8;
-                zero_inline_prefix(slab, index + 1u64, limit)
-            }
-        }
-    }
-
-    machine zero_slice_prefix(
-        slice: @mutable [u8],
-        index: u64,
-        limit: u64
-    )
-        requires index <= limit && limit <= slice.length
-        terminates by limit - index {
-        transition index < limit {
-            false -> {},
-            true -> {
-                slice[index] = 0u8;
-                zero_slice_prefix(slice, index + 1u64, limit)
-            }
         }
     }
 }
