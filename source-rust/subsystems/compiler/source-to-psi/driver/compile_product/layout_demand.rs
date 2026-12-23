@@ -199,6 +199,42 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     for selection in prepared_provider_selections {
         visited_symbols.include_reference(selection.trait_symbol_id);
     }
+    let mut scope_provider_index: Vec<(u32, u32)> = Vec::with_capacity(scope_providers.len());
+    for choice in scope_providers {
+        let conformance_raw = choice.provider.symbol.raw();
+        if conformance_raw != 0 {
+            scope_provider_index.push((choice.subject.symbol.raw(), conformance_raw));
+        }
+    }
+    scope_provider_index.sort_unstable_by_key(|&(subject, _)| subject);
+    let mut selection_index: Vec<(u32, u32)> =
+        Vec::with_capacity(prepared_provider_selections.len());
+    for selection in prepared_provider_selections {
+        if !selection.selected || selection.conformance_symbol_id == 0 {
+            continue;
+        }
+        if let Some(target_name) = scope_target
+            && !selection.target_name.is_empty()
+            && selection.target_name != target_name
+        {
+            continue;
+        }
+        selection_index.push((selection.trait_symbol_id, selection.conformance_symbol_id));
+    }
+    selection_index.sort_unstable_by_key(|&(trait_symbol, _)| trait_symbol);
+    let mut layout_storage_symbols_sorted: Vec<u32> = typed
+        .resolved
+        .layout_storage_symbols
+        .iter()
+        .map(|symbol| symbol.raw())
+        .collect();
+    layout_storage_symbols_sorted.sort_unstable();
+    layout_storage_symbols_sorted.dedup();
+    let mut demanded_plain_seen = if layout_storage_symbols_sorted.is_empty() {
+        Vec::new()
+    } else {
+        vec![false; typed.typed.type_pool.rows.len()]
+    };
     let mut symbol_worklist = Vec::new();
     let mut demanded: Vec<DemandedLayoutStorage> = Vec::new();
 
@@ -272,37 +308,34 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
     };
 
     // Resolve active provider conformance symbols for a trait or trait-member symbol in this scope.
+    let collect_sorted_matches = |table: &[(u32, u32)], key: u32, out: &mut Vec<u32>| {
+        let start = table.partition_point(|&(subject, _)| subject < key);
+        for &(subject, conformance_raw) in &table[start..] {
+            if subject != key {
+                break;
+            }
+            if !out.contains(&conformance_raw) {
+                out.push(conformance_raw);
+            }
+        }
+    };
     let provider_conformances_for_symbol = |symbol_raw: u32| -> Vec<u32> {
         let owner_trait_raw = resolve_trait_member(symbol_raw).map(|(owner, _)| owner);
         let mut conformances = Vec::new();
-        for choice in scope_providers {
-            let subject_raw = choice.subject.symbol.raw();
-            if subject_raw == symbol_raw || Some(subject_raw) == owner_trait_raw {
-                let conf_raw = choice.provider.symbol.raw();
-                if conf_raw != 0 && !conformances.contains(&conf_raw) {
-                    conformances.push(conf_raw);
-                }
+        if !scope_provider_index.is_empty() {
+            collect_sorted_matches(&scope_provider_index, symbol_raw, &mut conformances);
+            if let Some(owner_raw) = owner_trait_raw
+                && owner_raw != symbol_raw
+            {
+                collect_sorted_matches(&scope_provider_index, owner_raw, &mut conformances);
             }
         }
-        if conformances.is_empty() {
-            for selection in prepared_provider_selections {
-                if !selection.selected {
-                    continue;
-                }
-                if let Some(target_name) = scope_target
-                    && !selection.target_name.is_empty()
-                    && selection.target_name != target_name
-                {
-                    continue;
-                }
-                if selection.trait_symbol_id == symbol_raw
-                    || Some(selection.trait_symbol_id) == owner_trait_raw
-                {
-                    let conf_raw = selection.conformance_symbol_id;
-                    if conf_raw != 0 && !conformances.contains(&conf_raw) {
-                        conformances.push(conf_raw);
-                    }
-                }
+        if conformances.is_empty() && !selection_index.is_empty() {
+            collect_sorted_matches(&selection_index, symbol_raw, &mut conformances);
+            if let Some(owner_raw) = owner_trait_raw
+                && owner_raw != symbol_raw
+            {
+                collect_sorted_matches(&selection_index, owner_raw, &mut conformances);
             }
         }
         conformances
@@ -1153,18 +1186,27 @@ pub(super) fn collect_demanded_layout_storage_types_for_scope(
                 }
             }
             TypeKind::GenericInstance => {
-                if typed
-                    .resolved
-                    .layout_storage_symbols
-                    .iter()
-                    .any(|sym| sym.raw() == row.data_first)
+                if layout_storage_symbols_sorted
+                    .binary_search(&row.data_first)
+                    .is_ok()
                 {
-                    let item = DemandedLayoutStorage {
-                        layout_type_id: type_id,
-                        policy_const_overrides: Vec::new(),
-                    };
-                    if !demanded.contains(&item) {
-                        demanded.push(item);
+                    let type_index = type_id.raw().saturating_sub(1) as usize;
+                    if type_index < demanded_plain_seen.len() {
+                        if !demanded_plain_seen[type_index] {
+                            demanded_plain_seen[type_index] = true;
+                            demanded.push(DemandedLayoutStorage {
+                                layout_type_id: type_id,
+                                policy_const_overrides: Vec::new(),
+                            });
+                        }
+                    } else {
+                        let item = DemandedLayoutStorage {
+                            layout_type_id: type_id,
+                            policy_const_overrides: Vec::new(),
+                        };
+                        if !demanded.contains(&item) {
+                            demanded.push(item);
+                        }
                     }
                 }
                 for &arg in typed
