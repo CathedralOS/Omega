@@ -35,6 +35,91 @@ machine require_true(
     }
 }
 
+machine test_get_node(
+    arena: @|se|::ExprArena,
+    id: u64
+) -> |se|::ExprNode {
+    |se|::get_node_slice(@arena.nodes[..], arena.count, id)
+}
+
+machine test_const(
+    arena: @mutable |se|::ExprArena,
+    value: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_constant_slice(@mutable arena.nodes[..], @mutable cnt, value);
+    arena.count = cnt;
+    res
+}
+
+machine test_param(
+    arena: @mutable |se|::ExprArena,
+    place_id: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_parameter_slice(@mutable arena.nodes[..], @mutable cnt, place_id);
+    arena.count = cnt;
+    res
+}
+
+machine test_root(
+    arena: @mutable |se|::ExprArena,
+    boundary_kind: u64,
+    provenance_instr: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_root_boundary_slice(@mutable arena.nodes[..], @mutable cnt, boundary_kind, provenance_instr);
+    arena.count = cnt;
+    res
+}
+
+machine test_load(
+    arena: @mutable |se|::ExprArena,
+    address_id: u64,
+    bytes: u64,
+    provenance_instr: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_load_slice(@mutable arena.nodes[..], @mutable cnt, address_id, bytes, provenance_instr);
+    arena.count = cnt;
+    res
+}
+
+machine test_bin(
+    arena: @mutable |se|::ExprArena,
+    op: u64,
+    left_id: u64,
+    right_id: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_binary_slice(@mutable arena.nodes[..], @mutable cnt, op, left_id, right_id);
+    arena.count = cnt;
+    res
+}
+
+machine test_offset(
+    arena: @mutable |se|::ExprArena,
+    base_id: u64,
+    offset: u64
+) -> |se|::ExprRef {
+    mutable cnt: u64 = arena.count;
+    let res: |se|::ExprRef = |se|::expr_offset_slice(@mutable arena.nodes[..], @mutable cnt, base_id, offset);
+    arena.count = cnt;
+    res
+}
+
+machine test_eq(
+    arena: @|se|::ExprArena,
+    a_id: u64,
+    b_id: u64,
+    depth: u64
+) -> bool8 {
+    mutable stack_a: [u64; 17];
+    mutable stack_b: [u64; 17];
+    mutable stack_d: [u64; 17];
+    |se|::expr_eq_slice(@arena.nodes[..], arena.count, a_id, b_id, depth, 131071u64, @mutable stack_a[..], @mutable stack_b[..], @mutable stack_d[..])
+}
+
 public machine test_expression_folding_canonicalization_and_identities()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
@@ -42,37 +127,37 @@ public machine test_expression_folding_canonicalization_and_identities()
     mutable arena: |se|::ExprArena;
 
     // Constant folding: 10 + 32 = 42.
-    let c10: |se|::ExprRef = |se|::expr_constant(@mutable arena, 10);
-    let c32: |se|::ExprRef = |se|::expr_constant(@mutable arena, 32);
-    let sum: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_ADD, c10.node_id, c32.node_id);
+    let c10: |se|::ExprRef = test_const(@mutable arena, 10);
+    let c32: |se|::ExprRef = test_const(@mutable arena, 32);
+    let sum: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_ADD, c10.node_id, c32.node_id);
     require_true(sum.status == |se|::EXPR_OK);
-    let sum_node: |se|::ExprNode = |se|::get_node(@arena, sum.node_id);
+    let sum_node: |se|::ExprNode = test_get_node(@arena, sum.node_id);
     require_true(sum_node.kind == |se|::WORD_CONSTANT);
     require_true(sum_node.imm_or_id == 42);
 
     // Commutative canonicalization & associative folding: (8 + param(1)) + 16 == param(1) + 24.
-    let p1: |se|::ExprRef = |se|::expr_parameter(@mutable arena, 1);
-    let c8: |se|::ExprRef = |se|::expr_constant(@mutable arena, 8);
-    let lhs: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_ADD, c8.node_id, p1.node_id);
-    let full: |se|::ExprRef = |se|::expr_offset(@mutable arena, lhs.node_id, 16);
-    let direct: |se|::ExprRef = |se|::expr_offset(@mutable arena, p1.node_id, 24);
+    let p1: |se|::ExprRef = test_param(@mutable arena, 1);
+    let c8: |se|::ExprRef = test_const(@mutable arena, 8);
+    let lhs: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_ADD, c8.node_id, p1.node_id);
+    let full: |se|::ExprRef = test_offset(@mutable arena, lhs.node_id, 16);
+    let direct: |se|::ExprRef = test_offset(@mutable arena, p1.node_id, 24);
     require_true(full.status == |se|::EXPR_OK && direct.status == |se|::EXPR_OK);
-    require_true(|se|::expr_eq(@arena, full.node_id, direct.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(test_eq(@arena, full.node_id, direct.node_id, |se|::MAX_EQ_DEPTH));
 
     // Identity elimination: param(1) + 0 returns param(1) directly, param(1) * 1 returns param(1), param(1) & U64_MAX returns param(1).
-    let c0: |se|::ExprRef = |se|::expr_constant(@mutable arena, 0);
-    let c1: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1);
-    let cmax: |se|::ExprRef = |se|::expr_constant(@mutable arena, |se|::U64_MAX_VAL);
-    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_ADD, p1.node_id, c0.node_id).node_id == p1.node_id);
-    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_MUL, p1.node_id, c1.node_id).node_id == p1.node_id);
-    require_true(|se|::expr_binary(@mutable arena, |se|::BIN_AND, p1.node_id, cmax.node_id).node_id == p1.node_id);
+    let c0: |se|::ExprRef = test_const(@mutable arena, 0);
+    let c1: |se|::ExprRef = test_const(@mutable arena, 1);
+    let cmax: |se|::ExprRef = test_const(@mutable arena, |se|::U64_MAX_VAL);
+    require_true(test_bin(@mutable arena, |se|::BIN_ADD, p1.node_id, c0.node_id).node_id == p1.node_id);
+    require_true(test_bin(@mutable arena, |se|::BIN_MUL, p1.node_id, c1.node_id).node_id == p1.node_id);
+    require_true(test_bin(@mutable arena, |se|::BIN_AND, p1.node_id, cmax.node_id).node_id == p1.node_id);
 
     // Multiply by power-of-two (8) rewrites to left shift by 3.
-    let shl_mul: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_MUL, p1.node_id, c8.node_id);
+    let shl_mul: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, p1.node_id, c8.node_id);
     require_true(shl_mul.status == |se|::EXPR_OK);
-    let snode: |se|::ExprNode = |se|::get_node(@arena, shl_mul.node_id);
+    let snode: |se|::ExprNode = test_get_node(@arena, shl_mul.node_id);
     require_true(snode.kind == |se|::WORD_BINARY && snode.op == |se|::BIN_LEFT);
-    let shift_rhs: |se|::ExprNode = |se|::get_node(@arena, snode.right);
+    let shift_rhs: |se|::ExprNode = test_get_node(@arena, snode.right);
     require_true(shift_rhs.kind == |se|::WORD_CONSTANT && shift_rhs.imm_or_id == 3);
 }
 
@@ -83,68 +168,67 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     mutable arena: |se|::ExprArena;
 
     // Two RootBoundary nodes with different instruction provenance compare equal.
-    let r1: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 100);
-    let r2: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 200);
-    let r3: |se|::ExprRef = |se|::expr_root_boundary(@mutable arena, |se|::ROOT_RETAINED_START, 100);
-    require_true(|se|::expr_eq(@arena, r1.node_id, r2.node_id, |se|::MAX_EQ_DEPTH));
-    require_true(!|se|::expr_eq(@arena, r1.node_id, r3.node_id, |se|::MAX_EQ_DEPTH));
+    let r1: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 100);
+    let r2: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_ACTIVATION_BASE, 200);
+    let r3: |se|::ExprRef = test_root(@mutable arena, |se|::ROOT_RETAINED_START, 100);
+    require_true(test_eq(@arena, r1.node_id, r2.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@arena, r1.node_id, r3.node_id, |se|::MAX_EQ_DEPTH));
 
     // Loads with same address & width but different instruction provenance compare equal; width mismatch compares false.
-    let l1: |se|::ExprRef = |se|::expr_load(@mutable arena, r1.node_id, 8, 501);
-    let l2: |se|::ExprRef = |se|::expr_load(@mutable arena, r2.node_id, 8, 502);
-    let l3: |se|::ExprRef = |se|::expr_load(@mutable arena, r2.node_id, 4, 502);
-    require_true(|se|::expr_eq(@arena, l1.node_id, l2.node_id, |se|::MAX_EQ_DEPTH));
-    require_true(!|se|::expr_eq(@arena, l1.node_id, l3.node_id, |se|::MAX_EQ_DEPTH));
+    let l1: |se|::ExprRef = test_load(@mutable arena, r1.node_id, 8, 501);
+    let l2: |se|::ExprRef = test_load(@mutable arena, r2.node_id, 8, 502);
+    let l3: |se|::ExprRef = test_load(@mutable arena, r2.node_id, 4, 502);
+    require_true(test_eq(@arena, l1.node_id, l2.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@arena, l1.node_id, l3.node_id, |se|::MAX_EQ_DEPTH));
 
     // Unique operand lookup rejects missing or duplicate operand index.
     mutable ops: [|se|::InstrOperand; 8];
     ops[0] = |se|::InstrOperand { operand_index: 0, virtual_register: 11 };
     ops[1] = |se|::InstrOperand { operand_index: 1, virtual_register: 22 };
-    let ok: |se|::OperandLookup = |se|::lookup_unique_operand(@ops[..], 2, 1);
+    let ok: |se|::OperandLookup = |se|::lookup_unique_operand_slice(@ops[0u64..2u64], 1);
     require_true(ok.status == |se|::EXPR_OK && ok.virtual_register == 22);
-    require_true(|se|::lookup_unique_operand(@ops[..], 2, 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    require_true(|se|::lookup_unique_operand_slice(@ops[0u64..2u64], 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
     ops[2] = |se|::InstrOperand { operand_index: 1, virtual_register: 33 };
-    require_true(|se|::lookup_unique_operand(@ops[..], 3, 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
-    require_true(|se|::lookup_unique_operand(@ops[..], 9, 0).status == |se|::ERR_CAPACITY);
+    require_true(|se|::lookup_unique_operand_slice(@ops[0u64..3u64], 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
 
     // Invalid binary op and root boundary kinds fail closed.
-    let c1: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1);
-    let c2: |se|::ExprRef = |se|::expr_constant(@mutable arena, 2);
-    require_true(|se|::expr_binary(@mutable arena, 0, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
-    require_true(|se|::expr_binary(@mutable arena, 99, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
-    require_true(|se|::expr_root_boundary(@mutable arena, 0, 1).status == |se|::ERR_INVALID_BOUNDARY);
-    require_true(|se|::expr_root_boundary(@mutable arena, 3, 1).status == |se|::ERR_INVALID_BOUNDARY);
+    let c1: |se|::ExprRef = test_const(@mutable arena, 1);
+    let c2: |se|::ExprRef = test_const(@mutable arena, 2);
+    require_true(test_bin(@mutable arena, 0, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
+    require_true(test_bin(@mutable arena, 99, c1.node_id, c2.node_id).status == |se|::ERR_INVALID_OP);
+    require_true(test_root(@mutable arena, 0, 1).status == |se|::ERR_INVALID_BOUNDARY);
+    require_true(test_root(@mutable arena, 3, 1).status == |se|::ERR_INVALID_BOUNDARY);
 
-    // Corrupted unknown node kind in arena must not compare equal in expr_eq.
+    // Corrupted unknown node kind in arena must not compare equal in expr_eq_slice.
     mutable bad_arena: |se|::ExprArena;
     bad_arena.count = 2;
     bad_arena.nodes[0].kind = 99;
     bad_arena.nodes[0].imm_or_id = 7;
     bad_arena.nodes[1].kind = 99;
     bad_arena.nodes[1].imm_or_id = 7;
-    require_true(!|se|::expr_eq(@bad_arena, 0, 1, |se|::MAX_EQ_DEPTH));
-    require_true(!|se|::expr_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@bad_arena, 0, 1, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
 
-    // Over-capacity arena.count fails closed on expr_eq, expr_binary, expr_load, expr_offset.
+    // Over-capacity arena.count fails closed on expr_eq_slice, expr_binary_slice, expr_load_slice, expr_offset_slice.
     bad_arena.count = 33;
-    require_true(!|se|::expr_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
-    require_true(|se|::expr_binary(@mutable bad_arena, |se|::BIN_ADD, 0, 1).status == |se|::ERR_CAPACITY);
-    require_true(|se|::expr_load(@mutable bad_arena, 0, 8, 1).status == |se|::ERR_CAPACITY);
-    require_true(|se|::expr_offset(@mutable bad_arena, 0, 4).status == |se|::ERR_CAPACITY);
+    require_true(!test_eq(@bad_arena, 0, 0, |se|::MAX_EQ_DEPTH));
+    require_true(test_bin(@mutable bad_arena, |se|::BIN_ADD, 0, 1).status == |se|::ERR_CAPACITY);
+    require_true(test_load(@mutable bad_arena, 0, 8, 1).status == |se|::ERR_CAPACITY);
+    require_true(test_offset(@mutable bad_arena, 0, 4).status == |se|::ERR_CAPACITY);
 
-    // Partial arena mutation rollback: when only 1 slot remains, power-of-two mul and expr_offset
+    // Partial arena mutation rollback: when only 1 slot remains, power-of-two mul and expr_offset_slice
     // must fail with ERR_ARENA_FULL without leaving an orphan constant node behind.
     mutable full_arena: |se|::ExprArena;
-    let fp: |se|::ExprRef = |se|::expr_parameter(@mutable full_arena, 1);
-    let f8: |se|::ExprRef = |se|::expr_constant(@mutable full_arena, 8);
+    let fp: |se|::ExprRef = test_param(@mutable full_arena, 1);
+    let f8: |se|::ExprRef = test_const(@mutable full_arena, 8);
     full_arena.count = |se|::MAX_NODES - 1;
-    let r_mul: |se|::ExprRef = |se|::expr_binary(@mutable full_arena, |se|::BIN_MUL, fp.node_id, f8.node_id);
+    let r_mul: |se|::ExprRef = test_bin(@mutable full_arena, |se|::BIN_MUL, fp.node_id, f8.node_id);
     require_true(r_mul.status == |se|::ERR_ARENA_FULL && full_arena.count == |se|::MAX_NODES - 1);
-    let r_off: |se|::ExprRef = |se|::expr_offset(@mutable full_arena, fp.node_id, 16);
+    let r_off: |se|::ExprRef = test_offset(@mutable full_arena, fp.node_id, 16);
     require_true(r_off.status == |se|::ERR_ARENA_FULL && full_arena.count == |se|::MAX_NODES - 1);
-    // Invalid base_id on expr_offset must not leak a constant node either.
+    // Invalid base_id on expr_offset_slice must not leak a constant node either.
     let before_invalid: u64 = arena.count;
-    require_true(|se|::expr_offset(@mutable arena, 999, 16).status == |se|::ERR_INVALID_NODE);
+    require_true(test_offset(@mutable arena, 999, 16).status == |se|::ERR_INVALID_NODE);
     require_true(arena.count == before_invalid);
 }
 
@@ -298,12 +382,12 @@ machine verify_pow2_mul_shifts_loop(
         false -> {},
         true -> {
             mutable arena: |se|::ExprArena;
-            let p0: |se|::ExprRef = |se|::expr_parameter(@mutable arena, 0u64);
-            let k: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1u64 << shift);
-            let mul_ref: |se|::ExprRef = |se|::expr_binary(@mutable arena, |se|::BIN_MUL, p0.node_id, k.node_id);
+            let p0: |se|::ExprRef = test_param(@mutable arena, 0u64);
+            let k: |se|::ExprRef = test_const(@mutable arena, 1u64 << shift);
+            let mul_ref: |se|::ExprRef = test_bin(@mutable arena, |se|::BIN_MUL, p0.node_id, k.node_id);
             require_true(mul_ref.status == |se|::EXPR_OK);
-            let node: |se|::ExprNode = |se|::get_node(@arena, mul_ref.node_id);
-            let shift_node: |se|::ExprNode = |se|::get_node(@arena, node.right);
+            let node: |se|::ExprNode = test_get_node(@arena, mul_ref.node_id);
+            let shift_node: |se|::ExprNode = test_get_node(@arena, node.right);
             require_true(node.kind == |se|::WORD_BINARY && node.op == |se|::BIN_LEFT && shift_node.kind == |se|::WORD_CONSTANT && shift_node.imm_or_id == shift);
             verify_pow2_mul_shifts_loop(shift + 1u64)
         }
@@ -328,7 +412,7 @@ machine build_binary_right_spine(
     transition remaining == 0u64 {
         true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
         _ -> {
-            let next: |se|::ExprRef = |se|::expr_binary(arena, |se|::BIN_XOR, leaf_id, cur_id);
+            let next: |se|::ExprRef = test_bin(arena, |se|::BIN_XOR, leaf_id, cur_id);
             match next.status != |se|::EXPR_OK {
                 true -> next,
                 _ -> build_binary_right_spine(arena, leaf_id, next.node_id, remaining - 1u64)
@@ -343,87 +427,87 @@ public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
     reaches none {
     // 1. Depth-16 right-leaning binary tree requires worklist stack height 17 (`MAX_EQ_DEPTH + 1`).
     mutable depth_arena: |se|::ExprArena;
-    let p0: |se|::ExprRef = |se|::expr_parameter(@mutable depth_arena, 0u64);
-    let p1: |se|::ExprRef = |se|::expr_parameter(@mutable depth_arena, 1u64);
+    let p0: |se|::ExprRef = test_param(@mutable depth_arena, 0u64);
+    let p1: |se|::ExprRef = test_param(@mutable depth_arena, 1u64);
     require_true(p0.status == |se|::EXPR_OK && p1.status == |se|::EXPR_OK);
     let deep_a: |se|::ExprRef = build_binary_right_spine(@mutable depth_arena, p0.node_id, p0.node_id, 16u64);
     require_true(deep_a.status == |se|::EXPR_OK);
-    require_true(|se|::expr_eq(@depth_arena, deep_a.node_id, deep_a.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, |se|::MAX_EQ_DEPTH));
     // Negative twin: depth budget 15 cannot traverse a depth-16 binary spine.
-    require_true(!|se|::expr_eq(@depth_arena, deep_a.node_id, deep_a.node_id, 15u64));
+    require_true(!test_eq(@depth_arena, deep_a.node_id, deep_a.node_id, 15u64));
     // Mismatched deepest leaf at depth 16 compares false.
     mutable diff_arena: |se|::ExprArena;
-    let d0: |se|::ExprRef = |se|::expr_parameter(@mutable diff_arena, 0u64);
-    let d1: |se|::ExprRef = |se|::expr_parameter(@mutable diff_arena, 1u64);
+    let d0: |se|::ExprRef = test_param(@mutable diff_arena, 0u64);
+    let d1: |se|::ExprRef = test_param(@mutable diff_arena, 1u64);
     let spine_a: |se|::ExprRef = build_binary_right_spine(@mutable diff_arena, d0.node_id, d0.node_id, 15u64);
     let spine_b: |se|::ExprRef = build_binary_right_spine(@mutable diff_arena, d0.node_id, d1.node_id, 15u64);
     require_true(spine_a.status == |se|::EXPR_OK && spine_b.status == |se|::EXPR_OK);
-    require_true(!|se|::expr_eq(@diff_arena, spine_a.node_id, spine_b.node_id, |se|::MAX_EQ_DEPTH));
+    require_true(!test_eq(@diff_arena, spine_a.node_id, spine_b.node_id, |se|::MAX_EQ_DEPTH));
 
     // 2. Full 64-bit modular constant folding matches Rust `expressions.rs`.
     mutable fold_arena: |se|::ExprArena;
-    let hi_addr: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 4294967296u64); // 0x1_0000_0000
-    let c16: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 16u64);
-    let c0: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 0u64);
-    let c1: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 1u64);
-    let c3: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 3u64);
-    let c40: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 40u64);
-    let c64: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 64u64);
-    let c66: |se|::ExprRef = |se|::expr_constant(@mutable fold_arena, 66u64);
+    let hi_addr: |se|::ExprRef = test_const(@mutable fold_arena, 4294967296u64); // 0x1_0000_0000
+    let c16: |se|::ExprRef = test_const(@mutable fold_arena, 16u64);
+    let c0: |se|::ExprRef = test_const(@mutable fold_arena, 0u64);
+    let c1: |se|::ExprRef = test_const(@mutable fold_arena, 1u64);
+    let c3: |se|::ExprRef = test_const(@mutable fold_arena, 3u64);
+    let c40: |se|::ExprRef = test_const(@mutable fold_arena, 40u64);
+    let c64: |se|::ExprRef = test_const(@mutable fold_arena, 64u64);
+    let c66: |se|::ExprRef = test_const(@mutable fold_arena, 66u64);
 
-    let add_hi: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_ADD, hi_addr.node_id, c16.node_id);
-    require_true(add_hi.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, add_hi.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let add_hi: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_ADD, hi_addr.node_id, c16.node_id);
+    require_true(add_hi.status == |se|::EXPR_OK && test_get_node(@fold_arena, add_hi.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         add_hi.node_id
     ).imm_or_id == 4294967312u64);
 
-    let sub_wrap: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_SUB, c0.node_id, c1.node_id);
-    require_true(sub_wrap.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, sub_wrap.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let sub_wrap: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_SUB, c0.node_id, c1.node_id);
+    require_true(sub_wrap.status == |se|::EXPR_OK && test_get_node(@fold_arena, sub_wrap.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         sub_wrap.node_id
     ).imm_or_id == |se|::U64_MAX_VAL);
 
-    let mul_hi: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_MUL, hi_addr.node_id, c3.node_id);
-    require_true(mul_hi.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, mul_hi.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let mul_hi: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_MUL, hi_addr.node_id, c3.node_id);
+    require_true(mul_hi.status == |se|::EXPR_OK && test_get_node(@fold_arena, mul_hi.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         mul_hi.node_id
     ).imm_or_id == 12884901888u64);
 
-    let shl_40: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c40.node_id);
-    require_true(shl_40.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shl_40.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let shl_40: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c40.node_id);
+    require_true(shl_40.status == |se|::EXPR_OK && test_get_node(@fold_arena, shl_40.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         shl_40.node_id
     ).imm_or_id == 1099511627776u64);
 
-    let shl_64: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c64.node_id);
-    require_true(shl_64.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shl_64.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let shl_64: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_LEFT, c1.node_id, c64.node_id);
+    require_true(shl_64.status == |se|::EXPR_OK && test_get_node(@fold_arena, shl_64.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         shl_64.node_id
     ).imm_or_id == 1u64);
 
-    let shr_66: |se|::ExprRef = |se|::expr_binary(@mutable fold_arena, |se|::BIN_RIGHT, c16.node_id, c66.node_id);
-    require_true(shr_66.status == |se|::EXPR_OK && |se|::get_node(@fold_arena, shr_66.node_id).kind == |se|::WORD_CONSTANT && |se|::get_node(
+    let shr_66: |se|::ExprRef = test_bin(@mutable fold_arena, |se|::BIN_RIGHT, c16.node_id, c66.node_id);
+    require_true(shr_66.status == |se|::EXPR_OK && test_get_node(@fold_arena, shr_66.node_id).kind == |se|::WORD_CONSTANT && test_get_node(
         @fold_arena,
         shr_66.node_id
     ).imm_or_id == 4u64);
 
-    // 3. Zero-leak `expr_offset` on zero offset, constant base, and modularly cancelling associative add.
+    // 3. Zero-leak `expr_offset_slice` on zero offset, constant base, and modularly cancelling associative add.
     mutable tight_arena: |se|::ExprArena;
-    let base_p: |se|::ExprRef = |se|::expr_parameter(@mutable tight_arena, 9u64);
-    let base_c: |se|::ExprRef = |se|::expr_constant(@mutable tight_arena, 100u64);
+    let base_p: |se|::ExprRef = test_param(@mutable tight_arena, 9u64);
+    let base_c: |se|::ExprRef = test_const(@mutable tight_arena, 100u64);
     let neg16: u64 = 0u64 -% 16u64;
-    let p_minus_16: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_p.node_id, neg16);
+    let p_minus_16: |se|::ExprRef = test_offset(@mutable tight_arena, base_p.node_id, neg16);
     require_true(p_minus_16.status == |se|::EXPR_OK);
 
     // Fill arena completely (`count == MAX_NODES`): zero-offset and cancelling `+ 16` must still succeed with 0 allocations.
     tight_arena.count = |se|::MAX_NODES;
-    let zero_off: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_p.node_id, 0u64);
+    let zero_off: |se|::ExprRef = test_offset(@mutable tight_arena, base_p.node_id, 0u64);
     require_true(zero_off.status == |se|::EXPR_OK && zero_off.node_id == base_p.node_id && tight_arena.count == |se|::MAX_NODES);
-    let cancelled: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, p_minus_16.node_id, 16u64);
+    let cancelled: |se|::ExprRef = test_offset(@mutable tight_arena, p_minus_16.node_id, 16u64);
     require_true(cancelled.status == |se|::EXPR_OK && cancelled.node_id == base_p.node_id && tight_arena.count == |se|::MAX_NODES);
 
     // With 1 slot left (`count == MAX_NODES - 1`), offsetting a constant folds directly into 1 node.
     tight_arena.count = |se|::MAX_NODES - 1u64;
-    let const_off: |se|::ExprRef = |se|::expr_offset(@mutable tight_arena, base_c.node_id, 25u64);
-    require_true(const_off.status == |se|::EXPR_OK && tight_arena.count == |se|::MAX_NODES && |se|::get_node(@tight_arena, const_off.node_id).imm_or_id == 125u64);
+    let const_off: |se|::ExprRef = test_offset(@mutable tight_arena, base_c.node_id, 25u64);
+    require_true(const_off.status == |se|::EXPR_OK && tight_arena.count == |se|::MAX_NODES && test_get_node(@tight_arena, const_off.node_id).imm_or_id == 125u64);
 }

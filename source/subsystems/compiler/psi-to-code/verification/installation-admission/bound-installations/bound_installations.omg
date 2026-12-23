@@ -78,7 +78,6 @@ public data StackRequirementKey [copy] {
 // 8, 10, 11, 12, 13, 14, 17, 21, 29, 30.
 const X86_ERROR_CODE_VECTOR_MASK: u32 = 1612872960u32;
 const INSERTION_SORT_LIMIT: u64 = 16u64;
-const INLINE_MERGE_SCRATCH_CAP: u64 = 64u64;
 
 // Mirrors `x86_vector_has_error_code`: whether x86-64 hardware delivery pushes an error code.
 public machine x86_vector_has_error_code(
@@ -426,50 +425,6 @@ public machine collect_installation_entries_sorted_into(
                                         true -> COLLECT_ENTRIES_OVERFLOW,
                                         _ -> {
                                             stable_merge_sort_entries(out, scratch, res.count);
-                                            res.count
-                                        }
-                                    }
-                            }
-                    }
-            }
-        }
-    }
-}
-
-// Mirrors `BoundInstallations::installation_entries`: collects matching entries sorted by `application`
-// (preserving original order for equal application indices, skipping sort when already sorted).
-// Uses O(n log n) stable merge sort up to 64 unsorted entries without caller scratch.
-// Returns `COLLECT_ENTRIES_OVERFLOW` if `out` cannot hold all matching entries.
-public machine collect_installation_entries_sorted(
-    entries: @[BoundInterruptEntry],
-    machine_id: u64,
-    operation_id: u64,
-    out: @mutable [BoundInterruptEntry]
-) -> u64 {
-    match out.length >= COLLECT_ENTRIES_OVERFLOW {
-        true -> COLLECT_ENTRIES_OVERFLOW,
-        false -> {
-            let res: GatherEntriesResult = gather_matching_entries(entries, machine_id, operation_id, out, 0u64, 0u64, 0u32, true);
-            match res.overflow || res.count > out.length {
-                true -> COLLECT_ENTRIES_OVERFLOW,
-                false ->
-                    match res.already_sorted || res.count <= 1u64 {
-                        true -> res.count,
-                        _ ->
-                            match res.count <= INSERTION_SORT_LIMIT {
-                                true -> {
-                                    insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
-                                    res.count
-                                },
-                                _ ->
-                                    match res.count <= INLINE_MERGE_SCRATCH_CAP {
-                                        true -> {
-                                            mutable local_scratch: [BoundInterruptEntry; 64];
-                                            stable_merge_sort_entries(out, @mutable local_scratch[..], res.count);
-                                            res.count
-                                        },
-                                        _ -> {
-                                            insertion_sort_entries_by_app(@mutable out[0u64..res.count], 1u64);
                                             res.count
                                         }
                                     }
