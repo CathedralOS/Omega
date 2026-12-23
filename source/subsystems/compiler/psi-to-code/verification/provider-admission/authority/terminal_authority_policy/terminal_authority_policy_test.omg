@@ -194,10 +194,15 @@ public machine test_explicit_rows_validation_sorting_and_merge()
     require_true(|tap|::with_reviewed_operations(@pol, @reviewed[..], 17).status == |tap|::ERR_ROW_CAPACITY_EXCEEDED);
 
     // Unassigned intrinsic family hole 5 is excluded and unclassified.
-    require_true(!|tap|::is_committed_policy_mechanism(5));
     mutable hole_mech: |tap|::MechanismIdentity;
     hole_mech.kind = |tap|::MECH_COMPILER_INTRINSIC;
     hole_mech.intrinsic_family = 5;
+    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
+    // A valid parameterized signature cannot admit a stray operation code.
+    hole_mech.intrinsic_family = |tap|::INTRINSIC_PARAM_INT_CMP;
+    hole_mech.signature_valid = 1u64;
+    require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::POLICY_OK);
+    hole_mech.intrinsic_opcode = 1u64;
     require_true(|tap|::classify_mechanism(@pol, hole_mech).status == |tap|::ERR_UNCLASSIFIED);
 
     // Non-0/1 flag values refused in explicit rows.
