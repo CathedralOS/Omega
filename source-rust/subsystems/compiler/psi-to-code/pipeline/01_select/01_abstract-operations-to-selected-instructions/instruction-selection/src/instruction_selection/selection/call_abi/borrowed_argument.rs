@@ -5,7 +5,7 @@ use super::{LegalizedScalarArgument, LegalizedScalarCall, StructuralAccess, Valu
 use crate::instruction_selection::selection::established_view_input::{
     accepts_at, accepts_view_loan, completed_descriptor, element_view_type, view_access,
 };
-use crate::instruction_selection::selection::scalar_call_abi::scalar_argument_shape;
+use crate::instruction_selection::selection::scalar_call_abi::scalar_argument_shape_indexed;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     bounded_byte_field_owner, fixed_byte_array_view, fixed_element_array_view,
     internal_borrow_shape, owned_storage_shape, runtime_borrowed_projection,
@@ -17,8 +17,9 @@ pub(crate) fn validate_borrowed_argument(
     call: &LegalizedScalarCall,
     site: semantic_vocabulary::InvocationSite,
     argument_index: usize,
+    call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<()> {
-    let used = super::input_site::use_cut(source, site)?;
+    let used = call_tables.use_cut(source, site)?;
     let signature = source.structural.as_ref()?;
     let LegalizedScalarArgument::Structural {
         semantic,
@@ -58,6 +59,7 @@ pub(crate) fn validate_borrowed_argument(
             semantic,
             target,
             indices,
+            call_tables,
         );
     }
     if source
@@ -413,7 +415,7 @@ pub(crate) fn validate_borrowed_argument(
     } else {
         destination_shape
     };
-    let stored = stored_argument_placement(source, call, argument_index, shape)?;
+    let stored = stored_argument_placement(source, call, argument_index, shape, call_tables)?;
     // When no indirect/projected/view home matched, only a whole, zero-offset
     // shared borrow of the exact root type is legal; everything else fails closed.
     let no_indirect_home = !exclusive
@@ -468,7 +470,9 @@ pub(crate) fn validate_borrowed_argument(
                     .is_some_and(|(actual, _)| actual == producer);
             if (storage_loan.is_none() && !home_view && !descriptor_home)
                 || *psi_operation != producer
-                || super::input_site::producer_before_cut(source, producer, used).is_none()
+                || call_tables
+                    .producer_before_cut(source, producer, used)
+                    .is_none()
             {
                 return None;
             }
@@ -478,7 +482,9 @@ pub(crate) fn validate_borrowed_argument(
         } => {
             let (producer, _, _, _) = local?;
             if *psi_operation != producer
-                || super::input_site::producer_before_cut(source, producer, used).is_none()
+                || call_tables
+                    .producer_before_cut(source, producer, used)
+                    .is_none()
             {
                 return None;
             }
@@ -529,6 +535,7 @@ pub(crate) fn validate_borrowed_argument(
     Some(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_reference_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
@@ -537,17 +544,18 @@ fn validate_reference_argument(
     semantic: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
+    call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<()> {
     if let target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } =
         target.source
     {
-        super::input_site::producer_before_cut(source, psi_operation, used)?;
+        call_tables.producer_before_cut(source, psi_operation, used)?;
     }
     crate::instruction_selection::selection::reference_input::borrowed_argument(
         source, semantic, target, indices,
     )?;
     let shape = target.shape;
-    let stored = stored_argument_placement(source, call, argument_index, shape)?;
+    let stored = stored_argument_placement(source, call, argument_index, shape, call_tables)?;
     (target.destination == *stored).then_some(())
 }
 
@@ -633,6 +641,7 @@ fn stored_argument_placement<'call>(
     call: &'call LegalizedScalarCall,
     argument_index: usize,
     shape: ValueShape,
+    call_tables: &super::function_tables::FunctionCallTables,
 ) -> Option<&'call calling_conventions::ValuePlacement> {
     call.stored_plan_placements(source.call_plan.policy)?;
     for argument in &call.arguments {
@@ -640,7 +649,7 @@ fn stored_argument_placement<'call>(
             source: value,
             placement,
         } = argument
-            && scalar_argument_shape(source, *value) != Some(placement.shape)
+            && scalar_argument_shape_indexed(call_tables, *value) != Some(placement.shape)
         {
             return None;
         }

@@ -247,6 +247,10 @@ impl PreparedExecutionPlan {
         &self.plan
     }
 
+    pub fn into_plan(self) -> LegalizedOperationPlan {
+        self.plan
+    }
+
     pub fn target_operation_count(&self) -> u64 {
         self.plan
             .scalar_functions

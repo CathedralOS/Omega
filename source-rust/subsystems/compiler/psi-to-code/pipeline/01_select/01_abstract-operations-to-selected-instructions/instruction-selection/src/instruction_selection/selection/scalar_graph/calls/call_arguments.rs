@@ -195,7 +195,7 @@ pub(crate) fn marshal_validated(
         crate::instruction_selection::selection::scalar_call_abi::call_uses_vector128_arg_bank(
             call,
         );
-    let mut operands = Vec::with_capacity(call.arguments.len());
+    let mut operands = Vec::with_capacity(call.arguments.len() + 2);
     for (argument_index, argument) in call.arguments.iter().enumerate() {
         let (value, placement) = match argument {
             LegalizedScalarArgument::Structural {
@@ -203,19 +203,18 @@ pub(crate) fn marshal_validated(
                 target,
                 indices,
             } => {
-                operands.extend(
-                    structural_argument(
-                        source,
-                        operation,
-                        argument_index,
-                        semantic,
-                        target,
-                        indices,
-                        builder,
-                    )?
-                    .into_iter()
-                    .map(|register| (argument_index, register)),
-                );
+                let registers = structural_argument(
+                    source,
+                    operation,
+                    argument_index,
+                    semantic,
+                    target,
+                    indices,
+                    builder,
+                )?;
+                for &register in registers.as_slice() {
+                    operands.push((argument_index, register));
+                }
                 continue;
             }
             LegalizedScalarArgument::Scalar {
@@ -478,7 +477,7 @@ pub(crate) fn structural_argument(
     target: &target_vocabulary::TargetStructuralArgument,
     indices: &[legalized_operations::LegalizedRuntimeIndexOperand],
     builder: &mut Builder<'_>,
-) -> Result<Vec<VirtualRegisterId>, SelectedInstructionError> {
+) -> Result<ArgRegisters, SelectedInstructionError> {
     if semantic.place != target.place
         || semantic.path != target.path
         || semantic.access != target.access
@@ -494,7 +493,8 @@ pub(crate) fn structural_argument(
             target,
             indices,
             builder,
-        );
+        )
+        .map(ArgRegisters::from_vec);
     }
     if target.destination.shape.class != calling_conventions::ValueClass::BorrowedReference
         && source.structural.as_ref().is_some_and(|signature| {
@@ -546,19 +546,47 @@ pub(crate) fn structural_argument(
             words,
             block,
             builder,
-        );
+        )
+        .map(ArgRegisters::from_vec);
     }
-    Ok(argument_pointer(
-        builder,
-        source,
-        operation,
-        argument_index,
-        semantic,
-        target,
-        indices,
-    )?
-    .into_iter()
-    .collect())
+    Ok(
+        match argument_pointer(
+            builder,
+            source,
+            operation,
+            argument_index,
+            semantic,
+            target,
+            indices,
+        )? {
+            Some(register) => ArgRegisters::One(register),
+            None => ArgRegisters::Empty,
+        },
+    )
+}
+
+pub(crate) enum ArgRegisters {
+    Empty,
+    One(VirtualRegisterId),
+    Many(Vec<VirtualRegisterId>),
+}
+
+impl ArgRegisters {
+    fn from_vec(values: Vec<VirtualRegisterId>) -> Self {
+        match values.as_slice() {
+            [] => Self::Empty,
+            [single] => Self::One(*single),
+            _ => Self::Many(values),
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[VirtualRegisterId] {
+        match self {
+            Self::Empty => &[],
+            Self::One(single) => std::slice::from_ref(single),
+            Self::Many(values) => values.as_slice(),
+        }
+    }
 }
 
 fn argument_pointer(
@@ -889,6 +917,7 @@ pub(crate) fn validated_call_key(
         row(builder.catalog, key)?,
         environment,
         builder.call_key_index,
+        builder.call_tables,
         true,
     )?;
     Ok(key)

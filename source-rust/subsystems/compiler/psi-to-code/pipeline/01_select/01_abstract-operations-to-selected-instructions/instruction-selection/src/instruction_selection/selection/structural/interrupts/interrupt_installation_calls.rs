@@ -86,6 +86,7 @@ pub(crate) fn emit(
         constraint,
         environment,
         builder.call_key_index,
+        builder.call_tables,
         true,
     )?;
     let invocation = Invocation { row, call };

@@ -66,6 +66,7 @@ pub(crate) fn with_builder(
         crate::instruction_selection::selection::call_abi::key_index::CallKeyIndex::new(
             &environment,
         );
+    let call_tables = crate::instruction_selection::selection::call_abi::function_tables::FunctionCallTables::empty();
     let installations = bound_installations::BoundInstallations::empty(program.psi);
     let mut builder = Builder {
         installations: &installations,
@@ -83,6 +84,7 @@ pub(crate) fn with_builder(
         backings: &backings,
         environment: &environment,
         call_key_index: &call_key_index,
+        call_tables: &call_tables,
         pending_provenance: SelectedInstructionProvenance::default(),
         current_invocation_provenance: None,
         current_value_provenance: None,

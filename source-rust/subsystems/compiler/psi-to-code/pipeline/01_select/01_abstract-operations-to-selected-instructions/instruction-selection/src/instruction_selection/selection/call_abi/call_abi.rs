@@ -22,9 +22,10 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
 use calling_conventions::{IndirectPointerLocation, ValueLocation};
 use register_model::{RegisterConstraintKey, RegisterInstructionConstraint, RegisterOperandAccess};
 use selected_instructions::{SelectedConstraintKeys, SelectedInstructionKind};
-use semantic_vocabulary::{IntegerSign, ScalarType, ValueId};
+use semantic_vocabulary::{IntegerSign, ScalarType};
 use terminal_psi::StructuralAccess;
 pub(crate) mod borrowed_argument;
+pub(crate) mod function_tables;
 pub(crate) mod input_site;
 pub(crate) mod key_index;
 pub(crate) mod normalized_foreign;
@@ -507,6 +508,7 @@ pub(crate) fn validate_with_resolved_key(
     row: &RegisterInstructionConstraint,
     environment: &ValidatedTargetRegisterEnvironment,
     key_index: &key_index::CallKeyIndex,
+    call_tables: &function_tables::FunctionCallTables,
     key_already_verified: bool,
 ) -> Result<(), SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
@@ -614,7 +616,7 @@ pub(crate) fn validate_with_resolved_key(
             }
             if matches!(argument, LegalizedScalarArgument::Structural { semantic, .. } if semantic.access != StructuralAccess::Owned)
             {
-                validate_borrowed_argument(source, call, operation, argument_index)
+                validate_borrowed_argument(source, call, operation, argument_index, call_tables)
                     .ok_or_else(|| {
                         SelectedInstructionError::custody_because(
                             "borrowed call argument does not match its retained source geometry and ABI",
@@ -784,7 +786,7 @@ pub(crate) fn validate_with_resolved_key(
         ) && scalar_stack_placement(placement).is_some()
         {
             if !matches!(call.arguments.get(index), Some(LegalizedScalarArgument::Scalar { source: value, placement: actual })
-                if actual == placement && scalar_argument_shape(source, *value) == Some(placement.shape))
+                if actual == placement && scalar_argument_shape_indexed(call_tables, *value) == Some(placement.shape))
             {
                 return Err(invalid());
             }
@@ -873,7 +875,7 @@ pub(crate) fn validate_with_resolved_key(
                 return Err(invalid());
             }
             if let LegalizedScalarArgument::Scalar { source: value, .. } = argument
-                && scalar_argument_shape(source, *value) != Some(placement.shape)
+                && scalar_argument_shape_indexed(call_tables, *value) != Some(placement.shape)
             {
                 return Err(invalid());
             }
@@ -985,35 +987,11 @@ pub(crate) fn load_transfer(
     })
 }
 
-fn scalar_argument_shape(
-    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+pub(crate) fn scalar_argument_shape_indexed(
+    call_tables: &function_tables::FunctionCallTables,
     argument: operation_operands::values::AbstractResult,
 ) -> Option<ValueShape> {
-    let declared = scalar_value_type(source, argument.value)?;
+    let declared = call_tables.scalar_type(argument.value)?;
     (declared.as_checking() == argument.scalar_type).then_some(())?;
     ValueShape::for_internal_scalar(declared)
-}
-
-fn scalar_value_type(
-    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    value: ValueId,
-) -> Option<semantic_vocabulary::ClosedScalarType> {
-    source
-        .parameters
-        .iter()
-        .find(|parameter| parameter.value == value)
-        .map(|parameter| parameter.scalar_type)
-        .or_else(|| {
-            source
-                .block_parameters()
-                .find(|parameter| parameter.value == value)
-                .map(|parameter| parameter.scalar_type)
-        })
-        .or_else(|| {
-            source
-                .instructions()
-                .filter_map(|instruction| instruction.result)
-                .find(|result| result.value == value)
-                .map(|result| result.scalar_type)
-        })
 }
