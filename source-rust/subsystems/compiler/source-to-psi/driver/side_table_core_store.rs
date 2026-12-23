@@ -23,7 +23,7 @@ use crate::source_inputs::SourceMap;
 /// Frozen bundled-core frontend snapshot shared across compilations via `Arc`.
 pub struct SideTableCoreSnapshot {
     // Cached core selection and source inputs.
-    pub files: Box<[BundledFile]>,
+    pub files: Arc<[BundledFile]>,
     pub sources: Arc<SourceMap>,
     pub syntax: SyntaxTrees,
     // Pre-computed additive side-tables over `syntax`.
@@ -192,7 +192,7 @@ pub fn build_bundled_core_snapshot(
     );
 
     Ok(SideTableCoreSnapshot {
-        files: files.to_vec().into_boxed_slice(),
+        files: Arc::from(files),
         sources,
         syntax: typed_program.ast,
         dense_index: typed_program.dense_index,

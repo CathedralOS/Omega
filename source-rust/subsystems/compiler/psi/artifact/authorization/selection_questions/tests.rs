@@ -231,7 +231,13 @@ fn invocation_consent_is_exact_and_confined_to_build_source_questions() {
     assert!(refused.contains(&format!("question {id}")), "{refused}");
     assert!(admit(&packet).is_ok());
     assert!(
-        admit_selection_questions_with_consent(code.view(), &packet, &authorities, None).is_err()
+        admit_selection_questions_with_consent(
+            code.view(),
+            &packet,
+            &authorities,
+            None::<&CapturedQuestion>
+        )
+        .is_err()
     );
     let wrong_question = CapturedQuestion {
         artifact: code.view().custody_identity(),
@@ -305,8 +311,13 @@ fn invocation_consent_is_exact_and_confined_to_build_source_questions() {
         assert_eq!(admit(&packet).is_ok(), allowed, "{custody:?} {purpose:?}");
         if custody == DeclarationCustody::Toolchain {
             assert!(
-                admit_selection_questions_with_consent(code.view(), &packet, &authorities, None)
-                    .is_err()
+                admit_selection_questions_with_consent(
+                    code.view(),
+                    &packet,
+                    &authorities,
+                    None::<&CapturedQuestion>,
+                )
+                .is_err()
             );
         }
     }

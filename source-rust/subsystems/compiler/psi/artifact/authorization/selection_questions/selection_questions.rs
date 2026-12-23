@@ -1234,12 +1234,32 @@ fn contains_sorted_question_id(ids: &[SelectionQuestionId], target: SelectionQue
     ids[1..last_index].binary_search(&target).is_ok()
 }
 
+enum AbsentInvocationConsent {}
+
+impl InvocationSelectionConsent for AbsentInvocationConsent {
+    fn allows_question(
+        &self,
+        _artifact: terminal_codec::TerminalExecutionView<'_>,
+        _question: SelectionQuestionId,
+    ) -> bool {
+        match *self {}
+    }
+}
+
 pub fn admit_selection_questions(
     module: &TerminalModule,
     packet: &SelectionQuestions,
     authorities: &SelectionAuthorities<'_>,
 ) -> Result<(), String> {
-    admit_questions(module, packet, authorities, None)
+    admit_questions(
+        module,
+        packet,
+        authorities,
+        None::<(
+            terminal_codec::TerminalExecutionView<'_>,
+            &AbsentInvocationConsent,
+        )>,
+    )
 }
 
 /// Admit the source-issued companion with exact invocation consent. Package
@@ -1248,7 +1268,7 @@ pub fn admit_selection_questions_with_consent(
     artifact: terminal_codec::TerminalExecutionView<'_>,
     packet: &SelectionQuestions,
     authorities: &SelectionAuthorities<'_>,
-    consent: Option<&dyn InvocationSelectionConsent>,
+    consent: Option<&(impl InvocationSelectionConsent + ?Sized)>,
 ) -> Result<(), String> {
     admit_questions(
         artifact.module(),
@@ -1264,7 +1284,7 @@ fn admit_questions(
     authorities: &SelectionAuthorities<'_>,
     consent: Option<(
         terminal_codec::TerminalExecutionView<'_>,
-        &dyn InvocationSelectionConsent,
+        &(impl InvocationSelectionConsent + ?Sized),
     )>,
 ) -> Result<(), String> {
     validate_selection_questions(module, packet)?;
