@@ -301,7 +301,7 @@ machine mark_ordinal_mask_loop(
     transition i < len {
         true -> {
             let ord: u64 = arr[start + i];
-            let next_mask: u64 = match ord < limit {
+            let next_mask: u64 = match ord < limit && ord < 64u64 {
                 true -> mask | (1u64 << ord),
                 _ -> mask
             };

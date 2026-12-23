@@ -78,13 +78,45 @@ public machine pc_execution_is_numeric(
 }
 
 public machine pc_resolve_installation_reach(
-    workspace: @mutable |reach|::ReachWorkspace,
     rows: @[|ir|::InstallationRowSpec],
     fixed_pool: @[u32],
     requirements: @[u32],
-    scratch: @mutable [u32]
-) -> |reach|::ReachResult {
-    |ir|::resolve_installation_reach(workspace, rows, fixed_pool, requirements, scratch)
+    row_fixed_start: @mutable [u32],
+    row_fixed_end: @mutable [u32],
+    in_deps: @mutable [u32],
+    row_dep_start: @mutable [u32],
+    row_dep_end: @mutable [u32],
+    parent_offsets: @mutable [u32],
+    parent_edges: @mutable [u32],
+    remaining: @mutable [u32],
+    ready: @mutable [u32],
+    row_acc: @mutable [u32],
+    out_items: @mutable [u32],
+    out_start: @mutable [u32],
+    out_end: @mutable [u32],
+    unresolved_rows: @mutable [u32],
+    unresolved_rem: @mutable [u32]
+) -> |reach|::ReachCsrResult {
+    |ir|::resolve_installation_reach(
+        rows,
+        fixed_pool,
+        requirements,
+        row_fixed_start,
+        row_fixed_end,
+        in_deps,
+        row_dep_start,
+        row_dep_end,
+        parent_offsets,
+        parent_edges,
+        remaining,
+        ready,
+        row_acc,
+        out_items,
+        out_start,
+        out_end,
+        unresolved_rows,
+        unresolved_rem
+    )
 }
 
 public machine pc_visit_selected_intrinsics(

@@ -397,10 +397,40 @@ public machine test_wired_final_foundation_entrypoints()
     require_true(ck.kind == |dscope|::CUSTODY_TOOLCHAIN);
 
     // 40. graphs/reach.omg
-    mutable rws: |greach|::ReachWorkspace = zero_value::<|greach|::ReachWorkspace>();
-    rws.row_count = 3u64;
-    |fe|::fe_reach_init(@mutable rws);
-    require_true(rws.row_count == 0u64);
+    let reach_fixed: [u32; 0] = [];
+    let reach_starts: [u32; 0] = [];
+    mutable r_in_deps: [u32; 0] = [];
+    mutable r_dep_end: [u32; 0] = [];
+    mutable r_poff: [u32; 1] = [0u32];
+    mutable r_pedges: [u32; 0] = [];
+    mutable r_rem: [u32; 0] = [];
+    mutable r_ready: [u32; 0] = [];
+    mutable r_acc: [u32; 0] = [];
+    mutable r_out_items: [u32; 0] = [];
+    mutable r_out_start: [u32; 0] = [];
+    mutable r_out_end: [u32; 0] = [];
+    mutable r_unres_rows: [u32; 0] = [];
+    mutable r_unres_rem: [u32; 0] = [];
+    let rcsr: |greach|::ReachCsrResult = |fe|::fe_reach_resolve_csr(
+        0u64,
+        @reach_fixed[..],
+        @reach_starts[..],
+        @reach_starts[..],
+        @mutable r_in_deps[..],
+        @reach_starts[..],
+        @mutable r_dep_end[..],
+        @mutable r_poff[..],
+        @mutable r_pedges[..],
+        @mutable r_rem[..],
+        @mutable r_ready[..],
+        @mutable r_acc[..],
+        @mutable r_out_items[..],
+        @mutable r_out_start[..],
+        @mutable r_out_end[..],
+        @mutable r_unres_rows[..],
+        @mutable r_unres_rem[..]
+    );
+    require_true(rcsr.status == |greach|::REACH_OK && rcsr.out_items_len == 0u64);
 
     // 41. language-core/build_ops.omg
     require_true(|fe|::fe_selection_protocol_name().length > 0u64);

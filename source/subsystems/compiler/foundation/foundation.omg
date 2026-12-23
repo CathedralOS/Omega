@@ -615,13 +615,6 @@ public machine fe_format_package_label_from_table_slices(
     |dscope|::format_package_label_from_table_slices(header, entries, bytes, identity, out)
 }
 
-// 40. graphs/reach.omg
-public machine fe_reach_init(
-    ws: @mutable |greach|::ReachWorkspace
-) {
-    |greach|::reach_init(ws);
-}
-
 // 41. language-core/build_ops.omg
 public machine fe_selection_protocol_name(
 ) -> @[u8]

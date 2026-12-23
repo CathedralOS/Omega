@@ -5,7 +5,25 @@ use graphs/reach.omg as rch;
 use foundation.omg as fe;
 
 public data ReachTestBufs {
-    ws: |rch|::ReachWorkspace;
+    row_count: u64;
+    in_fixed: [u32; 64];
+    in_fixed_len: u64;
+    row_fixed_start: [u32; 16];
+    row_fixed_end: [u32; 16];
+    in_deps: [u32; 64];
+    in_deps_len: u64;
+    row_dep_start: [u32; 16];
+    row_dep_end: [u32; 16];
+    parent_offsets: [u32; 17];
+    parent_edges: [u32; 64];
+    remaining: [u32; 16];
+    ready: [u32; 16];
+    row_acc: [u32; 64];
+    out_items: [u32; 64];
+    out_start: [u32; 16];
+    out_end: [u32; 16];
+    unresolved_rows: [u32; 16];
+    unresolved_rem: [u32; 16];
 }
 
 public trait ReachTests {
@@ -41,37 +59,90 @@ machine require_true(
     }
 }
 
-machine row_matches(
-    ws: @|rch|::ReachWorkspace,
-    row: u64,
-    expected: @[u32]
-) -> bool8
-    requires row < 64 {
-    let s: u64 = ws.out_start[row] as u64;
-    let e: u64 = ws.out_end[row] as u64;
-    match s <= e && e <= 512 && e - s == expected.length {
-        true -> cmp(ws, s, e, expected, 0),
+machine test_reach_reset(
+    bufs: @mutable ReachTestBufs
+) {
+    bufs.row_count = 0u64;
+    bufs.in_fixed_len = 0u64;
+    bufs.in_deps_len = 0u64;
+}
+
+machine copy_u32_into(
+    dst: @mutable [u32],
+    src: @[u32],
+    base: u64,
+    idx: u64
+)
+    requires idx <= src.length && base <= dst.length && src.length <= dst.length - base
+    terminates by src.length - idx {
+    transition idx < src.length {
+        true -> {
+            dst[base + idx] = src[idx];
+            copy_u32_into(dst, src, base, idx + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine test_reach_add_row(
+    bufs: @mutable ReachTestBufs,
+    fixed: @[u32],
+    deps: @[u32]
+) -> bool8 {
+    match bufs.row_count < 16u64 && bufs.in_fixed_len <= 64u64 && fixed.length <= 64u64 - bufs.in_fixed_len && bufs.in_deps_len <= 64u64 && deps.length <= 64u64 - bufs.in_deps_len {
+        true -> {
+            let row: u64 = bufs.row_count;
+            let fstart: u64 = bufs.in_fixed_len;
+            copy_u32_into(@mutable bufs.in_fixed[..], fixed, fstart, 0u64);
+            let fend: u64 = fstart + fixed.length;
+            bufs.in_fixed_len = fend;
+            bufs.row_fixed_start[row] = fstart as u32;
+            bufs.row_fixed_end[row] = fend as u32;
+
+            let dstart: u64 = bufs.in_deps_len;
+            copy_u32_into(@mutable bufs.in_deps[..], deps, dstart, 0u64);
+            let dend: u64 = dstart + deps.length;
+            bufs.in_deps_len = dend;
+            bufs.row_dep_start[row] = dstart as u32;
+            bufs.row_dep_end[row] = dend as u32;
+
+            bufs.row_count = row + 1u64;
+            true
+        },
         _ -> false
     }
+}
 
-    machine cmp(
-        ws: @|rch|::ReachWorkspace,
-        pos: u64,
-        end: u64,
-        expected: @[u32],
-        item_index: u64
-    ) -> bool8
-        requires pos <= end && end <= 512 && item_index <= expected.length
-        terminates by end - pos {
-        match pos < end && item_index < expected.length {
-            true ->
-                match ws.out_items[pos] == expected[item_index] {
-                    true -> cmp(ws, pos + 1, end, expected, item_index + 1),
-                    _ -> false
-                },
-            _ -> pos == end && item_index == expected.length
-        }
-    }
+machine test_reach_resolve(
+    bufs: @mutable ReachTestBufs
+) -> |rch|::ReachCsrResult {
+    |rch|::reach_resolve_csr(
+        bufs.row_count,
+        @bufs.in_fixed[..],
+        @bufs.row_fixed_start[..],
+        @bufs.row_fixed_end[..],
+        @mutable bufs.in_deps[..],
+        @bufs.row_dep_start[..],
+        @mutable bufs.row_dep_end[..],
+        @mutable bufs.parent_offsets[..],
+        @mutable bufs.parent_edges[..],
+        @mutable bufs.remaining[..],
+        @mutable bufs.ready[..],
+        @mutable bufs.row_acc[..],
+        @mutable bufs.out_items[..],
+        @mutable bufs.out_start[..],
+        @mutable bufs.out_end[..],
+        @mutable bufs.unresolved_rows[..],
+        @mutable bufs.unresolved_rem[..]
+    )
+}
+
+machine row_matches(
+    bufs: @ReachTestBufs,
+    row: u64,
+    expected: @[u32]
+) -> bool8 {
+    csr_row_matches(@bufs.out_items[..], @bufs.out_start[..], @bufs.out_end[..], row, expected)
 }
 
 public machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
@@ -79,21 +150,21 @@ public machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
 )
     satisfies ReachTests::run
     crashes? Trap {
-    |rch|::reach_init(@mutable buffers.ws);
-    let empty_result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
-    require_true(empty_result.status == |rch|::REACH_OK && buffers.ws.out_items_len == 0);
+    test_reach_reset(buffers);
+    let empty_result: |rch|::ReachCsrResult = test_reach_resolve(buffers);
+    require_true(empty_result.status == |rch|::REACH_OK && empty_result.out_items_len == 0u64);
 
     let unsorted: [u32; 3] = [9u32, 3u32, 9u32];
     let zero: [u32; 1] = [0u32];
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @unsorted[..], @zero[0..0]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @zero[0..0], @zero[0..0]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @zero[..], @zero[0..0]));
-    let result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
+    require_true(test_reach_add_row(buffers, @unsorted[..], @zero[0..0]));
+    require_true(test_reach_add_row(buffers, @zero[0..0], @zero[0..0]));
+    require_true(test_reach_add_row(buffers, @zero[..], @zero[0..0]));
+    let result: |rch|::ReachCsrResult = test_reach_resolve(buffers);
     require_true(result.status == |rch|::REACH_OK);
     let expected: [u32; 2] = [3u32, 9u32];
-    require_true(row_matches(@buffers.ws, 0, @expected[..]));
-    require_true(row_matches(@buffers.ws, 1, @zero[0..0]));
-    require_true(row_matches(@buffers.ws, 2, @zero[..]));
+    require_true(row_matches(buffers, 0u64, @expected[..]));
+    require_true(row_matches(buffers, 1u64, @zero[0..0]));
+    require_true(row_matches(buffers, 2u64, @zero[..]));
 }
 
 public machine test_staggered_children_keep_earlier_contribution(
@@ -101,28 +172,28 @@ public machine test_staggered_children_keep_earlier_contribution(
 )
     satisfies ReachTests::run
     crashes? Trap {
-    |rch|::reach_init(@mutable bufs.ws);
+    test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 2] = [1u32, 2u32];
     let f1: [u32; 1] = [11u32];
     let d2: [u32; 1] = [3u32];
     let f3: [u32; 1] = [22u32];
 
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d0[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f1[..], @empty[0..0]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d2[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f3[..], @empty[0..0]));
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d0[..]));
+    require_true(test_reach_add_row(bufs, @f1[..], @empty[0..0]));
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d2[..]));
+    require_true(test_reach_add_row(bufs, @f3[..], @empty[0..0]));
 
-    let res: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
+    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
     require_true(res.status == |rch|::REACH_OK);
 
     let exp0: [u32; 2] = [11u32, 22u32];
     let exp1: [u32; 1] = [11u32];
     let exp2: [u32; 1] = [22u32];
-    require_true(row_matches(@bufs.ws, 0, @exp0[..]));
-    require_true(row_matches(@bufs.ws, 1, @exp1[..]));
-    require_true(row_matches(@bufs.ws, 2, @exp2[..]));
-    require_true(row_matches(@bufs.ws, 3, @exp2[..]));
+    require_true(row_matches(bufs, 0u64, @exp0[..]));
+    require_true(row_matches(bufs, 1u64, @exp1[..]));
+    require_true(row_matches(bufs, 2u64, @exp2[..]));
+    require_true(row_matches(bufs, 3u64, @exp2[..]));
 }
 
 public machine test_shared_children_and_duplicate_edges(
@@ -130,7 +201,7 @@ public machine test_shared_children_and_duplicate_edges(
 )
     satisfies ReachTests::run
     crashes? Trap {
-    |rch|::reach_init(@mutable bufs.ws);
+    test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let f0: [u32; 1] = [3u32];
     let d0: [u32; 3] = [1u32, 2u32, 1u32];
@@ -140,16 +211,16 @@ public machine test_shared_children_and_duplicate_edges(
     let d2: [u32; 1] = [3u32];
     let f3: [u32; 2] = [1u32, 1u32];
 
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f0[..], @d0[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f1[..], @d1[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f2[..], @d2[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f3[..], @empty[0..0]));
+    require_true(test_reach_add_row(bufs, @f0[..], @d0[..]));
+    require_true(test_reach_add_row(bufs, @f1[..], @d1[..]));
+    require_true(test_reach_add_row(bufs, @f2[..], @d2[..]));
+    require_true(test_reach_add_row(bufs, @f3[..], @empty[0..0]));
 
-    let res: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
+    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
     require_true(res.status == |rch|::REACH_OK);
 
     let exp0: [u32; 3] = [1u32, 2u32, 3u32];
-    require_true(row_matches(@bufs.ws, 0, @exp0[..]));
+    require_true(row_matches(bufs, 0u64, @exp0[..]));
 }
 
 public machine test_resolved_edges_leave_each_missing_dependency_outstanding(
@@ -157,30 +228,30 @@ public machine test_resolved_edges_leave_each_missing_dependency_outstanding(
 )
     satisfies ReachTests::run
     crashes? Trap {
-    |rch|::reach_init(@mutable buffers.ws);
+    test_reach_reset(buffers);
     let first: [u32; 1] = [11u32];
     let last: [u32; 1] = [22u32];
     let dependencies: [u32; 5] = [3u32, |rch|::REACH_DEP_NONE, 0u32, |rch|::REACH_DEP_NONE, 0u32];
     let shared: [u32; 1] = [0u32];
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[..], @shared[0..0]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @dependencies[..]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @shared[..]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @last[..], @shared[0..0]));
+    require_true(test_reach_add_row(buffers, @first[..], @shared[0..0]));
+    require_true(test_reach_add_row(buffers, @first[0..0], @dependencies[..]));
+    require_true(test_reach_add_row(buffers, @first[0..0], @shared[..]));
+    require_true(test_reach_add_row(buffers, @last[..], @shared[0..0]));
 
-    let result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
-    require_true(result.status == |rch|::REACH_ERR_UNRESOLVED && result.unresolved_count == 1);
-    require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
+    let result: |rch|::ReachCsrResult = test_reach_resolve(buffers);
+    require_true(result.status == |rch|::REACH_ERR_UNRESOLVED && result.unresolved_count == 1u64);
+    require_true(buffers.unresolved_rows[0] == 1u32 && buffers.unresolved_rem[0] == 2u32);
 
     // Already-sorted dependencies with duplicate `Some(0)` and two `None` sentinels preserve both `None`s.
-    |rch|::reach_init(@mutable buffers.ws);
+    test_reach_reset(buffers);
     let sorted_deps: [u32; 5] = [0u32, 0u32, 3u32, |rch|::REACH_DEP_NONE, |rch|::REACH_DEP_NONE];
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[..], @shared[0..0]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @sorted_deps[..]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @first[0..0], @shared[..]));
-    require_true(|rch|::reach_add_row(@mutable buffers.ws, @last[..], @shared[0..0]));
-    let sorted_result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
-    require_true(sorted_result.status == |rch|::REACH_ERR_UNRESOLVED && sorted_result.unresolved_count == 1);
-    require_true(buffers.ws.unresolved_rows[0] == 1u32 && buffers.ws.unresolved_rem[0] == 2u32);
+    require_true(test_reach_add_row(buffers, @first[..], @shared[0..0]));
+    require_true(test_reach_add_row(buffers, @first[0..0], @sorted_deps[..]));
+    require_true(test_reach_add_row(buffers, @first[0..0], @shared[..]));
+    require_true(test_reach_add_row(buffers, @last[..], @shared[0..0]));
+    let sorted_result: |rch|::ReachCsrResult = test_reach_resolve(buffers);
+    require_true(sorted_result.status == |rch|::REACH_ERR_UNRESOLVED && sorted_result.unresolved_count == 1u64);
+    require_true(buffers.unresolved_rows[0] == 1u32 && buffers.unresolved_rem[0] == 2u32);
 }
 
 public machine test_cycles_missing_and_invalid_dependencies(
@@ -191,28 +262,28 @@ public machine test_cycles_missing_and_invalid_dependencies(
     let empty: [u32; 1] = [0u32];
 
     // 2-cycle: 0 -> 1, 1 -> 0
-    |rch|::reach_init(@mutable bufs.ws);
+    test_reach_reset(bufs);
     let d0: [u32; 1] = [1u32];
     let d1: [u32; 1] = [0u32];
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d0[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d1[..]));
-    let r_cyc: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
-    require_true(r_cyc.status == |rch|::REACH_ERR_UNRESOLVED && r_cyc.unresolved_count == 2);
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d0[..]));
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d1[..]));
+    let r_cyc: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(r_cyc.status == |rch|::REACH_ERR_UNRESOLVED && r_cyc.unresolved_count == 2u64);
 
     // Missing `None` dependency: row 0 -> [None], row 1 -> []
-    |rch|::reach_init(@mutable bufs.ws);
+    test_reach_reset(bufs);
     let d_none: [u32; 1] = [|rch|::REACH_DEP_NONE];
     let f1: [u32; 1] = [1u32];
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d_none[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f1[..], @empty[0..0]));
-    let r_none: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
-    require_true(r_none.status == |rch|::REACH_ERR_UNRESOLVED && r_none.unresolved_count == 1 && bufs.ws.unresolved_rows[0] == 0u32 && bufs.ws.unresolved_rem[0] == 1u32);
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d_none[..]));
+    require_true(test_reach_add_row(bufs, @f1[..], @empty[0..0]));
+    let r_none: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(r_none.status == |rch|::REACH_ERR_UNRESOLVED && r_none.unresolved_count == 1u64 && bufs.unresolved_rows[0] == 0u32 && bufs.unresolved_rem[0] == 1u32);
 
     // Out-of-bounds dependency: row 0 -> [Some(1)] with only 1 row
-    |rch|::reach_init(@mutable bufs.ws);
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d0[..]));
-    let r_oob: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
-    require_true(r_oob.status == |rch|::REACH_ERR_INVALID_DEP && r_oob.err_row == 0 && r_oob.err_dep == 1);
+    test_reach_reset(bufs);
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d0[..]));
+    let r_oob: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(r_oob.status == |rch|::REACH_ERR_INVALID_DEP && r_oob.err_row == 0u64 && r_oob.err_dep == 1u64);
 }
 
 public machine test_pass_through_chain_aliases_canonical_child_output(
@@ -220,30 +291,30 @@ public machine test_pass_through_chain_aliases_canonical_child_output(
 )
     satisfies ReachTests::run
     crashes? Trap {
-    |rch|::reach_init(@mutable bufs.ws);
+    test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 1] = [1u32];
     let d1: [u32; 1] = [2u32];
     let f2: [u32; 4] = [9u32, 3u32, 9u32, 1u32];
 
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d0[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @empty[0..0], @d1[..]));
-    require_true(|rch|::reach_add_row(@mutable bufs.ws, @f2[..], @empty[0..0]));
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d0[..]));
+    require_true(test_reach_add_row(bufs, @empty[0..0], @d1[..]));
+    require_true(test_reach_add_row(bufs, @f2[..], @empty[0..0]));
 
-    let res: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
+    let res: |rch|::ReachCsrResult = test_reach_resolve(bufs);
     require_true(res.status == |rch|::REACH_OK);
 
     let expected: [u32; 3] = [1u32, 3u32, 9u32];
-    require_true(row_matches(@bufs.ws, 0, @expected[..]));
-    require_true(row_matches(@bufs.ws, 1, @expected[..]));
-    require_true(row_matches(@bufs.ws, 2, @expected[..]));
+    require_true(row_matches(bufs, 0u64, @expected[..]));
+    require_true(row_matches(bufs, 1u64, @expected[..]));
+    require_true(row_matches(bufs, 2u64, @expected[..]));
     // Pass-through rows alias row 2's canonical slice without duplicating items in `out_items`.
-    require_true(bufs.ws.out_items_len == 3u64);
+    require_true(res.out_items_len == 3u64);
 
-    // Oversized row_count fails closed with REACH_ERR_CAPACITY instead of clamping to 64.
-    bufs.ws.row_count = |rch|::REACH_MAX_ROWS + 1u64;
-    let r_cap: |rch|::ReachResult = |rch|::reach_resolve(@mutable bufs.ws);
-    require_true(r_cap.status == |rch|::REACH_ERR_CAPACITY && r_cap.err_row == |rch|::REACH_MAX_ROWS + 1u64);
+    // Oversized row_count fails closed with REACH_ERR_CAPACITY instead of clamping.
+    bufs.row_count = 17u64;
+    let r_cap: |rch|::ReachCsrResult = test_reach_resolve(bufs);
+    require_true(r_cap.status == |rch|::REACH_ERR_CAPACITY && r_cap.err_row == 17u64);
 }
 
 machine csr_slice_matches_step(
