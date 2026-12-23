@@ -62,6 +62,7 @@ machine rewrite_rules(
 
 data ConstantTrackTable {
     rules: RewriteRules;
+    initialized: bool8;
     known: [bool8; MAX_REWRITE_VREGS];
     values: [u64; MAX_REWRITE_VREGS];
     clean_bits: [u8; MAX_REWRITE_VREGS];
@@ -111,7 +112,11 @@ machine mark_dirty_vreg(
 machine init_constant_track(
     constants: @mutable ConstantTrackTable
 ) {
-    init_loop(constants, 0u64);
+    match constants.initialized {
+        true -> {},
+        false -> init_loop(constants, 0u64)
+    };
+    constants.initialized = true;
 
     machine init_loop(
         table: @mutable ConstantTrackTable,
@@ -4086,7 +4091,7 @@ machine block_insts_read_vreg(
     transition cursor < block_end {
         false -> false,
         true -> {
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
             let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
             let reads_call: bool8 = is_call_op && (!|selected_ir|::contains_arguments(@program.arguments, span) || call_reads(
@@ -4469,6 +4474,29 @@ data FunctionWorkspace {
     comparisons: |available|::Analysis;
     flags: |flags|::Flow;
     uses: |operands|::Uses;
+}
+
+// Tables for one batch. A caller that rewrites several batches keeps one
+// zeroed workspace. Block facts name the registers they dirtied, so the next
+// block clears exactly those rows even after a refused batch.
+public data RewriteWorkspace {
+    constants: ConstantTrackTable;
+    functions: FunctionWorkspace;
+}
+
+machine clear_incoming_flags(
+    rows: @mutable [|available|::ConstantFlags],
+    index: u64
+)
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
+        false -> {},
+        true -> {
+            rows[index] = |available|::ConstantFlags { .. };
+            clear_incoming_flags(rows, index + 1)
+        }
+    }
 }
 
 machine rewrite_function(
@@ -5402,6 +5430,15 @@ public machine rewrite_selected_instructions(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     selections: |selections|::OptimizationSelections
 ) -> u32 {
+    mutable workspace: RewriteWorkspace;
+    rewrite_with_workspace(program, selections, @mutable workspace)
+}
+
+public machine rewrite_with_workspace(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable RewriteWorkspace
+) -> u32 {
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
     let blocks: u64 = program.block_count;
@@ -5420,23 +5457,25 @@ public machine rewrite_selected_instructions(
         pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
         !local && !cleanup -> finish_rewrite(program),
         _ -> {
-            mutable constants: ConstantTrackTable;
-            mutable work: FunctionWorkspace;
-            constants.rules = rules;
-            match local {
-                true -> init_constant_track(@mutable constants),
+            workspace.constants.rules = rules;
+            match local && blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
+                true -> {
+                    init_constant_track(@mutable workspace.constants);
+                    // Functions without a flag analysis expect unknown flags on entry.
+                    clear_incoming_flags(@mutable workspace.constants.incoming[..blocks], 0);
+                },
                 false -> {}
             };
             transition {
-                local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable constants, @mutable work) ->
+                local && !rewrite_functions(program, 0, functions, FunctionPass::Local, @mutable workspace.constants, @mutable workspace.functions) ->
                     match program.admitted {
                         false -> program.refusal_code,
                         true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
                     },
-                cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, @mutable constants, @mutable work) ->
+                cleanup && !rewrite_functions(program, 0, functions, FunctionPass::Cleanup, @mutable workspace.constants, @mutable workspace.functions) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, @mutable constants, @mutable work) ->
+                rules.scalar && !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches, @mutable workspace.constants, @mutable workspace.functions) ->
                     record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
                 _ -> finish_rewrite(program)
             }

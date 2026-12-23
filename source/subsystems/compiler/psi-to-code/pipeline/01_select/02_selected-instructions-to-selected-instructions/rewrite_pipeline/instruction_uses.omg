@@ -76,6 +76,12 @@ public machine opcode_reads_right_operand(
 public machine removable(
     inst: |selected_ir|::SelectedInstructionEntry
 ) -> bool8 {
+    removable_row(@inst)
+}
+
+machine removable_row(
+    inst: @|selected_ir|::SelectedInstructionEntry
+) -> bool8 {
     opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.destination_vreg < REGISTERS
 }
 
@@ -148,7 +154,7 @@ machine mark(
 
 machine mark_inputs(
     trace: @mutable Uses,
-    inst: |selected_ir|::SelectedInstructionEntry
+    inst: @|selected_ir|::SelectedInstructionEntry
 ) {
     match opcode_reads_left_operand(inst.opcode) {
         true -> mark(trace, inst.source_left_vreg),
@@ -187,11 +193,11 @@ machine index_instructions(
     transition cursor < end {
         false -> {},
         true -> {
-            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            let inst: @|selected_ir|::SelectedInstructionEntry = @program.instructions[cursor];
             let dst: u64 = inst.destination_vreg;
             let row: u64 = trace.count;
             match {
-                !removable(inst) -> {
+                !removable_row(inst) -> {
                     mark_inputs(trace, inst);
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         false -> {},
@@ -245,7 +251,7 @@ machine index_blocks(
                 },
                 true -> {
                     index_instructions(program, trace, start_pos, start_pos + inst_len);
-                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+                    let term: @|selected_ir|::SelectedTerminatorEntry = @program.terminators[block_cursor];
                     let term_reads_vreg: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
                         || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
                     match term.high_result_vreg > 0 {
@@ -284,7 +290,7 @@ machine follow_definitions(
                     trace.invalid = true;
                 },
                 true -> {
-                    mark_inputs(trace, program.instructions[slot]);
+                    mark_inputs(trace, @program.instructions[slot]);
                     follow_definitions(program, trace, previous)
                 }
             }

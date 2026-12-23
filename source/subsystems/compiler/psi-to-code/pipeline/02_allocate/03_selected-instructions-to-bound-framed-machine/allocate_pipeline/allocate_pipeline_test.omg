@@ -3,6 +3,8 @@
 // x86-64 (SysV AMD64 & Microsoft x64) AArch64 (Darwin AAPCS64) and Alpha.
 
 use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/literals.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
@@ -1281,4 +1283,114 @@ public machine test_nonzero_base_batched_blocks_and_duplicate_block_refusal(
     bufs.selected.blocks[1].block_id = 150u64;
     require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound) != |bound_ir|::ALLOC_OK);
     require_ok(!bufs.bound.admitted);
+}
+
+machine same_bound_instructions(
+    actual: @|bound_ir|::BoundFramedMachineProgram,
+    expected: @|bound_ir|::BoundFramedMachineProgram,
+    index: u64
+) -> bool8
+    requires index <= |bound_ir|::MAX_BOUND_INSTRUCTIONS
+    terminates by |bound_ir|::MAX_BOUND_INSTRUCTIONS - index {
+    transition index < expected.instruction_count && index < |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+        false -> actual.instruction_count == expected.instruction_count,
+        true -> {
+            let left: |bound_ir|::BoundInstructionEntry = actual.instructions[index];
+            let right: |bound_ir|::BoundInstructionEntry = expected.instructions[index];
+            let homes: bool8 = left.destination_preg == right.destination_preg && left.source_left_preg == right.source_left_preg && left.source_right_preg == right.source_right_preg
+                && left.destination_spill_slot == right.destination_spill_slot && left.source_left_spill_slot == right.source_left_spill_slot
+                && left.source_right_spill_slot == right.source_right_spill_slot && left.high_result.present == right.high_result.present && left.high_result.preg == right.high_result.preg
+                && left.high_result.spill_slot == right.high_result.spill_slot;
+            let fixed: bool8 = left.integer_registers.left == right.integer_registers.left && left.integer_registers.right == right.integer_registers.right
+                && left.integer_registers.scratch == right.integer_registers.scratch && left.integer_registers.fixed_pair == right.integer_registers.fixed_pair;
+            let forms: bool8 = left.opcode == right.opcode && left.register_class == right.register_class && left.saturating.operation == right.saturating.operation
+                && left.saturating.carrier == right.saturating.carrier && left.trapping.psi_operation == right.trapping.psi_operation && left.trapping.form.operation == right.trapping.form.operation
+                && left.trapping.form.carrier == right.trapping.form.carrier && left.trapping.operand_carrier == right.trapping.operand_carrier
+                && left.word_extension.signed == right.word_extension.signed && left.word_extension.bits == right.word_extension.bits;
+            let values: bool8 = left.immediate_value == right.immediate_value && left.literal.start == right.literal.start && left.literal.length == right.literal.length
+                && left.auxiliary_kind == right.auxiliary_kind && left.shift_amount == right.shift_amount && left.memory_offset == right.memory_offset
+                && left.memory_width_bytes == right.memory_width_bytes && left.logical_imm_encoded == right.logical_imm_encoded && left.logical_imm_bits == right.logical_imm_bits;
+            let calls: bool8 = left.call_target_id == right.call_target_id && left.call_arg_start == right.call_arg_start && left.call_arg_count == right.call_arg_count
+                && left.outgoing_bytes == right.outgoing_bytes && left.result_storage_bytes == right.result_storage_bytes && left.reads_flags == right.reads_flags
+                && left.writes_flags == right.writes_flags;
+            transition homes && fixed && forms && values && calls {
+                false -> false,
+                true -> same_bound_instructions(actual, expected, index + 1)
+            }
+        }
+    }
+}
+
+// Every published field starts nonzero, so a field the allocator forgets to
+// write differs from a run into a zeroed program.
+machine dirty_bound_instruction(
+    row: @mutable |bound_ir|::BoundInstructionEntry
+) {
+    $row = |bound_ir|::BoundInstructionEntry {
+        literal: |literals|::Span { start: 77, length: 78 },
+        result_storage_bytes: 79,
+        opcode: 80,
+        integer_registers: |machine_forms|::IntegerRegisters { left: 81, right: 82, scratch: 83, fixed_pair: true },
+        trapping: |bound_ir|::TrappingInteger {
+            psi_operation: 84,
+            form: |arithmetic|::TrappingForm { operation: 85, carrier: 86 },
+            operand_carrier: 87
+        },
+        saturating: |arithmetic|::SaturatingForm { operation: 88, carrier: 89 },
+        word_extension: |arithmetic|::IntegerWordExtension { signed: true, bits: 90 },
+        register_class: 91,
+        destination_preg: 92,
+        high_result: |bound_ir|::ResultHome { present: true, preg: 93, spill_slot: 94 },
+        source_left_preg: 95,
+        source_right_preg: 96,
+        destination_spill_slot: 97,
+        source_left_spill_slot: 98,
+        source_right_spill_slot: 99,
+        immediate_value: 100,
+        auxiliary_kind: 101,
+        shift_amount: 102,
+        memory_offset: 103,
+        memory_width_bytes: 104,
+        logical_imm_encoded: true,
+        logical_imm_bits: 105,
+        call_target_id: 106,
+        outgoing_bytes: 107,
+        call_arg_start: 108,
+        call_arg_count: 109,
+        reads_flags: true,
+        writes_flags: true
+    };
+}
+
+public machine test_reused_state_matches_fresh_state_after_success_and_refusal(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap {
+    mutable state: |allocator|::VregAllocationState;
+    mutable reused: |bound_ir|::BoundFramedMachineProgram;
+    dirty_bound_instruction(@mutable reused.instructions[0]);
+    dirty_bound_instruction(@mutable reused.instructions[1]);
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+
+    // Registers 3 and 4 had homes in the completed batch, but not in this one.
+    bufs.selected.instruction_count = 1;
+    bufs.selected.blocks[0].instructions_len = 1;
+    bufs.selected.instructions[0].destination_vreg = 5;
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
+    require_ok(!reused.admitted);
+
+    // Too many arguments invalidate the register list itself. The next batch
+    // still starts clean, on another target with a different register pool.
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.instructions[1].arguments.count = |bound_ir|::MAX_PARAMETERS + 1;
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable reused, @mutable state) != |bound_ir|::ALLOC_OK);
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(|allocator|::allocate_with_state(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable reused, @mutable state) == |bound_ir|::ALLOC_OK);
+    require_ok(same_bound_instructions(@reused, @bufs.bound, 0));
+    require_ok(reused.terminators[0].condition_preg == bufs.bound.terminators[0].condition_preg && reused.functions[0].callee_saved_mask == bufs.bound.functions[0].callee_saved_mask);
 }

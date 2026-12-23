@@ -1721,4 +1721,66 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
     bufs.abstract_program.terminators[1u64].value_id = 120u64;
     require_ok(|stage01|::select_range(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program, 0u64, bufs.abstract_program.function_count) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
     require_ok(!bufs.selected_program.admitted);
+
+    // Batches share the workspace, and the batch after a refusal starts clean.
+    mutable workspace: |stage01|::SelectionWorkspace;
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0u64,
+        1u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        1u64,
+        2u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
+    bufs.abstract_program.terminators[1u64].value_id = 1u64;
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        1u64,
+        2u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.function_count == 1u64 && bufs.selected_program.instruction_count == 1u64);
+
+    // Block one of the previous program left a single use of register two. The
+    // same block position in this program uses it twice, so the shift stays.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0u64,
+        1u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 3u8);
+    bufs.abstract_program.operations[1u64].left_value_id = 2u64;
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0u64,
+        1u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instruction_count == 2u64 && bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SHL_RI);
+    bufs.abstract_program.operations[1u64].left_value_id = 1u64;
+    require_ok(|stage01|::select_range_with_workspace(
+        @bufs.abstract_program,
+        all_opt_selections(),
+        @mutable bufs.selected_program,
+        0u64,
+        1u64,
+        @mutable workspace
+    ) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 3u8);
 }

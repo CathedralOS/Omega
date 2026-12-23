@@ -89,7 +89,7 @@ public machine for_function(
         transition cursor < limit {
             false -> acc,
             true -> {
-                let inst: |selected_ir|::SelectedInstructionEntry = prog.instructions[cursor];
+                let inst: @|selected_ir|::SelectedInstructionEntry = @prog.instructions[cursor];
                 let next_acc: u64 = max_u64(
                     max_u64(acc, max_u64(inst.destination_vreg, inst.high_result_vreg)),
                     max_u64(inst.source_left_vreg, inst.source_right_vreg)
@@ -119,7 +119,7 @@ public machine for_function(
             false -> acc,
             true -> {
                 let blk: |selected_ir|::SelectedBlockEntry = prog.blocks[cursor];
-                let term: |selected_ir|::SelectedTerminatorEntry = prog.terminators[cursor];
+                let term: @|selected_ir|::SelectedTerminatorEntry = @prog.terminators[cursor];
                 let with_term: u64 = max_u64(acc, max_u64(term.condition_vreg, term.high_result_vreg));
                 let istart: u64 = blk.instructions_start;
                 let ilen: u64 = blk.instructions_len;

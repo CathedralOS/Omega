@@ -75,7 +75,7 @@ machine index_definitions(
     transition i < rows.length {
         false -> {},
         true -> {
-            let inst: |ir|::SelectedInstructionEntry = rows[i];
+            let inst: @|ir|::SelectedInstructionEntry = @rows[i];
             let dst: u64 = inst.destination_vreg;
             let upper: u64 = inst.high_result_vreg;
             match dst < REGISTERS && |uses|::writes_destination(inst.opcode) {
