@@ -117,7 +117,14 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let returned: ReturnedOrder = result_order(program, facts, machine_idx, instruction.arg_b, stop_unwrapped as u32, length.local);
-    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
+    let stop_le_length: bool8 = instruction.imm_u64 == 0 || returned.bounded || join_result_bounded(
+        program,
+        facts,
+        verdict,
+        machine_idx,
+        stop_unwrapped as u32,
+        length.local
+    ) || fits_window(program, machine_idx, stop, length.local, 0) || ordered(order(
         program,
         machine_idx,
         stop,
@@ -211,30 +218,30 @@ data ReturnedOrder [copy] {
     bounded: bool8;
 }
 
-machine result_order(
+machine result_order_for_call(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     machine_idx: u32,
     start: u32,
-    stop: u32,
+    last: u32,
+    producer: u32,
     collection: u32
 ) -> ReturnedOrder {
-    let producer: u32 = |records|::result_projection(program, stop);
     transition producer == 0 || program.ensures_field_bound_count > program.ensures_field_bounds.length {
         true -> ReturnedOrder { .. },
         false -> {
             let call: |ir|::LoweredInst = |records|::instruction(program, producer);
             let callee: u32 = |ir|::find_machine_by_spec(program, call.arg_a);
             let owner: u64 = (callee as u64) -| 1;
-            transition callee == 0 || callee > program.machine_count || owner >= program.machines.length || program.residual_ensures[owner] || program.machines[owner].return_type != call.type_id {
+            transition call.op != |ir|::OP_CALL || callee == 0 || callee > program.machine_count || owner >= program.machines.length || program.residual_ensures[owner]
+                    || program.machines[owner].return_type != call.type_id {
                 true -> ReturnedOrder { .. },
                 false -> {
                     let low: u32 = |bounds|::unique_immutable_init(program, start);
-                    let first: u32 = match |records|::result_projection(program, low) == producer {
+                    let first: u32 = match start != 0u32 && |records|::result_projection(program, low) == producer {
                         true -> |records|::instruction(program, low).arg_b +| 1,
                         false -> 0
                     };
-                    let last: u32 = |records|::instruction(program, stop).arg_b;
                     scan(program, facts, machine_idx, owner, call, first, last, collection, ReturnedOrder { .. }, program.ensures_field_bound_count)
                 }
             }
@@ -278,6 +285,177 @@ machine result_order(
                 scan(program, facts, machine_idx, owner, call, first, last, collection, next, remaining - 1)
             }
         }
+    }
+}
+
+machine find_record_join_block(
+    program: @|ir|::LoweredProgram,
+    block_start: u64,
+    block_count: u64,
+    join_inst_id: u32,
+    offset: u64
+) -> u32
+    terminates by block_count -| offset {
+    transition offset >= block_count || block_start +| offset >= program.blocks.length {
+        true -> 0u32,
+        false -> {
+            let blk: |ir|::LoweredBlock = program.blocks[block_start +| offset];
+            let block_id: u64 = block_start +| offset +| 1u64;
+            transition blk.inst_count > 0u32 && (blk.inst_start as u64) +| 1u64 == (join_inst_id as u64) && block_id <= 4294967295u64 {
+                true -> block_id as u32,
+                false -> find_record_join_block(program, block_start, block_count, join_inst_id, offset + 1u64)
+            }
+        }
+    }
+}
+
+machine struct_field_bounded_by_collection(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    arm_inst: |ir|::LoweredInst,
+    field_ordinal: u32,
+    collection: u32
+) -> bool8 {
+    let field_pos: u64 = field_ordinal as u64;
+    let arg_idx: u64 = (arm_inst.arg_a as u64) +| field_pos;
+    transition arm_inst.op == |ir|::OP_STRUCT_INIT && field_pos < (arm_inst.arg_b as u64) && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+        false -> false,
+        true -> {
+            let fv: u32 = |bounds|::unique_immutable_init(program, program.args[arg_idx]);
+            let f_id: u64 = fv as u64;
+            transition f_id == 0u64 || f_id >(program.inst_count as u64) || f_id > program.insts.length {
+                true -> false,
+                false -> {
+                    let f_inst: |ir|::LoweredInst = program.insts[f_id - 1u64];
+                    let zero_const: bool8 = (f_inst.op == |ir|::OP_CONST_UINT || f_inst.op == |ir|::OP_CONST_INT) && f_inst.imm_u64 == 0u64;
+                    let zero_range: bool8 = f_id <= verdict.ranges.length && verdict.ranges[f_id - 1u64].known && verdict.ranges[f_id - 1u64].minimum == 0i128
+                        && verdict.ranges[f_id - 1u64].maximum == 0i128;
+                    let measured: u32 = |bounds|::measured_collection(program, fv);
+                    let same_len: bool8 = measured != 0u32 && |bounds|::stable_collection_local(program, facts, measured) == collection;
+                    zero_const || zero_range || same_len
+                }
+            }
+        }
+    }
+}
+
+machine scan_record_join_preds(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    block_start: u64,
+    block_count: u64,
+    join_block_id: u32,
+    field_ordinal: u32,
+    collection: u32,
+    offset: u64,
+    seen: u64
+) -> bool8
+    terminates by block_count -| offset {
+    transition offset >= block_count || block_start +| offset >= program.blocks.length {
+        true -> seen > 0u64,
+        false -> {
+            let blk: |ir|::LoweredBlock = program.blocks[block_start +| offset];
+            transition {
+                blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_block_id || blk.term_target_false == join_block_id) -> false,
+                blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_block_id -> {
+                    let arm_val: u32 = |bounds|::unique_immutable_init(program, blk.term_val_a);
+                    let arm_id: u64 = arm_val as u64;
+                    transition arm_id == 0u64 || arm_id >(program.inst_count as u64) || arm_id > program.insts.length {
+                        true -> false,
+                        false -> {
+                            let arm_inst: |ir|::LoweredInst = program.insts[arm_id - 1u64];
+                            let arm_ok: bool8 = match arm_inst.op == |ir|::OP_CALL {
+                                true -> result_order_for_call(program, facts, machine_idx, 0u32, field_ordinal, arm_val, collection).bounded,
+                                false -> struct_field_bounded_by_collection(program, facts, verdict, arm_inst, field_ordinal, collection)
+                            };
+                            transition arm_ok {
+                                false -> false,
+                                true ->
+                                    scan_record_join_preds(
+                                        program,
+                                        facts,
+                                        verdict,
+                                        machine_idx,
+                                        block_start,
+                                        block_count,
+                                        join_block_id,
+                                        field_ordinal,
+                                        collection,
+                                        offset + 1u64,
+                                        seen +| 1u64
+                                    )
+                            }
+                        }
+                    }
+                },
+                _ ->
+                    scan_record_join_preds(
+                        program,
+                        facts,
+                        verdict,
+                        machine_idx,
+                        block_start,
+                        block_count,
+                        join_block_id,
+                        field_ordinal,
+                        collection,
+                        offset + 1u64,
+                        seen
+                    )
+            }
+        }
+    }
+}
+
+machine join_result_bounded(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    stop: u32,
+    collection: u32
+) -> bool8 {
+    let m_idx: u64 = machine_idx as u64;
+    let stop_inst: |ir|::LoweredInst = |records|::instruction(program, stop);
+    transition collection == 0u32 || stop_inst.op != |ir|::OP_FIELD_READ || stop_inst.imm_u64 != 0u64 || m_idx == 0u64 || m_idx >(program.machine_count as u64)
+            || m_idx > program.machines.length {
+        true -> false,
+        false -> {
+            let recv: u32 = |bounds|::unique_immutable_init(program, stop_inst.arg_a);
+            let r_id: u64 = recv as u64;
+            transition r_id == 0u64 || r_id >(program.inst_count as u64) || r_id > program.insts.length || program.insts[r_id - 1u64].op != |ir|::OP_BLOCK_PARAM {
+                true -> false,
+                false -> {
+                    let row: |ir|::LoweredMachine = program.machines[m_idx - 1u64];
+                    let b_start: u64 = row.block_start as u64;
+                    let b_count: u64 = row.block_count as u64;
+                    let join_block: u32 = find_record_join_block(program, b_start, b_count, recv, 0u64);
+                    transition join_block == 0u32 {
+                        true -> false,
+                        false ->
+                            scan_record_join_preds(program, facts, verdict, machine_idx, b_start, b_count, join_block, stop_inst.arg_b, collection, 0u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine result_order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    start: u32,
+    stop: u32,
+    collection: u32
+) -> ReturnedOrder {
+    let producer: u32 = |records|::result_projection(program, stop);
+    transition producer != 0u32 {
+        true -> result_order_for_call(program, facts, machine_idx, start, |records|::instruction(program, stop).arg_b, producer, collection),
+        false -> ReturnedOrder { .. }
     }
 }
 
