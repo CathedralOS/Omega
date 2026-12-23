@@ -555,12 +555,12 @@ pub fn verify_component_fact_transport_accounting(
 
 /// Independently verify cross-stage `ProvedValueRanges` and semantic fact-transport
 /// accounting for one emitted object against its bound retained stage originals:
-/// - Native 00/02 (`AbstractOperationPlan`) -> Native 04 working (`TargetOperationPlan`)
-/// - Native 04 working (`TargetOperationPlan`) -> Native 04/05 (`LegalizedOperationPlan`)
-/// - Native 04/05 -> selected, normalized and structurally rewritten plans
-/// - Native 06 optimized output -> Native 07 allocated selected plan
-/// - Native 07 allocated selected plan -> distinct current or register-homed selected plans
-/// - Native 07 allocated selected plan -> Native 11 physical encoding readback
+/// - Native 00/02 (`AbstractOperationPlan`) -> Native 03 working (`TargetOperationPlan`)
+/// - Native 03 working (`TargetOperationPlan`) -> Native 03/04 (`LegalizedOperationPlan`)
+/// - Native 03/04 -> selected, normalized and structurally rewritten plans
+/// - Native 05 optimized output -> Native 06 allocated selected plan
+/// - Native 06 allocated selected plan -> distinct current or register-homed selected plans
+/// - Native 06 allocated selected plan -> Native 07 physical encoding readback
 pub fn verify_object_fact_transport_accounting(
     artifact: &ObjectArtifact,
     originals: &RetainedPhysicalInputs,
@@ -1362,7 +1362,7 @@ mod fact_transport_accounting_tests {
         let upstream = sample_proved_ranges(32);
         let empty = ProvedValueRanges::empty();
 
-        // Dropping ranges between Native 00/02 (abstract) and Native 04 working fails closed.
+        // Dropping ranges between Native 00/02 (abstract) and Native 03 working fails closed.
         let drop_at_target_working =
             verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
                 abstract_operations: &upstream,
@@ -1373,7 +1373,7 @@ mod fact_transport_accounting_tests {
                 current_selected: None,
                 homed_selected: None,
             })
-            .expect_err("drop from Native 00/02 to Native 04 working must fail closed");
+            .expect_err("drop from Native 00/02 to Native 03 working must fail closed");
         assert!(
             drop_at_target_working
                 .to_string()
@@ -1387,7 +1387,7 @@ mod fact_transport_accounting_tests {
             "unexpected diagnostic: {drop_at_target_working}"
         );
 
-        // Dropping ranges between Native 04 working and Native 04/05 execution plan fails closed.
+        // Dropping ranges between Native 03 working and Native 03/04 execution plan fails closed.
         let drop_at_execution_plan =
             verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
                 abstract_operations: &upstream,
@@ -1399,7 +1399,7 @@ mod fact_transport_accounting_tests {
                 homed_selected: None,
             })
             .expect_err(
-                "drop from Native 04 working to Native 04/05 execution plan must fail closed",
+                "drop from Native 03 working to Native 03/04 execution plan must fail closed",
             );
         assert!(
             drop_at_execution_plan
@@ -1414,7 +1414,7 @@ mod fact_transport_accounting_tests {
             "unexpected diagnostic: {drop_at_execution_plan}"
         );
 
-        // Dropping ranges between Native 04/05 execution plan and Native 05/06/07 allocated plan
+        // Dropping ranges between Native 03/04 execution plan and Native 04/05/06 allocated plan
         // fails closed even when allocated/current/homed plans are identical (closes D1).
         let drop_at_allocated_selected =
             verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
@@ -1426,7 +1426,7 @@ mod fact_transport_accounting_tests {
                 current_selected: Some(&empty),
                 homed_selected: Some(&empty),
             })
-            .expect_err("drop from Native 04/05 to Native 05/06/07 must fail closed");
+            .expect_err("drop from Native 03/04 to Native 04/05/06 must fail closed");
         assert!(
             drop_at_allocated_selected
                 .to_string()

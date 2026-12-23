@@ -178,6 +178,18 @@ public machine push_stage_label(
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 02") {
             true -> push_truncated_left(buf, "Native 02: lower (psi -> abstract)", width),
+            false -> n03(buf, raw, width)
+        }
+    }
+
+    machine n03(
+        buf: @mutable |text|::TextBuf,
+        raw: @[u8],
+        width: u64
+    )
+        terminates? {
+        transition |text|::bytes_starts_with(raw, "Native 03:") {
+            true -> push_truncated_left(buf, "Native 03: legalize (abstract -> tgt)", width),
             false -> n04(buf, raw, width)
         }
     }
@@ -189,7 +201,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 04:") {
-            true -> push_truncated_left(buf, "Native 04: legalize (abstract -> tgt)", width),
+            true -> push_truncated_left(buf, "Native 04: select (tgt -> insns)", width),
             false -> n05(buf, raw, width)
         }
     }
@@ -201,7 +213,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 05:") {
-            true -> push_truncated_left(buf, "Native 05: select (tgt -> insns)", width),
+            true -> push_truncated_left(buf, "Native 05: optimize (insns -> opt)", width),
             false -> n06(buf, raw, width)
         }
     }
@@ -213,7 +225,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 06:") {
-            true -> push_truncated_left(buf, "Native 06: optimize (insns -> opt)", width),
+            true -> push_truncated_left(buf, "Native 06: allocate (opt -> homes)", width),
             false -> n07(buf, raw, width)
         }
     }
@@ -225,7 +237,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 07:") {
-            true -> push_truncated_left(buf, "Native 07: allocate (opt -> homes)", width),
+            true -> push_truncated_left(buf, "Native 07: encode (bound -> encoded)", width),
             false -> n08(buf, raw, width)
         }
     }
@@ -237,7 +249,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 08:") {
-            true -> push_truncated_left(buf, "Native 08: regalloc (homes -> mach)", width),
+            true -> push_truncated_left(buf, "Native 08: layout (enc -> layout)", width),
             false -> n09(buf, raw, width)
         }
     }
@@ -249,67 +261,7 @@ public machine push_stage_label(
     )
         terminates? {
         transition |text|::bytes_starts_with(raw, "Native 09:") {
-            true -> push_truncated_left(buf, "Native 09: prepare (mach -> prep)", width),
-            false -> n11(buf, raw, width)
-        }
-    }
-
-    machine n11(
-        buf: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 11:") {
-            true -> push_truncated_left(buf, "Native 11: encode (bound -> encoded)", width),
-            false -> n12(buf, raw, width)
-        }
-    }
-
-    machine n12(
-        buf: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 12:") {
-            true -> push_truncated_left(buf, "Native 12: layout (enc -> layout)", width),
-            false -> n13(buf, raw, width)
-        }
-    }
-
-    machine n13(
-        buf: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 13:") {
-            true -> push_truncated_left(buf, "Native 13: place (layout -> bytes)", width),
-            false -> n14(buf, raw, width)
-        }
-    }
-
-    machine n14(
-        buf: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 14:") {
-            true -> push_truncated_left(buf, "Native 14: objects (placed -> objs)", width),
-            false -> n15(buf, raw, width)
-        }
-    }
-
-    machine n15(
-        buf: @mutable |text|::TextBuf,
-        raw: @[u8],
-        width: u64
-    )
-        terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 15:") {
-            true -> push_truncated_left(buf, "Native 15: link (objs -> image)", width),
+            true -> push_truncated_left(buf, "Native 09: link (objs -> image)", width),
             false -> push_truncated_left(buf, raw, width)
         }
     }

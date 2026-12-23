@@ -29,7 +29,7 @@ fn fragment() -> FunctionFragment {
                 .map(|(id, offset)| FunctionFragmentInstructionSpan {
                     instruction: SelectedInstructionId(id as u32),
                     offset,
-                    bytes: vec![0x90; 2],
+                    bytes: vec![0x90; 2].into(),
                     alternative: MachineAlternativeKey {
                         family: MachineAlternativeFamily::MaterializeI64,
                         variant: 0,
@@ -143,7 +143,7 @@ fn indexed_argument_extent_handles_large_out_of_order_fragments() {
         instructions.push(FunctionFragmentInstructionSpan {
             instruction: SelectedInstructionId(69 - ordinal),
             offset: u64::from(ordinal) * 2,
-            bytes: vec![0x90; 2],
+            bytes: vec![0x90; 2].into(),
             alternative: MachineAlternativeKey {
                 family: MachineAlternativeFamily::MaterializeI64,
                 variant: 0,

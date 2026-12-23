@@ -88,7 +88,7 @@ fn fixture() -> (FunctionFragment, NativeFunctionPublication) {
                 variant: 0,
             },
             offset,
-            bytes: vec![0x90; length],
+            bytes: vec![0x90; length].into(),
             branch: None,
             internal_machine_fixup: None,
             normalized_foreign_call_fixup: None,
@@ -288,7 +288,7 @@ fn branch_edges_share_an_ordinal_and_keep_their_own_byte_ranges() {
     let mut following = fragment.blocks[0].instructions[0].clone();
     following.instruction = SelectedInstructionId(4);
     following.offset = 8;
-    following.bytes = vec![0x90; 2];
+    following.bytes = vec![0x90; 2].into();
     following.provenance = selected_instructions::SelectedInstructionProvenance::from_data(
         selected_instructions::SelectedInstructionProvenanceData {
             edges: vec![taken],

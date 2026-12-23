@@ -199,7 +199,7 @@ mod tests {
         assert!(!disabled.is_enabled());
         let mut counts_called = false;
         let value = disabled.measure_counted(
-            StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+            StageMeta::new("Native 03", "AbstractOperations", "TargetOperations"),
             || 42u64,
             |_| {
                 counts_called = true;
@@ -213,7 +213,7 @@ mod tests {
         let enabled = NativeTimings::for_request(&enabled_request);
         assert!(enabled.is_enabled());
         let value = enabled.measure_counted(
-            StageMeta::new("Native 04", "AbstractOperations", "TargetOperations"),
+            StageMeta::new("Native 03", "AbstractOperations", "TargetOperations"),
             || 7u64,
             |result| BoundaryCounts::output(*result, "target_ops"),
         );

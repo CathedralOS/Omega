@@ -257,7 +257,7 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
             },
             machine_disposition: SelectedFormMachineDisposition::RetainedV1,
             state: SelectedFormEncodingState::Encoded,
-            address: None,
+            address: Default::default(),
             code,
             footprint,
         }

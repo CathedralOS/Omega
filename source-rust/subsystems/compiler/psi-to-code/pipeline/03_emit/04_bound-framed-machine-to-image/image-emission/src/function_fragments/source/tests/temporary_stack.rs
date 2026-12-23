@@ -91,7 +91,7 @@ fn encoding(peaks: &[u16]) -> (Vec<SelectedFormEncodingRow>, SelectedFormEncoded
                 },
                 machine_disposition: SelectedFormMachineDisposition::RetainedV1,
                 state: SelectedFormEncodingState::Encoded,
-                address: None,
+                address: Default::default(),
                 code,
                 footprint,
             });
