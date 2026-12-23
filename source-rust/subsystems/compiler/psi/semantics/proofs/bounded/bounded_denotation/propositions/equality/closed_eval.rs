@@ -11,8 +11,15 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut visited = DenseIndexSet::for_arena(&self.arena);
+        let mut no_redex = DenseIndexSet::for_arena(&self.arena);
         let mut memo = ReplacementTable::default();
-        self.normalize_transport_term_with_scratch(stmt, rem, &mut visited, &mut memo)
+        self.normalize_transport_term_with_scratch(
+            stmt,
+            rem,
+            &mut visited,
+            &mut no_redex,
+            &mut memo,
+        )
     }
 
     pub(super) fn normalize_transport_term_with_scratch(
@@ -20,12 +27,21 @@ impl Denotation {
         mut stmt: TermHandle,
         rem: &mut u64,
         visited: &mut DenseIndexSet,
+        no_redex: &mut DenseIndexSet,
         memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
+        let mut last_epoch = self.transport_theory_epoch();
         loop {
+            let current_epoch = self.transport_theory_epoch();
+            if current_epoch != last_epoch {
+                no_redex.clear();
+                last_epoch = current_epoch;
+            }
             visited.clear();
-            let Some(eq) = self.find_transport_rewrite(stmt, rem, visited)? else {
+            let Some(eq) = self
+                .find_transport_rewrite_with_normal_set(stmt, rem, visited, no_redex, last_epoch)?
+            else {
                 break;
             };
             memo.clear();
@@ -44,25 +60,45 @@ impl Denotation {
         Ok(Some((stmt, reps)))
     }
 
-    pub(super) fn find_transport_rewrite(
+    pub(super) fn find_transport_rewrite_with_normal_set(
         &mut self,
         term: TermHandle,
         rem: &mut u64,
         visited: &mut DenseIndexSet,
+        no_redex: &mut DenseIndexSet,
+        start_epoch: u8,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
-        if !visited.insert(term.arena_index()) {
+        let term_index = term.arena_index();
+        if no_redex.contains(term_index) || !visited.insert(term_index) {
             return Ok(None);
         }
         // Closed binary numerals (including wide u4096 literals) contain no
         // reducible subterms; descending into their 4096-deep `Double`/`Odd`
         // spines would exhaust the rewrite budget without finding any redex.
         if self.is_closed_literal(term) {
+            no_redex.insert(term_index);
             return Ok(None);
         }
         let Some(r) = rem.checked_sub(1) else {
             return Ok(None);
         };
         *rem = r;
+        let result =
+            self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_epoch)?;
+        if result.is_none() && *rem > 0 && self.transport_theory_epoch() == start_epoch {
+            no_redex.insert(term_index);
+        }
+        Ok(result)
+    }
+
+    fn find_transport_rewrite_inner(
+        &mut self,
+        term: TermHandle,
+        rem: &mut u64,
+        visited: &mut DenseIndexSet,
+        no_redex: &mut DenseIndexSet,
+        start_epoch: u8,
+    ) -> Result<Option<Equation>, BoundedDenotationError> {
         // A substituted float literal is a definition whose body is a
         // pair. The kernel reduces its first projection definitionally, so
         // reflexivity suffices. An open value or a meaning alone cannot fold.
@@ -115,7 +151,13 @@ impl Denotation {
         };
         if let Some((cs, len, _)) = children_info {
             for &child in &cs[..len] {
-                if let Some(eq) = self.find_transport_rewrite(child, rem, visited)? {
+                if let Some(eq) = self.find_transport_rewrite_with_normal_set(
+                    child,
+                    rem,
+                    visited,
+                    no_redex,
+                    start_epoch,
+                )? {
                     return Ok(Some(eq));
                 }
             }
@@ -164,7 +206,7 @@ impl Denotation {
                 .integer_theory
                 .clamp_laws()
                 .is_some_and(|c| c.int_clamp_nonneg == declaration)
-                && let Some(v) = self.closed_math_value(argument)
+                && let Some(v) = self.closed_math_value_ref(argument).cloned()
                 && self.math_literal(v.clone())? == argument
                 && let Some((_, target, evidence)) = self.clamp_nonneg_numeral_eq(&v)?
             {
@@ -193,35 +235,40 @@ impl Denotation {
                 .integer_theory
                 .clamp_laws()
                 .is_some_and(|c| c.int_clamp_range == declaration)
-                && let (Some(lo), Some(hi), Some(x)) = (
-                    self.closed_math_value(a0),
-                    self.closed_math_value(a1),
-                    self.closed_math_value(argument),
+                && let (Some(lo_ref), Some(hi_ref), Some(x_ref)) = (
+                    self.closed_math_value_ref(a0),
+                    self.closed_math_value_ref(a1),
+                    self.closed_math_value_ref(argument),
                 )
-                && self.math_literal(lo.clone())? == a0
-                && self.math_literal(hi.clone())? == a1
-                && self.math_literal(x.clone())? == argument
-                && let Some((_, target, evidence)) = self.clamp_range_numeral_eq(&lo, &hi, &x)?
             {
-                let int = self.integer_constant()?;
-                return Ok(Some(Equation {
-                    carrier: int,
-                    from: term,
-                    to: target,
-                    evidence,
-                }));
+                let (lo, hi, x) = (lo_ref.clone(), hi_ref.clone(), x_ref.clone());
+                if self.math_literal(lo.clone())? == a0
+                    && self.math_literal(hi.clone())? == a1
+                    && self.math_literal(x.clone())? == argument
+                    && let Some((_, target, evidence)) =
+                        self.clamp_range_numeral_eq(&lo, &hi, &x)?
+                {
+                    let int = self.integer_constant()?;
+                    return Ok(Some(Equation {
+                        carrier: int,
+                        from: term,
+                        to: target,
+                        evidence,
+                    }));
+                }
             }
             if self
                 .tables
                 .integer_theory
                 .div_ops()
                 .is_some_and(|d| d.int_wrap_range == declaration)
-                && let (Some(lo), Some(mv), Some(x)) = (
-                    self.closed_math_value(a0),
-                    self.closed_math_value(a1),
-                    self.closed_math_value(argument),
+                && let (Some(lo_ref), Some(mv_ref), Some(x_ref)) = (
+                    self.closed_math_value_ref(a0),
+                    self.closed_math_value_ref(a1),
+                    self.closed_math_value_ref(argument),
                 )
             {
+                let (lo, mv, x) = (lo_ref.clone(), mv_ref.clone(), x_ref.clone());
                 if self.math_literal(lo.clone())? == a0
                     && self.math_literal(mv.clone())? == a1
                     && self.math_literal(x.clone())? == argument

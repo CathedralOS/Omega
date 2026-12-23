@@ -577,6 +577,9 @@ pub(super) struct Denotation {
     pub(super) tables: DenotationTables,
     pub(super) denotations: logical::LogicalTable,
     pub(super) data: data_subjects::DataSubjectTables,
+    pub(super) transport_seen: equality::transport::DenseIndexSet,
+    pub(super) transport_no_redex: equality::transport::DenseIndexSet,
+    pub(super) transport_memo: equality::transport::ReplacementTable,
 }
 
 impl Denotation {
@@ -616,6 +619,9 @@ impl Denotation {
             .reset_for_prefix(base_len, self.tables.integer_theory);
         self.denotations.clear();
         self.data.clear();
+        self.transport_seen.reset_for_arena(&self.arena);
+        self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_memo.reset_bounded();
     }
 
     pub(super) fn reset_for_checked_integer_prefix(
@@ -642,6 +648,9 @@ impl Denotation {
         self.tables.reset_for_prefix(base_len, prefix.theory());
         self.denotations.clear();
         self.data.clear();
+        self.transport_seen.reset_for_arena(&self.arena);
+        self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_memo.reset_bounded();
     }
 
     pub(super) fn reset_empty(&mut self) {
@@ -657,6 +666,9 @@ impl Denotation {
             .reset_for_prefix(0, mathematical_kernel::arithmetic::IntegerTheory::default());
         self.denotations.clear();
         self.data.clear();
+        self.transport_seen.reset_for_arena(&self.arena);
+        self.transport_no_redex.reset_for_arena(&self.arena);
+        self.transport_memo.reset_bounded();
     }
 
     pub(super) fn new_in(mut arena: TermArena, declarations: Vec<Declaration>) -> Self {
@@ -669,6 +681,8 @@ impl Denotation {
             closed_math_values: ClosedMathValues::with_base_len(prefix_decl_len),
             ..Default::default()
         };
+        let transport_seen = equality::transport::DenseIndexSet::for_arena(&arena);
+        let transport_no_redex = equality::transport::DenseIndexSet::for_arena(&arena);
         Self {
             arena,
             type_zero,
@@ -681,7 +695,18 @@ impl Denotation {
             tables,
             denotations: logical::LogicalTable::default(),
             data: data_subjects::DataSubjectTables::default(),
+            transport_seen,
+            transport_no_redex,
+            transport_memo: equality::transport::ReplacementTable::default(),
         }
+    }
+
+    #[inline]
+    pub(super) fn transport_theory_epoch(&self) -> u8 {
+        let theory = &self.tables.integer_theory;
+        u8::from(theory.pow2_laws().is_some())
+            | (u8::from(theory.clamp_laws().is_some()) << 1)
+            | (u8::from(theory.div_ops().is_some()) << 2)
     }
 
     #[inline]
@@ -820,6 +845,10 @@ impl Denotation {
             .tables
             .integer_theory
             .ensure_core(&mut self.arena, &mut self.declarations)
+            .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
+        self.tables
+            .integer_theory
+            .ensure_common_numerals(&mut self.arena, &mut self.declarations)
             .ok_or(BoundedDenotationError::DepthLimitExceeded)?;
         self.tables.integer = Some(core.int);
         self.tables.integer_less_than = Some(core.int_lt);

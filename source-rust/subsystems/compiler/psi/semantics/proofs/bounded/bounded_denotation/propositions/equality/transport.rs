@@ -10,7 +10,7 @@ const INLINE_PREFIX_CAP: usize = 16;
 // inline stack words for small terms, while frozen-prefix handles
 // (`index <= base_len`) stay inline until spilling to an open-addressed table.
 #[derive(Default)]
-pub(super) struct DenseIndexSet {
+pub(in crate::bounded_denotation) struct DenseIndexSet {
     base_len: u32, // Frozen arena prefix cutoff; indices `> base_len` map into the bitset.
     inline_local: [u64; INLINE_LOCAL_WORDS], // Covers the first 1024 local handles without heap allocation.
     inline_local_dirty: usize, // High-water word count so `clear()` zeroes only touched words.
@@ -23,7 +23,7 @@ pub(super) struct DenseIndexSet {
 
 impl DenseIndexSet {
     #[inline]
-    pub(super) fn for_arena(arena: &TermArena) -> Self {
+    pub(in crate::bounded_denotation) fn for_arena(arena: &TermArena) -> Self {
         Self {
             base_len: arena.base_len_u32(),
             ..Self::default()
@@ -138,6 +138,30 @@ impl DenseIndexSet {
         self.prefix_entries.clear();
     }
 
+    #[inline]
+    pub(in crate::bounded_denotation) fn reset_for_arena(&mut self, arena: &TermArena) {
+        self.base_len = arena.base_len_u32();
+        if self.inline_local_dirty > 0 {
+            self.inline_local[..self.inline_local_dirty].fill(0);
+            self.inline_local_dirty = 0;
+        }
+        if self.local_overflow.capacity() > 128 {
+            self.local_overflow = Vec::new();
+        } else if !self.local_overflow.is_empty() {
+            self.local_overflow.fill(0);
+        }
+        self.inline_prefix_len = 0;
+        if self.prefix_entries.capacity() > 256 || self.prefix_buckets.len() > 512 {
+            self.prefix_entries = Vec::new();
+            self.prefix_buckets = Vec::new();
+        } else {
+            self.prefix_entries.clear();
+            if !self.prefix_buckets.is_empty() {
+                self.prefix_buckets.fill(0);
+            }
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn grow_prefix_buckets(&mut self, new_len: usize) {
@@ -154,7 +178,7 @@ impl DenseIndexSet {
     }
 }
 
-pub(super) struct ReplacementTable {
+pub(in crate::bounded_denotation) struct ReplacementTable {
     inline: [((u32, u32), (TermHandle, TermHandle)); 8], // Linear scan up to 8 entries avoids hashing small rewrites.
     inline_len: usize,
     entries: Vec<((u32, u32), (TermHandle, TermHandle))>,
@@ -270,6 +294,20 @@ impl ReplacementTable {
             self.buckets.fill(0);
         }
         self.entries.clear();
+    }
+
+    #[inline]
+    pub(in crate::bounded_denotation) fn reset_bounded(&mut self) {
+        self.inline_len = 0;
+        if self.entries.capacity() > 256 || self.buckets.len() > 512 {
+            self.entries = Vec::new();
+            self.buckets = Vec::new();
+        } else {
+            self.entries.clear();
+            if !self.buckets.is_empty() {
+                self.buckets.fill(0);
+            }
+        }
     }
 }
 
@@ -1408,13 +1446,30 @@ impl Denotation {
         }
         let mut rem = MAX_ELABORATION_NODES;
         self.simplify_closed_equations(&mut eqs, &mut rem)?;
-        let mut scratch_seen = DenseIndexSet::for_arena(&self.arena);
-        let mut scratch_replacements = ReplacementTable::default();
-        let (mut np, mut fwd) = if truth_prem {
-            (pt, Vec::new())
-        } else {
-            let Some((expanded, reps)) = self.expand_equations_with_scratch(
-                pt,
+        let mut scratch_seen = std::mem::take(&mut self.transport_seen);
+        let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
+        let mut scratch_replacements = std::mem::take(&mut self.transport_memo);
+        scratch_seen.reset_for_arena(&self.arena);
+        scratch_no_redex.reset_for_arena(&self.arena);
+        scratch_replacements.clear();
+        let outcome = (|| -> Result<Option<TermHandle>, BoundedDenotationError> {
+            let (mut np, mut fwd) = if truth_prem {
+                (pt, Vec::new())
+            } else {
+                let Some((expanded, reps)) = self.expand_equations_with_scratch(
+                    pt,
+                    &eqs,
+                    &mut rem,
+                    &mut scratch_seen,
+                    &mut scratch_replacements,
+                )?
+                else {
+                    return Ok(None);
+                };
+                (expanded, reps)
+            };
+            let Some((mut ng, mut bwd)) = self.expand_equations_with_scratch(
+                gt,
                 &eqs,
                 &mut rem,
                 &mut scratch_seen,
@@ -1423,97 +1478,98 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            (expanded, reps)
-        };
-        let Some((mut ng, mut bwd)) = self.expand_equations_with_scratch(
-            gt,
-            &eqs,
-            &mut rem,
-            &mut scratch_seen,
-            &mut scratch_replacements,
-        )?
-        else {
-            return Ok(None);
-        };
-        let already_matched = if truth_prem {
-            self.identity_parts(ng)
-                .is_some_and(|(_, l, r)| self.arena.structurally_equal(l, r))
-        } else {
-            self.arena.structurally_equal(np, ng)
-        };
-        if !already_matched {
-            if !truth_prem {
-                let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
-                    np,
+            let already_matched = if truth_prem {
+                self.identity_parts(ng)
+                    .is_some_and(|(_, l, r)| self.arena.structurally_equal(l, r))
+            } else {
+                self.arena.structurally_equal(np, ng)
+            };
+            if !already_matched {
+                if !truth_prem {
+                    let Some((norm_p, norm_fwd)) = self.normalize_transport_term_with_scratch(
+                        np,
+                        &mut rem,
+                        &mut scratch_seen,
+                        &mut scratch_no_redex,
+                        &mut scratch_replacements,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    np = norm_p;
+                    fwd.extend(norm_fwd);
+                }
+                let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
+                    ng,
                     &mut rem,
                     &mut scratch_seen,
+                    &mut scratch_no_redex,
                     &mut scratch_replacements,
                 )?
                 else {
                     return Ok(None);
                 };
-                np = norm_p;
-                fwd.extend(norm_fwd);
+                ng = norm_g;
+                bwd.extend(norm_bwd);
             }
-            let Some((norm_g, norm_bwd)) = self.normalize_transport_term_with_scratch(
-                ng,
-                &mut rem,
-                &mut scratch_seen,
-                &mut scratch_replacements,
-            )?
-            else {
-                return Ok(None);
-            };
-            ng = norm_g;
-            bwd.extend(norm_bwd);
-        }
-        if truth_prem
-            && eq_nodes
-                .iter()
-                .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
-        {
-            let Some(closed) = equality_rules::closed_projection_comparison(
-                concl,
-                eq_nodes.iter().map(|eq| &eq.conclusion),
-            ) else {
-                return Ok(None);
-            };
-            let checked = self.denote(&closed)?;
-            let Some((norm_checked, checked_fwd)) =
-                self.normalize_transport_term(checked, &mut rem)?
-            else {
-                return Ok(None);
-            };
-            if !self.arena.structurally_equal(ng, norm_checked) {
-                return Ok(None);
-            }
-            // This is the existing closed IEEE decision. The replacements below
-            // carry it back to the actual operands by identity elimination.
-            ev = self.decision(checked)?;
-            for rep in checked_fwd {
-                ev = self.replace_evidence(rep, ev, false);
-            }
-        } else if truth_prem
-            && let Some((ty, v, _)) = self
-                .identity_parts(ng)
-                .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))
-        {
-            ev = self.refl(ty, v);
-        } else {
-            for rep in fwd {
-                ev = self.replace_evidence(rep, ev, false);
-            }
-            if !self.arena.structurally_equal(np, ng) {
-                let Some(o) = self.oriented_evidence(np, ng, ev)? else {
+            if truth_prem
+                && eq_nodes
+                    .iter()
+                    .any(|eq| matches!(eq.conclusion, Proposition::DeclarationIdentity(_)))
+            {
+                let Some(closed) = equality_rules::closed_projection_comparison(
+                    concl,
+                    eq_nodes.iter().map(|eq| &eq.conclusion),
+                ) else {
                     return Ok(None);
                 };
-                ev = o;
+                let checked = self.denote(&closed)?;
+                let Some((norm_checked, checked_fwd)) = self
+                    .normalize_transport_term_with_scratch(
+                        checked,
+                        &mut rem,
+                        &mut scratch_seen,
+                        &mut scratch_no_redex,
+                        &mut scratch_replacements,
+                    )?
+                else {
+                    return Ok(None);
+                };
+                if !self.arena.structurally_equal(ng, norm_checked) {
+                    return Ok(None);
+                }
+                // This is the existing closed IEEE decision. The replacements below
+                // carry it back to the actual operands by identity elimination.
+                ev = self.decision(checked)?;
+                for rep in checked_fwd {
+                    ev = self.replace_evidence(rep, ev, false);
+                }
+            } else if truth_prem
+                && let Some((ty, v, _)) = self
+                    .identity_parts(ng)
+                    .filter(|(_, l, r)| self.arena.structurally_equal(*l, *r))
+            {
+                ev = self.refl(ty, v);
+            } else {
+                for rep in fwd {
+                    ev = self.replace_evidence(rep, ev, false);
+                }
+                if !self.arena.structurally_equal(np, ng) {
+                    let Some(o) = self.oriented_evidence(np, ng, ev)? else {
+                        return Ok(None);
+                    };
+                    ev = o;
+                }
             }
-        }
-        for rep in bwd.into_iter().rev() {
-            ev = self.replace_evidence(rep, ev, true);
-        }
-        Ok(Some(ev))
+            for rep in bwd.into_iter().rev() {
+                ev = self.replace_evidence(rep, ev, true);
+            }
+            Ok(Some(ev))
+        })();
+        self.transport_seen = scratch_seen;
+        self.transport_no_redex = scratch_no_redex;
+        self.transport_memo = scratch_replacements;
+        outcome
     }
 
     pub(super) fn collect_reachable_handles(&self, root: TermHandle, seen: &mut DenseIndexSet) {
@@ -1640,62 +1696,84 @@ impl Denotation {
             write_cursor[key_node] = slot + 1;
         }
 
-        while let Some(equation_index) = ready_queue.pop_front() {
-            in_queue[equation_index] = false;
-            if is_closed[equation_index] {
-                continue;
-            }
-            let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
-            let Some((expanded_term, mut replacements)) = self.expand_equations(
-                equations[equation_index].to,
-                &closed_equations,
-                &mut rewrite_budget,
-            )?
-            else {
-                continue;
-            };
-            let Some((normalized_term, normalization_replacements)) =
-                self.normalize_transport_term(expanded_term, &mut rewrite_budget)?
-            else {
-                continue;
-            };
-            if !self.is_closed_literal(normalized_term) {
-                continue;
-            }
-            replacements.extend(normalization_replacements);
-            let mut evidence = equations[equation_index].evidence;
-            let shifted_carrier = shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
-            let shifted_source_term = shift(&mut self.arena, equations[equation_index].from, 0, 1);
-            for replacement in replacements {
-                let identity_context =
-                    self.id(shifted_carrier, shifted_source_term, replacement.context);
-                evidence = self.replace_evidence(
-                    Replacement {
-                        equation: replacement.equation,
-                        context: identity_context,
-                    },
-                    evidence,
-                    false,
-                );
-            }
-            equations[equation_index].to = normalized_term;
-            equations[equation_index].evidence = evidence;
-            is_closed[equation_index] = true;
-            closed_equations.push(equations[equation_index]);
+        let mut scratch_seen = std::mem::take(&mut self.transport_seen);
+        let mut scratch_no_redex = std::mem::take(&mut self.transport_no_redex);
+        let mut scratch_memo = std::mem::take(&mut self.transport_memo);
+        scratch_seen.reset_for_arena(&self.arena);
+        scratch_no_redex.reset_for_arena(&self.arena);
+        scratch_memo.clear();
+        let outcome = (|| -> Result<(), BoundedDenotationError> {
+            while let Some(equation_index) = ready_queue.pop_front() {
+                in_queue[equation_index] = false;
+                if is_closed[equation_index] {
+                    continue;
+                }
+                let mut rewrite_budget = (*remaining_budget).min(MAX_ELABORATION_NODES / 4);
+                let Some((expanded_term, mut replacements)) = self.expand_equations_with_scratch(
+                    equations[equation_index].to,
+                    &closed_equations,
+                    &mut rewrite_budget,
+                    &mut scratch_seen,
+                    &mut scratch_memo,
+                )?
+                else {
+                    continue;
+                };
+                let Some((normalized_term, normalization_replacements)) = self
+                    .normalize_transport_term_with_scratch(
+                        expanded_term,
+                        &mut rewrite_budget,
+                        &mut scratch_seen,
+                        &mut scratch_no_redex,
+                        &mut scratch_memo,
+                    )?
+                else {
+                    continue;
+                };
+                if !self.is_closed_literal(normalized_term) {
+                    continue;
+                }
+                replacements.extend(normalization_replacements);
+                let mut evidence = equations[equation_index].evidence;
+                let shifted_carrier =
+                    shift(&mut self.arena, equations[equation_index].carrier, 0, 1);
+                let shifted_source_term =
+                    shift(&mut self.arena, equations[equation_index].from, 0, 1);
+                for replacement in replacements {
+                    let identity_context =
+                        self.id(shifted_carrier, shifted_source_term, replacement.context);
+                    evidence = self.replace_evidence(
+                        Replacement {
+                            equation: replacement.equation,
+                            context: identity_context,
+                        },
+                        evidence,
+                        false,
+                    );
+                }
+                equations[equation_index].to = normalized_term;
+                equations[equation_index].evidence = evidence;
+                is_closed[equation_index] = true;
+                closed_equations.push(equations[equation_index]);
 
-            let closed_key = equations[equation_index].from.arena_index();
-            if let Ok(key_node) = from_keys.binary_search(&closed_key) {
-                for &waiting_index in
-                    &waiting_equations[waiting_offsets[key_node]..waiting_offsets[key_node + 1]]
-                {
-                    if !is_closed[waiting_index] && !in_queue[waiting_index] {
-                        in_queue[waiting_index] = true;
-                        ready_queue.push_back(waiting_index);
+                let closed_key = equations[equation_index].from.arena_index();
+                if let Ok(key_node) = from_keys.binary_search(&closed_key) {
+                    for &waiting_index in
+                        &waiting_equations[waiting_offsets[key_node]..waiting_offsets[key_node + 1]]
+                    {
+                        if !is_closed[waiting_index] && !in_queue[waiting_index] {
+                            in_queue[waiting_index] = true;
+                            ready_queue.push_back(waiting_index);
+                        }
                     }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.transport_seen = scratch_seen;
+        self.transport_no_redex = scratch_no_redex;
+        self.transport_memo = scratch_memo;
+        outcome
     }
 
     pub(in crate::bounded_denotation) fn expand_equations(
