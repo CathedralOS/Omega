@@ -88,26 +88,49 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_ok: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @ok_decs[..]);
+    mutable sorted_subjects: [|dec|::PackagePolicyChangeSubjectSpec; 8];
+    mutable out_decisions: [|dec|::PackagePolicyDecision; 8];
+    let r_ok: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @ok_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_ok.error == |dec|::DECISION_OK);
     require_true(r_ok.decisions_len == 3u64);
-    require_true(r_ok.decisions[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
-    require_true(r_ok.decisions[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
-    require_true(r_ok.decisions[2u64].subject.kind == |dec|::SUBJECT_ROW);
-    require_true(|dec|::all_required_changes_accepted(@r_ok));
+    require_true(out_decisions[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+    require_true(out_decisions[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
+    require_true(out_decisions[2u64].subject.kind == |dec|::SUBJECT_ROW);
+    require_true(|dec|::all_decisions_accepted(r_ok.error, @out_decisions[..], r_ok.decisions_len));
 
-    // Rejecting one required change succeeds resolution but returns all_required_changes_accepted == false.
+    // Rejecting one required change succeeds resolution but returns all_decisions_accepted == false.
     mutable rej_decs: [|dec|::PackagePolicyDecision; 3] = [
         |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_REJECT },
         |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_rej: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @rej_decs[..]);
+    let r_rej: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @rej_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_rej.error == |dec|::DECISION_OK);
-    require_true(!|dec|::all_required_changes_accepted(@r_rej));
+    require_true(!|dec|::all_decisions_accepted(r_rej.error, @out_decisions[..], r_rej.decisions_len));
 
     // Wrong comparison digest -> WRONG_COMPARISON.
-    let r_wrong: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], wrong_fp, @ok_decs[..]);
+    let r_wrong: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        wrong_fp,
+        @ok_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_wrong.error == |dec|::DECISION_ERR_WRONG_COMPARISON);
 
     // Duplicate subject in comparison -> DUPLICATE_COMPARISON_SUBJECT.
@@ -115,7 +138,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyChangeSubjectSpec { subject: row_req, requires_decision: true },
         |dec|::PackagePolicyChangeSubjectSpec { subject: row_req, requires_decision: true }
     ];
-    let r_dups: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @dup_specs[..], fp, @ok_decs[0u64..1u64]);
+    let r_dups: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @dup_specs[..],
+        fp,
+        @ok_decs[0u64..1u64],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_dups.error == |dec|::DECISION_ERR_DUPLICATE_COMPARISON_SUBJECT);
 
     // Too many decisions -> TOO_MANY_DECISIONS.
@@ -125,7 +155,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: row_adv, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_many: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @four_decs[..]);
+    let r_many: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @four_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_many.error == |dec|::DECISION_ERR_TOO_MANY_DECISIONS);
 
     // Unknown subject -> UNKNOWN_SUBJECT.
@@ -134,7 +171,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: row_unknown, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_unk: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @unk_decs[..]);
+    let r_unk: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @unk_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_unk.error == |dec|::DECISION_ERR_UNKNOWN_SUBJECT);
 
     // Non-blocking advisory row -> NON_BLOCKING_CHANGE.
@@ -143,7 +187,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: row_adv, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_adv: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @adv_decs[..]);
+    let r_adv: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @adv_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_adv.error == |dec|::DECISION_ERR_NON_BLOCKING_CHANGE);
 
     // Duplicate decision -> DUPLICATE_DECISION.
@@ -152,7 +203,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_REJECT }
     ];
-    let r_dupd: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @dup_decs[..]);
+    let r_dupd: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @dup_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_dupd.error == |dec|::DECISION_ERR_DUPLICATE_DECISION);
 
     // Missing required decision -> MISSING_DECISION naming the missing subject.
@@ -160,7 +218,14 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: root_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_miss: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @miss_decs[..]);
+    let r_miss: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @miss_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_miss.error == |dec|::DECISION_ERR_MISSING_DECISION);
     require_true(|dec|::subject_eq(r_miss.error_subject, repl_subj));
 
@@ -170,14 +235,28 @@ public machine test_resolve_policy_decisions_and_refusals(
         |dec|::PackagePolicyDecision { subject: repl_subj, disposition: |dec|::DISPOSITION_ACCEPT },
         |dec|::PackagePolicyDecision { subject: row_req, disposition: |dec|::DISPOSITION_ACCEPT }
     ];
-    let r_bad_disp: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @specs[..], fp, @bad_disp_decs[..]);
+    let r_bad_disp: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @specs[..],
+        fp,
+        @bad_disp_decs[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_bad_disp.error == |dec|::DECISION_ERR_INVALID_DISPOSITION);
 
     // Unknown subject kind in spec -> DECISION_ERR_UNKNOWN_SUBJECT.
     mutable bad_subj: |dec|::PackagePolicyDecisionSubject = row_req;
     bad_subj.kind = 99u8;
     mutable bad_specs: [|dec|::PackagePolicyChangeSubjectSpec; 1] = [|dec|::PackagePolicyChangeSubjectSpec { subject: bad_subj, requires_decision: true }];
-    let r_bad_subj: |dec|::PackagePolicyResolution = |dec|::resolve_package_policy_decisions(fp, @bad_specs[..], fp, @ok_decs[0u64..1u64]);
+    let r_bad_subj: |dec|::PackagePolicySliceResolution = |dec|::resolve_package_policy_decisions_into(
+        fp,
+        @bad_specs[..],
+        fp,
+        @ok_decs[0u64..1u64],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
+    );
     require_true(r_bad_subj.error == |dec|::DECISION_ERR_UNKNOWN_SUBJECT);
 }
 
@@ -491,42 +570,115 @@ public machine test_recover_review_document_and_tamper_refusals(
 
     let tmpl: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role pending\ndecision row 2a pending\n";
     let ok_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
-    let r_ok: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], ok_doc, 4096u64);
+    mutable scanned: [|dec|::PackagePolicyDecision; 4];
+    mutable sorted_specs: [|dec|::PackagePolicyChangeSubjectSpec; 4];
+    mutable out_decs: [|dec|::PackagePolicyDecision; 4];
+    let r_ok: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        ok_doc,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_ok.status == |doc|::DOC_OK);
     require_true(r_ok.resolution.decisions_len == 2u64);
-    require_true(r_ok.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
-    require_true(r_ok.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
-    require_true(!|dec|::all_required_changes_accepted(@r_ok.resolution));
+    require_true(out_decs[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+    require_true(out_decs[1u64].disposition == |dec|::DISPOSITION_REJECT);
+    require_true(!|dec|::all_decisions_accepted(r_ok.resolution.error, @out_decs[..], r_ok.resolution.decisions_len));
 
     // Pending decision -> DOC_ERR_UNRESOLVED_DECISION naming first pending subject (`row_subj`).
     let pend_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a pending\n";
-    let r_pend: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], pend_doc, 4096u64);
+    let r_pend: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        pend_doc,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_pend.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
     require_true(|dec|::subject_eq(r_pend.unresolved_subject, row_subj));
 
     // Altered comparison line -> DOC_ERR_DECISION_FAILED with DECISION_ERR_WRONG_COMPARISON.
     let stale_doc: @[u8] = "omega-package-review 1\ncomparison 99\nfinding a\ndecision root-role accept\ndecision row 2a accept\n";
-    let r_stale: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], stale_doc, 4096u64);
+    let r_stale: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        stale_doc,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_stale.status == |doc|::DOC_ERR_DECISION_FAILED);
     require_true(r_stale.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
 
     // Tampered finding line -> DOC_ERR_CHANGED_FINDINGS.
     let tam_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding X\ndecision root-role accept\ndecision row 2a accept\n";
-    let r_tam: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], tam_doc, 4096u64);
+    let r_tam: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        tam_doc,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_tam.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
 
     // Invalid decision token -> DOC_ERR_INVALID_DECISION.
     let bad_tok: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role maybe\ndecision row 2a accept\n";
-    let r_bad: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], bad_tok, 4096u64);
+    let r_bad: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        bad_tok,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_bad.status == |doc|::DOC_ERR_INVALID_DECISION);
 
     // Byte limit exceeded -> DOC_ERR_BYTE_LIMIT.
-    let r_lim: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], ok_doc, 16u64);
+    let r_lim: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        ok_doc,
+        16u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_lim.status == |doc|::DOC_ERR_BYTE_LIMIT);
 
     // Missing trailing newline or CR -> DOC_ERR_CHANGED_FINDINGS.
     let no_nl: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject";
-    let r_nl: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], no_nl, 4096u64);
+    let r_nl: |doc|::DocumentRecoverySliceResult = |doc|::recover_package_policy_review_into(
+        fp,
+        @specs[..],
+        tmpl,
+        @tmpl_subjs[..],
+        no_nl,
+        4096u64,
+        @mutable scanned[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(r_nl.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
 }
 
@@ -543,51 +695,86 @@ public machine test_streaming_review_document_recovery(
         |dec|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true },
         |dec|::PackagePolicyChangeSubjectSpec { subject: row_subject, requires_decision: true }
     ];
+    mutable scanned: [|dec|::PackagePolicyDecision; 4];
+    mutable sorted_specs: [|dec|::PackagePolicyChangeSubjectSpec; 4];
+    mutable out_decs: [|dec|::PackagePolicyDecision; 4];
 
     // 1. Streaming recovery succeeds with zero full-template allocation.
     let accepted_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
-    mutable verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(accepted_doc, 4096u64);
-    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "omega-package-review 1");
-    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "comparison 07");
-    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "finding a");
-    |doc|::verify_streaming_choice(@mutable verifier, accepted_doc, "decision root-role ", root_subject);
-    |doc|::verify_streaming_choice(@mutable verifier, accepted_doc, "decision row 2a ", row_subject);
-    let recovered_ok: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@verifier, accepted_doc, fingerprint, @subject_specs[..]);
+    mutable verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(accepted_doc, 4096u64);
+    |doc|::verify_streaming_line_header(@mutable verifier, accepted_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line_header(@mutable verifier, accepted_doc, "comparison 07");
+    |doc|::verify_streaming_line_header(@mutable verifier, accepted_doc, "finding a");
+    |doc|::verify_streaming_choice_into(@mutable verifier, @mutable scanned[..], accepted_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice_into(@mutable verifier, @mutable scanned[..], accepted_doc, "decision row 2a ", row_subject);
+    let recovered_ok: |doc|::DocumentRecoverySliceResult = |doc|::finish_streaming_recovery_into(
+        @verifier,
+        @scanned[..],
+        accepted_doc,
+        fingerprint,
+        @subject_specs[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(recovered_ok.status == |doc|::DOC_OK);
     require_true(recovered_ok.resolution.decisions_len == 2u64);
-    require_true(recovered_ok.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
-    require_true(recovered_ok.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
+    require_true(out_decs[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+    require_true(out_decs[1u64].disposition == |dec|::DISPOSITION_REJECT);
 
     // 2. Altered comparison fails fast with WRONG_COMPARISON.
     let stale_doc: @[u8] = "omega-package-review 1\ncomparison 99\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
-    mutable stale_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(stale_doc, 4096u64);
-    |doc|::verify_streaming_line(@mutable stale_verifier, stale_doc, "omega-package-review 1");
-    |doc|::verify_streaming_line(@mutable stale_verifier, stale_doc, "comparison 07");
-    let stale_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@stale_verifier, stale_doc, fingerprint, @subject_specs[..]);
+    mutable stale_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(stale_doc, 4096u64);
+    |doc|::verify_streaming_line_header(@mutable stale_verifier, stale_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line_header(@mutable stale_verifier, stale_doc, "comparison 07");
+    let stale_result: |doc|::DocumentRecoverySliceResult = |doc|::finish_streaming_recovery_into(
+        @stale_verifier,
+        @scanned[..],
+        stale_doc,
+        fingerprint,
+        @subject_specs[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(stale_result.status == |doc|::DOC_ERR_DECISION_FAILED);
     require_true(stale_result.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
 
     // 3. Pending choice records first unresolved subject.
     let pending_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a pending\n";
-    mutable pending_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(pending_doc, 4096u64);
-    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "omega-package-review 1");
-    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "comparison 07");
-    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "finding a");
-    |doc|::verify_streaming_choice(@mutable pending_verifier, pending_doc, "decision root-role ", root_subject);
-    |doc|::verify_streaming_choice(@mutable pending_verifier, pending_doc, "decision row 2a ", row_subject);
-    let pending_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@pending_verifier, pending_doc, fingerprint, @subject_specs[..]);
+    mutable pending_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(pending_doc, 4096u64);
+    |doc|::verify_streaming_line_header(@mutable pending_verifier, pending_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line_header(@mutable pending_verifier, pending_doc, "comparison 07");
+    |doc|::verify_streaming_line_header(@mutable pending_verifier, pending_doc, "finding a");
+    |doc|::verify_streaming_choice_into(@mutable pending_verifier, @mutable scanned[..], pending_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice_into(@mutable pending_verifier, @mutable scanned[..], pending_doc, "decision row 2a ", row_subject);
+    let pending_result: |doc|::DocumentRecoverySliceResult = |doc|::finish_streaming_recovery_into(
+        @pending_verifier,
+        @scanned[..],
+        pending_doc,
+        fingerprint,
+        @subject_specs[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(pending_result.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
     require_true(|dec|::subject_eq(pending_result.unresolved_subject, row_subject));
 
     // 4. Trailing extra line refused as CHANGED_FINDINGS.
     let extra_line_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\nextra\n";
-    mutable extra_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(extra_line_doc, 4096u64);
-    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "omega-package-review 1");
-    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "comparison 07");
-    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "finding a");
-    |doc|::verify_streaming_choice(@mutable extra_verifier, extra_line_doc, "decision root-role ", root_subject);
-    |doc|::verify_streaming_choice(@mutable extra_verifier, extra_line_doc, "decision row 2a ", row_subject);
-    let extra_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@extra_verifier, extra_line_doc, fingerprint, @subject_specs[..]);
+    mutable extra_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(extra_line_doc, 4096u64);
+    |doc|::verify_streaming_line_header(@mutable extra_verifier, extra_line_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line_header(@mutable extra_verifier, extra_line_doc, "comparison 07");
+    |doc|::verify_streaming_line_header(@mutable extra_verifier, extra_line_doc, "finding a");
+    |doc|::verify_streaming_choice_into(@mutable extra_verifier, @mutable scanned[..], extra_line_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice_into(@mutable extra_verifier, @mutable scanned[..], extra_line_doc, "decision row 2a ", row_subject);
+    let extra_result: |doc|::DocumentRecoverySliceResult = |doc|::finish_streaming_recovery_into(
+        @extra_verifier,
+        @scanned[..],
+        extra_line_doc,
+        fingerprint,
+        @subject_specs[..],
+        @mutable sorted_specs[..],
+        @mutable out_decs[..]
+    );
     require_true(extra_result.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
 }
 
@@ -1302,8 +1489,12 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
             // Check canonical header prefix and trailing end-review\n.
             require_true(rendered2.written_bytes >= 34u64 && test_bytes_eq(@tpl[0u64..23u64], "omega-package-review 1\n"));
 
+            mutable rec_scanned: [|dec|::PackagePolicyDecision; 4];
+            mutable rec_sorted: [|dec|::PackagePolicyChangeSubjectSpec; 4];
+            mutable rec_out: [|dec|::PackagePolicyDecision; 4];
+
             // Negative 2: unmodified template fails with DOC_ERR_UNRESOLVED_DECISION on RootRole.
-            let pending_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+            let pending_rec: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_from_changes(
                 header,
                 @pool[..],
                 @replacements[..],
@@ -1316,7 +1507,10 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
                 @packages[..],
                 @subjects[..],
                 tpl,
-                4096u64
+                4096u64,
+                @mutable rec_scanned[..],
+                @mutable rec_sorted[..],
+                @mutable rec_out[..]
             );
             require_true(pending_rec.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
             require_true(pending_rec.unresolved_subject.kind == |dec|::SUBJECT_ROOT_ROLE);
@@ -1325,7 +1519,7 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
             mutable edited_buf: [u8; 4096];
             let edited_len: u64 = replace_pending_in_doc(tpl, @mutable edited_buf[..], 0u64, 0u64, 0u64, " accept\n", " reject\n", " accept\n");
             require_true(edited_len > 0u64 && edited_len <= 4096u64);
-            let ok_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+            let ok_rec: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_from_changes(
                 header,
                 @pool[..],
                 @replacements[..],
@@ -1338,21 +1532,24 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
                 @packages[..],
                 @subjects[..],
                 @edited_buf[0u64..edited_len],
-                4096u64
+                4096u64,
+                @mutable rec_scanned[..],
+                @mutable rec_sorted[..],
+                @mutable rec_out[..]
             );
             require_true(ok_rec.status == |doc|::DOC_OK);
             require_true(ok_rec.resolution.decisions_len == 3u64);
-            require_true(ok_rec.resolution.decisions[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
-            require_true(ok_rec.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
-            require_true(ok_rec.resolution.decisions[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
-            require_true(ok_rec.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
-            require_true(ok_rec.resolution.decisions[2u64].subject.kind == |dec|::SUBJECT_ROW);
-            require_true(ok_rec.resolution.decisions[2u64].disposition == |dec|::DISPOSITION_ACCEPT);
+            require_true(rec_out[0u64].subject.kind == |dec|::SUBJECT_ROOT_ROLE);
+            require_true(rec_out[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+            require_true(rec_out[1u64].subject.kind == |dec|::SUBJECT_SOURCE_REPLACEMENT);
+            require_true(rec_out[1u64].disposition == |dec|::DISPOSITION_REJECT);
+            require_true(rec_out[2u64].subject.kind == |dec|::SUBJECT_ROW);
+            require_true(rec_out[2u64].disposition == |dec|::DISPOSITION_ACCEPT);
 
             // Negative 3: invalid decision token -> DOC_ERR_INVALID_DECISION.
             mutable bad_tok_buf: [u8; 4096];
             let bad_tok_len: u64 = replace_pending_in_doc(tpl, @mutable bad_tok_buf[..], 0u64, 0u64, 0u64, " maybe\n", " accept\n", " accept\n");
-            let bad_tok_rec: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+            let bad_tok_rec: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_from_changes(
                 header,
                 @pool[..],
                 @replacements[..],
@@ -1365,7 +1562,10 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
                 @packages[..],
                 @subjects[..],
                 @bad_tok_buf[0u64..bad_tok_len],
-                4096u64
+                4096u64,
+                @mutable rec_scanned[..],
+                @mutable rec_sorted[..],
+                @mutable rec_out[..]
             );
             require_true(bad_tok_rec.status == |doc|::DOC_ERR_INVALID_DECISION);
 
@@ -1373,7 +1573,7 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
             match edited_len > 36u64 {
                 true -> {
                     edited_buf[35u64] = 102u8; // 'f' in comparison line
-                    let wrong_cmp: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                    let wrong_cmp: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_from_changes(
                         header,
                         @pool[..],
                         @replacements[..],
@@ -1386,14 +1586,17 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
                         @packages[..],
                         @subjects[..],
                         @edited_buf[0u64..edited_len],
-                        4096u64
+                        4096u64,
+                        @mutable rec_scanned[..],
+                        @mutable rec_sorted[..],
+                        @mutable rec_out[..]
                     );
                     require_true(wrong_cmp.status == |doc|::DOC_ERR_DECISION_FAILED);
                     require_true(wrong_cmp.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
 
                     // Negative 5: tampered header line -> DOC_ERR_CHANGED_FINDINGS.
                     edited_buf[0u64] = 88u8;
-                    let tampered: |doc|::DocumentRecoveryResult = |de|::dec_recover_package_policy_review_from_changes(
+                    let tampered: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_from_changes(
                         header,
                         @pool[..],
                         @replacements[..],
@@ -1406,7 +1609,10 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
                         @packages[..],
                         @subjects[..],
                         @edited_buf[0u64..edited_len],
-                        4096u64
+                        4096u64,
+                        @mutable rec_scanned[..],
+                        @mutable rec_sorted[..],
+                        @mutable rec_out[..]
                     );
                     require_true(tampered.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
                 },
@@ -1859,17 +2065,6 @@ public machine test_document_recovery_unbounded_slices(
     require_true(rec_ok.status == |doc|::DOC_OK && rec_ok.decision_error == |dec|::DECISION_OK);
     require_true(rec_ok.resolution.error == |dec|::DECISION_OK && rec_ok.resolution.decisions_len == 48u64);
     require_true(|de|::dec_all_decisions_accepted(rec_ok.resolution.error, @out_48[..], rec_ok.resolution.decisions_len));
-
-    // Legacy 32-decision wrapper fails closed with DOC_ERR_ALLOCATION_FAILED on 48 decisions.
-    let rec_legacy: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(
-        fp,
-        @specs_48[..],
-        @tpl_buf[..],
-        @subjects_48[..],
-        @act_buf[..],
-        4096u64
-    );
-    require_true(rec_legacy.status == |doc|::DOC_ERR_ALLOCATION_FAILED);
 
     // Undersized `scanned_decisions` (32 < 48) and undersized `sorted_subjects` (32 < 48) fail closed.
     let rec_small_scan: |doc|::DocumentRecoverySliceResult = |de|::dec_recover_package_policy_review_into(

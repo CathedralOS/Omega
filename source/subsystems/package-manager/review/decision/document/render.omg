@@ -547,7 +547,7 @@ machine emit_quoted_span(
 machine emit_newline(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8]
 )
     reaches none {
@@ -560,7 +560,7 @@ machine emit_newline(
                     let line_len: u64 = emitter.line_len;
                     transition line_len <= LINE_BUFFER_CAPACITY {
                         true -> {
-                            |doc|::verify_streaming_line(verifier, actual_text, @emitter.line_buf[0u64..line_len]);
+                            |doc|::verify_streaming_line_header(verifier, actual_text, @emitter.line_buf[0u64..line_len]);
                             emitter.line_len = 0u64;
                             transition verifier.status != |doc|::DOC_OK {
                                 true -> {
@@ -582,7 +582,8 @@ machine emit_newline(
 machine emit_choice(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
     actual_text: @[u8],
     subject: |dec|::PackagePolicyDecisionSubject
 )
@@ -617,7 +618,7 @@ machine emit_choice(
                             let prefix_len: u64 = emitter.line_len;
                             transition prefix_len <= LINE_BUFFER_CAPACITY {
                                 true -> {
-                                    |doc|::verify_streaming_choice(verifier, actual_text, @emitter.line_buf[0u64..prefix_len], subject);
+                                    |doc|::verify_streaming_choice_into(verifier, scanned_decisions, actual_text, @emitter.line_buf[0u64..prefix_len], subject);
                                     emitter.line_len = 0u64;
                                     transition verifier.status != |doc|::DOC_OK {
                                         true -> {
@@ -795,7 +796,7 @@ machine emit_optional_u16(
 machine emit_source_lineage_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     lineage: ReviewLineage,
@@ -862,7 +863,7 @@ machine emit_source_lineage_line(
 machine emit_package_key_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
@@ -882,7 +883,7 @@ machine emit_package_key_line(
 machine emit_resolution_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     prefix: @[u8],
     res: ReviewResolution
@@ -918,7 +919,7 @@ machine emit_resolution_line(
 machine emit_checked_context_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
@@ -941,7 +942,7 @@ machine emit_checked_context_line(
 machine emit_optional_context_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
@@ -962,7 +963,7 @@ machine emit_optional_context_line(
 machine emit_dependency_path_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     steps: @[ReviewPathStep],
@@ -1018,7 +1019,7 @@ machine emit_dependency_path_line(
 machine emit_purposes_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     contexts: @[ReviewCheckedContext],
     prefix: @[u8],
@@ -1069,7 +1070,7 @@ machine emit_purposes_line(
 machine emit_contexts_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     contexts: @[ReviewCheckedContext],
@@ -1091,7 +1092,7 @@ machine emit_contexts_loop(
 machine emit_quoted_span_lines_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     spans: @[TextSpan],
@@ -1115,7 +1116,7 @@ machine emit_quoted_span_lines_loop(
 machine emit_raw_span_lines_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     spans: @[TextSpan],
@@ -1139,7 +1140,7 @@ machine emit_raw_span_lines_loop(
 machine emit_build_grant_line(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     access: @[u8],
     grant: ReviewBuildGrant
@@ -1174,7 +1175,7 @@ machine emit_build_grant_line(
 machine emit_build_grants_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     grants: @[ReviewBuildGrant],
     access: @[u8],
@@ -1195,7 +1196,7 @@ machine emit_build_grants_loop(
 machine emit_build_request_block(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     path_spans: @[TextSpan],
@@ -1386,7 +1387,7 @@ machine emit_build_request_block(
 machine emit_build_requests_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     path_spans: @[TextSpan],
@@ -1428,7 +1429,7 @@ machine find_line_end(
 machine emit_prefixed_policy_lines(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     prefix: @[u8],
     canonical_text: @[u8],
@@ -1457,7 +1458,7 @@ machine emit_prefixed_policy_lines(
 machine emit_policy_section(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
     actual_text: @[u8],
     pool: @[u8],
     prefix: @[u8],
@@ -1495,7 +1496,8 @@ machine emit_policy_section(
 machine emit_policy_rows_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
     actual_text: @[u8],
     pool: @[u8],
     rows: @[ReviewPolicyRowChange],
@@ -1525,12 +1527,13 @@ machine emit_policy_rows_loop(
                         emitter,
                         out_buf,
                         verifier,
+                        scanned_decisions,
                         actual_text,
                         |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: row.fingerprint }
                     ),
                 false -> {}
             };
-            emit_policy_rows_loop(emitter, out_buf, verifier, actual_text, pool, rows, row_index + 1u64)
+            emit_policy_rows_loop(emitter, out_buf, verifier, scanned_decisions, actual_text, pool, rows, row_index + 1u64)
         },
         false -> {}
     }
@@ -1539,7 +1542,8 @@ machine emit_policy_rows_loop(
 machine emit_replacements_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
     actual_text: @[u8],
     pool: @[u8],
     replacements: @[ReviewSourceReplacement],
@@ -1575,13 +1579,14 @@ machine emit_replacements_loop(
                 emitter,
                 out_buf,
                 verifier,
+                scanned_decisions,
                 actual_text,
                 |dec|::PackagePolicyDecisionSubject {
                     kind: |dec|::SUBJECT_SOURCE_REPLACEMENT,
                     digest: rep.fingerprint
                 }
             );
-            emit_replacements_loop(emitter, out_buf, verifier, actual_text, pool, replacements, replacement_index + 1u64)
+            emit_replacements_loop(emitter, out_buf, verifier, scanned_decisions, actual_text, pool, replacements, replacement_index + 1u64)
         },
         false -> {}
     }
@@ -1590,7 +1595,8 @@ machine emit_replacements_loop(
 machine emit_packages_loop(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
     actual_text: @[u8],
     pool: @[u8],
     path_steps: @[ReviewPathStep],
@@ -1678,7 +1684,17 @@ machine emit_packages_loop(
                 }
             };
             match pkg.row_offset <= policy_rows.length && pkg.row_count <= policy_rows.length - pkg.row_offset {
-                true -> emit_policy_rows_loop(emitter, out_buf, verifier, actual_text, pool, @policy_rows[pkg.row_offset..pkg.row_offset + pkg.row_count], 0u64),
+                true ->
+                    emit_policy_rows_loop(
+                        emitter,
+                        out_buf,
+                        verifier,
+                        scanned_decisions,
+                        actual_text,
+                        pool,
+                        @policy_rows[pkg.row_offset..pkg.row_offset + pkg.row_count],
+                        0u64
+                    ),
                 false -> {
                     emitter.status = |doc|::DOC_ERR_BYTE_LIMIT;
                 }
@@ -1689,6 +1705,7 @@ machine emit_packages_loop(
                 emitter,
                 out_buf,
                 verifier,
+                scanned_decisions,
                 actual_text,
                 pool,
                 path_steps,
@@ -1708,7 +1725,8 @@ machine emit_packages_loop(
 machine emit_change_set_document(
     emitter: @mutable ReviewEmitter,
     out_buf: @mutable [u8],
-    verifier: @mutable |doc|::StreamingRecoveryVerifier,
+    verifier: @mutable |doc|::StreamingRecoveryVerifierHeader,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
     actual_text: @[u8],
     header: ReviewChangeSetHeader,
     pool: @[u8],
@@ -1757,16 +1775,17 @@ machine emit_change_set_document(
             emit_bytes(emitter, out_buf, "+ role ");
             emit_role_name(emitter, out_buf, header.root_role_change.candidate_role);
             emit_newline(emitter, out_buf, verifier, actual_text);
-            emit_choice(emitter, out_buf, verifier, actual_text, |dec|::zero_subject());
+            emit_choice(emitter, out_buf, verifier, scanned_decisions, actual_text, |dec|::zero_subject());
         },
         false -> {}
     };
 
-    emit_replacements_loop(emitter, out_buf, verifier, actual_text, pool, replacements, 0u64);
+    emit_replacements_loop(emitter, out_buf, verifier, scanned_decisions, actual_text, pool, replacements, 0u64);
     emit_packages_loop(
         emitter,
         out_buf,
         verifier,
+        scanned_decisions,
         actual_text,
         pool,
         path_steps,
@@ -1794,7 +1813,7 @@ public machine render_build_lineage(
 ) -> RenderDocumentResult
     reaches none {
     mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
-    mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
+    mutable dummy_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header("", 0u64);
     emit_source_lineage_line(@mutable measure, out_buf, @mutable dummy_verifier, "", pool, lineage, git_fields_mode);
     transition measure.status != |doc|::DOC_OK {
         true -> RenderDocumentResult { status: measure.status, written_bytes: 0u64 },
@@ -1821,7 +1840,7 @@ public machine render_build_request(
 ) -> RenderDocumentResult
     reaches none {
     mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
-    mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
+    mutable dummy_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header("", 0u64);
     emit_build_request_block(@mutable measure, out_buf, @mutable dummy_verifier, "", pool, path_spans, grants, request);
     transition measure.status != |doc|::DOC_OK {
         true -> RenderDocumentResult { status: measure.status, written_bytes: 0u64 },
@@ -1854,11 +1873,13 @@ public machine render_package_policy_review(
 ) -> RenderDocumentResult
     reaches none {
     mutable measure: ReviewEmitter = new_emitter(EMIT_MODE_MEASURE, maximum_bytes);
-    mutable dummy_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery("", 0u64);
+    mutable dummy_verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header("", 0u64);
+    mutable empty_decisions: [|dec|::PackagePolicyDecision; 1];
     emit_change_set_document(
         @mutable measure,
         out_buf,
         @mutable dummy_verifier,
+        @mutable empty_decisions[0u64..0u64],
         "",
         header,
         pool,
@@ -1879,6 +1900,7 @@ public machine render_package_policy_review(
                 @mutable emitter,
                 out_buf,
                 @mutable dummy_verifier,
+                @mutable empty_decisions[0u64..0u64],
                 "",
                 header,
                 pool,
@@ -1915,10 +1937,13 @@ public machine recover_package_policy_review_from_changes(
     packages: @[ReviewPackageChange],
     subjects: @[|dec|::PackagePolicyChangeSubjectSpec],
     actual_text: @[u8],
-    maximum_bytes: u64
-) -> |doc|::DocumentRecoveryResult
+    maximum_bytes: u64,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
     reaches none {
-    mutable verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(actual_text, maximum_bytes);
+    mutable verifier: |doc|::StreamingRecoveryVerifierHeader = |doc|::begin_streaming_recovery_header(actual_text, maximum_bytes);
     mutable emitter: ReviewEmitter = new_emitter(EMIT_MODE_VERIFY, maximum_bytes);
     mutable empty_out: [u8; 1];
     match verifier.status == |doc|::DOC_OK {
@@ -1927,6 +1952,7 @@ public machine recover_package_policy_review_from_changes(
                 @mutable emitter,
                 @mutable empty_out[..],
                 @mutable verifier,
+                scanned_decisions,
                 actual_text,
                 header,
                 pool,
@@ -1948,5 +1974,5 @@ public machine recover_package_policy_review_from_changes(
         },
         false -> {}
     };
-    |doc|::finish_streaming_recovery(@verifier, actual_text, header.comparison, subjects)
+    |doc|::finish_streaming_recovery_into(@verifier, @scanned_decisions[..], actual_text, header.comparison, subjects, sorted_subjects, out_decisions)
 }

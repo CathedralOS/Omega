@@ -432,13 +432,20 @@ public machine test_source_audit_and_review_decisions()
     let tampered_text: @[u8] = "comparison abcd\nfinding altered\ndecision root-role accept\n";
     let wrong_comp_text: @[u8] = "comparison 9999\ndecision root-role accept\n";
 
+    mutable scanned_decs: [|review_decision|::PackagePolicyDecision; 1];
+    mutable sorted_subjs: [|review_decision|::PackagePolicyChangeSubjectSpec; 1];
+    mutable out_decs: [|review_decision|::PackagePolicyDecision; 1];
+
     let accepted_res: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         digest_bytes,
         @subjects[..],
         template_text,
         @template_subjects[..],
         accepted_text,
-        4096u64
+        4096u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
     );
     let was_accepted: bool8 = match accepted_res.status {
         |pm_driver|::ReviewVerificationStatus::Accepted -> true,
@@ -452,7 +459,10 @@ public machine test_source_audit_and_review_decisions()
         template_text,
         @template_subjects[..],
         rejected_text,
-        4096u64
+        4096u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
     );
     let was_rejected: bool8 = match rejected_res.status {
         |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> true,
@@ -466,7 +476,10 @@ public machine test_source_audit_and_review_decisions()
         template_text,
         @template_subjects[..],
         template_text,
-        4096u64
+        4096u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
     );
     let was_unresolved: bool8 = match pending_res.status {
         |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> true,
@@ -480,7 +493,10 @@ public machine test_source_audit_and_review_decisions()
         template_text,
         @template_subjects[..],
         tampered_text,
-        4096u64
+        4096u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
     );
     let was_tampered: bool8 = match tampered_res.status {
         |pm_driver|::ReviewVerificationStatus::ChangedFindings -> true,
@@ -494,7 +510,10 @@ public machine test_source_audit_and_review_decisions()
         template_text,
         @template_subjects[..],
         wrong_comp_text,
-        4096u64
+        4096u64,
+        @mutable scanned_decs[..],
+        @mutable sorted_subjs[..],
+        @mutable out_decs[..]
     );
     let was_wrong_comp: bool8 = match wrong_comp_res.status {
         |pm_driver|::ReviewVerificationStatus::WrongComparison -> true,

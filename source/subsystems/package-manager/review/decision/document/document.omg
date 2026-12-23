@@ -20,13 +20,6 @@ public const DOC_ERR_INVALID_DECISION: u8 = 4u8;
 public const DOC_ERR_UNRESOLVED_DECISION: u8 = 5u8;
 public const DOC_ERR_DECISION_FAILED: u8 = 6u8;
 
-public data DocumentRecoveryResult [copy] {
-    status: u8;
-    decision_error: u8;
-    unresolved_subject: |dec|::PackagePolicyDecisionSubject;
-    resolution: |dec|::PackagePolicyResolution;
-}
-
 public data DocumentRecoverySliceResult [copy] {
     status: u8;
     decision_error: u8;
@@ -439,45 +432,6 @@ public machine recover_package_policy_review_into(
     }
 }
 
-// Mirrors `document.rs::recover_package_policy_review` over the fixed 32-decision
-// compatibility carrier by delegating to `recover_package_policy_review_into`.
-public machine recover_package_policy_review(
-    changes_fingerprint: [u8; 32],
-    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec],
-    template_text: @[u8],
-    template_subjects: @[|dec|::PackagePolicyDecisionSubject],
-    actual_text: @[u8],
-    maximum_bytes: u64
-) -> DocumentRecoveryResult
-    reaches none {
-    mutable scanned: [|dec|::PackagePolicyDecision; 32];
-    mutable sorted_subjs: [|dec|::PackagePolicyChangeSubjectSpec; 32];
-    mutable out_decs: [|dec|::PackagePolicyDecision; 32];
-    let slice_res: DocumentRecoverySliceResult = recover_package_policy_review_into(
-        changes_fingerprint,
-        subjects_in,
-        template_text,
-        template_subjects,
-        actual_text,
-        maximum_bytes,
-        @mutable scanned[..],
-        @mutable sorted_subjs[..],
-        @mutable out_decs[..]
-    );
-    DocumentRecoveryResult {
-        status: slice_res.status,
-        decision_error: slice_res.decision_error,
-        unresolved_subject: slice_res.unresolved_subject,
-        resolution: |dec|::PackagePolicyResolution {
-            comparison: slice_res.resolution.comparison,
-            decisions: out_decs,
-            decisions_len: slice_res.resolution.decisions_len,
-            error: slice_res.resolution.error,
-            error_subject: slice_res.resolution.error_subject
-        }
-    }
-}
-
 // ---- Streaming zero-template recovery verifier (1:1 mirror of `document.rs::RecoveryVerifier`) ----
 
 public data StreamingRecoveryVerifierHeader [copy] {
@@ -489,49 +443,6 @@ public data StreamingRecoveryVerifierHeader [copy] {
     decisions_len: u64;
     has_unresolved: bool8;
     unresolved: |dec|::PackagePolicyDecisionSubject;
-}
-
-public data StreamingRecoveryVerifier [copy] {
-    actual_cursor: u64;
-    generated_bytes: u64;
-    maximum_bytes: u64;
-    status: u8;
-    decision_error: u8;
-    decisions: [|dec|::PackagePolicyDecision; 32];
-    decisions_len: u64;
-    has_unresolved: bool8;
-    unresolved: |dec|::PackagePolicyDecisionSubject;
-}
-
-machine streaming_header_of(
-    verifier: @StreamingRecoveryVerifier
-) -> StreamingRecoveryVerifierHeader
-    reaches none {
-    StreamingRecoveryVerifierHeader {
-        actual_cursor: verifier.actual_cursor,
-        generated_bytes: verifier.generated_bytes,
-        maximum_bytes: verifier.maximum_bytes,
-        status: verifier.status,
-        decision_error: verifier.decision_error,
-        decisions_len: verifier.decisions_len,
-        has_unresolved: verifier.has_unresolved,
-        unresolved: verifier.unresolved
-    }
-}
-
-machine streaming_header_write(
-    verifier: @mutable StreamingRecoveryVerifier,
-    header: StreamingRecoveryVerifierHeader
-)
-    reaches none {
-    verifier.actual_cursor = header.actual_cursor;
-    verifier.generated_bytes = header.generated_bytes;
-    verifier.maximum_bytes = header.maximum_bytes;
-    verifier.status = header.status;
-    verifier.decision_error = header.decision_error;
-    verifier.decisions_len = header.decisions_len;
-    verifier.has_unresolved = header.has_unresolved;
-    verifier.unresolved = header.unresolved;
 }
 
 public machine begin_streaming_recovery_header(
@@ -557,26 +468,6 @@ public machine begin_streaming_recovery_header(
         decisions_len: 0u64,
         has_unresolved: false,
         unresolved: zero_subj
-    }
-}
-
-public machine begin_streaming_recovery(
-    actual_text: @[u8],
-    maximum_bytes: u64
-) -> StreamingRecoveryVerifier
-    reaches none {
-    mutable empty_decisions: [|dec|::PackagePolicyDecision; 32];
-    let h: StreamingRecoveryVerifierHeader = begin_streaming_recovery_header(actual_text, maximum_bytes);
-    StreamingRecoveryVerifier {
-        actual_cursor: h.actual_cursor,
-        generated_bytes: h.generated_bytes,
-        maximum_bytes: h.maximum_bytes,
-        status: h.status,
-        decision_error: h.decision_error,
-        decisions: empty_decisions,
-        decisions_len: h.decisions_len,
-        has_unresolved: h.has_unresolved,
-        unresolved: h.unresolved
     }
 }
 
@@ -664,17 +555,6 @@ public machine verify_streaming_line_header(
             }
         }
     }
-}
-
-public machine verify_streaming_line(
-    verifier: @mutable StreamingRecoveryVerifier,
-    actual_text: @[u8],
-    expected_line: @[u8]
-)
-    reaches none {
-    mutable h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);
-    verify_streaming_line_header(@mutable h, actual_text, expected_line);
-    streaming_header_write(verifier, h);
 }
 
 public machine verify_streaming_choice_into(
@@ -769,18 +649,6 @@ public machine verify_streaming_choice_into(
     }
 }
 
-public machine verify_streaming_choice(
-    verifier: @mutable StreamingRecoveryVerifier,
-    actual_text: @[u8],
-    choice_prefix: @[u8],
-    subject: |dec|::PackagePolicyDecisionSubject
-)
-    reaches none {
-    mutable h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);
-    verify_streaming_choice_into(@mutable h, @mutable verifier.decisions[..], actual_text, choice_prefix, subject);
-    streaming_header_write(verifier, h);
-}
-
 public machine finish_streaming_recovery_into(
     verifier: @StreamingRecoveryVerifierHeader,
     decisions: @[|dec|::PackagePolicyDecision],
@@ -865,39 +733,6 @@ public machine finish_streaming_recovery_into(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine finish_streaming_recovery(
-    verifier: @StreamingRecoveryVerifier,
-    actual_text: @[u8],
-    changes_fingerprint: [u8; 32],
-    subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec]
-) -> DocumentRecoveryResult
-    reaches none {
-    mutable sorted_subjs: [|dec|::PackagePolicyChangeSubjectSpec; 32];
-    mutable out_decs: [|dec|::PackagePolicyDecision; 32];
-    let h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);
-    let slice_res: DocumentRecoverySliceResult = finish_streaming_recovery_into(
-        @h,
-        @verifier.decisions[..],
-        actual_text,
-        changes_fingerprint,
-        subjects_in,
-        @mutable sorted_subjs[..],
-        @mutable out_decs[..]
-    );
-    DocumentRecoveryResult {
-        status: slice_res.status,
-        decision_error: slice_res.decision_error,
-        unresolved_subject: slice_res.unresolved_subject,
-        resolution: |dec|::PackagePolicyResolution {
-            comparison: slice_res.resolution.comparison,
-            decisions: out_decs,
-            decisions_len: slice_res.resolution.decisions_len,
-            error: slice_res.resolution.error,
-            error_subject: slice_res.resolution.error_subject
         }
     }
 }

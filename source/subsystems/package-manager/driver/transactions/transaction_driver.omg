@@ -614,13 +614,19 @@ machine verify_root_review(
     let root: |review_decision|::PackagePolicyDecisionSubject = |review_decision|::zero_subject();
     let subjects: [|review_decision|::PackagePolicyChangeSubjectSpec; 1] = [|review_decision|::PackagePolicyChangeSubjectSpec { subject: root, requires_decision: true }];
     let ordered: [|review_decision|::PackagePolicyDecisionSubject; 1] = [root];
+    mutable scanned: [|review_decision|::PackagePolicyDecision; 1];
+    mutable sorted_subjects: [|review_decision|::PackagePolicyChangeSubjectSpec; 1];
+    mutable out_decisions: [|review_decision|::PackagePolicyDecision; 1];
     let verified: |pm_driver|::ReviewVerificationSummary = |pm_driver|::verify_review_decisions(
         $comparison,
         @subjects[..],
         template,
         @ordered[..],
         actual,
-        ROOT_REVIEW_BYTES
+        ROOT_REVIEW_BYTES,
+        @mutable scanned[..],
+        @mutable sorted_subjects[..],
+        @mutable out_decisions[..]
     );
     match verified.status {
         |pm_driver|::ReviewVerificationStatus::Accepted -> REVIEW_ALL_ACCEPTED,

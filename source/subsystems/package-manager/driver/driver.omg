@@ -2395,20 +2395,30 @@ public machine verify_review_decisions(
     template_text: @[u8],
     template_subjects: @[|review_decision|::PackagePolicyDecisionSubject],
     actual_text: @[u8],
-    maximum_bytes: u64
+    maximum_bytes: u64,
+    scanned_decisions: @mutable [|review_decision|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|review_decision|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|review_decision|::PackagePolicyDecision]
 ) -> ReviewVerificationSummary {
-    let recovered: |review_document|::DocumentRecoveryResult = |review_document|::recover_package_policy_review(
+    let recovered: |review_document|::DocumentRecoverySliceResult = |review_document|::recover_package_policy_review_into(
         changes_fingerprint,
         subjects_in,
         template_text,
         template_subjects,
         actual_text,
-        maximum_bytes
+        maximum_bytes,
+        scanned_decisions,
+        sorted_subjects,
+        out_decisions
     );
     // Recovery owns the decision result. The caller owns the live transaction.
     transition recovered.status == |review_document|::DOC_OK {
         true -> {
-            let status: ReviewVerificationStatus = match |review_decision|::all_required_changes_accepted(@recovered.resolution) {
+            let status: ReviewVerificationStatus = match |review_decision|::all_decisions_accepted(
+                    recovered.resolution.error,
+                    @out_decisions[..],
+                    recovered.resolution.decisions_len
+                ) {
                 true -> ReviewVerificationStatus::Accepted,
                 false -> ReviewVerificationStatus::RejectedByReviewer
             };

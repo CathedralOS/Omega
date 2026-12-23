@@ -119,8 +119,11 @@ public machine dec_recover_package_policy_review_from_changes(
     packages: @[|doc_render|::ReviewPackageChange],
     subjects: @[|dec|::PackagePolicyChangeSubjectSpec],
     actual_text: @[u8],
-    maximum_bytes: u64
-) -> |doc|::DocumentRecoveryResult
+    maximum_bytes: u64,
+    scanned_decisions: @mutable [|dec|::PackagePolicyDecision],
+    sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
+    out_decisions: @mutable [|dec|::PackagePolicyDecision]
+) -> |doc|::DocumentRecoverySliceResult
     reaches none {
     |doc_render|::recover_package_policy_review_from_changes(
         header,
@@ -135,7 +138,10 @@ public machine dec_recover_package_policy_review_from_changes(
         packages,
         subjects,
         actual_text,
-        maximum_bytes
+        maximum_bytes,
+        scanned_decisions,
+        sorted_subjects,
+        out_decisions
     )
 }
 
