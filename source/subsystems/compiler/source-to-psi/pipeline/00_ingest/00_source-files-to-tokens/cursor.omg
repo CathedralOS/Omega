@@ -812,7 +812,7 @@ public machine lex_compact_soa(
                             _ -> 0u64
                         };
                         let valid: u64 = ch.starts & prefix_mask;
-                        let chunk_toks: u64 = |sscan|::popcount_u64(valid);
+                        let chunk_toks: u64 = |int_ops|::count_ones_u64(valid);
                         match chunk_toks <= cap - out_len {
                             true -> {
                                 let p_end: u64 = pos + 72u64;
@@ -1060,7 +1060,7 @@ public machine lex_compact_soa_packed(
                             _ -> 0u64
                         };
                         let valid: u64 = ch.starts & prefix_mask;
-                        let chunk_toks: u64 = |sscan|::popcount_u64(valid);
+                        let chunk_toks: u64 = |int_ops|::count_ones_u64(valid);
                         match chunk_toks <= cap - out_len {
                             true -> {
                                 let p_end: u64 = pos + 72u64;
