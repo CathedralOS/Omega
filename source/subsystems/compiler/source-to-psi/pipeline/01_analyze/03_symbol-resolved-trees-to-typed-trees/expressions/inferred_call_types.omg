@@ -331,41 +331,21 @@ machine infer_const_from_array_equation(
     }
 }
 
-// Preserve the one-based TypePool handles, including generic argument
-// spans, when querying the result_types.rs inference walk.
-const NODE_SLOTS: u64 = |types|::MAX_TYPES + 1;
+// Inference reads the interned rows in place. A repeated pair is skipped, so
+// sharing cannot make the walk exponential. More distinct pairs fail closed.
+const INFERENCE_PAIRS: u64 = 64u64;
+const INFERENCE_STEPS: u64 = INFERENCE_PAIRS * (|types|::MAX_TYPE_ARGS + 2u64) + 1u64;
 
-machine project(
-    pool: @|types|::TypePool,
-    nodes: @mutable [|results|::InferTypeNode],
-    index: u64,
-    limit: u64
-)
-    requires index <= limit && limit <= |types|::MAX_TYPES && limit < nodes.length
-    terminates by limit - index {
-    transition index < limit {
-        false -> {},
-        true -> {
-            let kind: u8 = pool.kind[index];
-            let a: u32 = pool.data_a[index];
-            let tag: u32 = match {
-                kind == |types|::TY_KIND_GENERIC_PARAM -> |results|::TNODE_NAMED,
-                kind == |types|::TY_KIND_GENERIC_INSTANCE -> |results|::TNODE_GENERIC,
-                kind == |types|::TY_KIND_REFERENCE -> |results|::TNODE_REFERENCE,
-                kind == |types|::TY_KIND_SLICE -> |results|::TNODE_SLICE,
-                kind == |types|::TY_KIND_ARRAY -> |results|::TNODE_FIXED_ARRAY,
-                _ -> |results|::TNODE_OTHER
-            };
-            nodes[index + 1] = |results|::InferTypeNode {
-                kind: tag,
-                symbol: a,
-                inner: a,
-                arg_start: pool.data_b[index],
-                arg_count: pool.data_c[index]
-            };
-            project(pool, nodes, index + 1, limit)
-        }
-    }
+data TypePair [copy] {
+    formal: u32;
+    actual: u32;
+}
+
+// The unvisited suffix of two applications' argument spans.
+data PendingArguments [copy] {
+    formal: u64;
+    actual: u64;
+    remaining: u32;
 }
 
 machine binding(
@@ -384,26 +364,94 @@ machine binding(
         kind != |types|::TY_KIND_GENERIC_INSTANCE && kind != |types|::TY_KIND_REFERENCE && kind != |types|::TY_KIND_SLICE && kind != |types|::TY_KIND_ARRAY ->
             |results|::RESULT_ABSENT,
         _ -> {
-            mutable nodes: [|results|::InferTypeNode; NODE_SLOTS];
-            project(pool, @mutable nodes[..], 0, count);
-            mutable stack: [|results|::TypePairWork; |types|::MAX_TYPE_ARGS];
-            mutable names: [u32; 1];
-            mutable substitutions: [u32; 1];
-            names[0] = binder;
-            substitutions[0] = |results|::RESULT_ABSENT;
-            let ok: bool8 = |results|::infer_declared_type_arguments_iterative(
-                @nodes[..count + 1],
-                @pool.args[..args],
-                @names[..],
-                formal,
-                actual,
-                @mutable substitutions[..],
-                @mutable stack[..]
-            );
-            transition ok {
-                true -> substitutions[0],
-                false -> |types|::TYPE_NONE
+            mutable seen: [TypePair; INFERENCE_PAIRS];
+            mutable pending: [PendingArguments; INFERENCE_PAIRS];
+            walk(pool, binder, formal, actual, @mutable seen[..], 0u64, @mutable pending[..], 0u64, INFERENCE_STEPS)
+        }
+    }
+
+    // Arguments are visited from left to right, so the first occurrence of
+    // the binder selects its value. A zero formal takes the next argument.
+    machine walk(
+        pool: @|types|::TypePool,
+        binder: u32,
+        formal: u32,
+        actual: u32,
+        seen: @mutable [TypePair],
+        seen_count: u64,
+        pending: @mutable [PendingArguments],
+        depth: u64,
+        fuel: u64
+    ) -> u32
+        terminates by fuel {
+        let top: u64 = depth -| 1u64;
+        transition {
+            fuel == 0u64 -> |types|::TYPE_NONE,
+            formal == |types|::TYPE_NONE && depth == 0u64 -> |results|::RESULT_ABSENT,
+            formal == |types|::TYPE_NONE && top >= pending.length -> |types|::TYPE_NONE,
+            formal == |types|::TYPE_NONE -> {
+                let rest: PendingArguments = pending[top];
+                let formal_slot: u64 = rest.formal;
+                let actual_slot: u64 = rest.actual;
+                let used: u64 = pool.args_count as u64;
+                transition {
+                    rest.remaining == 0u32 -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count, pending, top, fuel - 1u64),
+                    formal_slot >= used || actual_slot >= used || formal_slot >= pool.args.length || actual_slot >= pool.args.length -> |types|::TYPE_NONE,
+                    _ -> {
+                        let next_formal: u32 = pool.args[formal_slot];
+                        let next_actual: u32 = pool.args[actual_slot];
+                        pending[top] = PendingArguments {
+                            formal: formal_slot +| 1u64,
+                            actual: actual_slot +| 1u64,
+                            remaining: rest.remaining - 1u32
+                        };
+                        walk(pool, binder, next_formal, next_actual, seen, seen_count, pending, depth, fuel - 1u64)
+                    }
+                }
+            },
+            formal > pool.count || actual > pool.count -> |types|::TYPE_NONE,
+            already_seen(@seen[..], seen_count, formal, actual) ->
+                walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count, pending, depth, fuel - 1u64),
+            seen_count >= seen.length || depth >= pending.length -> |types|::TYPE_NONE,
+            _ -> {
+                seen[seen_count] = TypePair { formal: formal, actual: actual };
+                let kind: u8 = |types|::type_kind(pool, formal);
+                let formal_base: u32 = |types|::type_data_a(pool, formal);
+                let actual_base: u32 = |types|::type_data_a(pool, actual);
+                transition {
+                    kind == |types|::TY_KIND_GENERIC_PARAM && formal_base == binder -> actual,
+                    kind == |types|::type_kind(pool, actual) && (kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) ->
+                        walk(pool, binder, formal_base, actual_base, seen, seen_count + 1u64, pending, depth, fuel - 1u64),
+                    kind == |types|::TY_KIND_GENERIC_INSTANCE && kind == |types|::type_kind(pool, actual) && formal_base == actual_base -> {
+                        let formal_count: u32 = |types|::type_data_c(pool, formal);
+                        let actual_count: u32 = |types|::type_data_c(pool, actual);
+                        pending[depth] = PendingArguments {
+                            formal: |types|::type_data_b(pool, formal) as u64,
+                            actual: |types|::type_data_b(pool, actual) as u64,
+                            remaining: match formal_count <= actual_count {
+                                true -> formal_count,
+                                false -> actual_count
+                            }
+                        };
+                        walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count + 1u64, pending, depth + 1u64, fuel - 1u64)
+                    },
+                    _ -> walk(pool, binder, |types|::TYPE_NONE, |types|::TYPE_NONE, seen, seen_count + 1u64, pending, depth, fuel - 1u64)
+                }
             }
+        }
+    }
+
+    machine already_seen(
+        seen: @[TypePair],
+        remaining: u64,
+        formal: u32,
+        actual: u32
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0u64 || remaining > seen.length -> false,
+            seen[remaining - 1u64].formal == formal && seen[remaining - 1u64].actual == actual -> true,
+            _ -> already_seen(seen, remaining - 1u64, formal, actual)
         }
     }
 }

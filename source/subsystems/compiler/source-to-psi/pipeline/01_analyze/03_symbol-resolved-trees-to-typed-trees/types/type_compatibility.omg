@@ -33,6 +33,16 @@ data ArgumentPair [copy] {
     right: u32;
 }
 
+// Ordinary applications have few arguments. Only a wider comparison
+// needs space for every argument in the pool.
+const APPLICATION_PAIRS: u64 = 64u64;
+
+data ApplicationMatch [copy] {
+    case Equal;
+    case Different;
+    case TableFull;
+}
+
 // A data constructor may still need its receiver arguments inferred. Once
 // both sides name an application, compare each argument. A binder in one
 // position cannot erase a concrete mismatch in another.
@@ -47,23 +57,40 @@ machine compatible_application(
         owner == 0 || owner != |tside|::type_data_a(pool, actual) -> false,
         |tside|::type_kind(pool, expected) == |tside|::TY_KIND_DATA || |tside|::type_kind(pool, actual) == |tside|::TY_KIND_DATA -> true,
         _ -> {
-            mutable pending: [ArgumentPair; |tside|::MAX_TYPE_ARGS];
+            mutable pending: [ArgumentPair; APPLICATION_PAIRS];
             pending[0] = ArgumentPair { left: expected, right: actual };
-            walk(pool, infer, @mutable pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS)
+            match walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) {
+                ApplicationMatch::Equal -> true,
+                ApplicationMatch::Different -> false,
+                ApplicationMatch::TableFull -> compare_with_full_table(pool, infer, expected, actual)
+            }
         }
+    }
+
+    // No application can hold more arguments than the pool itself.
+    machine compare_with_full_table(
+        pool: @|tside|::TypePool,
+        infer: bool8,
+        expected: u32,
+        actual: u32
+    ) -> bool8 {
+        mutable pending: [ArgumentPair; |tside|::MAX_TYPE_ARGS];
+        pending[0] = ArgumentPair { left: expected, right: actual };
+        walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
     }
 
     machine walk(
         pool: @|tside|::TypePool,
         infer: bool8,
-        pending: @mutable [ArgumentPair; |tside|::MAX_TYPE_ARGS],
+        pending: @mutable [ArgumentPair],
         count: u64,
         fuel: u64
-    ) -> bool8
+    ) -> ApplicationMatch
+        requires pending.length <= |tside|::MAX_TYPE_ARGS
         terminates by fuel {
         transition {
-            count == 0 -> true,
-            count > pending.length || fuel == 0 -> false,
+            count == 0 -> ApplicationMatch::Equal,
+            count > pending.length || fuel == 0 -> ApplicationMatch::Different,
             _ -> {
                 let top: u64 = count - 1;
                 let pair: ArgumentPair = pending[top];
@@ -72,22 +99,17 @@ machine compatible_application(
                 let x: u32 = |tside|::type_data_a(pool, pair.left);
                 let y: u32 = |tside|::type_data_a(pool, pair.right);
                 transition {
-                    a == 0 || b == 0 -> false,
+                    a == 0 || b == 0 -> ApplicationMatch::Different,
                     pair.left == pair.right || (infer && (a == |tside|::TY_KIND_GENERIC_PARAM || b == |tside|::TY_KIND_GENERIC_PARAM)) ->
                         walk(pool, infer, pending, top, fuel - 1),
-                    a != b -> false,
+                    a != b -> ApplicationMatch::Different,
                     a == |tside|::TY_KIND_GENERIC_INSTANCE && x == y -> {
                         let n: u64 = |tside|::type_data_c(pool, pair.left) as u64;
-                        transition n > 0 && n == |tside|::type_data_c(pool, pair.right) as u64 && n <= pending.length - top && append(
-                                pool,
-                                pair,
-                                pending,
-                                top,
-                                0,
-                                n
-                            ) {
-                            true -> walk(pool, infer, pending, top + n, fuel - 1),
-                            false -> false
+                        transition {
+                            n == 0 || n != |tside|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
+                            n > pending.length - top -> ApplicationMatch::TableFull,
+                            append(pool, pair, pending, top, 0, n) -> walk(pool, infer, pending, top + n, fuel - 1),
+                            _ -> ApplicationMatch::Different
                         }
                     },
                     // Access and fixed length are invariant inside an application.
@@ -95,7 +117,7 @@ machine compatible_application(
                         pending[top] = ArgumentPair { left: x, right: y };
                         walk(pool, infer, pending, count, fuel - 1)
                     },
-                    _ -> false
+                    _ -> ApplicationMatch::Different
                 }
             }
         }
@@ -104,7 +126,7 @@ machine compatible_application(
     machine append(
         pool: @|tside|::TypePool,
         pair: ArgumentPair,
-        pending: @mutable [ArgumentPair; |tside|::MAX_TYPE_ARGS],
+        pending: @mutable [ArgumentPair],
         start: u64,
         offset: u64,
         size: u64
