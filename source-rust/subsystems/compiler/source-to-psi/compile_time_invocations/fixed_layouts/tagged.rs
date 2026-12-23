@@ -3,9 +3,9 @@
 use super::placements::{self, FieldPlan};
 use super::reflection::LayoutSchema;
 use super::validation::ReturnedPlan;
-use crate::source_state::PlanLaidSchemaField;
 use layout_plans::tagged::{CaseLayout, FieldRegion, TaggedSumLayout};
 use layout_plans::{LayoutPlacementReport, StorageGeometry};
+use typed_trees::PlanLaidSchemaField;
 
 pub(super) fn placement(
     schema: &LayoutSchema,
