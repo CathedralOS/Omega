@@ -518,7 +518,7 @@ public machine extent_reached_by(
 }
 
 // Mirrors `admission.rs::interferes` (including inlined-callee isolation).
-public machine interferes_with_inlined(
+public machine interferes(
     fwd: ForwardedTarget,
     access: LfMemoryAccess,
     structural_places: @[StructuralPlaceDecl],
@@ -605,20 +605,6 @@ public machine interferes_with_inlined(
             }
         }
     }
-}
-
-public machine interferes(
-    fwd: ForwardedTarget,
-    access: LfMemoryAccess,
-    structural_places: @[StructuralPlaceDecl],
-    sorted_rows: @[|fi|::InstAccessEntry],
-    span: |fi|::RowSpan,
-    all_accesses: @[LfMemoryAccess],
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64
-) -> bool8 {
-    let no_inlined: [u64; 1] = [0u64];
-    interferes_with_inlined(fwd, access, structural_places, sorted_rows, span, all_accesses, carriers, carrier_count, @no_inlined[..], 0u64)
 }
 
 machine find_constraint_row_loop(
@@ -823,7 +809,7 @@ machine collect_single_use0_inst_loop(
 }
 
 // Mirrors `admission.rs::forwarding_source` (including inlined-callee isolation).
-public machine forwarding_source_with_inlined(
+public machine forwarding_source(
     inst: LfInstruction,
     ops: @[LfOperand],
     row: LfMemoryAccess,
@@ -926,39 +912,8 @@ public machine forwarding_source_with_inlined(
     }
 }
 
-public machine forwarding_source(
-    inst: LfInstruction,
-    ops: @[LfOperand],
-    row: LfMemoryAccess,
-    fwd: ForwardedTarget,
-    structural_places: @[StructuralPlaceDecl],
-    constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
-    has_store64_key: bool8,
-    store64_key: u32,
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64
-) -> SourceResult {
-    let no_inlined: [u64; 1] = [0u64];
-    forwarding_source_with_inlined(
-        inst,
-        ops,
-        row,
-        fwd,
-        structural_places,
-        constraint_rows,
-        constraint_ops,
-        has_store64_key,
-        store64_key,
-        carriers,
-        carrier_count,
-        @no_inlined[..],
-        0u64
-    )
-}
-
 // Mirrors `admission.rs::load_reuse_source` (including inlined-callee isolation).
-public machine load_reuse_source_with_inlined(
+public machine load_reuse_source(
     inst: LfInstruction,
     ops: @[LfOperand],
     row: LfMemoryAccess,
@@ -1029,20 +984,6 @@ public machine load_reuse_source_with_inlined(
             }
         }
     }
-}
-
-public machine load_reuse_source(
-    inst: LfInstruction,
-    ops: @[LfOperand],
-    row: LfMemoryAccess,
-    fwd: ForwardedTarget,
-    vregs: @[LfVreg],
-    constraint_rows: @[LfConstraintRow],
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64
-) -> OptU32 {
-    let no_inlined: [u64; 1] = [0u64];
-    load_reuse_source_with_inlined(inst, ops, row, fwd, vregs, constraint_rows, carriers, carrier_count, @no_inlined[..], 0u64)
 }
 
 // Mirrors `admission.rs::registers_untouched` (lines 928-941).
@@ -1403,7 +1344,7 @@ machine candidate_accesses_loop(
                         true -> pos,
                         false -> 0u64
                     };
-                    let hit: bool8 = interferes_with_inlined(
+                    let hit: bool8 = interferes(
                         fwd,
                         acc,
                         structural_places,
@@ -1438,7 +1379,7 @@ machine candidate_accesses_loop(
     }
 }
 
-public machine candidate_accesses_with_inlined(
+public machine candidate_accesses(
     fwd: ForwardedTarget,
     inst_id: u32,
     sorted_rows: @[|fi|::InstAccessEntry],
@@ -1487,20 +1428,6 @@ public machine candidate_accesses_with_inlined(
             }
         }
     }
-}
-
-public machine candidate_accesses(
-    fwd: ForwardedTarget,
-    inst_id: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
-    row_count: u64,
-    all_accesses: @[LfMemoryAccess],
-    structural_places: @[StructuralPlaceDecl],
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64
-) -> CandidateAccessesResult {
-    let no_inlined: [u64; 1] = [0u64];
-    candidate_accesses_with_inlined(fwd, inst_id, sorted_rows, row_count, all_accesses, structural_places, carriers, carrier_count, @no_inlined[..], 0u64)
 }
 
 // Mirrors `admission.rs::forwarded` (lines 1107-1116).
@@ -1574,7 +1501,7 @@ machine scan_block_backwards_loop(
                                 between_start: 0u32
                             },
                         false -> {
-                            let accs: CandidateAccessesResult = candidate_accesses_with_inlined(
+                            let accs: CandidateAccessesResult = candidate_accesses(
                                 fwd,
                                 cand.id,
                                 sorted_rows,
@@ -1596,7 +1523,7 @@ machine scan_block_backwards_loop(
                                                 between_start: 0u32
                                             },
                                         false -> {
-                                            let src: SourceResult = forwarding_source_with_inlined(
+                                            let src: SourceResult = forwarding_source(
                                                 cand,
                                                 ops,
                                                 all_accesses[accs.single_pos],
@@ -1632,7 +1559,7 @@ machine scan_block_backwards_loop(
                                 false -> {
                                     let reused: OptU32 = match accs.has_single && accs.single_pos < all_accesses.length {
                                         true ->
-                                            load_reuse_source_with_inlined(
+                                            load_reuse_source(
                                                 cand,
                                                 ops,
                                                 all_accesses[accs.single_pos],
@@ -1731,7 +1658,7 @@ machine audit_head_tail_loop(
             transition bar_st != LF_OK {
                 true -> bar_st,
                 false -> {
-                    let accs: CandidateAccessesResult = candidate_accesses_with_inlined(
+                    let accs: CandidateAccessesResult = candidate_accesses(
                         fwd,
                         cand.id,
                         sorted_rows,
@@ -1748,7 +1675,7 @@ machine audit_head_tail_loop(
                             transition !accs.has_single || accs.single_pos >= all_accesses.length {
                                 true -> LF_ERR_ALIASING_WRITE,
                                 false -> {
-                                    let src: SourceResult = forwarding_source_with_inlined(
+                                    let src: SourceResult = forwarding_source(
                                         cand,
                                         ops,
                                         all_accesses[accs.single_pos],
@@ -2224,7 +2151,7 @@ machine walk_predecessors_loop(
                                 pending_len: pending_len
                             },
                         false -> {
-                            let tacc: CandidateAccessesResult = candidate_accesses_with_inlined(
+                            let tacc: CandidateAccessesResult = candidate_accesses(
                                 fwd,
                                 insts[term_idx].id,
                                 sorted_rows,
@@ -3168,9 +3095,134 @@ machine finalize_load_forwarding(
     }
 }
 
+// A load can seed the backward walk only after its access, definition
+// and instruction constraint agree on the same result.
+data LoadCandidate [copy] {
+    status: u8;
+    access_pos: u64;
+    target: ForwardedTarget;
+    output: LfVreg;
+}
+
+machine load_target(
+    read_acc: LfMemoryAccess,
+    indexed: bool8,
+    width: u32,
+    carriers: @[|fi|::ConstantCarrier]
+) -> ForwardedTarget {
+    let raw_off: u32 = read_acc.byte_offset;
+    let seq_const: |cb|::OptU64 = match indexed {
+        true -> |fi|::lookup_unique_constant(carriers, carriers.length, read_acc.index_value_id),
+        false -> |cb|::OptU64 { some: false, value: 0u64 }
+    };
+    let landed_ok: bool8 = indexed && seq_const.some && seq_const.value <= U64_MAX - (raw_off as u64) && (raw_off as u64) + seq_const.value <= U32_MAX_U64;
+    ForwardedTarget {
+        place: read_acc.place,
+        byte_offset: match landed_ok {
+            true -> ((raw_off as u64) + seq_const.value) as u32,
+            false -> raw_off
+        },
+        byte_count: match landed_ok {
+            true -> 1u32,
+            false -> width
+        },
+        has_sequence_index: indexed && !landed_ok,
+        sequence_index: read_acc.index_value_id
+    }
+}
+
+machine load_candidate(
+    load_inst: LfInstruction,
+    ops: @[LfOperand],
+    vregs: @[LfVreg],
+    all_accesses: @[LfMemoryAccess],
+    constraint_rows: @[LfConstraintRow],
+    constraint_ops: @[LfConstraintOp],
+    sorted_rows: @[|fi|::InstAccessEntry],
+    carriers: @[|fi|::ConstantCarrier],
+    inlined_ops: @[u64]
+) -> LoadCandidate {
+    let indexed: bool8 = load_inst.kind == IK_LOAD8_INDEXED;
+    let width: u32 = match load_inst.kind {
+        1u8 -> 1u32, // IK_LOAD8
+        2u8 -> 2u32, // IK_LOAD16
+        3u8 -> 4u32, // IK_LOAD32
+        4u8 -> 8u32, // IK_LOAD64
+        5u8 -> 1u32, // IK_LOAD8_INDEXED
+        _ -> 0u32
+    };
+    transition load_inst.in_normalized_foreign_call || width == 0u32 {
+        true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_INSTRUCTION, .. },
+        false -> {
+            let span: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, sorted_rows.length, load_inst.id);
+            transition {
+                span.len == 0u64 -> LoadCandidate { status: LF_ERR_UNSUPPORTED_INSTRUCTION, .. },
+                span.len != 1u64 || span.start >= sorted_rows.length -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
+                _ -> {
+                    let pos: u64 = sorted_rows[span.start].row_position;
+                    transition pos >= all_accesses.length {
+                        true -> LoadCandidate { status: LF_ERR_SOURCE_MISMATCH, .. },
+                        false -> {
+                            let read: LfMemoryAccess = all_accesses[pos];
+                            let compatible: bool8 = match indexed {
+                                true -> read.role == ROLE_READ_BYTE_SEQUENCE,
+                                false -> read.role == ROLE_READ_PLACE && read.byte_offset == load_inst.byte_offset
+                            };
+                            transition !compatible || read.byte_count != width || |fi|::is_inlined_origin_sorted(inlined_ops, inlined_ops.length, read.origin) {
+                                true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
+                                false -> {
+                                    let target: ForwardedTarget = load_target(read, indexed, width, carriers);
+                                    check_output(load_inst, ops, vregs, constraint_rows, constraint_ops, indexed, pos, target)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_output(
+        inst: LfInstruction,
+        ops: @[LfOperand],
+        vregs: @[LfVreg],
+        rows: @[LfConstraintRow],
+        constraints: @[LfConstraintOp],
+        indexed: bool8,
+        pos: u64,
+        target: ForwardedTarget
+    ) -> LoadCandidate {
+        let def: SingleDefResult = single_def(inst, ops);
+        let slot: u64 = def.vreg as u64;
+        transition {
+            def.status != LF_OK -> LoadCandidate { status: def.status, .. },
+            slot >= vregs.length || vregs[slot].id != def.vreg -> LoadCandidate { status: LF_ERR_UNSUPPORTED_PAIR, .. },
+            _ -> {
+                let output: LfVreg = vregs[slot];
+                transition output.origin_kind != ORIGIN_INST_RESULT || output.origin_id != inst.id {
+                    true -> LoadCandidate { status: LF_ERR_UNSUPPORTED_USE, .. },
+                    false -> {
+                        let row: OptU32 = find_constraint_row_loop(rows, inst.constraint_key, 0u64);
+                        let at: u64 = row.value as u64;
+                        transition !row.some || at >= rows.length || !load_constraint_shape_ok(indexed, rows[at], constraints, output.reg_class) {
+                            true -> LoadCandidate { status: LF_ERR_CONSTRAINT_MISMATCH, .. },
+                            false -> LoadCandidate {
+                                    status: LF_OK,
+                                    access_pos: pos,
+                                    target: target,
+                                    output: output
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `admission.rs::admit` end-to-end with inlined-callee namespace isolation
 // over caller-owned scratch slices of arbitrary capacity (zero heap allocation, dirty-scratch safe).
-public machine admit_load_forwarding_with_inlined(
+public machine admit_load_forwarding(
     blocks: @[LfBlock],
     entry_block_id: u32,
     block_index: u64,
@@ -3209,371 +3261,155 @@ public machine admit_load_forwarding_with_inlined(
     stack_scratch: @mutable [u64],
     walk_budget: u64
 ) -> AdmissionResult {
-    transition blocks.length == 0u64 || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length || inlined_count > inlined_ops.length {
-        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-        false ->
-            match !|fi|::is_inlined_ops_sorted(inlined_ops, inlined_count) {
+    transition {
+        blocks.length == 0u64 || block_index >= blocks.length || row_count > sorted_rows.length || carrier_count > carriers.length || inlined_count > inlined_ops.length ->
+            fail_admission(LF_ERR_SOURCE_MISMATCH),
+        !|fi|::is_inlined_ops_sorted(inlined_ops, inlined_count) -> fail_admission(LF_ERR_SOURCE_MISMATCH),
+        facts.length < blocks.length || walked.length < blocks.length || deferred.length < blocks.length || pending.length == 0u64 || def_pred_offsets.length <= blocks.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length || stack_scratch.length < blocks.length ->
+            fail_admission(LF_ERR_BUDGET_EXCEEDED),
+        _ -> {
+            // Cloned result IDs belong to their callee. Only fold constants
+            // when every result belongs to the current machine.
+            let effective_carrier_count: u64 = match inlined_count > 0u64 {
+                true -> 0u64,
+                false -> carrier_count
+            };
+            let head_blk: LfBlock = blocks[block_index];
+            let hbs: u64 = head_blk.insts_start as u64;
+            let hbl: u64 = head_blk.insts_len as u64;
+            transition load_index >= hbl || hbs > insts.length || hbl > insts.length - hbs || block_index > U32_MAX_U64 || load_index > U32_MAX_U64
+                    || hbs + load_index >= insts.length {
                 true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                false ->
-                    match facts.length < blocks.length || walked.length < blocks.length || deferred.length < blocks.length || pending.length == 0u64
-                            || def_pred_offsets.length <= blocks.length || def_idx_scratch.length < blocks.length || seen_scratch.length < blocks.length
-                            || stack_scratch.length < blocks.length {
-                        true -> fail_admission(LF_ERR_BUDGET_EXCEEDED),
+                false -> {
+                    let load_inst: LfInstruction = insts[hbs + load_index];
+                    let candidate: LoadCandidate = load_candidate(
+                        load_inst,
+                        ops,
+                        vregs,
+                        all_accesses,
+                        constraint_rows,
+                        constraint_ops,
+                        @sorted_rows[0..row_count],
+                        @carriers[0..effective_carrier_count],
+                        @inlined_ops[0..inlined_count]
+                    );
+                    transition candidate.status != LF_OK {
+                        true -> fail_admission(candidate.status),
                         false -> {
-                            // Inlined callees retain their own machine-local ValueId namespace on
-                            // cloned InstructionResult virtual registers, so fail closed on constant
-                            // subscript folding whenever this function contains inlined callees.
-                            let effective_carrier_count: u64 = match inlined_count > 0u64 {
-                                true -> 0u64,
-                                false -> carrier_count
-                            };
-                            let head_blk: LfBlock = blocks[block_index];
-                            let hbs: u64 = head_blk.insts_start as u64;
-                            let hbl: u64 = head_blk.insts_len as u64;
-                            transition load_index >= hbl || hbs > insts.length || hbl > insts.length - hbs || block_index > U32_MAX_U64 || load_index > U32_MAX_U64
-                                    || hbs + load_index >= insts.length {
-                                true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                                false -> {
-                                    let load_inst: LfInstruction = insts[hbs + load_index];
-                                    transition load_inst.in_normalized_foreign_call {
-                                        true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
-                                        false -> {
-                                            let indexed: bool8 = load_inst.kind == IK_LOAD8_INDEXED;
-                                            let width: u32 = match load_inst.kind {
-                                                1u8 -> 1u32, // IK_LOAD8
-                                                2u8 -> 2u32, // IK_LOAD16
-                                                3u8 -> 4u32, // IK_LOAD32
-                                                4u8 -> 8u32, // IK_LOAD64
-                                                5u8 -> 1u32, // IK_LOAD8_INDEXED
-                                                _ -> 0u32
-                                            };
-                                            let encoded_off: u32 = match indexed {
-                                                true -> 0u32,
-                                                false -> load_inst.byte_offset
-                                            };
-                                            transition width == 0u32 {
-                                                true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
-                                                false -> {
-                                                    let lspan: |fi|::RowSpan = |fi|::lookup_instruction_rows(sorted_rows, row_count, load_inst.id);
-                                                    transition lspan.len == 0u64 {
-                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_INSTRUCTION),
-                                                        false -> {
-                                                            transition lspan.len != 1u64 || lspan.start >= sorted_rows.length {
-                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                false -> {
-                                                                    let load_access_pos: u64 = sorted_rows[lspan.start].row_position;
-                                                                    transition load_access_pos >= all_accesses.length {
-                                                                        true -> fail_admission(LF_ERR_SOURCE_MISMATCH),
-                                                                        false -> {
-                                                                            let read_acc: LfMemoryAccess = all_accesses[load_access_pos];
-                                                                            transition |fi|::is_inlined_origin_sorted(
-                                                                                    inlined_ops,
-                                                                                    inlined_count,
-                                                                                    read_acc.origin
-                                                                                ) {
-                                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                                false -> {
-                                                                                    let read_place_ok: bool8 = !indexed && read_acc.role == ROLE_READ_PLACE
-                                                                                        && read_acc.byte_offset == encoded_off && read_acc.byte_count == width;
-                                                                                    let read_seq_ok: bool8 = indexed && read_acc.role == ROLE_READ_BYTE_SEQUENCE
-                                                                                        && read_acc.byte_count == width;
-                                                                                    transition !read_place_ok && !read_seq_ok {
-                                                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                                        false -> {
-                                                                                            let raw_off: u32 = read_acc.byte_offset;
-                                                                                            let seq_const: |cb|::OptU64 = match read_seq_ok {
-                                                                                                true ->
-                                                                                                    |fi|::lookup_unique_constant(
-                                                                                                        carriers,
-                                                                                                        effective_carrier_count,
-                                                                                                        read_acc.index_value_id
-                                                                                                    ),
-                                                                                                false -> |cb|::OptU64 { some: false, value: 0u64 }
-                                                                                            };
-                                                                                            let landed_ok: bool8 = read_seq_ok && seq_const.some
-                                                                                                && seq_const.value <= U64_MAX - (raw_off as u64)
-                                                                                                && (raw_off as u64) + seq_const.value <= U32_MAX_U64;
-                                                                                            let fwd: ForwardedTarget = ForwardedTarget {
-                                                                                                place: read_acc.place,
-                                                                                                byte_offset: match landed_ok {
-                                                                                                    true -> ((raw_off as u64) + seq_const.value) as u32,
-                                                                                                    false -> raw_off
-                                                                                                },
-                                                                                                byte_count: match landed_ok {
-                                                                                                    true -> 1u32,
-                                                                                                    false -> width
-                                                                                                },
-                                                                                                has_sequence_index: read_seq_ok && !landed_ok,
-                                                                                                sequence_index: read_acc.index_value_id
-                                                                                            };
-                                                                                            let sd: SingleDefResult = single_def(load_inst, ops);
-                                                                                            let out_idx: u64 = sd.vreg as u64;
-                                                                                            transition sd.status != LF_OK {
-                                                                                                true -> fail_admission(sd.status),
-                                                                                                false -> {
-                                                                                                    transition out_idx >= vregs.length || vregs[out_idx].id != sd.vreg {
-                                                                                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                                                        false -> {
-                                                                                                            let out_reg: LfVreg = vregs[out_idx];
-                                                                                                            transition out_reg.origin_kind != ORIGIN_INST_RESULT
-                                                                                                                    || out_reg.origin_id != load_inst.id {
-                                                                                                                true -> fail_admission(LF_ERR_UNSUPPORTED_USE),
-                                                                                                                false -> {
-                                                                                                                    let lcrow: OptU32 = find_constraint_row_loop(
-                                                                                                                        constraint_rows,
-                                                                                                                        load_inst.constraint_key,
-                                                                                                                        0u64
-                                                                                                                    );
-                                                                                                                    let lci: u64 = lcrow.value as u64;
-                                                                                                                    transition !lcrow.some || lci >= constraint_rows.length
-                                                                                                                            || !load_constraint_shape_ok(
-                                                                                                                            indexed,
-                                                                                                                            constraint_rows[lci],
-                                                                                                                            constraint_ops,
-                                                                                                                            out_reg.reg_class
-                                                                                                                        ) {
-                                                                                                                        true ->
-                                                                                                                            fail_admission(LF_ERR_CONSTRAINT_MISMATCH),
-                                                                                                                        false -> {
-                                                                                                                            clear_facts(
-                                                                                                                                facts,
-                                                                                                                                blocks.length,
-                                                                                                                                0u64
-                                                                                                                            );
-                                                                                                                            pending[0u64] = PendingBlock {
-                                                                                                                                block: block_index,
-                                                                                                                                end: load_index
-                                                                                                                            };
-                                                                                                                            let wres: WalkCfgResult = walk_cfg_backward_loop(
-                                                                                                                                blocks,
-                                                                                                                                entry_block_id,
-                                                                                                                                insts,
-                                                                                                                                ops,
-                                                                                                                                vregs,
-                                                                                                                                edges,
-                                                                                                                                all_accesses,
-                                                                                                                                structural_places,
-                                                                                                                                constraint_rows,
-                                                                                                                                constraint_ops,
-                                                                                                                                has_store64_key,
-                                                                                                                                store64_key,
-                                                                                                                                sorted_rows,
-                                                                                                                                row_count,
-                                                                                                                                carriers,
-                                                                                                                                effective_carrier_count,
-                                                                                                                                inlined_ops,
-                                                                                                                                inlined_count,
-                                                                                                                                pred_offsets,
-                                                                                                                                csr_preds,
-                                                                                                                                fwd,
-                                                                                                                                facts,
-                                                                                                                                walked,
-                                                                                                                                0u64,
-                                                                                                                                deferred,
-                                                                                                                                0u64,
-                                                                                                                                between,
-                                                                                                                                0u64,
-                                                                                                                                crossed,
-                                                                                                                                0u64,
-                                                                                                                                pending,
-                                                                                                                                1u64,
-                                                                                                                                walk_budget
-                                                                                                                            );
-                                                                                                                            transition wres.status != LF_OK
-                                                                                                                                    || wres.deferred_len > deferred.length
-                                                                                                                                    || wres.walked_len > walked.length
-                                                                                                                                    || wres.between_len > between.length
-                                                                                                                                    || wres.crossed_len > crossed.length {
-                                                                                                                                true ->
-                                                                                                                                    fail_admission(wres.status),
-                                                                                                                                false -> {
-                                                                                                                                    phase1_fixed_point(
-                                                                                                                                        deferred,
-                                                                                                                                        wres.deferred_len,
-                                                                                                                                        block_index,
-                                                                                                                                        pred_offsets,
-                                                                                                                                        csr_preds,
-                                                                                                                                        facts,
-                                                                                                                                        blocks.length + 1u64
-                                                                                                                                    );
-                                                                                                                                    mark_open_blocks_loop(
-                                                                                                                                        deferred,
-                                                                                                                                        wres.deferred_len,
-                                                                                                                                        0u64,
-                                                                                                                                        facts
-                                                                                                                                    );
-                                                                                                                                    phase2_fixed_point(
-                                                                                                                                        deferred,
-                                                                                                                                        wres.deferred_len,
-                                                                                                                                        pred_offsets,
-                                                                                                                                        csr_preds,
-                                                                                                                                        blocks,
-                                                                                                                                        edges,
-                                                                                                                                        edge_bindings,
-                                                                                                                                        vregs,
-                                                                                                                                        facts,
-                                                                                                                                        (blocks.length *| 2) +| 2
-                                                                                                                                    );
-                                                                                                                                    transition !facts[block_index].resolved.some {
-                                                                                                                                        true ->
-                                                                                                                                            fail_admission(LF_ERR_UNSUPPORTED_PAIR),
-                                                                                                                                        false ->
-                                                                                                                                            finalize_load_forwarding(
-                                                                                                                                                blocks,
-                                                                                                                                                block_index,
-                                                                                                                                                load_index,
-                                                                                                                                                load_inst.id,
-                                                                                                                                                load_access_pos,
-                                                                                                                                                hbs,
-                                                                                                                                                hbl,
-                                                                                                                                                fwd,
-                                                                                                                                                sd.vreg,
-                                                                                                                                                out_reg.reg_class,
-                                                                                                                                                facts[block_index].resolved.value,
-                                                                                                                                                insts,
-                                                                                                                                                ops,
-                                                                                                                                                vregs,
-                                                                                                                                                edges,
-                                                                                                                                                edge_bindings,
-                                                                                                                                                payload_params,
-                                                                                                                                                all_accesses,
-                                                                                                                                                structural_places,
-                                                                                                                                                constraint_rows,
-                                                                                                                                                constraint_ops,
-                                                                                                                                                copy_key,
-                                                                                                                                                has_store64_key,
-                                                                                                                                                store64_key,
-                                                                                                                                                sorted_rows,
-                                                                                                                                                row_count,
-                                                                                                                                                carriers,
-                                                                                                                                                effective_carrier_count,
-                                                                                                                                                inlined_ops,
-                                                                                                                                                inlined_count,
-                                                                                                                                                pred_offsets,
-                                                                                                                                                csr_preds,
-                                                                                                                                                deferred,
-                                                                                                                                                wres.deferred_len,
-                                                                                                                                                walked,
-                                                                                                                                                wres.walked_len,
-                                                                                                                                                between,
-                                                                                                                                                wres.between_len,
-                                                                                                                                                crossed,
-                                                                                                                                                wres.crossed_len,
-                                                                                                                                                facts,
-                                                                                                                                                def_pred_offsets,
-                                                                                                                                                def_pred_blocks,
-                                                                                                                                                def_idx_scratch,
-                                                                                                                                                seen_scratch,
-                                                                                                                                                stack_scratch
-                                                                                                                                            )
-                                                                                                                                    }
-                                                                                                                                }
-                                                                                                                            }
-                                                                                                                        }
-                                                                                                                    }
-                                                                                                                }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                            clear_facts(facts, blocks.length, 0u64);
+                            pending[0u64] = PendingBlock { block: block_index, end: load_index };
+                            let wres: WalkCfgResult = walk_cfg_backward_loop(
+                                blocks,
+                                entry_block_id,
+                                insts,
+                                ops,
+                                vregs,
+                                edges,
+                                all_accesses,
+                                structural_places,
+                                constraint_rows,
+                                constraint_ops,
+                                has_store64_key,
+                                store64_key,
+                                sorted_rows,
+                                row_count,
+                                carriers,
+                                effective_carrier_count,
+                                inlined_ops,
+                                inlined_count,
+                                pred_offsets,
+                                csr_preds,
+                                candidate.target,
+                                facts,
+                                walked,
+                                0u64,
+                                deferred,
+                                0u64,
+                                between,
+                                0u64,
+                                crossed,
+                                0u64,
+                                pending,
+                                1u64,
+                                walk_budget
+                            );
+                            transition {
+                                wres.status != LF_OK -> fail_admission(wres.status),
+                                wres.deferred_len > deferred.length || wres.walked_len > walked.length || wres.between_len > between.length || wres.crossed_len > crossed.length ->
+                                    fail_admission(LF_ERR_BUDGET_EXCEEDED),
+                                _ -> {
+                                    phase1_fixed_point(deferred, wres.deferred_len, block_index, pred_offsets, csr_preds, facts, blocks.length + 1u64);
+                                    mark_open_blocks_loop(deferred, wres.deferred_len, 0u64, facts);
+                                    phase2_fixed_point(
+                                        deferred,
+                                        wres.deferred_len,
+                                        pred_offsets,
+                                        csr_preds,
+                                        blocks,
+                                        edges,
+                                        edge_bindings,
+                                        vregs,
+                                        facts,
+                                        (blocks.length *| 2) +| 2
+                                    );
+                                    transition !facts[block_index].resolved.some {
+                                        true -> fail_admission(LF_ERR_UNSUPPORTED_PAIR),
+                                        false ->
+                                            finalize_load_forwarding(
+                                                blocks,
+                                                block_index,
+                                                load_index,
+                                                load_inst.id,
+                                                candidate.access_pos,
+                                                hbs,
+                                                hbl,
+                                                candidate.target,
+                                                candidate.output.id,
+                                                candidate.output.reg_class,
+                                                facts[block_index].resolved.value,
+                                                insts,
+                                                ops,
+                                                vregs,
+                                                edges,
+                                                edge_bindings,
+                                                payload_params,
+                                                all_accesses,
+                                                structural_places,
+                                                constraint_rows,
+                                                constraint_ops,
+                                                copy_key,
+                                                has_store64_key,
+                                                store64_key,
+                                                sorted_rows,
+                                                row_count,
+                                                carriers,
+                                                effective_carrier_count,
+                                                inlined_ops,
+                                                inlined_count,
+                                                pred_offsets,
+                                                csr_preds,
+                                                deferred,
+                                                wres.deferred_len,
+                                                walked,
+                                                wres.walked_len,
+                                                between,
+                                                wres.between_len,
+                                                crossed,
+                                                wres.crossed_len,
+                                                facts,
+                                                def_pred_offsets,
+                                                def_pred_blocks,
+                                                def_idx_scratch,
+                                                seen_scratch,
+                                                stack_scratch
+                                            )
                                     }
                                 }
                             }
                         }
                     }
+                }
             }
+        }
     }
-}
-
-public machine admit_load_forwarding(
-    blocks: @[LfBlock],
-    entry_block_id: u32,
-    block_index: u64,
-    load_index: u64,
-    insts: @[LfInstruction],
-    ops: @[LfOperand],
-    vregs: @[LfVreg],
-    edges: @[LfSuccessorEdge],
-    edge_bindings: @[LfEdgeBinding],
-    payload_params: @[u32],
-    all_accesses: @[LfMemoryAccess],
-    structural_places: @[StructuralPlaceDecl],
-    constraint_rows: @[LfConstraintRow],
-    constraint_ops: @[LfConstraintOp],
-    copy_key: u32,
-    has_store64_key: bool8,
-    store64_key: u32,
-    sorted_rows: @[|fi|::InstAccessEntry],
-    row_count: u64,
-    carriers: @[|fi|::ConstantCarrier],
-    carrier_count: u64,
-    pred_offsets: @[u64],
-    csr_preds: @[u64],
-    facts: @mutable [BlockFacts],
-    walked: @mutable [u64],
-    deferred: @mutable [u64],
-    between: @mutable [BetweenRange],
-    crossed: @mutable [u64],
-    pending: @mutable [PendingBlock],
-    def_pred_offsets: @mutable [u64],
-    def_pred_blocks: @mutable [u64],
-    def_idx_scratch: @mutable [u64],
-    seen_scratch: @mutable [bool8],
-    stack_scratch: @mutable [u64],
-    walk_budget: u64
-) -> AdmissionResult {
-    let no_inlined: [u64; 1] = [0u64];
-    admit_load_forwarding_with_inlined(
-        blocks,
-        entry_block_id,
-        block_index,
-        load_index,
-        insts,
-        ops,
-        vregs,
-        edges,
-        edge_bindings,
-        payload_params,
-        all_accesses,
-        structural_places,
-        constraint_rows,
-        constraint_ops,
-        copy_key,
-        has_store64_key,
-        store64_key,
-        sorted_rows,
-        row_count,
-        carriers,
-        carrier_count,
-        @no_inlined[..],
-        0u64,
-        pred_offsets,
-        csr_preds,
-        facts,
-        walked,
-        deferred,
-        between,
-        crossed,
-        pending,
-        def_pred_offsets,
-        def_pred_blocks,
-        def_idx_scratch,
-        seen_scratch,
-        stack_scratch,
-        walk_budget
-    )
 }

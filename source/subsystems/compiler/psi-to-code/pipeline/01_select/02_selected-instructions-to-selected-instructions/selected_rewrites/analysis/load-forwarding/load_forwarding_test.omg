@@ -266,6 +266,7 @@ public machine test_deferred_index_head_cycle_detection()
 public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
     satisfies LoadForwardingTests::run
     crashes? Trap {
+    let no_inlined: [u64; 0] = [];
     mutable facts: [|lfa|::BlockFacts; 4];
     mutable walked: [u64; 4];
     mutable deferred: [u64; 4];
@@ -540,6 +541,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         3u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @po1[..],
         @cp1[..],
         @mutable facts[..],
@@ -583,6 +586,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         3u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @po1[..],
         @cp1[..],
         @mutable facts[..],
@@ -623,6 +628,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @srows[..],
         3u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @po1[..],
         @cp1[..],
@@ -665,6 +672,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @srows[..],
         3u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @po1[..],
         @cp1[..],
@@ -839,6 +848,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         3u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @d_po[..],
         @d_cp[..],
         @mutable facts[..],
@@ -877,6 +888,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         @d_srows[..],
         3u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @d_po[..],
         @d_cp[..],
@@ -919,6 +932,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         3u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @d_po[..],
         @d_cp[..],
         @mutable facts[..],
@@ -957,7 +972,7 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         slot_op: 0u64
     };
     let empty_span: |fi|::RowSpan = |fi|::RowSpan { start: 0u64, len: 0u64 };
-    require_true(|lfa|::interferes(fwd_t, wb_acc, @no_sp[..], @srows[..], empty_span, @accesses[..], @no_cc[..], 0u64));
+    require_true(|lfa|::interferes(fwd_t, wb_acc, @no_sp[..], @srows[..], empty_span, @accesses[..], @no_cc[..], 0u64, @no_inlined[..], 0u64));
     ops[3u64].early_clobber = true;
     require_true(|lfa|::single_def(insts[2u64], @ops[..]).status == |lfa|::LF_ERR_UNSUPPORTED_USE);
 
@@ -1039,6 +1054,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         2u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @l_po[..],
         @l_cp[..],
         @mutable facts[..],
@@ -1080,6 +1097,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
         2u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @l_po[..],
         @l_cp[..],
         @mutable facts[..],
@@ -1113,6 +1132,7 @@ public machine test_forwarding_order_and_byte_overlap()
 public machine test_forward_across_chain_with_dirty_block_facts()
     satisfies LoadForwardingTests::run
     crashes? Trap {
+    let no_inlined: [u64; 0] = [];
     // A 40-block chain needs only one pending predecessor at a time.
     //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
     //   blocks 1..39: pass-through IK_OTHER instructions (38 blocks)
@@ -1307,6 +1327,8 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         2u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @pred_offsets[..],
         @csr_preds[..],
         @mutable facts[..],
@@ -1346,6 +1368,8 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         @srows[..],
         2u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
@@ -1387,6 +1411,8 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         2u64,
         @no_cc[..],
         0u64,
+        @no_inlined[..],
+        0u64,
         @pred_offsets[..],
         @csr_preds[..],
         @mutable facts[..],
@@ -1426,6 +1452,8 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         @srows[..],
         2u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
@@ -1467,6 +1495,8 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         @srows[..],
         2u64,
         @no_cc[..],
+        0u64,
+        @no_inlined[..],
         0u64,
         @pred_offsets[..],
         @csr_preds[..],
@@ -1681,7 +1711,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     let unsorted_ops: [u64; 2] = [70u64, 30u64];
     require_true(|fi|::is_inlined_origin(@unsorted_ops[..], 2u64, 12u64));
 
-    // 2. `interferes_with_inlined`: inlined writes fail closed even on disjoint places/offsets,
+    // 2. `interferes`: inlined writes fail closed even on disjoint places/offsets,
     //    while reads and private `SLOT_INLINED` local accesses do not interfere.
     let fwd_t: |lfa|::ForwardedTarget = |lfa|::ForwardedTarget {
         place: 1u64,
@@ -1708,7 +1738,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         slot_place: 0u64,
         slot_op: 0u64
     };
-    require_true(|lfa|::interferes_with_inlined(
+    require_true(|lfa|::interferes(
         fwd_t,
         inlined_write_other_offset,
         @no_sp[..],
@@ -1721,7 +1751,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         2u64
     ));
     // Same access when NOT from an inlined origin does not interfere at disjoint offset 64.
-    require_true(!|lfa|::interferes_with_inlined(
+    require_true(!|lfa|::interferes(
         fwd_t,
         inlined_write_other_offset,
         @no_sp[..],
@@ -1746,7 +1776,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         slot_place: 1u64,
         slot_op: 0u64
     };
-    require_true(!|lfa|::interferes_with_inlined(
+    require_true(!|lfa|::interferes(
         fwd_t,
         inlined_private_slot_write,
         @no_sp[..],
@@ -1771,7 +1801,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         slot_place: 99u64,
         slot_op: 0u64
     };
-    require_true(|lfa|::interferes_with_inlined(
+    require_true(|lfa|::interferes(
         fwd_t,
         inlined_non_private_local_write,
         @no_sp[..],
@@ -1784,7 +1814,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
         2u64
     ));
 
-    // 3. End-to-end `admit_load_forwarding_with_inlined`:
+    // 3. End-to-end `admit_load_forwarding`:
     //    Block has: inst 0 = Load64(origin=30, place=1+8) -> v2,
     //               inst 1 = WriteLocal(origin=30, SLOT_INLINED),
     //               inst 2 = Load64(origin=2, place=1+8) -> v3,
@@ -1974,7 +2004,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     mutable stack: [u64; 2];
 
     // Baseline twin (no inlined ops): inst 2 reuses inst 0 across the non-interfering local write.
-    let ok_twin: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let ok_twin: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         10u32,
         0u64,
@@ -2016,7 +2046,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     require_true(ok_twin.status == |lfa|::LF_OK && ok_twin.value_vreg == 2u32);
 
     // Negative twin (with inlined_ops=[30, 70]): inst 0 belongs to an inlined callee, so reuse MUST fail!
-    let rejected_reuse: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let rejected_reuse: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         10u32,
         0u64,
@@ -2058,7 +2088,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     require_true(rejected_reuse.status == |lfa|::LF_ERR_UNSUPPORTED_PAIR);
 
     // Target load itself having an inlined origin (inst 0) is rejected directly.
-    let rejected_inlined_load: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let rejected_inlined_load: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         10u32,
         0u64,
@@ -2127,7 +2157,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
             slot_op: 0u64
         }
     ];
-    let ok_across_inlined_slot: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let ok_across_inlined_slot: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @blocks[..],
         10u32,
         0u64,
@@ -2334,7 +2364,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     let carriers: [|fi|::ConstantCarrier; 1] = [|fi|::ConstantCarrier { value_id: 55u32, has_literal: true, literal: 3u64 }];
 
     // Without inlined callees: constant subscript 8 + 3 == 11 folds and reuses inst 0's Load8!
-    let idx_ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let idx_ok: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @idx_blocks[..],
         10u32,
         0u64,
@@ -2376,7 +2406,7 @@ public machine test_inlined_callee_isolation_and_clone_inheritance()
     require_true(idx_ok.status == |lfa|::LF_OK && idx_ok.value_vreg == 2u32);
 
     // With inlined callees present: constant subscript folding is disabled, so inst 1 cannot fold to offset 11.
-    let idx_blocked: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding_with_inlined(
+    let idx_blocked: |lfa|::AdmissionResult = |lfa|::admit_load_forwarding(
         @idx_blocks[..],
         10u32,
         0u64,
