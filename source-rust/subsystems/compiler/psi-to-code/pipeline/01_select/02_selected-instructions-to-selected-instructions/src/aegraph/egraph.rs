@@ -1073,11 +1073,26 @@ struct FlatHashCons {
 }
 
 impl FlatHashCons {
+    fn empty() -> Self {
+        Self {
+            slots: Vec::new(),
+            count: 0,
+        }
+    }
+
+    #[cfg(test)]
     fn with_capacity(min_entries: usize) -> Self {
         let cap = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
         Self {
             slots: vec![EMPTY_SLOT; cap],
             count: 0,
+        }
+    }
+
+    fn ensure_capacity(&mut self, min_entries: usize) {
+        let cap = (min_entries.saturating_mul(2)).next_power_of_two().max(16);
+        if self.slots.len() < cap {
+            self.slots.resize(cap, EMPTY_SLOT);
         }
     }
 
@@ -1316,6 +1331,46 @@ pub(crate) struct AeGraph {
 }
 
 impl AeGraph {
+    pub(crate) fn empty() -> Self {
+        Self {
+            nodes: Vec::new(),
+            node_class: Vec::new(),
+            parent: Vec::new(),
+            class_nodes: Vec::new(),
+            const_val: Vec::new(),
+            is_vec_zero: Vec::new(),
+            value_range: Vec::new(),
+            value_range_lane: Vec::new(),
+            hashcons: FlatHashCons::empty(),
+            has_shared_actions: false,
+            reach_marks: Vec::new(),
+            reach_epoch: 0,
+            reach_stack: Vec::new(),
+            topo_state: Vec::new(),
+            topo_stack: Vec::new(),
+            topo_order: Vec::new(),
+        }
+    }
+
+    pub(crate) fn reset_for(&mut self, estimated_nodes: usize) {
+        self.nodes.clear();
+        self.node_class.clear();
+        self.parent.clear();
+        self.class_nodes.clear();
+        self.const_val.clear();
+        self.is_vec_zero.clear();
+        self.value_range.clear();
+        self.value_range_lane.clear();
+        self.hashcons.clear();
+        self.hashcons.ensure_capacity(estimated_nodes);
+        self.has_shared_actions = false;
+        self.reach_stack.clear();
+        self.topo_state.clear();
+        self.topo_stack.clear();
+        self.topo_order.clear();
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_capacity(estimated_nodes: usize) -> Self {
         Self {
             nodes: Vec::with_capacity(estimated_nodes),

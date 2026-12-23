@@ -72,6 +72,15 @@ impl<K: U32Id, V> DenseIdMap<K, V> {
     }
 
     #[inline]
+    fn clear(&mut self) {
+        self.inner.clear();
+    }
+
+    #[inline]
+    fn prepare_len(&mut self, len: usize) {
+        self.inner.prepare_len(len);
+    }
+
     fn contains_key(&self, key: &K) -> bool {
         self.inner.contains_key(key.raw())
     }
@@ -102,9 +111,9 @@ struct DenseIdSet<K> {
 
 impl<K: U32Id> DenseIdSet<K> {
     #[inline]
-    fn with_capacity(cap: usize) -> Self {
+    fn new() -> Self {
         Self {
-            inner: StampSet::with_capacity(cap),
+            inner: StampSet::new(),
             _marker: std::marker::PhantomData,
         }
     }
@@ -112,6 +121,18 @@ impl<K: U32Id> DenseIdSet<K> {
     #[inline]
     fn clear(&mut self) {
         self.inner.clear();
+    }
+
+    #[inline]
+    fn prepare_len(&mut self, len: usize) {
+        self.inner.prepare_len(len);
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            inner: StampSet::with_capacity(cap),
+            _marker: std::marker::PhantomData,
+        }
     }
 
     #[inline]
@@ -151,6 +172,12 @@ impl<V: Copy> TrackedVregMap<V> {
             slot_by_vreg: StampMap::new(),
             values: Vec::new(),
         }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.slot_by_vreg.clear();
+        self.values.clear();
     }
 
     #[inline]
@@ -1736,14 +1763,69 @@ pub(super) fn if_convert_diamonds(
     if_convert_diamonds_with_ranges(function, environment, keys, gpr64_class, None)
 }
 
+pub(super) struct IfConvertScratch {
+    index_by_id: DenseIdMap<SelectedBlockId, usize>,
+    pred_counts: Vec<usize>,
+    block_has_params: DenseIdSet<SelectedBlockId>,
+    empty_flags: Vec<bool>,
+    vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)>,
+    origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs>,
+    use_counts: StampMap<usize>,
+    mem_access_insts: DenseIdSet<SelectedInstructionId>,
+    obligation_mem_insts: DenseIdSet<SelectedInstructionId>,
+    multi_def_vregs: DenseIdSet<VirtualRegisterId>,
+    spill_referenced_vregs: DenseIdSet<VirtualRegisterId>,
+    structural_used_vregs: DenseIdSet<VirtualRegisterId>,
+    removed: Vec<bool>,
+    touched: Vec<bool>,
+    param_subst: TrackedVregMap<VirtualRegisterId>,
+    live_before_branch: DenseIdSet<VirtualRegisterId>,
+    removed_mem_insts: Vec<SelectedInstructionId>,
+    removed_scratch_vregs: Vec<VirtualRegisterId>,
+}
+
+impl Default for IfConvertScratch {
+    fn default() -> Self {
+        Self {
+            index_by_id: DenseIdMap::new(),
+            pred_counts: Vec::new(),
+            block_has_params: DenseIdSet::new(),
+            empty_flags: Vec::new(),
+            vreg_info: DenseIdMap::new(),
+            origin_vregs_by_inst: DenseIdMap::new(),
+            use_counts: StampMap::new(),
+            mem_access_insts: DenseIdSet::new(),
+            obligation_mem_insts: DenseIdSet::new(),
+            multi_def_vregs: DenseIdSet::new(),
+            spill_referenced_vregs: DenseIdSet::new(),
+            structural_used_vregs: DenseIdSet::new(),
+            removed: Vec::new(),
+            touched: Vec::new(),
+            param_subst: TrackedVregMap::new(),
+            live_before_branch: DenseIdSet::new(),
+            removed_mem_insts: Vec::new(),
+            removed_scratch_vregs: Vec::new(),
+        }
+    }
+}
+
 pub(super) fn if_convert_diamonds_with_publication(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
     publication: Option<&target_vocabulary::NativePublicationFacts>,
+    scratch: &mut IfConvertScratch,
 ) -> bool {
-    if_convert_diamonds_with_evidence(function, environment, keys, gpr64_class, None, publication)
+    if_convert_diamonds_with_evidence_and_scratch(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        None,
+        publication,
+        scratch,
+    )
 }
 
 #[cfg(test)]
@@ -1759,6 +1841,7 @@ pub(super) fn if_convert_diamonds_with_ranges(
 
 /// `publication` enables speculation of proved in-bounds published-literal
 /// loads; see `literal_speculation.rs`.
+#[cfg(test)]
 pub(super) fn if_convert_diamonds_with_evidence(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1767,6 +1850,35 @@ pub(super) fn if_convert_diamonds_with_evidence(
     ranges: Option<&selected_instructions::SelectedValueRanges>,
     publication: Option<&target_vocabulary::NativePublicationFacts>,
 ) -> bool {
+    let mut scratch = IfConvertScratch::default();
+    if_convert_diamonds_with_evidence_and_scratch(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        ranges,
+        publication,
+        &mut scratch,
+    )
+}
+
+pub(super) fn if_convert_diamonds_with_evidence_and_scratch(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: Option<&selected_instructions::SelectedValueRanges>,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
+    scratch: &mut IfConvertScratch,
+) -> bool {
+    if function.blocks.len() < 2
+        || !function
+            .blocks
+            .iter()
+            .any(|block| extract_conditional_branch(&block.terminator).is_some())
+    {
+        return false;
+    }
     let literal_policy =
         publication.map(|facts| literal_speculation::LiteralSpeculation::new(facts, ranges));
     let Some(select_key) = keys.select_i64 else {
@@ -1795,7 +1907,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
     {
         return false;
     }
-    let nzcv_units = select_row.implicit_uses.clone();
+    let nzcv_units = select_row.implicit_uses.as_slice();
     let mat_bool_supported = environment
         .constraint(keys.materialize_boolean)
         .is_some_and(|row| {
@@ -1805,7 +1917,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                 && row.operands[0].fixed_view.is_none()
                 && row.operands[0].tied_to.is_none()
                 && !row.operands[0].early_clobber
-                && row.implicit_uses == nzcv_units
+                && row.implicit_uses.as_slice() == nzcv_units
                 && row.implicit_defs.is_empty()
                 && row.clobbers.is_empty()
         });
@@ -1819,26 +1931,21 @@ pub(super) fn if_convert_diamonds_with_evidence(
             && row.implicit_uses.is_empty()
             && nzcv_units.iter().all(|u| row.implicit_defs.contains(u))
     });
-    let jump_implicit_uses = jump_row.implicit_uses.clone();
-    let jump_implicit_defs = jump_row.implicit_defs.clone();
-    let jump_clobbers = jump_row.clobbers.clone();
-    if function.blocks.len() < 2
-        || !function
-            .blocks
-            .iter()
-            .any(|block| extract_conditional_branch(&block.terminator).is_some())
-    {
-        return false;
-    }
+    let jump_implicit_uses = jump_row.implicit_uses.as_slice();
+    let jump_implicit_defs = jump_row.implicit_defs.as_slice();
+    let jump_clobbers = jump_row.clobbers.as_slice();
 
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
-    let index_by_id: DenseIdMap<SelectedBlockId, usize> = function
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.id, i))
-        .collect();
-    let mut pred_counts = vec![0usize; function.blocks.len()];
+    let block_count = function.blocks.len();
+    let index_by_id = &mut scratch.index_by_id;
+    index_by_id.clear();
+    index_by_id.prepare_len(block_count);
+    for (i, b) in function.blocks.iter().enumerate() {
+        index_by_id.insert(b.id, i);
+    }
+    let pred_counts = &mut scratch.pred_counts;
+    pred_counts.clear();
+    pred_counts.resize(block_count, 0usize);
     for block in function.blocks.iter() {
         for succ in terminator_successors(&block.terminator) {
             if let Some(&dst) = index_by_id.get(&succ.block) {
@@ -1847,8 +1954,9 @@ pub(super) fn if_convert_diamonds_with_evidence(
         }
     }
 
-    let mut block_has_params: DenseIdSet<SelectedBlockId> =
-        DenseIdSet::with_capacity(function.blocks.len());
+    let block_has_params = &mut scratch.block_has_params;
+    block_has_params.clear();
+    block_has_params.prepare_len(block_count);
     for r in &function.virtual_registers {
         if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
             block_has_params.insert(block);
@@ -1857,7 +1965,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
 
     // Fast CFG pre-check: avoid allocating vreg/use/memory/flag-liveness tables
     // unless at least one conditional branch has a diamond or return-diamond shape.
-    let empty_flags = vec![false; function.blocks.len()];
+    let empty_flags = &mut scratch.empty_flags;
+    if empty_flags.len() < block_count {
+        empty_flags.resize(block_count, false);
+    }
+    let empty_flags = &empty_flags[..block_count];
     let has_candidate_diamond = (0..function.blocks.len()).any(|header_idx| {
         let Some((branch_inst, _, taken, fallthrough, zero_cmp_vreg)) =
             extract_conditional_branch(&function.blocks[header_idx].terminator)
@@ -1882,11 +1994,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
             header_idx,
             entry_idx,
             &function.blocks,
-            &index_by_id,
-            &pred_counts,
-            &block_has_params,
-            &empty_flags,
-            &empty_flags,
+            index_by_id,
+            pred_counts,
+            block_has_params,
+            empty_flags,
+            empty_flags,
         ) else {
             return false;
         };
@@ -1895,11 +2007,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
             header_idx,
             entry_idx,
             &function.blocks,
-            &index_by_id,
-            &pred_counts,
-            &block_has_params,
-            &empty_flags,
-            &empty_flags,
+            index_by_id,
+            pred_counts,
+            block_has_params,
+            empty_flags,
+            empty_flags,
         ) else {
             return false;
         };
@@ -1916,54 +2028,62 @@ pub(super) fn if_convert_diamonds_with_evidence(
         return false;
     }
 
-    let vreg_info: DenseIdMap<VirtualRegisterId, (RegisterClassId, ScalarType)> = function
-        .virtual_registers
-        .iter()
-        .map(|r| (r.id, (r.class, r.scalar_type)))
-        .collect();
-    let mut origin_vregs_by_inst: DenseIdMap<SelectedInstructionId, InstOriginVregs> =
-        DenseIdMap::new();
+    let vreg_count = function.virtual_registers.len();
+    let vreg_info = &mut scratch.vreg_info;
+    vreg_info.clear();
+    vreg_info.prepare_len(vreg_count);
+    let origin_vregs_by_inst = &mut scratch.origin_vregs_by_inst;
+    origin_vregs_by_inst.clear();
+    let spill_referenced_vregs = &mut scratch.spill_referenced_vregs;
+    spill_referenced_vregs.clear();
+    spill_referenced_vregs.prepare_len(vreg_count);
+    // Single pass over `virtual_registers` populates `vreg_info`, `origin_vregs_by_inst`, and `spill_referenced_vregs`.
+    let mut next_vreg_id = 0u32;
     for r in &function.virtual_registers {
+        next_vreg_id = next_vreg_id.max(r.id.0);
+        vreg_info.insert(r.id, (r.class, r.scalar_type));
         if let Some(inst_id) = origin_instruction(r.origin) {
             origin_vregs_by_inst
                 .get_or_insert_with(inst_id, || InstOriginVregs::Single(r.id))
                 .record(r.id);
         }
-    }
-    let use_counts = cleanup::collect_vreg_use_counts(function);
-    let mem_access_insts: DenseIdSet<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .map(|a| a.instruction)
-        .collect();
-    let obligation_mem_insts: DenseIdSet<SelectedInstructionId> = function
-        .memory_accesses
-        .iter()
-        .filter(|a| super::is_obligation_memory_role(&a.role))
-        .map(|a| a.instruction)
-        .collect();
-    let multi_def_vregs: DenseIdSet<VirtualRegisterId> =
-        collect_multi_def_vregs(function).into_iter().collect();
-    let mut spill_referenced_vregs: DenseIdSet<VirtualRegisterId> =
-        DenseIdSet::with_capacity(function.virtual_registers.len());
-    for reg in &function.virtual_registers {
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = r.origin {
             spill_referenced_vregs.insert(register);
         }
+    }
+    next_vreg_id = next_vreg_id.saturating_add(1);
+    let use_counts = &mut scratch.use_counts;
+    use_counts.clear();
+    use_counts.prepare_len(vreg_count);
+    cleanup::collect_vreg_use_counts_into(function, use_counts);
+    let mem_access_insts = &mut scratch.mem_access_insts;
+    mem_access_insts.clear();
+    let obligation_mem_insts = &mut scratch.obligation_mem_insts;
+    obligation_mem_insts.clear();
+    // Single pass over `memory_accesses` populates all three memory/spill sets.
+    for access in &function.memory_accesses {
+        mem_access_insts.insert(access.instruction);
+        if super::is_obligation_memory_role(&access.role) {
+            obligation_mem_insts.insert(access.instruction);
+        }
+        if let Some(register) = super::strength_reduce::spill_register_of_memory_access(access.role)
+        {
+            spill_referenced_vregs.insert(register);
+        }
+    }
+    let multi_def_vregs = &mut scratch.multi_def_vregs;
+    multi_def_vregs.clear();
+    for vreg in collect_multi_def_vregs(function) {
+        multi_def_vregs.insert(vreg);
     }
     for slot in &function.local_storage_slots {
         if let LocalStorageSlotId::Spill { register } = slot.id {
             spill_referenced_vregs.insert(register);
         }
     }
-    for access in &function.memory_accesses {
-        if let Some(register) = super::strength_reduce::spill_register_of_memory_access(access.role)
-        {
-            spill_referenced_vregs.insert(register);
-        }
-    }
-    let mut structural_used_vregs: DenseIdSet<VirtualRegisterId> =
-        DenseIdSet::with_capacity(function.virtual_registers.len());
+    let structural_used_vregs = &mut scratch.structural_used_vregs;
+    structural_used_vregs.clear();
+    structural_used_vregs.prepare_len(vreg_count);
     for block in function.blocks.iter() {
         for succ in terminator_successors(&block.terminator) {
             for sb in &succ.structural_bindings {
@@ -2025,24 +2145,25 @@ pub(super) fn if_convert_diamonds_with_evidence(
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let mut next_vreg_id = function
-        .virtual_registers
-        .iter()
-        .map(|v| v.id.0)
-        .max()
-        .unwrap_or(0)
-        .saturating_add(1);
     let mut next_value_id = max_used_value_id(function).saturating_add(1);
 
-    let mut removed = vec![false; function.blocks.len()];
-    let mut touched = vec![false; function.blocks.len()];
+    let removed = &mut scratch.removed;
+    removed.clear();
+    removed.resize(block_count, false);
+    let touched = &mut scratch.touched;
+    touched.clear();
+    touched.resize(block_count, false);
     let flags_live_on_entry =
-        flags_live_on_entry_by_index(&function.blocks, &index_by_id, &nzcv_units);
-    let mut param_subst: TrackedVregMap<VirtualRegisterId> = TrackedVregMap::new();
-    let mut live_before_branch: DenseIdSet<VirtualRegisterId> =
-        DenseIdSet::with_capacity(function.virtual_registers.len());
-    let mut removed_mem_insts: Vec<SelectedInstructionId> = Vec::new();
-    let mut removed_scratch_vregs: Vec<VirtualRegisterId> = Vec::new();
+        flags_live_on_entry_by_index(&function.blocks, index_by_id, nzcv_units);
+    let param_subst = &mut scratch.param_subst;
+    param_subst.clear();
+    let live_before_branch = &mut scratch.live_before_branch;
+    live_before_branch.clear();
+    live_before_branch.prepare_len(vreg_count);
+    let removed_mem_insts = &mut scratch.removed_mem_insts;
+    removed_mem_insts.clear();
+    let removed_scratch_vregs = &mut scratch.removed_scratch_vregs;
+    removed_scratch_vregs.clear();
     let mut changed = false;
 
     for header_idx in 0..function.blocks.len() {
@@ -2077,11 +2198,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
             header_idx,
             entry_idx,
             &function.blocks,
-            &index_by_id,
-            &pred_counts,
-            &block_has_params,
-            &removed,
-            &touched,
+            index_by_id,
+            pred_counts,
+            block_has_params,
+            removed,
+            touched,
         ) else {
             continue;
         };
@@ -2090,11 +2211,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
             header_idx,
             entry_idx,
             &function.blocks,
-            &index_by_id,
-            &pred_counts,
-            &block_has_params,
-            &removed,
-            &touched,
+            index_by_id,
+            pred_counts,
+            block_has_params,
+            removed,
+            touched,
         ) else {
             continue;
         };
@@ -2266,7 +2387,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
             } else {
                 find_trailing_flag_group_start(
                     &function.blocks[header_idx].instructions,
-                    &nzcv_units,
+                    nzcv_units,
                     full_then
                         .iter()
                         .chain(full_else.iter())
@@ -2283,7 +2404,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                 continue;
             }
             let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
-            let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
+            let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units);
 
             let insertion_limit =
                 trailing_flag_group_start.unwrap_or(function.blocks[header_idx].instructions.len());
@@ -2303,8 +2424,8 @@ pub(super) fn if_convert_diamonds_with_evidence(
                 arm_blocks.iter().all(|&idx| {
                     arm_instructions_are_safe_with_limits(
                         &function.blocks[idx].instructions,
-                        &mem_access_insts,
-                        &vreg_info,
+                        mem_access_insts,
+                        vreg_info,
                         gpr64_class,
                         clobberable_flag_units,
                         MAX_RETURN_PER_ARM_INSTS,
@@ -2323,7 +2444,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
             let any_mdef = full_then
                 .iter()
                 .chain(full_else.iter())
-                .any(|&idx| arm_has_mdef(&function.blocks[idx].instructions, &multi_def_vregs));
+                .any(|&idx| arm_has_mdef(&function.blocks[idx].instructions, multi_def_vregs));
             if any_mdef {
                 continue;
             }
@@ -2510,7 +2631,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                                 early_clobber: false,
                             },
                         ],
-                        implicit_uses: nzcv_units.clone(),
+                        implicit_uses: nzcv_units.to_vec(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
                         provenance: select_provenance.clone(),
@@ -2676,7 +2797,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
         } else {
             find_trailing_flag_group_start(
                 &function.blocks[header_idx].instructions,
-                &nzcv_units,
+                nzcv_units,
                 then_blocks
                     .iter()
                     .chain(else_blocks.iter())
@@ -2684,7 +2805,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
             )
         };
         let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
-        let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units.as_slice());
+        let clobberable_flag_units = can_clobber_flags.then_some(nzcv_units);
 
         // Check if both arms end with an identical-slot local frame store
         // (`Store64` / `Store32Frame` / `Store16Frame` / `Store8Frame`) that
@@ -2816,8 +2937,8 @@ pub(super) fn if_convert_diamonds_with_evidence(
             || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
                 arm_instructions_are_safe(
                     arm_slice(idx),
-                    &mem_access_insts,
-                    &vreg_info,
+                    mem_access_insts,
+                    vreg_info,
                     gpr64_class,
                     clobberable_flag_units,
                     arm_max_insts,
@@ -2832,11 +2953,11 @@ pub(super) fn if_convert_diamonds_with_evidence(
         // Check shared multi-def destinations across the two arms.
         let mut then_mdefs = SmallVregSet::new();
         for &idx in &then_blocks {
-            collect_arm_mdefs_into(arm_slice(idx), &multi_def_vregs, &mut then_mdefs);
+            collect_arm_mdefs_into(arm_slice(idx), multi_def_vregs, &mut then_mdefs);
         }
         let mut else_mdefs = SmallVregSet::new();
         for &idx in &else_blocks {
-            collect_arm_mdefs_into(arm_slice(idx), &multi_def_vregs, &mut else_mdefs);
+            collect_arm_mdefs_into(arm_slice(idx), multi_def_vregs, &mut else_mdefs);
         }
         let mut shared_mdefs = SmallVregSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
@@ -3136,8 +3257,8 @@ pub(super) fn if_convert_diamonds_with_evidence(
         let (mut moved_then, then_remap) = lower_arm_shared_defs(
             raw_then,
             &shared_mdefs,
-            &vreg_info,
-            &origin_vregs_by_inst,
+            vreg_info,
+            origin_vregs_by_inst,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
@@ -3147,8 +3268,8 @@ pub(super) fn if_convert_diamonds_with_evidence(
         let (mut moved_else, else_remap) = lower_arm_shared_defs(
             raw_else,
             &shared_mdefs,
-            &vreg_info,
-            &origin_vregs_by_inst,
+            vreg_info,
+            origin_vregs_by_inst,
             gpr64_class,
             &mut next_vreg_id,
             &mut new_vregs,
@@ -3237,7 +3358,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                         early_clobber: false,
                     },
                 ],
-                implicit_uses: nzcv_units.clone(),
+                implicit_uses: nzcv_units.to_vec(),
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
                 provenance: select_provenance.clone(),
@@ -3377,7 +3498,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                         early_clobber: false,
                     },
                 ],
-                implicit_uses: nzcv_units.clone(),
+                implicit_uses: nzcv_units.to_vec(),
                 implicit_defs: Vec::new(),
                 clobbers: Vec::new(),
                 provenance: select_provenance.clone(),
@@ -3496,7 +3617,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                             tied_to: None,
                             early_clobber: false,
                         }],
-                        implicit_uses: nzcv_units.clone(),
+                        implicit_uses: nzcv_units.to_vec(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
                         provenance: select_provenance.clone(),
@@ -3546,7 +3667,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
                                 early_clobber: false,
                             },
                         ],
-                        implicit_uses: nzcv_units.clone(),
+                        implicit_uses: nzcv_units.to_vec(),
                         implicit_defs: Vec::new(),
                         clobbers: Vec::new(),
                         provenance: select_provenance.clone(),
@@ -3765,9 +3886,9 @@ pub(super) fn if_convert_diamonds_with_evidence(
                 kind: SelectedInstructionKind::Jump,
                 constraint: keys.jump,
                 operands: Vec::new(),
-                implicit_uses: jump_implicit_uses.clone(),
-                implicit_defs: jump_implicit_defs.clone(),
-                clobbers: jump_clobbers.clone(),
+                implicit_uses: jump_implicit_uses.to_vec(),
+                implicit_defs: jump_implicit_defs.to_vec(),
+                clobbers: jump_clobbers.to_vec(),
                 provenance: merged_prov,
             },
             successor: selected_instructions::SelectedSuccessor {
@@ -3797,7 +3918,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
     }
 
     if !param_subst.is_empty() {
-        replace_vreg_uses(function, &param_subst, &mut next_value_id);
+        replace_vreg_uses(function, param_subst, &mut next_value_id);
         function
             .virtual_registers
             .retain(|r| !param_subst.contains_key(&r.id));

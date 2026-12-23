@@ -2129,20 +2129,31 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
 pub(crate) fn collect_protected_foreign_ops(
     function: &SelectedFunction,
 ) -> Vec<semantic_vocabulary::OperationId> {
+    let mut ops = Vec::new();
+    collect_protected_foreign_ops_into(function, &mut ops);
+    ops
+}
+
+pub(crate) fn collect_protected_foreign_ops_into(
+    function: &SelectedFunction,
+    ops: &mut Vec<semantic_vocabulary::OperationId>,
+) {
     use target_vocabulary::TargetUnitScalarArgumentSource as Src;
 
-    let mut ops: Vec<semantic_vocabulary::OperationId> = function
-        .blocks
-        .iter()
-        .flat_map(|b| b.instructions.iter())
-        .filter(|inst| {
-            matches!(
-                inst.kind,
-                SelectedInstructionKind::NormalizedForeignCall { .. }
-            )
-        })
-        .flat_map(|inst| inst.provenance.operations.iter().copied())
-        .collect();
+    ops.clear();
+    ops.extend(
+        function
+            .blocks
+            .iter()
+            .flat_map(|b| b.instructions.iter())
+            .filter(|inst| {
+                matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                )
+            })
+            .flat_map(|inst| inst.provenance.operations.iter().copied()),
+    );
     for record in &function.normalized_foreign_calls {
         if let Some(op) = record.invocation_site.operation() {
             ops.push(op);
@@ -2166,9 +2177,10 @@ pub(crate) fn collect_protected_foreign_ops(
             }
         }
     }
-    ops.sort_unstable();
+    if ops.len() > 1 && !ops.is_sorted() {
+        ops.sort_unstable();
+    }
     ops.dedup();
-    ops
 }
 
 pub(crate) fn has_protected_foreign_op(
@@ -2269,6 +2281,7 @@ pub(super) struct DceScratch {
     known_view_loads: FlatMap<(semantic_vocabulary::PlaceId, u32), VirtualRegisterId>,
     known_byte_view_addrs: FlatMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     protected_origin_insts: StampSet,
+    protected_foreign_ops: Vec<semantic_vocabulary::OperationId>,
     last_use_in_block: StampMap<usize>,
     defined_in_block: StampSet,
     used: StampSet,
@@ -2276,6 +2289,11 @@ pub(super) struct DceScratch {
     protected_ids: Vec<VirtualRegisterId>,
     prot_succ_offsets: Vec<usize>,
     prot_succ_targets: Vec<usize>,
+    prot_pred_offsets: Vec<usize>,
+    prot_pred_targets: Vec<usize>,
+    prot_write_cursors: Vec<usize>,
+    view_places: Vec<semantic_vocabulary::PlaceId>,
+    borrowed_types: Vec<semantic_vocabulary::StructuralTypeId>,
     prot_worklist: Vec<usize>,
     prot_in_worklist: Vec<bool>,
     block_params: Vec<u64>,
@@ -2461,7 +2479,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         hard_fixed_vregs.get(v.0 as usize).copied().unwrap_or(false)
     };
 
-    let view_places = licm::collect_borrowed_view_places(function);
+    let view_places = &mut scratch.view_places;
+    licm::collect_borrowed_view_places_into(function, view_places, &mut scratch.borrowed_types);
     // Ordinary place reads can carry work. The dead-load path below transfers
     // that work to a surviving instruction or the block terminator. Exclude
     // any load with an additional kind of memory access (such as a seal).
@@ -2581,11 +2600,21 @@ pub(super) fn dce_and_copy_prop_with_scratch(
         prot_succ_offsets.push(prot_succ_targets.len());
     }
     let has_protected_liveness = prot_words > 0 && !prot_succ_targets.is_empty();
-    let (prot_pred_offsets, prot_pred_targets) = if has_protected_liveness {
-        build_predecessor_csr(num_blocks, prot_succ_offsets, prot_succ_targets)
+    let prot_pred_offsets = &mut scratch.prot_pred_offsets;
+    let prot_pred_targets = &mut scratch.prot_pred_targets;
+    if has_protected_liveness {
+        build_predecessor_csr_into(
+            num_blocks,
+            prot_succ_offsets,
+            prot_succ_targets,
+            &mut scratch.prot_write_cursors,
+            prot_pred_offsets,
+            prot_pred_targets,
+        );
     } else {
-        (Vec::new(), Vec::new())
-    };
+        prot_pred_offsets.clear();
+        prot_pred_targets.clear();
+    }
     let prot_worklist = &mut scratch.prot_worklist;
     prot_worklist.clear();
     if has_protected_liveness {
@@ -2621,7 +2650,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
     // (argument setup, stack restore, scalar/structural result normalization,
     // and each scalar argument's pinned `defining_operation`) so Stage 03
     // `foreign_call_plans` always sees the exact producer and transport.
-    let protected_foreign_ops = collect_protected_foreign_ops(function);
+    collect_protected_foreign_ops_into(function, &mut scratch.protected_foreign_ops);
+    let protected_foreign_ops: &[semantic_vocabulary::OperationId] = &scratch.protected_foreign_ops;
 
     let mut ptr_info: Option<licm::PtrOriginInfo> = None;
     let mut need_ptr_rebuild = true;
@@ -2790,7 +2820,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                 }
             }
         }
-        let mut escaped_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
+        let mut escaped_slots_buf: Vec<FrameStorageSlotId> = Vec::new();
         for block in &function.blocks {
             if has_any_frame_address {
                 for inst in &block.instructions {
@@ -2798,7 +2828,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         && (inst.operands.is_empty()
                             || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0))
                     {
-                        escaped_slots.insert(slot);
+                        escaped_slots_buf.push(slot);
                     }
                     for (pos, op) in inst.operands.iter().enumerate() {
                         if matches!(op.access, RegisterOperandAccess::Def) {
@@ -2826,14 +2856,14 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
                             || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
                         if !safe_use {
-                            escaped_slots.insert(slot);
+                            escaped_slots_buf.push(slot);
                         }
                     }
                 }
                 let term = terminator_instruction(&block.terminator);
                 for op in &term.operands {
                     if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
-                        escaped_slots.insert(slot);
+                        escaped_slots_buf.push(slot);
                     }
                 }
             }
@@ -2843,7 +2873,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
                             && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
                         {
-                            escaped_slots.insert(slot);
+                            escaped_slots_buf.push(slot);
                         }
                     });
                 }
@@ -2857,11 +2887,12 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         ..
                     } = sb.transport
                     {
-                        escaped_slots.insert(FrameStorageSlotId::Local(s));
+                        escaped_slots_buf.push(FrameStorageSlotId::Local(s));
                     }
                 }
             }
         }
+        let escaped_slots: FlatSet<FrameStorageSlotId> = escaped_slots_buf.into_iter().collect();
 
         // Compute exact live-out sets for `fixed_entry_vregs` (excluding hard operand-fixed
         // vregs) so copy propagation can eliminate `Copy(param -> tmp)` when `param` is
@@ -2962,8 +2993,8 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                 prot_words,
                 prot_succ_offsets,
                 prot_succ_targets,
-                &prot_pred_offsets,
-                &prot_pred_targets,
+                prot_pred_offsets,
+                prot_pred_targets,
                 block_params,
                 protected_use_before_def,
                 protected_def,
@@ -3097,7 +3128,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                     && !inst.operands[0].early_clobber
                     && !inst.operands[1].early_clobber
                     && is_pure_provenance(&inst.provenance)
-                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                    && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let is_f64 = matches!(inst.kind, SelectedInstructionKind::BitsToFloat64);
                     let expected_ty = if is_f64 {
@@ -3142,7 +3173,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                 | SelectedInstructionKind::PackedCopy512Reg
                                 | SelectedInstructionKind::PackedCopy256Reg
                         ) && inst.provenance.edges.is_empty()))
-                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                    && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
@@ -3179,7 +3210,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                     && !inst.operands[1].early_clobber
                     && !inst.operands[2].early_clobber
                     && is_pure_scalar_provenance(&inst.provenance)
-                    && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                    && !has_protected_foreign_op(inst, protected_foreign_ops)
                 {
                     let a = copy_map
                         .get(inst.operands[0].virtual_register.0)
@@ -3221,7 +3252,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                         })
                         && is_pure_provenance(&inst.provenance)
                         && !obligation_read_insts.contains(inst.id.0)
-                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                        && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
                         let dst = inst.operands[0].virtual_register;
                         if !is_multi_def(dst) && !is_fixed_entry(dst) {
@@ -3269,7 +3300,7 @@ pub(super) fn dce_and_copy_prop_with_scratch(
                                     .contains_key(inst.operands[0].virtual_register.0)
                                 && view_desc_load_key(inst).is_none()))
                         && !obligation_read_insts.contains(inst.id.0)
-                        && !has_protected_foreign_op(inst, &protected_foreign_ops)
+                        && !has_protected_foreign_op(inst, protected_foreign_ops)
                     {
                         let dst = inst.operands[1].virtual_register;
                         if let Some(&(slot, base_off)) =
@@ -4047,20 +4078,45 @@ fn build_predecessor_csr(
     succ_offsets: &[usize],
     succ_targets: &[usize],
 ) -> (Vec<usize>, Vec<usize>) {
-    let mut write_cursors = vec![0usize; block_count];
+    let mut write_cursors = Vec::new();
+    let mut pred_offsets = Vec::new();
+    let mut pred_targets = Vec::new();
+    build_predecessor_csr_into(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        &mut write_cursors,
+        &mut pred_offsets,
+        &mut pred_targets,
+    );
+    (pred_offsets, pred_targets)
+}
+
+fn build_predecessor_csr_into(
+    block_count: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    write_cursors: &mut Vec<usize>,
+    pred_offsets: &mut Vec<usize>,
+    pred_targets: &mut Vec<usize>,
+) {
+    write_cursors.clear();
+    write_cursors.resize(block_count, 0usize);
     for &target_block in succ_targets {
         write_cursors[target_block] += 1;
     }
-    let mut pred_offsets = Vec::with_capacity(block_count + 1);
+    pred_offsets.clear();
+    pred_offsets.reserve(block_count + 1);
     let mut running_offset = 0usize;
-    for slot in &mut write_cursors {
+    for slot in write_cursors.iter_mut() {
         let count = *slot;
         *slot = running_offset;
         pred_offsets.push(running_offset);
         running_offset += count;
     }
     pred_offsets.push(running_offset);
-    let mut pred_targets = vec![0usize; running_offset];
+    pred_targets.clear();
+    pred_targets.resize(running_offset, 0usize);
     for block_index in 0..block_count {
         for &target_block in &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
         {
@@ -4069,7 +4125,6 @@ fn build_predecessor_csr(
             write_cursors[target_block] = cursor + 1;
         }
     }
-    (pred_offsets, pred_targets)
 }
 
 #[inline]

@@ -73,6 +73,7 @@ pub(crate) struct AeGraphBodyScratch {
     initial_def_inst: Vec<Option<SelectedInstructionId>>,
     entry_range_lanes: Vec<VectorLaneWidth>,
     mem_inst_ids: Vec<SelectedInstructionId>,
+    protected_foreign_ops: Vec<semantic_vocabulary::OperationId>,
     new_scratch_vregs: Vec<VirtualRegister>,
     region_scratch: Option<RegionScratch>,
     live_implicit: LiveImplicitUnits,
@@ -226,10 +227,17 @@ pub(super) fn optimize_graph_body_with_scratch(
     initial_def_inst.clear();
     initial_def_inst.resize(vreg_cap, None);
     let mut next_inst_id = 0u32;
+    let mut has_foreign_call = false;
 
     for block in &function.blocks {
         for inst in &block.instructions {
             next_inst_id = next_inst_id.max(inst.id.0.saturating_add(1));
+            if matches!(
+                inst.kind,
+                SelectedInstructionKind::NormalizedForeignCall { .. }
+            ) {
+                has_foreign_call = true;
+            }
             for op in &inst.operands {
                 let idx = op.virtual_register.0 as usize;
                 if idx >= vreg_cap {
@@ -339,10 +347,14 @@ pub(super) fn optimize_graph_body_with_scratch(
     // normalized_foreign_calls, and non-entry-live-in virtual registers whose
     // origin anchors an unrelated instruction (so rewriting a pure region never
     // orphans their origin).
-    let protected_foreign_ops =
-        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops(
+    let protected_foreign_ops = &mut body_scratch.protected_foreign_ops;
+    protected_foreign_ops.clear();
+    if has_foreign_call || !function.normalized_foreign_calls.is_empty() {
+        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_ops_into(
             function,
+            protected_foreign_ops,
         );
+    }
     let mem_inst_ids = &mut body_scratch.mem_inst_ids;
     mem_inst_ids.clear();
     mem_inst_ids.extend(function.memory_accesses.iter().map(|a| a.instruction));
@@ -354,12 +366,16 @@ pub(super) fn optimize_graph_body_with_scratch(
             mem_inst_ids.push(anchor);
         }
     }
-    mem_inst_ids.extend(
-        crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_return_transport_inst_ids(
-            function,
-        ),
-    );
-    mem_inst_ids.sort_unstable();
+    if !function.normalized_foreign_calls.is_empty() {
+        mem_inst_ids.extend(
+            crate::selected_rewrites::vector_promotion::cleanup::collect_protected_foreign_return_transport_inst_ids(
+                function,
+            ),
+        );
+    }
+    if mem_inst_ids.len() > 1 && !mem_inst_ids.is_sorted() {
+        mem_inst_ids.sort_unstable();
+    }
     mem_inst_ids.dedup();
 
     let has_settlements = !function.boundary_settlements.is_empty();
@@ -377,7 +393,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                 &is_vec128,
                 &is_edge_transfer_arg,
                 &mem_inst_ids,
-                &protected_foreign_ops,
+                protected_foreign_ops,
                 &emit_rows,
             )
         },
@@ -438,7 +454,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                 if let Some(replacement) = facts.extract(&block.instructions, |row| {
                     is_edge_transfer_arg[row.operands.last().unwrap().virtual_register.0 as usize]
                         || mem_inst_ids.binary_search(&row.id).is_ok()
-                        || has_protected_foreign_op(row, &protected_foreign_ops)
+                        || has_protected_foreign_op(row, protected_foreign_ops)
                 }) {
                     function.blocks[block_idx].instructions = replacement;
                     any_changed = true;
@@ -463,7 +479,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                     is_vec128,
                     is_edge_transfer_arg,
                     mem_inst_ids,
-                    &protected_foreign_ops,
+                    protected_foreign_ops,
                     &emit_rows,
                 )
             })
@@ -536,7 +552,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                 is_vec128,
                 is_edge_transfer_arg,
                 mem_inst_ids,
-                &protected_foreign_ops,
+                protected_foreign_ops,
                 &emit_rows,
             ) {
                 if let Some(out) = &mut new_block_insts {
@@ -563,7 +579,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                     is_vec128,
                     is_edge_transfer_arg,
                     mem_inst_ids,
-                    &protected_foreign_ops,
+                    protected_foreign_ops,
                     &emit_rows,
                 )
             {
@@ -687,7 +703,7 @@ pub(super) fn optimize_graph_body_with_scratch(
                     total_uses,
                     is_edge_transfer_arg,
                     live_implicit,
-                    &protected_foreign_ops,
+                    protected_foreign_ops,
                 )
             {
                 let instructions = &function.blocks[block_idx].instructions;
