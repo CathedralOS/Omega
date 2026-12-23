@@ -1122,11 +1122,6 @@ enum Pending<'a> {
         recorded: TermHandle,
     },
     IdentityMotiveDomain(u32),
-    IdentityBase {
-        motive: TermHandle,
-        endpoint: TermHandle,
-        proof: TermHandle,
-    },
 
     MotiveType {
         motive: TermHandle,
@@ -1145,11 +1140,13 @@ enum Pending<'a> {
         zero_branch: TermHandle,
         one_branch: TermHandle,
         scrutinee: TermHandle,
+        motive_sort: TermHandle,
     },
     CaseZero {
         motive: TermHandle,
         one_branch: TermHandle,
         scrutinee: TermHandle,
+        motive_sort: TermHandle,
     },
     ReturnApplication {
         function: TermHandle,

@@ -580,8 +580,7 @@ pub(super) fn resume_inferred_frame<'a>(
         | Pending::CaseScrutinee { .. }
         | Pending::CaseZero { .. }
         | Pending::ReturnApplication { .. }
-        | Pending::IdentityEndpoint { .. }
-        | Pending::IdentityBase { .. } => {
+        | Pending::IdentityEndpoint { .. } => {
             unreachable!("checking continuations consume a completed checking premise")
         }
     }

@@ -541,6 +541,8 @@ impl Denotation {
         const MAX_CTX: usize = 64;
         let mut ctx: Vec<(TermHandle, TermHandle)> = Vec::with_capacity(hyps.len() * 2);
         let mut queue: Vec<(TermHandle, TermHandle)> = hyps.to_vec();
+        let mut has_two_eq = false;
+        let mut has_two_lit_eq = false;
         queue.reverse();
         while let Some((ty, ev)) = queue.pop() {
             if matches!(self.arena.get(ty), Term::Empty) {
@@ -561,8 +563,15 @@ impl Denotation {
             if let Some((c, l, r)) = self.identity_parts(ty)
                 && self.arena.structurally_equal(c, self.two)
             {
+                has_two_eq = true;
+                if self.two_literal_bool(l).is_some() != self.two_literal_bool(r).is_some() {
+                    has_two_lit_eq = true;
+                }
                 let (sl, sr) = (self.simplify_two_expr(l), self.simplify_two_expr(r));
                 if sl != l || sr != r {
+                    if self.two_literal_bool(sl).is_some() != self.two_literal_bool(sr).is_some() {
+                        has_two_lit_eq = true;
+                    }
                     let simp = self.id(self.two, sl, sr);
                     if !self.ctx_has_type(&ctx, simp) {
                         ctx.push((simp, ev));
@@ -573,54 +582,73 @@ impl Denotation {
 
         // Transport compound `Id Two` hypotheses along known `Id Two x lit` equalities
         // (e.g. `boolean_equality(x, y) = 1` with `x = 0` -> `boolean_equality(0, y) = 1`).
-        let mut source_equality_index = 0;
-        while source_equality_index < ctx.len() && ctx.len() < MAX_CTX {
-            let (ty, eq_ev) = ctx[source_equality_index];
-            source_equality_index += 1;
-            let Some((c, l, r)) = self.identity_parts(ty) else {
-                continue;
-            };
-            if !self.arena.structurally_equal(c, self.two) {
-                continue;
-            }
-            let (from, to, eq) =
-                if self.two_literal_bool(r).is_some() && self.two_literal_bool(l).is_none() {
+        if has_two_lit_eq {
+            let mut source_equality_index = 0;
+            while source_equality_index < ctx.len() && ctx.len() < MAX_CTX {
+                let (ty, eq_ev) = ctx[source_equality_index];
+                source_equality_index += 1;
+                let Some((c, l, r)) = self.identity_parts(ty) else {
+                    continue;
+                };
+                if !self.arena.structurally_equal(c, self.two) {
+                    continue;
+                }
+                let (from, to, eq) = if self.two_literal_bool(r).is_some()
+                    && self.two_literal_bool(l).is_none()
+                {
                     (l, r, eq_ev)
                 } else if self.two_literal_bool(l).is_some() && self.two_literal_bool(r).is_none() {
                     (r, l, self.symmetry(self.two, l, r, eq_ev))
                 } else {
                     continue;
                 };
-            let hypothesis_count = ctx.len();
-            for hypothesis_index in 0..hypothesis_count {
-                if ctx.len() >= MAX_CTX {
-                    break;
-                }
-                let (hypothesis_type, hypothesis_evidence) = ctx[hypothesis_index];
-                let Some((oc, ol, or)) = self.identity_parts(hypothesis_type) else {
-                    continue;
-                };
-                if !self.arena.structurally_equal(oc, self.two) {
-                    continue;
-                }
-                if (self.arena.structurally_equal(ol, from) && self.two_literal_bool(or).is_some())
-                    || (self.arena.structurally_equal(or, from)
-                        && self.two_literal_bool(ol).is_some())
-                {
-                    continue;
-                }
-                if let Some((next_ty, next_ev)) =
-                    self.transport_term_eq(hypothesis_type, hypothesis_evidence, from, to, eq, rem)
-                {
-                    if !self.ctx_has_type(&ctx, next_ty) {
-                        ctx.push((next_ty, next_ev));
+                let hypothesis_count = ctx.len();
+                for hypothesis_index in 0..hypothesis_count {
+                    if ctx.len() >= MAX_CTX {
+                        break;
                     }
-                    if let Some((_, nl, nr)) = self.identity_parts(next_ty) {
-                        let (sl, sr) = (self.simplify_two_expr(nl), self.simplify_two_expr(nr));
-                        if sl != nl || sr != nr {
-                            let simp = self.id(self.two, sl, sr);
-                            if !self.ctx_has_type(&ctx, simp) {
-                                ctx.push((simp, next_ev));
+                    let (hypothesis_type, hypothesis_evidence) = ctx[hypothesis_index];
+                    let Some((oc, ol, or)) = self.identity_parts(hypothesis_type) else {
+                        continue;
+                    };
+                    if !self.arena.structurally_equal(oc, self.two) {
+                        continue;
+                    }
+                    if (self.arena.structurally_equal(ol, from)
+                        && self.two_literal_bool(or).is_some())
+                        || (self.arena.structurally_equal(or, from)
+                            && self.two_literal_bool(ol).is_some())
+                    {
+                        continue;
+                    }
+                    if let Some((next_ty, next_ev)) = self.transport_term_eq(
+                        hypothesis_type,
+                        hypothesis_evidence,
+                        from,
+                        to,
+                        eq,
+                        rem,
+                    ) {
+                        if !self.ctx_has_type(&ctx, next_ty) {
+                            ctx.push((next_ty, next_ev));
+                        }
+                        if let Some((_, nl, nr)) = self.identity_parts(next_ty) {
+                            if self.two_literal_bool(nl).is_some()
+                                != self.two_literal_bool(nr).is_some()
+                            {
+                                has_two_lit_eq = true;
+                            }
+                            let (sl, sr) = (self.simplify_two_expr(nl), self.simplify_two_expr(nr));
+                            if sl != nl || sr != nr {
+                                if self.two_literal_bool(sl).is_some()
+                                    != self.two_literal_bool(sr).is_some()
+                                {
+                                    has_two_lit_eq = true;
+                                }
+                                let simp = self.id(self.two, sl, sr);
+                                if !self.ctx_has_type(&ctx, simp) {
+                                    ctx.push((simp, next_ev));
+                                }
                             }
                         }
                     }
@@ -629,118 +657,128 @@ impl Denotation {
         }
 
         // Unwrap `BooleanNot` equalities and run bounded `Id Two` transitivity.
-        let mut goal_id_endpoints = None;
-        if let Some((c, gl, gr)) = self.identity_parts(goal)
-            && self.arena.structurally_equal(c, self.two)
-        {
-            goal_id_endpoints = Some((gl, gr));
-        }
-        let mut unwrapped_end = 0usize;
-        let mut bool_equalities: Vec<(TermHandle, TermHandle, TermHandle, TermHandle)> = Vec::new();
-        let mut scanned_eq_end = 0usize;
-        let mut prev_bool_eq_count = 0usize;
-        for _ in 0..4 {
-            let mut changed = false;
-            let context_length = ctx.len();
-            for context_index in unwrapped_end..context_length {
-                if ctx.len() >= MAX_CTX {
+        if has_two_eq {
+            let mut goal_id_endpoints = None;
+            if let Some((c, gl, gr)) = self.identity_parts(goal)
+                && self.arena.structurally_equal(c, self.two)
+            {
+                goal_id_endpoints = Some((gl, gr));
+            }
+            let mut unwrapped_end = 0usize;
+            let mut bool_equalities: Vec<(TermHandle, TermHandle, TermHandle, TermHandle)> =
+                Vec::new();
+            let mut scanned_eq_end = 0usize;
+            let mut prev_bool_eq_count = 0usize;
+            for _ in 0..4 {
+                let mut changed = false;
+                let context_length = ctx.len();
+                for context_index in unwrapped_end..context_length {
+                    if ctx.len() >= MAX_CTX {
+                        break;
+                    }
+                    let (h_ty, h_ev) = ctx[context_index];
+                    let Some((c, l, r)) = self.identity_parts(h_ty) else {
+                        continue;
+                    };
+                    if !self.arena.structurally_equal(c, self.two) {
+                        continue;
+                    }
+                    let (expr, lit_val) = if let Some(v) = self.two_literal_bool(l) {
+                        (r, v)
+                    } else if let Some(v) = self.two_literal_bool(r) {
+                        (l, v)
+                    } else {
+                        continue;
+                    };
+                    if let Some(inner) = self.two_not_inner(expr) {
+                        let target = self.id(self.two, inner, self.two_literal(!lit_val));
+                        if !self.ctx_has_type(&ctx, target)
+                            && let Some(nev) =
+                                self.boolean_goal_transport(h_ty, target, h_ev, true)?
+                        {
+                            ctx.push((target, nev));
+                            has_two_lit_eq = true;
+                            changed = true;
+                        }
+                    }
+                }
+                unwrapped_end = context_length;
+
+                let len = ctx.len();
+                for &(eq_type, eq_ev) in &ctx[scanned_eq_end..len] {
+                    if let Some((carrier, left, right)) = self.identity_parts(eq_type)
+                        && self.arena.structurally_equal(carrier, self.two)
+                        && !self.arena.structurally_equal(left, right)
+                    {
+                        bool_equalities.push((eq_type, eq_ev, left, right));
+                    }
+                }
+                scanned_eq_end = len;
+                let bool_eq_len = bool_equalities.len();
+
+                'trans: for first_equality_index in 0..bool_eq_len {
+                    let (first_equality_type, aev, al, ar) = bool_equalities[first_equality_index];
+                    let second_start = (first_equality_index + 1).max(prev_bool_eq_count);
+                    for &(second_equality_type, bev, bl, br) in
+                        &bool_equalities[second_start..bool_eq_len]
+                    {
+                        if ctx.len() >= MAX_CTX {
+                            break 'trans;
+                        }
+                        let candidate = if self.arena.structurally_equal(al, bl) {
+                            Some((ar, br))
+                        } else if self.arena.structurally_equal(al, br) {
+                            Some((ar, bl))
+                        } else if self.arena.structurally_equal(ar, bl) {
+                            Some((al, br))
+                        } else if self.arena.structurally_equal(ar, br) {
+                            Some((al, bl))
+                        } else {
+                            None
+                        };
+                        let Some((cl, cr)) = candidate else {
+                            continue;
+                        };
+                        if self.arena.structurally_equal(cl, cr) {
+                            continue;
+                        }
+                        let cl_lit = self.two_literal_bool(cl).is_some();
+                        let cr_lit = self.two_literal_bool(cr).is_some();
+                        let relevant = cl_lit
+                            || cr_lit
+                            || goal_id_endpoints.is_some_and(|(gl, gr)| {
+                                (self.arena.structurally_equal(cl, gl)
+                                    && self.arena.structurally_equal(cr, gr))
+                                    || (self.arena.structurally_equal(cl, gr)
+                                        && self.arena.structurally_equal(cr, gl))
+                            });
+                        if !relevant {
+                            continue;
+                        }
+                        let target = self.id(self.two, cl, cr);
+                        let rev_target = self.id(self.two, cr, cl);
+                        if !self.ctx_has_type(&ctx, target)
+                            && !self.ctx_has_type(&ctx, rev_target)
+                            && let Some(tev) = self.transitivity_evidence(
+                                first_equality_type,
+                                aev,
+                                second_equality_type,
+                                bev,
+                                target,
+                            )
+                        {
+                            ctx.push((target, tev));
+                            if cl_lit != cr_lit {
+                                has_two_lit_eq = true;
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+                prev_bool_eq_count = bool_eq_len;
+                if !changed {
                     break;
                 }
-                let (h_ty, h_ev) = ctx[context_index];
-                let Some((c, l, r)) = self.identity_parts(h_ty) else {
-                    continue;
-                };
-                if !self.arena.structurally_equal(c, self.two) {
-                    continue;
-                }
-                let (expr, lit_val) = if let Some(v) = self.two_literal_bool(l) {
-                    (r, v)
-                } else if let Some(v) = self.two_literal_bool(r) {
-                    (l, v)
-                } else {
-                    continue;
-                };
-                if let Some(inner) = self.two_not_inner(expr) {
-                    let target = self.id(self.two, inner, self.two_literal(!lit_val));
-                    if !self.ctx_has_type(&ctx, target)
-                        && let Some(nev) = self.boolean_goal_transport(h_ty, target, h_ev, true)?
-                    {
-                        ctx.push((target, nev));
-                        changed = true;
-                    }
-                }
-            }
-            unwrapped_end = context_length;
-
-            let len = ctx.len();
-            for &(eq_type, eq_ev) in &ctx[scanned_eq_end..len] {
-                if let Some((carrier, left, right)) = self.identity_parts(eq_type)
-                    && self.arena.structurally_equal(carrier, self.two)
-                    && !self.arena.structurally_equal(left, right)
-                {
-                    bool_equalities.push((eq_type, eq_ev, left, right));
-                }
-            }
-            scanned_eq_end = len;
-            let bool_eq_len = bool_equalities.len();
-
-            'trans: for first_equality_index in 0..bool_eq_len {
-                let (first_equality_type, aev, al, ar) = bool_equalities[first_equality_index];
-                let second_start = (first_equality_index + 1).max(prev_bool_eq_count);
-                for &(second_equality_type, bev, bl, br) in
-                    &bool_equalities[second_start..bool_eq_len]
-                {
-                    if ctx.len() >= MAX_CTX {
-                        break 'trans;
-                    }
-                    let candidate = if self.arena.structurally_equal(al, bl) {
-                        Some((ar, br))
-                    } else if self.arena.structurally_equal(al, br) {
-                        Some((ar, bl))
-                    } else if self.arena.structurally_equal(ar, bl) {
-                        Some((al, br))
-                    } else if self.arena.structurally_equal(ar, br) {
-                        Some((al, bl))
-                    } else {
-                        None
-                    };
-                    let Some((cl, cr)) = candidate else {
-                        continue;
-                    };
-                    if self.arena.structurally_equal(cl, cr) {
-                        continue;
-                    }
-                    let relevant = self.two_literal_bool(cl).is_some()
-                        || self.two_literal_bool(cr).is_some()
-                        || goal_id_endpoints.is_some_and(|(gl, gr)| {
-                            (self.arena.structurally_equal(cl, gl)
-                                && self.arena.structurally_equal(cr, gr))
-                                || (self.arena.structurally_equal(cl, gr)
-                                    && self.arena.structurally_equal(cr, gl))
-                        });
-                    if !relevant {
-                        continue;
-                    }
-                    let target = self.id(self.two, cl, cr);
-                    let rev_target = self.id(self.two, cr, cl);
-                    if !self.ctx_has_type(&ctx, target)
-                        && !self.ctx_has_type(&ctx, rev_target)
-                        && let Some(tev) = self.transitivity_evidence(
-                            first_equality_type,
-                            aev,
-                            second_equality_type,
-                            bev,
-                            target,
-                        )
-                    {
-                        ctx.push((target, tev));
-                        changed = true;
-                    }
-                }
-            }
-            prev_bool_eq_count = bool_eq_len;
-            if !changed {
-                break;
             }
         }
 
@@ -752,7 +790,7 @@ impl Denotation {
         }
 
         // Promote `Id Two cmp_app lit` into integer relations (with cycle-free guard for `!=`).
-        if let Some(ops) = self.tables.integer_theory.compare_ops() {
+        if has_two_lit_eq && let Some(ops) = self.tables.integer_theory.compare_ops() {
             let context_length = ctx.len();
             for context_index in 0..context_length {
                 if ctx.len() >= MAX_CTX {
@@ -851,49 +889,51 @@ impl Denotation {
                 None => {}
             }
         }
-        for &(s1, a, b, _, e1) in &ord_rels {
-            for &(s2, c, d, _, e2) in &ord_rels {
-                if !self.arena.structurally_equal(b, c) {
-                    continue;
-                }
-                let strict = s1 || s2;
-                if strict && self.arena.structurally_equal(a, d) {
-                    let looped = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
-                    let absurd = self.irreflexive(a, looped)?;
-                    return Ok((ctx, Some(self.empty_elim(goal, absurd))));
-                }
-                if let (Some(av), Some(dv)) = (self.closed_math_value(a), self.closed_math_value(d))
-                    && ((strict && av >= dv) || (!strict && av > dv))
-                {
-                    let combined = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
-                    if let Some(absurd) =
-                        self.order_contradiction_big(strict, a, d, &av, &dv, combined)?
-                    {
+        if !ord_rels.is_empty() {
+            for &(s1, a, b, _, e1) in &ord_rels {
+                for &(s2, c, d, _, e2) in &ord_rels {
+                    if !self.arena.structurally_equal(b, c) {
+                        continue;
+                    }
+                    let strict = s1 || s2;
+                    if strict && self.arena.structurally_equal(a, d) {
+                        let looped = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
+                        let absurd = self.irreflexive(a, looped)?;
                         return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                    }
+                    if let (Some(av), Some(dv)) =
+                        (self.closed_math_value(a), self.closed_math_value(d))
+                        && ((strict && av >= dv) || (!strict && av > dv))
+                    {
+                        let combined = self.ord_trans(s1, s2, a, b, d, e1, e2)?;
+                        if let Some(absurd) =
+                            self.order_contradiction_big(strict, a, d, &av, &dv, combined)?
+                        {
+                            return Ok((ctx, Some(self.empty_elim(goal, absurd))));
+                        }
                     }
                 }
             }
-        }
-        for &(s, x, y, rt, rev) in &ord_rels {
-            for &(el, er, et, eev) in &int_eqs {
-                let int = self.integer_constant()?;
-                let subst_target = if self.arena.structurally_equal(x, el) {
-                    Some((0, self.order_term(s, er, y)?))
-                } else if self.arena.structurally_equal(x, er) {
-                    Some((0, self.order_term(s, el, y)?))
-                } else if self.arena.structurally_equal(y, el) {
-                    Some((1, self.order_term(s, x, er)?))
-                } else if self.arena.structurally_equal(y, er) {
-                    Some((1, self.order_term(s, x, el)?))
-                } else {
-                    None
-                };
-                let _ = int;
-                if let Some((ep, gt)) = subst_target
-                    && let Some(sev) = self.order_substitution_evidence(rt, rev, et, eev, ep, gt)?
-                    && let Some(absurd) = self.closed_relation_refutation(gt, sev, goal)?
-                {
-                    return Ok((ctx, Some(absurd)));
+            for &(s, x, y, rt, rev) in &ord_rels {
+                for &(el, er, et, eev) in &int_eqs {
+                    let subst_target = if self.arena.structurally_equal(x, el) {
+                        Some((0, self.order_term(s, er, y)?))
+                    } else if self.arena.structurally_equal(x, er) {
+                        Some((0, self.order_term(s, el, y)?))
+                    } else if self.arena.structurally_equal(y, el) {
+                        Some((1, self.order_term(s, x, er)?))
+                    } else if self.arena.structurally_equal(y, er) {
+                        Some((1, self.order_term(s, x, el)?))
+                    } else {
+                        None
+                    };
+                    if let Some((ep, gt)) = subst_target
+                        && let Some(sev) =
+                            self.order_substitution_evidence(rt, rev, et, eev, ep, gt)?
+                        && let Some(absurd) = self.closed_relation_refutation(gt, sev, goal)?
+                    {
+                        return Ok((ctx, Some(absurd)));
+                    }
                 }
             }
         }
@@ -1131,11 +1171,11 @@ impl Denotation {
             if !self.arena.structurally_equal(c, self.two) {
                 continue;
             }
-            let (atom, lit, eq_lit_to_atom) =
+            let (atom, lit, needs_symmetry) =
                 if self.two_literal_bool(r).is_some() && self.two_literal_bool(l).is_none() {
-                    (l, r, self.symmetry(self.two, l, r, h_ev))
+                    (l, r, true)
                 } else if self.two_literal_bool(l).is_some() && self.two_literal_bool(r).is_none() {
-                    (r, l, h_ev)
+                    (r, l, false)
                 } else {
                     continue;
                 };
@@ -1144,6 +1184,11 @@ impl Denotation {
                 && let Some(ctx_term) = self.rewrite_atom(goal, atom, 0, AtomRewrite::Binder, rem)
                 && let Some(base_ev) = self.prove_in_context(&ctx, goal_lit, splits_left, rem)?
             {
+                let eq_lit_to_atom = if needs_symmetry {
+                    self.symmetry(self.two, l, r, h_ev)
+                } else {
+                    h_ev
+                };
                 let body = shift(&mut self.arena, ctx_term, 0, 1);
                 return Ok(Some(self.id_elim(
                     self.two,
@@ -1157,67 +1202,181 @@ impl Denotation {
         }
 
         // Bridge any `cmp_app` occurring in `goal` to `TwoZero`/`TwoOne` from integer relations in `ctx`.
-        let mut goal_cmps = Vec::new();
-        let mut scan_budget = 128usize;
-        self.collect_goal_subterms(goal, &mut goal_cmps, &mut scan_budget);
-        for cmp_app in goal_cmps {
-            for &lit in &[self.two_one, self.two_zero] {
-                let target = self.id(self.two, cmp_app, lit);
-                let mut found_eq = None;
-                for &(h_ty, h_ev) in &ctx {
-                    if let Some(ev) = self.integer_comparison_to_two(h_ty, target, h_ev)? {
-                        found_eq = Some(ev);
-                        break;
-                    }
-                    if let Some(IntegerRelation::LessThan { left, right }) =
-                        self.integer_relation(h_ty)
-                    {
-                        let le_ty = self.order_term(false, left, right)?;
-                        let le_ev = self.le_of_lt(left, right, h_ev)?;
-                        if let Some(ev) = self.integer_comparison_to_two(le_ty, target, le_ev)? {
-                            found_eq = Some(ev);
-                            break;
-                        }
-                    } else if let Some(IntegerRelation::Equality { left, right }) =
-                        self.integer_relation(h_ty)
-                    {
-                        let le_ty = self.order_term(false, left, right)?;
-                        let le_ev = self.le_of_eq(left, right, h_ev)?;
-                        if let Some(ev) = self.integer_comparison_to_two(le_ty, target, le_ev)? {
-                            found_eq = Some(ev);
-                            break;
-                        }
-                        let int = self.integer_constant()?;
-                        let rev_eq = self.symmetry(int, left, right, h_ev);
-                        let le_rev_ty = self.order_term(false, right, left)?;
-                        let le_rev_ev = self.le_of_eq(right, left, rev_eq)?;
-                        if let Some(ev) =
-                            self.integer_comparison_to_two(le_rev_ty, target, le_rev_ev)?
+        if let Some(ops) = self.tables.integer_theory.compare_ops() {
+            let mut goal_cmps = Vec::new();
+            let mut scan_budget = 128usize;
+            self.collect_goal_subterms(goal, &mut goal_cmps, &mut scan_budget);
+            for cmp_app in goal_cmps {
+                let Some((cmp_decl, cmp_a, cmp_b)) = self.integer_compare_atom_parts(cmp_app)
+                else {
+                    continue;
+                };
+                let is_eq_cmp = cmp_decl == ops.int_eq_bool;
+                let is_lt_cmp = cmp_decl == ops.int_lt_bool;
+                let is_le_cmp = cmp_decl == ops.int_le_bool;
+                for &lit in &[self.two_one, self.two_zero] {
+                    let lit_is_one = lit == self.two_one;
+                    let mut target = None;
+                    let mut found_eq = None;
+                    for &(h_ty, h_ev) in &ctx {
+                        if let Some(rel) = self.integer_relation(h_ty) {
+                            match rel {
+                                IntegerRelation::Equality { left, right } => {
+                                    let direct = self.arena.structurally_equal(cmp_a, left)
+                                        && self.arena.structurally_equal(cmp_b, right);
+                                    let swapped = !direct
+                                        && self.arena.structurally_equal(cmp_a, right)
+                                        && self.arena.structurally_equal(cmp_b, left);
+                                    if !direct && !swapped {
+                                        continue;
+                                    }
+                                    if is_eq_cmp && lit_is_one {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                    if (is_le_cmp && direct && lit_is_one)
+                                        || (is_lt_cmp && swapped && !lit_is_one)
+                                    {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        let le_ty = self.order_term(false, left, right)?;
+                                        let le_ev = self.le_of_eq(left, right, h_ev)?;
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(le_ty, t, le_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                    if (is_le_cmp && swapped && lit_is_one)
+                                        || (is_lt_cmp && direct && !lit_is_one)
+                                    {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        let int = self.integer_constant()?;
+                                        let rev_eq = self.symmetry(int, left, right, h_ev);
+                                        let le_rev_ty = self.order_term(false, right, left)?;
+                                        let le_rev_ev = self.le_of_eq(right, left, rev_eq)?;
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(le_rev_ty, t, le_rev_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                }
+                                IntegerRelation::LessThan { left, right } => {
+                                    let direct = self.arena.structurally_equal(cmp_a, left)
+                                        && self.arena.structurally_equal(cmp_b, right);
+                                    let swapped = !direct
+                                        && self.arena.structurally_equal(cmp_a, right)
+                                        && self.arena.structurally_equal(cmp_b, left);
+                                    if !direct && !swapped {
+                                        continue;
+                                    }
+                                    if (is_lt_cmp && direct && lit_is_one)
+                                        || (is_le_cmp && swapped && !lit_is_one)
+                                    {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                    if (is_le_cmp && direct && lit_is_one)
+                                        || (is_lt_cmp && swapped && !lit_is_one)
+                                    {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        let le_ty = self.order_term(false, left, right)?;
+                                        let le_ev = self.le_of_lt(left, right, h_ev)?;
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(le_ty, t, le_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                }
+                                IntegerRelation::LessOrEqual { left, right } => {
+                                    let direct = self.arena.structurally_equal(cmp_a, left)
+                                        && self.arena.structurally_equal(cmp_b, right);
+                                    let swapped = !direct
+                                        && self.arena.structurally_equal(cmp_a, right)
+                                        && self.arena.structurally_equal(cmp_b, left);
+                                    if !direct && !swapped {
+                                        continue;
+                                    }
+                                    if (is_le_cmp && direct && lit_is_one)
+                                        || (is_lt_cmp && swapped && !lit_is_one)
+                                    {
+                                        let t = *target
+                                            .get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                                        if let Some(ev) =
+                                            self.integer_comparison_to_two(h_ty, t, h_ev)?
+                                        {
+                                            found_eq = Some(ev);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        } else if is_eq_cmp
+                            && !lit_is_one
+                            && let Some((_, z, o)) = self.tagged_sum_parts(h_ty)
+                            && let (
+                                Some(IntegerRelation::LessThan {
+                                    left: zl,
+                                    right: zr,
+                                }),
+                                Some(IntegerRelation::LessThan {
+                                    left: ol,
+                                    right: or,
+                                }),
+                            ) = (self.integer_relation(z), self.integer_relation(o))
+                            && self.arena.structurally_equal(zl, or)
+                            && self.arena.structurally_equal(zr, ol)
+                            && ((self.arena.structurally_equal(cmp_a, zl)
+                                && self.arena.structurally_equal(cmp_b, zr))
+                                || (self.arena.structurally_equal(cmp_a, zr)
+                                    && self.arena.structurally_equal(cmp_b, zl)))
                         {
-                            found_eq = Some(ev);
-                            break;
+                            let t = *target.get_or_insert_with(|| self.id(self.two, cmp_app, lit));
+                            if let Some(ev) = self.integer_comparison_to_two(h_ty, t, h_ev)? {
+                                found_eq = Some(ev);
+                                break;
+                            }
                         }
                     }
-                }
-                if let Some(cmp_eq) = found_eq
-                    && let Some(goal_lit) =
-                        self.rewrite_atom(goal, cmp_app, 0, AtomRewrite::Literal(lit), rem)
-                    && goal_lit != goal
-                    && let Some(ctx_term) =
-                        self.rewrite_atom(goal, cmp_app, 0, AtomRewrite::Binder, rem)
-                    && let Some(base_ev) =
-                        self.prove_in_context(&ctx, goal_lit, splits_left, rem)?
-                {
-                    let eq_lit_to_cmp = self.symmetry(self.two, cmp_app, lit, cmp_eq);
-                    let body = shift(&mut self.arena, ctx_term, 0, 1);
-                    return Ok(Some(self.id_elim(
-                        self.two,
-                        lit,
-                        cmp_app,
-                        eq_lit_to_cmp,
-                        base_ev,
-                        body,
-                    )));
+                    if let Some(cmp_eq) = found_eq
+                        && let Some(goal_lit) =
+                            self.rewrite_atom(goal, cmp_app, 0, AtomRewrite::Literal(lit), rem)
+                        && goal_lit != goal
+                        && let Some(ctx_term) =
+                            self.rewrite_atom(goal, cmp_app, 0, AtomRewrite::Binder, rem)
+                        && let Some(base_ev) =
+                            self.prove_in_context(&ctx, goal_lit, splits_left, rem)?
+                    {
+                        let eq_lit_to_cmp = self.symmetry(self.two, cmp_app, lit, cmp_eq);
+                        let body = shift(&mut self.arena, ctx_term, 0, 1);
+                        return Ok(Some(self.id_elim(
+                            self.two,
+                            lit,
+                            cmp_app,
+                            eq_lit_to_cmp,
+                            base_ev,
+                            body,
+                        )));
+                    }
                 }
             }
         }
@@ -1799,12 +1958,16 @@ impl Denotation {
             return Ok(Some((stmt, Vec::new())));
         }
         let mut reps = Vec::new();
+        let mut missed_mask = 0u64;
         reachable.clear();
         self.collect_reachable_handles(stmt, reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
-            for &eq in eqs.iter().rev() {
+            for (eq_index, &eq) in eqs.iter().enumerate().rev() {
                 if !reachable.contains(eq.from.arena_index()) {
+                    continue;
+                }
+                if eq_index < 64 && (missed_mask & (1u64 << eq_index)) != 0 {
                     continue;
                 }
                 memo.clear();
@@ -1819,7 +1982,10 @@ impl Denotation {
                     });
                     stmt = next;
                     self.collect_reachable_handles(eq.to, reachable);
+                    missed_mask = 0;
                     changed = true;
+                } else if eq_index < 64 {
+                    missed_mask |= 1u64 << eq_index;
                 }
             }
             if !changed {

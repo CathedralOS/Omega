@@ -4,7 +4,7 @@
 
 use super::compared::resume_compared;
 use super::inferred_frames::resume_inferred_frame;
-use super::operations::{StepOutcome, step_operation};
+use super::operations::{StepOutcome, step_operation, try_infer_known};
 use super::*;
 
 pub(super) fn drive_in_context<'a>(
@@ -463,6 +463,7 @@ fn drive_loop<'a>(
                     zero_branch,
                     one_branch,
                     scrutinee,
+                    motive_sort,
                 }) => {
                     value.require_checked();
                     let zero = arena.insert_two_zero();
@@ -471,11 +472,12 @@ fn drive_loop<'a>(
                         motive,
                         one_branch,
                         scrutinee,
+                        motive_sort,
                     });
                     current = Operation::CheckFormed {
                         term: zero_branch,
                         expected: zero_type,
-                        sort: None,
+                        sort: Some(motive_sort),
                     };
                     break;
                 }
@@ -483,6 +485,7 @@ fn drive_loop<'a>(
                     motive,
                     one_branch,
                     scrutinee,
+                    motive_sort,
                 }) => {
                     value.require_checked();
                     let one = arena.insert_two_one();
@@ -494,7 +497,7 @@ fn drive_loop<'a>(
                     current = Operation::CheckFormed {
                         term: one_branch,
                         expected: one_type,
-                        sort: None,
+                        sort: Some(motive_sort),
                     };
                     break;
                 }
@@ -507,6 +510,33 @@ fn drive_loop<'a>(
                     let elimination = spines.eliminations[elim as usize];
                     if recorded == elimination.endpoint {
                         let use_idx = spines.push_motive_use(MotiveUse::Identity(elim));
+                        if context.has_checked_environment()
+                            && let Some(motive_ty) =
+                                try_infer_known(arena, context, inferred_types, elimination.motive)
+                            && let Term::Pi { domain, codomain } = *arena.node(motive_ty)
+                            && domain == elimination.ty
+                        {
+                            match super::compared::finish_motive_match(
+                                arena,
+                                context,
+                                pending,
+                                spines,
+                                elimination.motive,
+                                domain,
+                                codomain,
+                                use_idx,
+                                budget,
+                            )? {
+                                StepOutcome::Value(next_value) => {
+                                    value = next_value;
+                                    continue;
+                                }
+                                StepOutcome::Next(next) => {
+                                    current = next;
+                                    break;
+                                }
+                            }
+                        }
                         pending.push(Pending::MotiveType {
                             motive: elimination.motive,
                             scrutinee_type: elimination.ty,
@@ -523,15 +553,6 @@ fn drive_loop<'a>(
                         current = Operation::Convert(query);
                     }
                     break;
-                }
-                Some(Pending::IdentityBase {
-                    motive,
-                    endpoint,
-                    proof,
-                }) => {
-                    value.require_checked();
-                    let at_endpoint = arena.insert_apply(motive, endpoint);
-                    value = JudgmentValue::Inferred(arena.insert_apply(at_endpoint, proof));
                 }
                 Some(Pending::Compared(conclusion)) => {
                     let equal = value.require_converted();

@@ -9,7 +9,7 @@ pub(super) enum StepOutcome<'a> {
     Next(Operation<'a>),
 }
 
-fn try_infer_known(
+pub(super) fn try_infer_known(
     arena: &mut TermArena,
     context: &Context,
     inferred_types: &mut InferredTypes,
@@ -371,6 +371,11 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(function)));
             }
             Term::Fst { pair } => {
+                if let Some(pair_ty) = try_infer_known(arena, context, inferred_types, pair)
+                    && let Term::Sigma { domain, .. } = *arena.node(pair_ty)
+                {
+                    return Ok(StepOutcome::Value(JudgmentValue::Inferred(domain)));
+                }
                 pending.push(Pending::Projection {
                     is_first: true,
                     pair,
@@ -378,6 +383,14 @@ pub(super) fn step_operation<'a>(
                 return Ok(StepOutcome::Next(Operation::Infer(pair)));
             }
             Term::Snd { pair } => {
+                if let Some(pair_ty) = try_infer_known(arena, context, inferred_types, pair)
+                    && let Term::Sigma { codomain, .. } = *arena.node(pair_ty)
+                {
+                    let projected = arena.insert(Term::Fst { pair });
+                    return Ok(StepOutcome::Value(JudgmentValue::Inferred(substitute(
+                        arena, codomain, projected,
+                    ))));
+                }
                 pending.push(Pending::Projection {
                     is_first: false,
                     pair,
@@ -477,6 +490,15 @@ pub(super) fn step_operation<'a>(
                     one_branch,
                     scrutinee,
                 });
+                if context.has_checked_environment()
+                    && let Some(motive_ty) = try_infer_known(arena, context, inferred_types, motive)
+                    && let Term::Pi { domain, codomain } = *arena.node(motive_ty)
+                    && domain == two
+                {
+                    return super::compared::finish_motive_match(
+                        arena, context, pending, spines, motive, domain, codomain, use_idx, budget,
+                    );
+                }
                 pending.push(Pending::MotiveType {
                     motive,
                     scrutinee_type: two,
@@ -514,6 +536,28 @@ pub(super) fn step_operation<'a>(
                 endpoint,
                 proof,
             } => {
+                if let Some(proof_ty) = try_infer_known(arena, context, inferred_types, proof)
+                    && let Term::Id {
+                        ty,
+                        left: fixed,
+                        right: recorded,
+                    } = *arena.node(proof_ty)
+                {
+                    let elim = spines.push_elimination(IdentityElimination {
+                        motive,
+                        base,
+                        endpoint,
+                        proof,
+                        ty,
+                        fixed,
+                    });
+                    pending.push(Pending::IdentityEndpoint { elim, recorded });
+                    return Ok(StepOutcome::Next(Operation::CheckFormed {
+                        term: endpoint,
+                        expected: ty,
+                        sort: None,
+                    }));
+                }
                 pending.push(Pending::IdentityProof {
                     motive,
                     base,

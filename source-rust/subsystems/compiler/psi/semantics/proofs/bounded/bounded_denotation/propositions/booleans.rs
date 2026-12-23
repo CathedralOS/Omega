@@ -300,7 +300,7 @@ impl Denotation {
         Some(self.app(elim, ev))
     }
 
-    fn integer_compare_atom_parts(
+    pub(super) fn integer_compare_atom_parts(
         &self,
         atom: TermHandle,
     ) -> Option<(u32, TermHandle, TermHandle)> {
