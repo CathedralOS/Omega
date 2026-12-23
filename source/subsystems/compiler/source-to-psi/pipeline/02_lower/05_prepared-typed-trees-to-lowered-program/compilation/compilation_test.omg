@@ -125,13 +125,23 @@ public machine test_identity_flattening_and_scalar_lowering()
 
     mutable out_values: [|idt|::ClauseValue; 16];
     mutable out_args: [u64; 16];
+    mutable remap_present: [bool8; 64];
+    mutable remap_pos: [u64; 64];
+    mutable frame_slot: [u64; 64];
+    mutable frame_next_arg: [u64; 64];
+    mutable scalar_frame_node: [u64; 32];
+    mutable scalar_frame_next_arg: [u64; 32];
+    mutable scalar_frame_buf_base: [u64; 32];
+    mutable scalar_arg_buf: [u64; 128];
+    mutable mentions_stack: [u64; 64];
+    mutable mentions_visited: [bool8; 128];
     let prop_decl: |idt|::PropositionRecord = |idt|::PropositionRecord {
         kind: |idt|::PROP_DECL_IDENTITY,
         identity: span,
         left_scalar: 0u64,
         right_scalar: 0u64
     };
-    let flat: |idt|::FlattenResult = |idt|::identity_from_proposition(
+    let flat: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
         prop_decl,
         @in_values[..],
         @in_args[..],
@@ -140,7 +150,15 @@ public machine test_identity_flattening_and_scalar_lowering()
         @mutable out_values[..],
         @mutable out_args[..],
         0u64,
-        0u64
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
     );
     require_true(flat.ok);
     require_true(flat.value_count == 4u64);
@@ -169,7 +187,7 @@ public machine test_identity_flattening_and_scalar_lowering()
         left_scalar: 0u64,
         right_scalar: 0u64
     };
-    let float_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+    let float_res: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
         float_prop,
         @in_values[..],
         @in_args[..],
@@ -178,7 +196,15 @@ public machine test_identity_flattening_and_scalar_lowering()
         @mutable out_values[..],
         @mutable out_args[..],
         0u64,
-        0u64
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
     );
     require_true(!float_res.ok);
 
@@ -188,7 +214,7 @@ public machine test_identity_flattening_and_scalar_lowering()
         left_scalar: 2u64,
         right_scalar: 0u64
     };
-    let eq_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+    let eq_res: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
         eq_prop,
         @in_values[..],
         @in_args[..],
@@ -197,7 +223,15 @@ public machine test_identity_flattening_and_scalar_lowering()
         @mutable out_values[..],
         @mutable out_args[..],
         0u64,
-        0u64
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
     );
     require_true(eq_res.ok);
     require_true(eq_res.value_count == 4u64);
@@ -210,7 +244,7 @@ public machine test_identity_flattening_and_scalar_lowering()
         left_scalar: 0u64,
         right_scalar: 1u64
     };
-    let plain_res: |idt|::FlattenResult = |idt|::identity_from_proposition(
+    let plain_res: |idt|::FlattenResult = |idt|::identity_from_proposition_slice(
         plain_eq,
         @in_values[..],
         @in_args[..],
@@ -219,14 +253,22 @@ public machine test_identity_flattening_and_scalar_lowering()
         @mutable out_values[..],
         @mutable out_args[..],
         0u64,
-        0u64
+        0u64,
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..]
     );
     require_true(!plain_res.ok);
 
-    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 0u64));
-    require_true(!|idt|::mentions_value(@nodes[..], @node_args[..], 1u64));
-    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 2u64));
-    require_true(|idt|::mentions_value(@nodes[..], @node_args[..], 3u64));
+    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 0u64, @mutable mentions_stack[..], @mutable mentions_visited[..]));
+    require_true(!|idt|::mentions_value_slice(@nodes[..], @node_args[..], 1u64, @mutable mentions_stack[..], @mutable mentions_visited[..]));
+    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 2u64, @mutable mentions_stack[..], @mutable mentions_visited[..]));
+    require_true(|idt|::mentions_value_slice(@nodes[..], @node_args[..], 3u64, @mutable mentions_stack[..], @mutable mentions_visited[..]));
 }
 
 public machine test_identity_table_forwarded_binders_and_laws()
@@ -448,8 +490,25 @@ public machine test_identity_table_forwarded_binders_and_laws()
     mutable out_law_formals: [|idt|::ClauseCarrier; 16];
     mutable out_law_values: [|idt|::ClauseValue; 64];
     mutable out_law_args: [u64; 64];
+    mutable pairs: [|idt|::InstanceSupplierPair; 64];
+    mutable remap_present: [bool8; 64];
+    mutable remap_pos: [u64; 64];
+    mutable frame_slot: [u64; 64];
+    mutable frame_next_arg: [u64; 64];
+    mutable scalar_frame_node: [u64; 32];
+    mutable scalar_frame_next_arg: [u64; 32];
+    mutable scalar_frame_buf_base: [u64; 32];
+    mutable scalar_arg_buf: [u64; 128];
+    mutable mentioned_flags: [bool8; 64];
+    mutable named_scalars: [u64; 32];
+    mutable formal_present: [bool8; 64];
+    mutable formal_carriers: [|idt|::ClauseCarrier; 64];
+    mutable mentions_stack: [u64; 64];
+    mutable mentions_visited: [bool8; 128];
+    mutable tmp_domains: [|idt|::ClauseCarrier; 16];
+    mutable scratch_values: [|idt|::ClauseValue; 64];
 
-    let res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form(
+    let res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
         3u64,
         7u64,
         @bindings[..],
@@ -472,7 +531,24 @@ public machine test_identity_table_forwarded_binders_and_laws()
         @mutable out_laws[..],
         @mutable out_law_formals[..],
         @mutable out_law_values[..],
-        @mutable out_law_args[..]
+        @mutable out_law_args[..],
+        @mutable pairs[..],
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..],
+        @mutable mentioned_flags[..],
+        @mutable named_scalars[..],
+        @mutable formal_present[..],
+        @mutable formal_carriers[..],
+        @mutable mentions_stack[..],
+        @mutable mentions_visited[..],
+        @mutable tmp_domains[..],
+        @mutable scratch_values[..]
     );
     require_true(res.has_table);
     require_true(res.form_decl == 3u64);
@@ -494,7 +570,7 @@ public machine test_identity_table_forwarded_binders_and_laws()
     require_true(out_law_values[1u64].formal_pos == 1u64);
 
     let empty_slice: @[|idt|::StaticBindingSpec] = @bindings[0u64..0u64];
-    let empty_res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form(
+    let empty_res: |idt|::TableBuildResult = |idt|::build_identity_table_of_form_slice(
         0u64,
         0u64,
         empty_slice,
@@ -517,7 +593,24 @@ public machine test_identity_table_forwarded_binders_and_laws()
         @mutable out_laws[..],
         @mutable out_law_formals[..],
         @mutable out_law_values[..],
-        @mutable out_law_args[..]
+        @mutable out_law_args[..],
+        @mutable pairs[..],
+        @mutable remap_present[..],
+        @mutable remap_pos[..],
+        @mutable frame_slot[..],
+        @mutable frame_next_arg[..],
+        @mutable scalar_frame_node[..],
+        @mutable scalar_frame_next_arg[..],
+        @mutable scalar_frame_buf_base[..],
+        @mutable scalar_arg_buf[..],
+        @mutable mentioned_flags[..],
+        @mutable named_scalars[..],
+        @mutable formal_present[..],
+        @mutable formal_carriers[..],
+        @mutable mentions_stack[..],
+        @mutable mentions_visited[..],
+        @mutable tmp_domains[..],
+        @mutable scratch_values[..]
     );
     require_true(!empty_res.has_table);
     require_true(!|idt|::should_run_forwarded_binder_rename(0u64, 3u64));
@@ -637,8 +730,11 @@ public machine test_mathematics_conformance_closure()
     mutable out_read: [u64; 16];
     mutable out_confs: [|math|::ConformanceKey; 16];
     mutable out_lemmas: [u64; 16];
+    mutable visited: [bool8; 16];
+    mutable missing: [u64; 16];
+    mutable used_sources: [bool8; 16];
 
-    let empty_res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+    let empty_res: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
         empty_u64,
@@ -647,12 +743,15 @@ public machine test_mathematics_conformance_closure()
         0u64,
         @mutable out_read[..],
         @mutable out_confs[..],
-        @mutable out_lemmas[..]
+        @mutable out_lemmas[..],
+        @mutable visited[..],
+        @mutable missing[..],
+        @mutable used_sources[..]
     );
     require_true(!empty_res.has_signature);
     require_true(empty_res.read_count == 0u64);
 
-    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
         @roots[..],
@@ -661,7 +760,10 @@ public machine test_mathematics_conformance_closure()
         0u64,
         @mutable out_read[..],
         @mutable out_confs[..],
-        @mutable out_lemmas[..]
+        @mutable out_lemmas[..],
+        @mutable visited[..],
+        @mutable missing[..],
+        @mutable used_sources[..]
     );
     require_true(res.has_signature);
     require_true(res.read_count == 4u64);
@@ -758,8 +860,11 @@ public machine test_mathematics_natural_fuel_lemmas()
     mutable out_read: [u64; 16];
     mutable out_confs: [|math|::ConformanceKey; 16];
     mutable out_lemmas: [u64; 16];
+    mutable visited: [bool8; 16];
+    mutable missing: [u64; 16];
+    mutable used_sources: [bool8; 16];
 
-    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
+    let res: |math|::MathClosureResult = |math|::collect_demanded_mathematics_into(
         @machines[..],
         @deps[..],
         @roots[..],
@@ -768,7 +873,10 @@ public machine test_mathematics_natural_fuel_lemmas()
         0u64,
         @mutable out_read[..],
         @mutable out_confs[..],
-        @mutable out_lemmas[..]
+        @mutable out_lemmas[..],
+        @mutable visited[..],
+        @mutable missing[..],
+        @mutable used_sources[..]
     );
     require_true(res.has_signature);
     require_true(res.lemma_count == 1u64);
@@ -1759,18 +1867,4 @@ public machine test_mathematics_unbounded_closure_and_capacity_twins()
         @mutable used_sources_64[..]
     );
     require_true(!short_sources.capacity_ok && !short_sources.has_signature);
-
-    // Negative twin 3: legacy 64-entry wrapper fails closed on 72 machines.
-    let legacy_res: |math|::MathClosureResult = |math|::collect_demanded_mathematics(
-        @machines[..],
-        @deps[..],
-        @roots[..],
-        empty_u64,
-        0u64,
-        0u64,
-        @mutable out_read[..],
-        @mutable out_confs[..],
-        @mutable out_lemmas[..]
-    );
-    require_true(!legacy_res.capacity_ok && !legacy_res.has_signature);
 }

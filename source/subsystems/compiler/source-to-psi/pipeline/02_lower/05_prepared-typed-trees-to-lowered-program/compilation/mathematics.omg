@@ -675,33 +675,3 @@ public machine collect_demanded_mathematics_into(
             }
     }
 }
-
-public machine collect_demanded_mathematics(
-    machines: @[MathMachineSpec],
-    deps: @[u64],
-    root_symbols: @[u64],
-    evidence_symbols: @[u64],
-    data_count: u64,
-    definition_count: u64,
-    out_read_indices: @mutable [u64],
-    out_conformances: @mutable [ConformanceKey],
-    out_lemma_indices: @mutable [u64]
-) -> MathClosureResult {
-    mutable visited: [bool8; 64];
-    mutable missing: [u64; 64];
-    mutable used_sources: [bool8; 64];
-    collect_demanded_mathematics_into(
-        machines,
-        deps,
-        root_symbols,
-        evidence_symbols,
-        data_count,
-        definition_count,
-        out_read_indices,
-        out_conformances,
-        out_lemma_indices,
-        @mutable visited[..],
-        @mutable missing[..],
-        @mutable used_sources[..]
-    )
-}
