@@ -1028,8 +1028,125 @@ machine derive_package_identity(
 // coalesces package nodes below, keeping one edge per Product alias.
 // A bucket hit is only a reason to compare the full spelling and purpose.
 // Keep this scratch local to one manifest so a reused plan starts clean.
+const ALIAS_TABLE_SLOTS: u64 = 512u64;
+const ALIAS_TABLE_MASK: u64 = 511u64;
+
 data AliasBuckets {
-    occupied: [bool8; 4096];
+    // Open-addressing slots storing `dependency_index + 1` (0 = empty).
+    // Load factor <= 0.50 for MAX_MANIFEST_DEPS = 256 (1 KB vs previous 4 KB suffix buckets).
+    slots: [u16; ALIAS_TABLE_SLOTS];
+}
+
+machine alias_bucket_hash_loop(
+    purpose: u8,
+    alias: @[u8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= alias.length && acc < 65536u64
+    ensures result < ALIAS_TABLE_SLOTS
+    terminates by alias.length - idx {
+    transition idx >= alias.length {
+        true -> (acc + (purpose as u64) * 193u64) & ALIAS_TABLE_MASK,
+        false -> {
+            let next_acc: u64 = (((acc & 4095u64) * 131u64) + (alias[idx] as u64)) & 65535u64;
+            alias_bucket_hash_loop(purpose, alias, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine alias_span_equals(
+    pool: @[u8],
+    offset: u64,
+    length: u64,
+    candidate: @[u8]
+) -> bool8 {
+    transition offset <= pool.length && length <= pool.length - offset {
+        false -> false,
+        true -> |target_prof|::bytes_eq(@pool[offset..offset + length], candidate)
+    }
+}
+
+machine alias_slot_has_duplicate(
+    buckets: @AliasBuckets,
+    resolved: @[ResolvedDependencyPlan],
+    normalized_pool: @[u8],
+    count: u64,
+    candidate_purpose: u8,
+    candidate_alias: @[u8],
+    slot: u64,
+    steps_left: u64
+) -> bool8
+    requires count <= resolved.length && slot < ALIAS_TABLE_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> duplicate_alias(resolved, normalized_pool, count, candidate_purpose, candidate_alias, 0u64),
+        false -> {
+            let entry: u16 = buckets.slots[slot];
+            match entry == 0u16 {
+                true -> false,
+                false -> {
+                    let prior_index: u64 = (entry - 1u16) as u64;
+                    match prior_index < count {
+                        false ->
+                            alias_slot_has_duplicate(
+                                buckets,
+                                resolved,
+                                normalized_pool,
+                                count,
+                                candidate_purpose,
+                                candidate_alias,
+                                (slot + 1u64) & ALIAS_TABLE_MASK,
+                                steps_left - 1u64
+                            ),
+                        true -> {
+                            let existing: ResolvedDependencyPlan = resolved[prior_index];
+                            let same_alias: bool8 = match existing.purpose == candidate_purpose {
+                                true -> alias_span_equals(normalized_pool, existing.alias.offset, existing.alias.length, candidate_alias),
+                                false -> false
+                            };
+                            match same_alias {
+                                true -> true,
+                                false ->
+                                    alias_slot_has_duplicate(
+                                        buckets,
+                                        resolved,
+                                        normalized_pool,
+                                        count,
+                                        candidate_purpose,
+                                        candidate_alias,
+                                        (slot + 1u64) & ALIAS_TABLE_MASK,
+                                        steps_left - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine alias_slot_insert(
+    buckets: @mutable AliasBuckets,
+    dependency_index: u64,
+    slot: u64,
+    steps_left: u64
+)
+    requires dependency_index < MAX_MANIFEST_DEPS && slot < ALIAS_TABLE_SLOTS
+    terminates by steps_left {
+    transition steps_left == 0u64 {
+        true -> {},
+        false -> {
+            match buckets.slots[slot] == 0u16 {
+                true -> {
+                    let stored: u64 = dependency_index + 1u64;
+                    buckets.slots[slot] = stored as u16;
+                },
+                false -> alias_slot_insert(buckets, dependency_index, (slot + 1u64) & ALIAS_TABLE_MASK, steps_left - 1u64)
+            }
+        }
+    }
 }
 
 machine duplicate_alias(
@@ -1046,8 +1163,8 @@ machine duplicate_alias(
         false -> false,
         true -> {
             let existing: ResolvedDependencyPlan = resolved[entry_index];
-            let same_alias: bool8 = match existing.purpose == candidate_purpose && span_is_valid(normalized_pool.length, existing.alias) {
-                true -> |target_prof|::bytes_eq(@normalized_pool[existing.alias.offset..existing.alias.offset + existing.alias.length], candidate_alias),
+            let same_alias: bool8 = match existing.purpose == candidate_purpose {
+                true -> alias_span_equals(normalized_pool, existing.alias.offset, existing.alias.length, candidate_alias),
                 false -> false
             };
             transition same_alias {
@@ -1208,18 +1325,15 @@ machine store_dependency(
 ) -> u8 {
     let index: u64 = plan.dependency_count;
     let start: u64 = plan.service_count;
-    let bucket: u64 = match alias.length >= 2 {
-        true -> ((alias[alias.length - 2] as u64 % 64u64) * 64u64) + (alias[alias.length - 1] as u64 % 64u64),
-        false -> 0
-    };
+    let bucket: u64 = alias_bucket_hash_loop(row.purpose, alias, 0u64, 0u64);
     transition {
         !|dep_graph|::is_snake_case(alias) -> PLAN_ERR_CLOSURE_INVALID,
-        index >= plan.resolved_dependencies.length || start > plan.services.length || plan.normalized_pool_len > plan.normalized_pool.length ->
+        index >= plan.resolved_dependencies.length || index >= MAX_MANIFEST_DEPS || start > plan.services.length || plan.normalized_pool_len > plan.normalized_pool.length ->
             PLAN_ERR_CAPACITY_EXCEEDED,
-        buckets.occupied[bucket] && duplicate_alias(@plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, 0) ->
+        alias_slot_has_duplicate(buckets, @plan.resolved_dependencies[..], @plan.normalized_pool[..plan.normalized_pool_len], index, row.purpose, alias, bucket, ALIAS_TABLE_SLOTS) ->
             PLAN_ERR_DUPLICATE_DEPENDENCY,
         _ -> {
-            buckets.occupied[bucket] = true;
+            alias_slot_insert(buckets, index, bucket, ALIAS_TABLE_SLOTS);
             let source: TextAppendResult = append_plan_text(plan, locator);
             let name: TextAppendResult = append_plan_text(plan, alias);
             mutable checked_count: u64 = 0u64;
