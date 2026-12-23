@@ -109,6 +109,12 @@ machine visit(
                             }
                         },
                         inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, inst, pending, slot, count, remaining),
+                        inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
+                            transition |records|::input_bound(program, facts, id as u32, goal) {
+                                true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
+                                false -> false
+                            }
+                        },
                         inst.op != |ir|::OP_STRUCT_INIT -> false,
                         _ -> {
                             let field: u32 = goal.prefix_offsets[0];
@@ -159,24 +165,7 @@ machine visit_call_record(
             let callee: |ir|::LoweredMachine = program.machines[cid - 1u64];
             transition callee.return_type != call_inst.type_id {
                 true -> false,
-                false ->
-                    scan_callee_bounds(
-                        program,
-                        facts,
-                        workspace,
-                        verdict,
-                        goal,
-                        item,
-                        callee,
-                        cid - 1u64,
-                        call_inst,
-                        pending,
-                        slot,
-                        count,
-                        remaining,
-                        0u64,
-                        limit
-                    )
+                false -> scan_callee_bounds(program, facts, workspace, verdict, goal, item, cid - 1u64, call_inst, pending, slot, count, remaining, 0u64, limit)
             }
         }
     }
@@ -188,7 +177,6 @@ machine visit_call_record(
         verdict: @|checks|::CheckedProgramVerdict,
         goal: |ir|::EnsuresFieldBound,
         item: Value,
-        callee: |ir|::LoweredMachine,
         callee_slot: u64,
         call_inst: |ir|::LoweredInst,
         pending: @mutable [Value],
@@ -204,15 +192,8 @@ machine visit_call_record(
             true -> false,
             false -> {
                 let eb: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
-                let matches: bool8 = eb.owner == callee_slot && eb.param_local == 0u32 && eb.prefix_depth == 1u64 && !eb.has_index && eb.suffix_depth == 0u64
-                    && eb.prefix_offsets[0] == goal.prefix_offsets[0] && eb.value_param != 0u32 && !eb.strict && !eb.lower && eb.value_param > callee.param_start
-                    && (eb.value_param - callee.param_start - 1u32) < callee.param_count;
-                let arg_pos: u64 = match matches {
-                    true -> (call_inst.arg_b as u64) + ((eb.value_param - callee.param_start - 1u32) as u64),
-                    false -> 0u64
-                };
-                let valid_arg: bool8 = matches && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length && program.args[arg_pos] != 0u32;
-                transition !valid_arg {
+                let actual_arg: u32 = |records|::result_bound_argument(program, call_inst, callee_slot, goal.prefix_offsets[0], eb);
+                transition actual_arg == 0 {
                     true ->
                         scan_callee_bounds(
                             program,
@@ -221,7 +202,6 @@ machine visit_call_record(
                             verdict,
                             goal,
                             item,
-                            callee,
                             callee_slot,
                             call_inst,
                             pending,
@@ -232,7 +212,6 @@ machine visit_call_record(
                             limit
                         ),
                     false -> {
-                        let actual_arg: u32 = program.args[arg_pos];
                         match eb.value_param_is_length {
                             true -> {
                                 let owner_id: u32 = match goal.owner < 4294967295u64 {
@@ -260,7 +239,6 @@ machine visit_call_record(
                                             verdict,
                                             goal,
                                             item,
-                                            callee,
                                             callee_slot,
                                             call_inst,
                                             pending,

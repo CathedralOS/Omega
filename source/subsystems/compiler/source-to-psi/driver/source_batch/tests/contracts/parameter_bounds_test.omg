@@ -627,6 +627,55 @@ machine identity(
     }
 }
 
+public machine test_returned_record_bounds()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    let result_error: u8 = |verdict|::CHECK_REFUSAL_POSTCONDITION;
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } ",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.start <= s.length ensures result.start <= end && result.count <= s.length { p } ",
+        result_error,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.count <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } ",
+        result_error,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } machine use_path(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { let next: Path = step(p, end, s); use_path(next, end, s) }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } machine use_path(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { let next: Path = step(p, end, s); use_path(next, other, s) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } machine use_path(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { let next: Path = step(p, end, s); use_path(next, end, t) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end && result.count <= s.length { p } machine use_path(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.count <= end && p.count <= s.length { 0 } machine run(p: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { let next: Path = step(p, end, s); use_path(next, end, s) }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; count: u64; } machine step(p: Path, end: u64, s: @mutable [u8]) -> Path requires p.start <= end && p.count <= s.length ensures result.start <= end { p } machine use_path(p: Path, end: u64, s: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { 0 } machine run(p: Path, end: u64, other: u64, s: @mutable [u8], t: @mutable [u8]) -> u8 requires p.start <= end && p.count <= s.length { let next: Path = step(p, end, s); use_path(next, end, s) }",
+        call,
+        @mutable workspace
+    );
+}
+
 public machine test_forwarded_record_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
