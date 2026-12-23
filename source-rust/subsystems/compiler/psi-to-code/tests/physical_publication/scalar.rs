@@ -1,6 +1,6 @@
 // We verify that a returned `u64` literal (and optional checked difference via
 // `OMEGA_CHECKED_SCALAR_PSI`) preserves its value, ABI register binding, and
-// exact machine-code bytes across all six hosted targets.
+// exact machine-code bytes across the hosted targets.
 
 use super::*;
 use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
@@ -9,6 +9,68 @@ use selected_instructions::{
     SelectedInstructionKind as Kind, SelectedTerminator, VirtualRegisterOrigin,
 };
 use target::{Architecture, TargetProfile};
+
+// Independent expectations for the two u64 parameters and u64 result used
+// by both fixtures. The register names, placements and SUB bytes describe
+// the same call, even when multiple platforms share its ABI.
+#[derive(Clone, Copy)]
+pub(super) struct ScalarTarget {
+    pub(super) profile: TargetProfile,
+    pub(super) registers: [(&'static str, calling_conventions::MachineRegister); 3],
+    pub(super) difference: &'static [u8],
+}
+
+pub(super) const TARGETS: [ScalarTarget; 8] = {
+    use TargetProfile::*;
+    use calling_conventions::MachineRegister::*;
+    let arm = ScalarTarget {
+        profile: LinuxArm64,
+        registers: [
+            ("x0", Aarch64X(0)),
+            ("x1", Aarch64X(1)),
+            ("x0", Aarch64X(0)),
+        ],
+        difference: &[0, 0, 1, 0xcb, 0xc0, 3, 0x5f, 0xd6],
+    };
+    let sysv = ScalarTarget {
+        profile: LinuxX64,
+        registers: [("rdi", X86Rdi), ("rsi", X86Rsi), ("rax", X86Rax)],
+        difference: &[
+            0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
+        ],
+    };
+    [
+        sysv,
+        arm,
+        ScalarTarget {
+            profile: MacosX64,
+            ..sysv
+        },
+        ScalarTarget {
+            profile: MacosArm64,
+            ..arm
+        },
+        ScalarTarget {
+            profile: IosArm64,
+            ..arm
+        },
+        ScalarTarget {
+            profile: IosArm64Simulator,
+            ..arm
+        },
+        ScalarTarget {
+            profile: WindowsX64,
+            registers: [("rcx", X86Rcx), ("rdx", X86Rdx), ("rax", X86Rax)],
+            difference: &[
+                0x48, 0x89, 0xc8, 0x48, 0x29, 0xd0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
+            ],
+        },
+        ScalarTarget {
+            profile: WindowsArm64,
+            ..arm
+        },
+    ]
+};
 
 struct Literal {
     machine: MachineId,
@@ -294,15 +356,8 @@ fn check_all_targets(
     literal: &Literal,
     difference: Option<&super::difference::Difference>,
 ) {
-    use TargetProfile::*;
-    for profile in [
-        LinuxX64,
-        LinuxArm64,
-        MacosX64,
-        MacosArm64,
-        WindowsX64,
-        WindowsArm64,
-    ] {
+    for target in TARGETS {
+        let profile = target.profile;
         let (_, _, _, mut admitted) = admit_fixture(artifact, false, profile);
         // Direct test admission bypasses deployment selection. Retain the
         // original authorized seals just as published execution does.
@@ -334,14 +389,14 @@ fn check_all_targets(
                 assert_eq!(program.machine.target, profile.native_target());
                 literal.inspect(program);
                 if let Some(operation) = difference {
-                    operation.inspect(profile, program, accepted.get().unwrap());
+                    operation.inspect(target, program, accepted.get().unwrap());
                 }
             },
         );
         let object = body.projection.object();
         if let Some(operation) = difference {
             let function = object.function_on_machine(operation.machine).unwrap();
-            operation.check_bytes(profile, function.bytes(object));
+            operation.check_bytes(target, function.bytes(object));
         }
         let function = object.function_on_machine(literal.machine).unwrap();
         let bytes = function.bytes(object);

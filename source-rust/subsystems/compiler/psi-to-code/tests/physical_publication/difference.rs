@@ -1,6 +1,7 @@
 // We trace a noncommutative checked unsigned subtraction through ordered ABI
 // live-ins, accepted obligation facts, physical bindings, and emitted machine bytes.
 
+use super::scalar::ScalarTarget;
 use super::*;
 use optimization_core::AcceptedObligationFactIdentity;
 use post_allocation_machine::{PostAllocationMachineInstruction, PostAllocationMachineProgram};
@@ -9,7 +10,6 @@ use selected_instructions::{
     SelectedInstructionKind as Kind, SelectedTerminator, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::ObligationId;
-use target::TargetProfile;
 
 pub(super) struct Difference {
     pub(super) machine: MachineId,
@@ -113,7 +113,7 @@ impl Difference {
 
     fn verify(
         &self,
-        profile: TargetProfile,
+        target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         selected: &SelectedFunction,
         binding: &[PostAllocationMachineInstruction],
@@ -172,23 +172,7 @@ impl Difference {
             return Err("placed return");
         };
         let model = program.physical().model();
-        let (minuend, subtrahend, output) = match profile {
-            TargetProfile::LinuxArm64 | TargetProfile::WindowsArm64 | TargetProfile::MacosArm64 => {
-                ("x0", "x1", "x0")
-            }
-            TargetProfile::LinuxX64 | TargetProfile::MacosX64 => ("rdi", "rsi", "rax"),
-            TargetProfile::WindowsX64 => ("rcx", "rdx", "rax"),
-            TargetProfile::UefiX64
-            | TargetProfile::CrossPlatformCli
-            | TargetProfile::LocalUnchecked
-            | TargetProfile::AlphaBootstrap
-            | TargetProfile::Wasm32Wasi
-            | TargetProfile::Wasm32Freestanding
-            | TargetProfile::Wasm32WasiP2
-            | TargetProfile::Wasm64Wasi
-            | TargetProfile::Wasm64Freestanding
-            | TargetProfile::LinuxRiscv64 => return Err("unsupported target"),
-        };
+        let [minuend, subtrahend, output] = target.registers.map(|(name, _)| name);
         let result = model.view_named(output).unwrap();
         let class = result.class;
         for (index, (operand, physical, name)) in
@@ -284,7 +268,7 @@ impl Difference {
         return_uses.dedup();
         let mut effects =
             selected_instructions::MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
-        if profile.native_target().architecture == target::Architecture::X86_64 {
+        if target.profile.native_target().architecture == target::Architecture::X86_64 {
             effects.implicit_unit_clobbers =
                 model.view_named("condition_flags").unwrap().units.to_vec();
         }
@@ -309,7 +293,7 @@ impl Difference {
 
     pub(super) fn inspect(
         &self,
-        profile: TargetProfile,
+        target: ScalarTarget,
         program: &PostAllocationMachineProgram,
         accepted_fact: AcceptedObligationFactIdentity,
     ) {
@@ -325,7 +309,8 @@ impl Difference {
         };
         assert_eq!(block.block, selected.entry_block);
         let binding = &block.instructions;
-        self.verify(profile, program, selected, binding, accepted_fact)
+        let profile = target.profile;
+        self.verify(target, program, selected, binding, accepted_fact)
             .unwrap();
         eprintln!(
             "difference {profile:?} machine={:?} operation={:?} arguments={:?} result={:?} obligation={:?} fact={:?} fingerprint={:02x?} views={:?}",
@@ -348,13 +333,13 @@ impl Difference {
         operands[0].virtual_register = operands[1].virtual_register;
         operands[1].virtual_register = first;
         assert_eq!(
-            self.verify(profile, program, &changed, binding, accepted_fact),
+            self.verify(target, program, &changed, binding, accepted_fact),
             Err("ordered input")
         );
         let mut changed = selected.clone();
         changed.blocks[0].instructions[0].kind = Kind::WrappingSubtractI64;
         assert_eq!(
-            self.verify(profile, program, &changed, binding, accepted_fact),
+            self.verify(target, program, &changed, binding, accepted_fact),
             Err("operation or evidence")
         );
         let mut changed = selected.clone();
@@ -363,7 +348,7 @@ impl Difference {
             accepted_fact,
         };
         assert_eq!(
-            self.verify(profile, program, &changed, binding, accepted_fact),
+            self.verify(target, program, &changed, binding, accepted_fact),
             Err("operation or evidence")
         );
         let mut changed = selected.clone();
@@ -372,7 +357,7 @@ impl Difference {
             accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"unrelated proof"),
         };
         assert_eq!(
-            self.verify(profile, program, &changed, binding, accepted_fact),
+            self.verify(target, program, &changed, binding, accepted_fact),
             Err("operation or evidence")
         );
         let mut changed = binding.clone();
@@ -383,7 +368,7 @@ impl Difference {
         std::mem::swap(&mut first.storage_units, &mut second.storage_units);
         std::mem::swap(&mut first.read_units, &mut second.read_units);
         assert_eq!(
-            self.verify(profile, program, selected, &changed, accepted_fact),
+            self.verify(target, program, selected, &changed, accepted_fact),
             Err("placed input")
         );
         let mut changed = binding.clone();
@@ -391,13 +376,13 @@ impl Difference {
         changed[0].operands[2].view = wrong;
         changed[1].operands[0].view = wrong;
         assert_eq!(
-            self.verify(profile, program, selected, &changed, accepted_fact),
+            self.verify(target, program, selected, &changed, accepted_fact),
             Err("placed result")
         );
         let mut changed = binding.clone();
         changed[0].unit_uses = changed[0].operands[0].read_units.clone();
         assert_eq!(
-            self.verify(profile, program, selected, &changed, accepted_fact),
+            self.verify(target, program, selected, &changed, accepted_fact),
             Err("physical effects")
         );
         eprintln!(
@@ -405,30 +390,11 @@ impl Difference {
         );
     }
 
-    pub(super) fn check_bytes(&self, profile: TargetProfile, bytes: &[u8]) {
+    pub(super) fn check_bytes(&self, target: ScalarTarget, bytes: &[u8]) {
         // Arm64 SUB X0, X0, X1 followed by RET. On x86-64, move the first
         // ABI argument to RAX, subtract the second, return and pad to 16 bytes.
-        let expected: &[u8] = match profile {
-            TargetProfile::LinuxArm64 | TargetProfile::WindowsArm64 | TargetProfile::MacosArm64 => {
-                &[0, 0, 1, 0xcb, 0xc0, 3, 0x5f, 0xd6]
-            }
-            TargetProfile::LinuxX64 | TargetProfile::MacosX64 => &[
-                0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
-            ],
-            TargetProfile::WindowsX64 => &[
-                0x48, 0x89, 0xc8, 0x48, 0x29, 0xd0, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0,
-            ],
-            TargetProfile::UefiX64
-            | TargetProfile::CrossPlatformCli
-            | TargetProfile::LocalUnchecked
-            | TargetProfile::AlphaBootstrap
-            | TargetProfile::Wasm32Wasi
-            | TargetProfile::Wasm32Freestanding
-            | TargetProfile::Wasm32WasiP2
-            | TargetProfile::Wasm64Wasi
-            | TargetProfile::Wasm64Freestanding
-            | TargetProfile::LinuxRiscv64 => unreachable!(),
-        };
+        let profile = target.profile;
+        let expected = target.difference;
         assert_eq!(bytes, expected);
         for bit in 0..bytes.len() * 8 {
             let mut changed = bytes.to_vec();
