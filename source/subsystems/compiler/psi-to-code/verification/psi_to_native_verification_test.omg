@@ -2,6 +2,7 @@
 // stage-validator driver spanning all 12 verification subpackages.
 
 use psi_to_native_verification.omg as driver;
+use {provider_admission_static_interrupts}/static_interrupts.omg as si;
 use {provider_cohorts}/model/cohort_model.omg as cohorts;
 use {native_image}/verification/obj_verify.omg;
 use verification.omg as ver_ep;
@@ -862,12 +863,28 @@ public machine test_installation_provider_and_binding_admission(
     let written_units: [u64; 1] = [0u64];
     let read_units: [u64; 1] = [0u64];
 
-    let prov_adm_input: |admission_verifier|::ProviderAdmissionInput = |admission_verifier|::ProviderAdmissionInput { is_wasm: false };
     let review_boundaries: [|prov_admission|::BoundaryDeclRow; 1] = [|prov_admission|::BoundaryDeclRow { boundary_id: 1u32, identity_index: 10u32 }];
     let mech_boundaries: [u32; 1] = [1u32];
     let native_bind_boundaries: [u32; 1] = [1u32];
-    let int_regs: [|prov_admission|::InterruptRegRow; 1] = [|prov_admission|::InterruptRegRow { machine_id: 2u32, operation_id: 10u32, application_index: 0u32, is_reached: true }];
-    let int_props: [|prov_admission|::InterruptProposalRow; 1] = [|prov_admission|::InterruptProposalRow { machine_id: 2u32, operation_id: 10u32, application_index: 0u32, placement_index: 0u32 }];
+    // One reached installation and its checked private callback.
+    let interrupt_reached: [|si|::OperationSite; 1] = [|si|::OperationSite { machine_id: 2, operation_id: 10 }];
+    let interrupt_boundaries: [|si|::BoundaryDecl; 1] = [|si|::BoundaryDecl { boundary_id: 1, static_interrupt_op: |si|::SI_OP_INSTALL, policy_allowed: true, in_catalog: true }];
+    let interrupt_operations: [|si|::ModuleOperation; 1] = [|si|::ModuleOperation { machine_id: 2, operation_id: 10, kind: |si|::OP_KIND_BOUNDARY_CALL, boundary_id: 1 }];
+    let interrupt_registrations: [|si|::CheckedRegistration; 1] = [|si|::CheckedRegistration { machine_id: 2, operation_id: 10, installer_boundary: 1, registrar_boundary: 300, registrar_app_id: 500 }];
+    let interrupt_callbacks: [|si|::CheckedCallback; 1] = [|si|::CheckedCallback { machine_id: 2, operation_id: 10, application_index: 1, entry_admitted: true, registrar_machine: 2, registrar_op: 10, static_machine_ordinal: 11, requirement: 81, body_contract: 901 }];
+    let interrupt_helpers: [|si|::AdmittedHelperRow; 0] = [];
+    let interrupt_proposals: [|si|::InstalledInterruptProposal; 1] = [|si|::InstalledInterruptProposal { machine_id: 2, operation_id: 10, placement_index: 0, callback_caller_psi: 500, callback_thunk_placement: 0, callback_thunk_identity: 1001, application_index: 1, static_machine_ordinal: 11, canonical_requirement_overload: 81, contract_commitment: 901, boundary_entry_plan: 2001, entry_parameters_hash: 3001, materialization: |si|::Materialization { present: true, registrar_app_id: 500, registrar_commitment: 600, registrar_plan_id: 700, binder_id: 41, requirement_id: 51, registrar_invokes_callback: false, destination_geometry_hash: 8888 } }];
+    let interrupt_occurrences: [|si|::RetainedOccurrence; 1] = [|si|::RetainedOccurrence { present: true, application_index: 1, terminal_operation: 10, callback_thunk_identity: 1001, boundary_entry_plan: 2001, entry_parameters_hash: 3001, thunk_entry: 99, custody_ok: true }];
+    let interrupt_registrars: [|si|::SelectedRegistrar; 1] = [|si|::SelectedRegistrar { present: true, boundary_id: 300, application_id: 500, commitment: 600, plan_id: 700, expected_geometry_hash: 8888 }];
+    let interrupt_binders: [|si|::RegistrarBinder; 1] = [|si|::RegistrarBinder { registrar_boundary: 300, registrar_app_id: 500, static_machine_ordinal: 11, requirement_identity: 81, binder_id: 41, requirement_id: 51, invokes_synchronously: false }];
+    mutable scratch_boundary_index: [|si|::SiKeyIndex; 1];
+    mutable scratch_reached: [|si|::OperationSite; 1];
+    mutable scratch_covered: [|si|::OperationSite; 1];
+    mutable scratch_operation_index: [|si|::SiSiteIndex; 1];
+    mutable scratch_registration_index: [|si|::SiSiteIndex; 1];
+    mutable scratch_callback_index: [|si|::SiCallbackIndex; 1];
+    mutable scratch_admitted_applications: [|si|::SiKeyIndex; 1];
+    mutable scratch_admitted_placements: [|si|::SiKeyIndex; 1];
     let prov_cands: [|prov_install|::CandidateRow; 1] = [|prov_install|::CandidateRow { boundary: 1u64, req_id: 10u64, decl_id: 20u64, provider_id: 30u64, machine_id: 40u64 }];
     let sel_adapters: [|prov_install|::SelectedAdapterRow; 1] = [|prov_install|::SelectedAdapterRow { req_id: 10u64, decl_id: 20u64, provider_id: 30u64, machine_id: 40u64 }];
     mutable out_sel_machines: [u64; 1] = [0u64];
@@ -1054,12 +1071,28 @@ public machine test_installation_provider_and_binding_admission(
         @cpu_model[..],
         @written_units[..],
         @read_units[..],
-        prov_adm_input,
         @review_boundaries[..],
         @mech_boundaries[..],
         @native_bind_boundaries[..],
-        @int_regs[..],
-        @int_props[..],
+        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        @interrupt_reached[..],
+        @interrupt_boundaries[..],
+        @interrupt_operations[..],
+        @interrupt_registrations[..],
+        @interrupt_callbacks[..],
+        @interrupt_helpers[..],
+        @interrupt_proposals[..],
+        @interrupt_occurrences[..],
+        @interrupt_registrars[..],
+        @interrupt_binders[..],
+        @mutable scratch_boundary_index[..],
+        @mutable scratch_reached[..],
+        @mutable scratch_covered[..],
+        @mutable scratch_operation_index[..],
+        @mutable scratch_registration_index[..],
+        @mutable scratch_callback_index[..],
+        @mutable scratch_admitted_applications[..],
+        @mutable scratch_admitted_placements[..],
         @prov_cands[..],
         @sel_adapters[..],
         @mutable out_sel_machines[..],
@@ -1109,6 +1142,39 @@ public machine test_installation_provider_and_binding_admission(
         @mutable bufs.target_provider_scratch
     );
     require_true(boundary2_ok.admitted && boundary2_ok.status == |driver|::VER_OK && boundary2_ok.subpackages_verified == 5u64);
+
+    // A self-consistent plan cannot authorize an installation in another program.
+    let wrong_program: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
+        501u64,
+        @review_boundaries[..],
+        @mech_boundaries[..],
+        @native_bind_boundaries[..],
+        |si|::InstallationPlan { plan_psi: 500, plan_entry: 2, is_wasm: false },
+        @interrupt_reached[..],
+        @interrupt_boundaries[..],
+        @interrupt_operations[..],
+        @interrupt_registrations[..],
+        @interrupt_callbacks[..],
+        @interrupt_helpers[..],
+        @interrupt_proposals[..],
+        @interrupt_occurrences[..],
+        @interrupt_registrars[..],
+        @interrupt_binders[..],
+        @mutable scratch_boundary_index[..],
+        @mutable scratch_reached[..],
+        @mutable scratch_covered[..],
+        @mutable scratch_operation_index[..],
+        @mutable scratch_registration_index[..],
+        @mutable scratch_callback_index[..],
+        @mutable scratch_admitted_applications[..],
+        @mutable scratch_admitted_placements[..],
+        @prov_cands[..],
+        @sel_adapters[..],
+        @mutable out_sel_machines[..],
+        @exact_plans[..],
+        @supplied_imports[..]
+    );
+    require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH);
 
     // Negative twin 1: masked preemption attempting interrupt enable fails closed.
     mutable bad_preempt_install: |admission_verifier|::InstallationAdmissionInput = install_input;

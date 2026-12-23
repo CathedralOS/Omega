@@ -11,10 +11,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission/selected_expressions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/cohorts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/same-stack" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/callback_entries" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/fixed_activations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/static_interrupts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-admission/entries/task_activations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "behavior-exclusions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "component-description" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "installation-admission" }));
