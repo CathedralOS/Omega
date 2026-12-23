@@ -213,6 +213,8 @@ public const MSEM_LOAD_INDEXED8: u16 = 78u16;
 public const MSEM_LOAD_INDEXED16: u16 = 79u16;
 public const MSEM_LOAD_INDEXED32: u16 = 80u16;
 public const MSEM_LOAD_INDEXED64: u16 = 81u16;
+public const MSEM_COUNT_ONES_U64: u16 = 82u16;
+public const MSEM_COUNT_ONES_U32: u16 = 83u16;
 public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 
 // --- Data types ---
@@ -1426,6 +1428,8 @@ public machine aarch64_semantic_size(
                 74u16 -> size_range(4u16, 12u16),
                 75u16 -> size_range(4u16, 20u16),
                 76u16 -> size_exact(36u16),
+                82u16 -> size_exact(16u16),
+                83u16 -> size_exact(16u16),
                 _ -> size_exact(4u16)
             }
         }
@@ -3081,6 +3085,48 @@ public machine aarch64_semantic_encoded_effects(
                 |fe|::TRAP_NEVER,
                 |fe|::CTRL_FALL_THROUGH
             ),
+        82u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q31_only,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
+        83u16 ->
+            make_eff(
+                1u8,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                1u8,
+                1u16,
+                0u16,
+                0u16,
+                0u16,
+                ul0(),
+                ul0(),
+                q31_only,
+                |fe|::MEM_NONE,
+                0u16,
+                0u16,
+                |fe|::TRAP_NEVER,
+                |fe|::CTRL_FALL_THROUGH
+            ),
         _ ->
             make_eff(
                 0u8,
@@ -3147,7 +3193,7 @@ public machine aarch64_machine_effect_declaration(
                 )
             },
         _ -> {
-            transition sem == 0u16 || sem > MSEM_LOAD_INDEXED64 {
+            transition sem == 0u16 || sem > MSEM_COUNT_ONES_U32 {
                 true ->
                     MachineEffectDecl {
                         err: EFF_ERR_TARGET_SEMANTIC_MISMATCH,

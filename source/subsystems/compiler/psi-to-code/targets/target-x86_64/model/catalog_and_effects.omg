@@ -242,6 +242,12 @@ public const MSEM_LOAD_FLOAT64_FRAME: u16 = 86u16;
 public const MSEM_STORE_FLOAT64_FRAME: u16 = 87u16;
 public const MSEM_LOAD_ENCODED_SCALAR: u16 = 88u16;
 public const MSEM_STORE_ENCODED_SCALAR: u16 = 89u16;
+public const MSEM_COUNT_ONES_U64: u16 = 90u16;
+public const MSEM_COUNT_ONES_U32: u16 = 91u16;
+public const MSEM_SSE42_COUNT_ONES_U64: u16 = 92u16;
+public const MSEM_SSE42_COUNT_ONES_U32: u16 = 93u16;
+public const MSEM_PACKED_MOVEMASK_U8X32_REG: u16 = 94u16;
+public const MSEM_PACKED_SRL_I16X16_REG: u16 = 95u16;
 
 // Core x86-64 RegisterConstraintKey instruction indices (`operation_keys.rs`).
 public const KEY_SYSTEM_V_RETURN_IDX: u32 = 0u32;
@@ -1791,6 +1797,35 @@ public machine x86_64_machine_effect_decl(
         87u16 -> single_alt_memory_decl(semantic, variant, |fe|::MEM_WRITE_FRAME_STORAGE, tf, 4u16, true, 30u16, 1u16, 2u16, 4u8),
         88u16 -> single_alt_memory_decl(semantic, variant, MEM_READ_ENCODED_SCALAR, tf, 16u16, false, 0u16, 3u16, 60u16, 0u8),
         89u16 -> single_alt_memory_decl(semantic, variant, MEM_WRITE_ENCODED_SCALAR, tf, 16u16, false, 0u16, 7u16, 56u16, 0u8),
+        // CountOnesU64/U32 baseline SWAR popcount: reads [0], writes [1], clobbers rax/rcx/rdx/flags.
+        90u16 ->
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 80u16, true, 104u16, 1u16, 2u16, 0u8, 0u8, 4u8, true, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            },
+        91u16 ->
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 40u16, true, 60u16, 1u16, 2u16, 0u8, 0u8, 4u8, true, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            },
+        // Sse42CountOnesU64 (exact 5B) / Sse42CountOnesU32 (4..=5B): reads [0], writes [1], clobbers flags.
+        92u16 ->
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, ex, 5u16, true, 5u16, 1u16, 2u16, 0u8, 0u8, 1u8, true, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            },
+        93u16 -> clobber_flags_unary(semantic, variant, 4u16, 5u16),
+        // PackedMovemaskU8x32Reg (4..=5B) and PackedSrlI16x16Reg (5..=6B): pure register ops, no flag clobbers.
+        94u16 ->
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 4u16, true, 5u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            },
+        95u16 ->
+            match variant {
+                0u32 -> make_decl(semantic, 0u32, 1u8, mn, tn, bn, su, cf, er, 5u16, true, 6u16, 1u16, 2u16, 0u8, 0u8, 0u8, false, false),
+                _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
+            },
         _ -> fail_decl(semantic, variant, EFF_ERR_TARGET_SEMANTIC_MISMATCH)
     }
 

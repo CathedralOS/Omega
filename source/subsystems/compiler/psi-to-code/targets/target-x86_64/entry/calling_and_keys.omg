@@ -18,7 +18,7 @@ public const ABI_SYSTEM_V: u8 = 1u8;
 public const ABI_MICROSOFT: u8 = 2u8;
 
 // Pinned key counts (`operation_keys.rs` & `calling/*.rs`).
-public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 456u64;
+public const X86_64_ORDINARY_CONSTRAINT_COUNT: u64 = 459u64;
 public const SYSV_REG_CALL_KEY_COUNT: u64 = 10u64;
 public const MS_REG_CALL_KEY_COUNT: u64 = 5u64;
 public const SYSV_UNIT_CALL_KEY_COUNT: u64 = 10u64;
@@ -106,6 +106,9 @@ public const INSN_ACCESSOR_WRITE: u32 = 901u32;
 public const INSN_FLAGS_SNAPSHOT: u32 = 902u32;
 public const INSN_FLAGS_RESTORE: u32 = 905u32;
 public const INSN_PRIVILEGED_CRASH: u32 = 915u32;
+public const INSN_PACKED_MOVEMASK_U8X32_REG: u32 = 2619u32;
+public const INSN_COUNT_ONES_U64: u32 = 2620u32;
+public const INSN_COUNT_ONES_U32: u32 = 2621u32;
 
 public data OptKey [copy] {
     some: bool8;
