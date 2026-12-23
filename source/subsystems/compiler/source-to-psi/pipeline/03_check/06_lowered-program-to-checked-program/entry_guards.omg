@@ -674,6 +674,7 @@ public machine admits(
                     program,
                     facts,
                     verdict,
+                    @workspace.collection_lengths[..],
                     caller_machine_idx,
                     guard.carrier,
                     v_arg,
@@ -1448,10 +1449,46 @@ machine same_difference_operand(
     }
 }
 
+machine difference_upper_at_most(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
+    carrier: u32,
+    candidate: u32,
+    upper: u32,
+    upper_is_length: bool8
+) -> bool8 {
+    let carrier_ty: u32 = |bounds|::unwrap_integer_carrier(facts, carrier);
+    let unsigned_carrier: bool8 = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_ty) == 0u32;
+    let cand_slot: u64 = candidate as u64;
+    let upper_slot: u64 = upper as u64;
+    let cand_iv: |checks|::Interval = match cand_slot > 0u64 && cand_slot <= verdict.ranges.length {
+        true -> verdict.ranges[cand_slot - 1u64],
+        false -> |checks|::Interval { .. }
+    };
+    let upper_iv: |checks|::Interval = match upper_is_length {
+        true ->
+            match upper_slot > 0u64 && upper_slot <= collection_lengths.length {
+                true -> collection_lengths[upper_slot - 1u64],
+                false -> |checks|::Interval { .. }
+            },
+        false ->
+            match upper_slot > 0u64 && upper_slot <= verdict.ranges.length {
+                true -> verdict.ranges[upper_slot - 1u64],
+                false -> |checks|::Interval { .. }
+            }
+    };
+    same_difference_operand(program, facts, verdict, candidate, upper, upper_is_length) || (unsigned_carrier && cand_iv.known && upper_iv.known
+        && cand_iv.minimum >= 0i128 && cand_iv.maximum >= cand_iv.minimum && upper_iv.minimum >= 0i128 && upper_iv.maximum >= upper_iv.minimum
+        && cand_iv.maximum <= upper_iv.minimum)
+}
+
 machine is_sub_of(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
     value: u32,
     carrier: u32,
     upper: u32,
@@ -1463,14 +1500,23 @@ machine is_sub_of(
     let slot: u64 = (unwrapped as u64) -| 1u64;
     let row: |ir|::LoweredInst = instruction(program, unwrapped);
     unwrapped != 0u32 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] && row.op == |ir|::OP_SUB && (row.imm_u64 == 0u64
-        || row.imm_u64 == 3u64) && row.type_id == carrier && same_difference_operand(program, facts, verdict, row.arg_a, upper, upper_is_length)
-        && same_difference_operand(program, facts, verdict, row.arg_b, lower, lower_is_length)
+        || row.imm_u64 == 3u64) && row.type_id == carrier && difference_upper_at_most(
+        program,
+        facts,
+        verdict,
+        collection_lengths,
+        carrier,
+        row.arg_a,
+        upper,
+        upper_is_length
+    ) && same_difference_operand(program, facts, verdict, row.arg_b, lower, lower_is_length)
 }
 
 machine branch_proves_difference(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
     carrier: u32,
     val_id: u32,
     val_is_length: bool8,
@@ -1496,6 +1542,7 @@ machine branch_proves_difference(
                         program,
                         facts,
                         verdict,
+                        collection_lengths,
                         carrier,
                         val_id,
                         val_is_length,
@@ -1515,9 +1562,31 @@ machine branch_proves_difference(
                     let left_le_right: bool8 = eq_edge || (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
                     let right_le_left: bool8 = eq_edge || (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
                     let direct: bool8 = left_le_right && same_difference_operand(program, facts, verdict, edge.left_value, val_id, val_is_length)
-                        && is_sub_of(program, facts, verdict, edge.right_value, carrier, upper_id, upper_is_length, lower_id, lower_is_length);
+                        && is_sub_of(
+                        program,
+                        facts,
+                        verdict,
+                        collection_lengths,
+                        edge.right_value,
+                        carrier,
+                        upper_id,
+                        upper_is_length,
+                        lower_id,
+                        lower_is_length
+                    );
                     let reversed: bool8 = right_le_left && same_difference_operand(program, facts, verdict, edge.right_value, val_id, val_is_length)
-                        && is_sub_of(program, facts, verdict, edge.left_value, carrier, upper_id, upper_is_length, lower_id, lower_is_length);
+                        && is_sub_of(
+                        program,
+                        facts,
+                        verdict,
+                        collection_lengths,
+                        edge.left_value,
+                        carrier,
+                        upper_id,
+                        upper_is_length,
+                        lower_id,
+                        lower_is_length
+                    );
                     transition direct || reversed {
                         true -> true,
                         false ->
@@ -1525,6 +1594,7 @@ machine branch_proves_difference(
                                 program,
                                 facts,
                                 verdict,
+                                collection_lengths,
                                 carrier,
                                 val_id,
                                 val_is_length,
@@ -1695,6 +1765,7 @@ machine difference_bound_proved(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
@@ -1735,10 +1806,11 @@ machine difference_bound_proved(
         true -> positive.limit,
         false -> negative.limit
     };
-    (!v_is_length && is_sub_of(program, facts, verdict, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || branch_proves_difference(
+    (!v_is_length && is_sub_of(program, facts, verdict, collection_lengths, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || branch_proves_difference(
         program,
         facts,
         verdict,
+        collection_lengths,
         carrier,
         v_arg,
         v_is_length,
@@ -1769,6 +1841,7 @@ public machine sum_bounded_by(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    collection_lengths: @[|checks|::Interval],
     machine_idx: u32,
     carrier: u32,
     a_val: u32,
@@ -1793,8 +1866,39 @@ public machine sum_bounded_by(
         b_subj,
         u_subj,
         program.guard_count
-    ) || branch_proves_difference(program, facts, verdict, carrier, b_val, false, a_val, false, upper_val, false, branches, positive, negative, limit)
-        || branch_proves_difference(program, facts, verdict, carrier, a_val, false, b_val, false, upper_val, false, branches, positive, negative, limit)
+    ) || branch_proves_difference(
+        program,
+        facts,
+        verdict,
+        collection_lengths,
+        carrier,
+        b_val,
+        false,
+        a_val,
+        false,
+        upper_val,
+        false,
+        branches,
+        positive,
+        negative,
+        limit
+    ) || branch_proves_difference(
+        program,
+        facts,
+        verdict,
+        collection_lengths,
+        carrier,
+        a_val,
+        false,
+        b_val,
+        false,
+        upper_val,
+        false,
+        branches,
+        positive,
+        negative,
+        limit
+    )
 }
 
 public machine difference_bound_fits_sum(

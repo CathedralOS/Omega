@@ -1200,6 +1200,7 @@ machine comparison_holds_direct(
                 program,
                 facts,
                 verdict,
+                @workspace.collection_lengths[..],
                 caller_machine_idx,
                 carrier,
                 add_a,
