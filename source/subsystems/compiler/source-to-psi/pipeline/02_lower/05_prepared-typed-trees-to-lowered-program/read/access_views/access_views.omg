@@ -86,15 +86,48 @@ public machine find_access_view_loop(
     idx: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
     ensures result <= views.length {
-    match idx >= views.length {
-        true -> views.length,
-        false ->
-            match views[idx].carrier == record {
-                true -> idx,
-                false -> find_access_view_loop(views, record, idx + 1u64)
-            }
+    match idx == 0u64 && views.length > 0u64 {
+        true ->
+            match record > 0u64 && record - 1u64 < views.length && views[record - 1u64].carrier == record {
+                true -> record - 1u64,
+                false ->
+                    match record < views.length && views[record].carrier == record {
+                        true -> record,
+                        false -> {
+                            let first_id: u64 = views[0u64].carrier;
+                            match record >= first_id {
+                                true -> {
+                                    let delta: u64 = record - first_id;
+                                    match delta < views.length && views[delta].carrier == record {
+                                        true -> delta,
+                                        false -> scan(views, record, 0u64)
+                                    }
+                                },
+                                false -> scan(views, record, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(views, record, idx)
+    }
+
+    machine scan(
+        rows: @[AccessViewRow],
+        target: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        terminates by rows.length - pos
+        ensures result <= rows.length {
+        match pos >= rows.length {
+            true -> rows.length,
+            false ->
+                match rows[pos].carrier == target {
+                    true -> pos,
+                    false -> scan(rows, target, pos + 1u64)
+                }
+        }
     }
 }
 
@@ -104,15 +137,48 @@ public machine find_accessor_leaf_loop(
     idx: u64
 ) -> u64
     requires idx <= accessors.length
-    terminates by accessors.length - idx
     ensures result <= accessors.length {
-    match idx >= accessors.length {
-        true -> accessors.length,
-        false ->
-            match accessors[idx].accessor_leaf == record {
-                true -> idx,
-                false -> find_accessor_leaf_loop(accessors, record, idx + 1u64)
-            }
+    match idx == 0u64 && accessors.length > 0u64 {
+        true ->
+            match record > 0u64 && record - 1u64 < accessors.length && accessors[record - 1u64].accessor_leaf == record {
+                true -> record - 1u64,
+                false ->
+                    match record < accessors.length && accessors[record].accessor_leaf == record {
+                        true -> record,
+                        false -> {
+                            let first_id: u64 = accessors[0u64].accessor_leaf;
+                            match record >= first_id {
+                                true -> {
+                                    let delta: u64 = record - first_id;
+                                    match delta < accessors.length && accessors[delta].accessor_leaf == record {
+                                        true -> delta,
+                                        false -> scan(accessors, record, 0u64)
+                                    }
+                                },
+                                false -> scan(accessors, record, 0u64)
+                            }
+                        }
+                    }
+            },
+        false -> scan(accessors, record, idx)
+    }
+
+    machine scan(
+        rows: @[AccessorLeafRow],
+        target: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= rows.length
+        terminates by rows.length - pos
+        ensures result <= rows.length {
+        match pos >= rows.length {
+            true -> rows.length,
+            false ->
+                match rows[pos].accessor_leaf == target {
+                    true -> pos,
+                    false -> scan(rows, target, pos + 1u64)
+                }
+        }
     }
 }
 
@@ -773,7 +839,30 @@ public machine find_layout_field_offset(
     field_id: u64
 ) -> u64
     ensures result <= entries.length {
-    find_layout_field_offset_loop(entries, field_id, 0u64)
+    match entries.length == 0u64 {
+        true -> 0u64,
+        false ->
+            match field_id > 0u64 && field_id - 1u64 < entries.length && entries[field_id - 1u64].field_id == field_id {
+                true -> field_id - 1u64,
+                false ->
+                    match field_id < entries.length && entries[field_id].field_id == field_id {
+                        true -> field_id,
+                        false -> {
+                            let first_id: u64 = entries[0u64].field_id;
+                            match field_id >= first_id {
+                                true -> {
+                                    let delta: u64 = field_id - first_id;
+                                    match delta < entries.length && entries[delta].field_id == field_id {
+                                        true -> delta,
+                                        false -> find_layout_field_offset_loop(entries, field_id, 0u64)
+                                    }
+                                },
+                                false -> find_layout_field_offset_loop(entries, field_id, 0u64)
+                            }
+                        }
+                    }
+            }
+    }
 }
 
 machine check_field_access_permission(
