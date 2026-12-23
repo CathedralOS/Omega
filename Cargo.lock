@@ -222,7 +222,6 @@ dependencies = [
  "semantic-vocabulary",
  "target",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1554,7 +1553,6 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1588,7 +1586,6 @@ dependencies = [
  "terminal-work",
  "tokens",
  "wire",
- "worker-budget",
 ]
 
 [[package]]
@@ -1813,7 +1810,6 @@ dependencies = [
  "terminal-semantics",
  "terminal-work",
  "tokens",
- "worker-budget",
 ]
 
 [[package]]

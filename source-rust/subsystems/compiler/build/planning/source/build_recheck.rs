@@ -89,45 +89,6 @@ impl BuildRecheck {
         Some((recheck, token))
     }
 
-    pub(super) fn from_stage_inputs(
-        stage: package_compilation::source_assembly::BuildScopeStageInputs,
-        evaluated: &super::EvaluatedBuild,
-        inputs: Option<PackageCompilationInputs>,
-        frontends: Option<source_compiler::SourceFrontends>,
-        timings: bool,
-    ) -> (Self, Arc<()>, [u8; 32]) {
-        let fingerprint = stage.canonical_fingerprint();
-        let files = Arc::clone(stage.files());
-        let token = Arc::new(());
-        let recheck = Self {
-            stage: Ok(stage),
-            files,
-            inputs,
-            declaration: evaluated
-                .configuration
-                .selected_build_declaration()
-                .cloned(),
-            constants: evaluated.constants.clone(),
-            interpreter_providers: evaluated.interpreter_providers.clone(),
-            frontends,
-            subject_validation: evaluated.subject_validation,
-            timings,
-            product: Arc::clone(&token),
-        };
-        (recheck, token, fingerprint)
-    }
-
-    pub(super) fn stage_fingerprint(&self) -> Option<[u8; 32]> {
-        self.stage
-            .as_ref()
-            .ok()
-            .map(package_compilation::source_assembly::BuildScopeStageInputs::canonical_fingerprint)
-    }
-
-    pub(super) fn subject_validation(&self) -> BuildSubjectValidation {
-        self.subject_validation
-    }
-
     pub(super) fn run(self) -> CheckedBuildRecheck {
         let mut timings = if self.timings {
             CompileTimings::enabled()
@@ -223,47 +184,6 @@ impl PlannedProduct {
             self.evaluated.subject_validation = BuildSubjectValidation::Checked;
         }
         Ok(self)
-    }
-}
-
-/// A Build recheck started before dependency handoffs finish so it overlaps
-/// with handoff waves. Adopted by `open_pending_with_speculative_recheck` ONLY
-/// when its canonical `Build`-scope input fingerprint and validation mode match
-/// the opened Product's `BuildScopeStageInputs` byte-for-byte; otherwise dropped
-/// and re-run fail-closed.
-pub struct SpeculativeBuildRecheck {
-    fingerprint: [u8; 32],
-    subject_validation: BuildSubjectValidation,
-    token: Arc<()>,
-    pending: PendingRecheck,
-}
-
-impl SpeculativeBuildRecheck {
-    pub(super) fn new(
-        fingerprint: [u8; 32],
-        subject_validation: BuildSubjectValidation,
-        token: Arc<()>,
-        pending: PendingRecheck,
-    ) -> Self {
-        Self {
-            fingerprint,
-            subject_validation,
-            token,
-            pending,
-        }
-    }
-
-    pub(super) fn into_owed_if_matches(
-        self,
-        recheck: &BuildRecheck,
-    ) -> Option<(Arc<()>, PendingRecheck)> {
-        if self.subject_validation == recheck.subject_validation()
-            && recheck.stage_fingerprint() == Some(self.fingerprint)
-        {
-            Some((self.token, self.pending))
-        } else {
-            None
-        }
     }
 }
 
@@ -393,13 +313,12 @@ fn rejoin_build_stage_with_frontends(
 /// Runs `body` on the invocation's worker budget so spawned rechecks use
 /// budgeted workers rather than small-stack threads.
 pub fn with_build_rechecks<R: Send>(body: impl FnOnce() -> R + Send) -> R {
-    worker_budget::within_budget(body)
+    body()
 }
 
-/// Returns true if a spawned recheck can outlive the caller (already on the
-/// worker budget; otherwise `with_build_rechecks` must wait before returning).
+/// Always `false` in single-core execution: rechecks run synchronously on join.
 pub fn rechecks_outlive_caller() -> bool {
-    worker_budget::on_budget_worker()
+    false
 }
 
 #[cfg(test)]
@@ -448,31 +367,21 @@ mod tests {
         );
     }
 
-    /// Runs unclaimed rechecks on the waiting thread and never runs them twice.
+    /// Runs deferred rechecks inline on `join` and never runs them twice.
     #[test]
-    fn the_waiting_thread_runs_a_recheck_no_worker_started() {
-        let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+    fn the_waiting_thread_runs_a_recheck_once() {
         let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let checked = budget.run(|| {
-            let product = Arc::new(());
-            let counted = Arc::clone(&runs);
-            let owner = Arc::clone(&product);
-            // The only worker is this thread, so the spawned job cannot start
-            // before `join`.
-            let pending = PendingRecheck::start(move || {
-                counted.fetch_add(1, Ordering::SeqCst);
-                passed(&owner)
-            });
-            CheckedBuildRecheck::owed_to(&product, pending.join()).is_ok()
+        let product = Arc::new(());
+        let counted = Arc::clone(&runs);
+        let owner = Arc::clone(&product);
+        let pending = PendingRecheck::start(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            passed(&owner)
         });
-        // Running another operation lets the worker reach the queued job,
-        // which finds the check already claimed.
-        budget.run(|| ());
-        assert!(checked);
+        assert!(CheckedBuildRecheck::owed_to(&product, pending.join()).is_ok());
         assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
-    /// Skips unstarted rechecks once dropped.
     #[test]
     fn a_dropped_recheck_that_never_started_never_runs() {
         let ran = Arc::new(AtomicBool::new(false));

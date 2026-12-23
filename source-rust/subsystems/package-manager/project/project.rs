@@ -229,7 +229,6 @@ fn materialize_bundled_live_build(
         timings: false,
         preparation: Default::default(),
         observed: Vec::new(),
-        pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
         settled_by_source: Default::default(),
@@ -311,7 +310,6 @@ pub fn resolve_build_sources(
         timings: false,
         preparation: Default::default(),
         observed: Vec::new(),
-        pre_executed: Vec::new(),
         active: Vec::new(),
         settled: Vec::new(),
         settled_by_source: Default::default(),
@@ -396,7 +394,6 @@ struct ExecutedBuild {
     stage: ReturnedPlanningStage,
     /// Requests use a purpose-local ordinal because alias lookup may inspect several candidates.
     requests: Vec<((DependencyPurpose, usize), PreparedRequest)>,
-    pre_executed: bool,
 }
 
 impl ExecutedBuild {
@@ -513,7 +510,6 @@ struct SourceHost<'session, 'policy> {
     // Per-walk mutable state.
     preparation: project_build::SourcePreparation,
     observed: Vec<(AcquiredBuildSource, ExecutedBuild)>, // Workspace member Builds run during name discovery so selection can reuse them.
-    pre_executed: Vec<(AcquiredBuildSource, Option<ExecutedBuild>)>, // Speculatively pre-executed local-path Product dependency Builds, sorted by `cmp_source`.
     active: Vec<AcquiredBuildSource>, // Current descent stack for cycle detection.
     settled: Vec<SettledSource>,      // Deduplicated settled dependency Builds in settlement order.
     settled_by_source: dependency_executions::SettledSourceIndex, // O(1) open-addressed index into `settled` keyed by source lineage + navigation.
@@ -622,48 +618,16 @@ impl SourceHost<'_, '_> {
         > = (0..metadata.len()).map(|_| None).collect();
         let pending_len = pending.len();
         if pending_len > 0 {
-            let worker_count = worker_budget::current_workers().min(pending_len).max(1);
-            if worker_count <= 1 {
-                for (meta_index, identity, stage) in pending {
-                    let settled = graph
-                        .compilation_inputs(identity)
-                        .map_err(PackageCommandError::from)
-                        .and_then(|inputs| {
-                            stage
-                                .settle_dependency(inputs)
-                                .map_err(PackageCommandError::from)
-                        });
-                    settled_results[meta_index] = Some(settled);
-                }
-            } else {
-                let queue = std::sync::Mutex::new(pending.into_iter());
-                let out = std::sync::Mutex::new(settled_results);
-                worker_budget::scope(|scope| {
-                    for _ in 0..worker_count {
-                        let queue = &queue;
-                        let out = &out;
-                        scope.spawn(move |_| {
-                            loop {
-                                let next_item =
-                                    queue.lock().unwrap_or_else(|e| e.into_inner()).next();
-                                let Some((meta_index, identity, stage)) = next_item else {
-                                    break;
-                                };
-                                let settled = graph
-                                    .compilation_inputs(identity)
-                                    .map_err(PackageCommandError::from)
-                                    .and_then(|inputs| {
-                                        stage
-                                            .settle_dependency(inputs)
-                                            .map_err(PackageCommandError::from)
-                                    });
-                                out.lock().unwrap_or_else(|e| e.into_inner())[meta_index] =
-                                    Some(settled);
-                            }
-                        });
-                    }
-                });
-                settled_results = out.into_inner().unwrap_or_else(|e| e.into_inner());
+            for (meta_index, identity, stage) in pending {
+                let settled = graph
+                    .compilation_inputs(identity)
+                    .map_err(PackageCommandError::from)
+                    .and_then(|inputs| {
+                        stage
+                            .settle_dependency(inputs)
+                            .map_err(PackageCommandError::from)
+                    });
+                settled_results[meta_index] = Some(settled);
             }
         }
         for (meta_opt, result_opt) in metadata.into_iter().zip(settled_results) {
@@ -691,16 +655,10 @@ impl SourceHost<'_, '_> {
         &mut self,
         acquired: AcquiredBuildSource,
         mut root: ReturnedPlanningStage,
-        allow_pre_execute: bool,
+        _allow_pre_execute: bool,
         owns_defer_scope: bool,
     ) -> Result<ResolvedProject, PackageCommandError> {
         let declaration = acquired.declare_build(root.returned())?;
-        if allow_pre_execute
-            && worker_budget::current_workers() > 1
-            && self.acquisitions.local_members.is_none()
-        {
-            self.pre_execute_local_dependency_builds(&acquired, &declaration, root.returned());
-        }
         static EMPTY_BACKING: std::sync::OnceLock<
             project_build::build_execution::DependencyBacking,
         > = std::sync::OnceLock::new();
@@ -962,33 +920,15 @@ impl SourceHost<'_, '_> {
             && backing.directories.is_empty()
             && backing.delegated_filesystem.is_none()
             && backing.network.is_none()
-        {
-            if let Some(observed_build_index) = self
+            && let Some(observed_build_index) = self
                 .observed
                 .iter()
                 .position(|(source, _)| source.same_source(acquired))
-            {
-                let (source, mut stage) = self.observed.swap_remove(observed_build_index);
-                acquired.verify_reused_capture(&source)?;
-                stage.receiving.adopt_selection(acquired)?;
-                return Ok(stage);
-            }
-            if purpose == DependencyPurpose::Product
-                && let Ok(pre_index) = search_sorted_by(&self.pre_executed, |(source, _)| {
-                    source.cmp_source(acquired)
-                })
-                && let Some(mut stage) = self.pre_executed[pre_index].1.take()
-            {
-                let source = &self.pre_executed[pre_index].0;
-                if acquired.verify_reused_capture(source).is_ok()
-                    && stage.receiving.adopt_selection(acquired).is_ok()
-                {
-                    self.session.record_source_completion(
-                        stage.stage.source_completion_accounting().clone(),
-                    );
-                    return Ok(stage);
-                }
-            }
+        {
+            let (source, mut stage) = self.observed.swap_remove(observed_build_index);
+            acquired.verify_reused_capture(&source)?;
+            stage.receiving.adopt_selection(acquired)?;
+            return Ok(stage);
         }
         self.execute(
             &acquired.entry_path(),
@@ -1476,8 +1416,6 @@ fn open_products_with_scoped(
         let mut acquisitions = preparation.source_acquisitions()?;
         if let OpenPurpose::Member(_, members, _) = purpose {
             acquisitions.local_members = Some(Arc::clone(members));
-        } else {
-            acquisitions.start_bundled_prefetch();
         }
         let acquired = acquisitions.retain_root(acquired)?;
         if let Some(started) = step {
@@ -1504,7 +1442,6 @@ fn open_products_with_scoped(
             timings,
             preparation: Default::default(),
             observed: Vec::new(),
-            pre_executed: Vec::new(),
             active: Vec::new(),
             settled: Vec::new(),
             settled_by_source: Default::default(),
@@ -2072,31 +2009,26 @@ machine build(builder: @mutable BuildPlan) {
         .unwrap();
 
         let target = TargetProfile::host_if_supported().unwrap();
-        let open = |workers: usize| {
-            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
-            budget.run(|| {
-                let products = open_products(
-                    ProjectInput::File(&root.join("build.omg")),
-                    &[target],
-                    false,
-                    false,
-                    &scratch.path().join(format!("out-{workers}")),
-                    Default::default(),
-                )
-                .unwrap();
-                let planned = products.select(target).unwrap();
-                planned
-                    .package_inputs()
-                    .unwrap()
-                    .dependency_build_handoffs()
-                    .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
-                    .collect::<Vec<_>>()
-            })
+        let open = |label: &str| {
+            let products = open_products(
+                ProjectInput::File(&root.join("build.omg")),
+                &[target],
+                false,
+                false,
+                &scratch.path().join(format!("out-{label}")),
+                Default::default(),
+            )
+            .unwrap();
+            let planned = products.select(target).unwrap();
+            planned
+                .package_inputs()
+                .unwrap()
+                .dependency_build_handoffs()
+                .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
+                .collect::<Vec<_>>()
         };
-
-        let sequential = open(1);
+        let sequential = open("first");
         assert_eq!(sequential.len(), 4);
-        assert_eq!(open(4), sequential);
-        assert_eq!(open(16), sequential);
+        assert_eq!(open("second"), sequential);
     }
 }

@@ -342,86 +342,44 @@ mod tests {
         let limits = LocalSourceLimits::default();
         let standalone = capture_local_source(&root, limits, SourceTreePolicy::LocalPackage)
             .expect("standalone capture");
-        let budget = worker_budget::ExecutionBudget::with_workers(4).expect("create budget");
-        let budgeted = budget.run(|| {
-            capture_local_source(&root, limits, SourceTreePolicy::LocalPackage)
-                .expect("budget-scoped capture")
-        });
-        assert_eq!(standalone.normalized, budgeted.normalized);
-        assert_eq!(standalone.entries.len(), budgeted.entries.len());
-
         let canonical = root.canonicalize().expect("canonicalize root");
         let root_dir = open_canonical_source_root(&canonical).expect("open root");
         let mut entries = Vec::new();
         let mut observations = CapturedTreeObservations::default();
-        budget.run(|| {
-            selection::capture_members(
-                &root_dir,
-                &canonical,
-                limits,
-                SourceTreePolicy::LocalPackage,
-                &SourceCaptureRequest::entire_tree(),
-                &mut entries,
-                &mut observations,
-            )
-            .expect("budget capture members");
-            verify_captured_tree(
-                &root_dir,
-                &canonical,
-                &observations,
-                SourceTreePolicy::LocalPackage,
-            )
-            .expect("budget clean closing sweep");
-        });
+        selection::capture_members(
+            &root_dir,
+            &canonical,
+            limits,
+            SourceTreePolicy::LocalPackage,
+            &SourceCaptureRequest::entire_tree(),
+            &mut entries,
+            &mut observations,
+        )
+        .expect("capture members");
+        verify_captured_tree(
+            &root_dir,
+            &canonical,
+            &observations,
+            SourceTreePolicy::LocalPackage,
+        )
+        .expect("clean closing sweep");
+        assert_eq!(standalone.entries.len(), entries.len());
         std::fs::write(
             root.join("pkg_4/sub_0/unit_3.omg"),
             "const DRIFT: u64 = 1;\n",
         )
         .expect("mutate nested file");
-        let drifted = budget.run(|| {
-            verify_captured_tree(
-                &root_dir,
-                &canonical,
-                &observations,
-                SourceTreePolicy::LocalPackage,
-            )
-        });
+        let drifted = verify_captured_tree(
+            &root_dir,
+            &canonical,
+            &observations,
+            SourceTreePolicy::LocalPackage,
+        );
         assert!(matches!(
             drifted,
             Err(SourceResolveError::LocalSourceChanged { .. })
         ));
         drop(root_dir);
-        std::fs::remove_dir_all(root).expect("remove fixture");
-    }
-
-    #[test]
-    fn budget_worker_capture_matches_serial_when_pool_exceeds_capture_cap() {
-        let root = crate::source_acquisition::test_support::temp_root("capped-budget-capture");
-        for dir_index in 0..10 {
-            let dir = root.join(format!("pkg_{dir_index}/nested"));
-            std::fs::create_dir_all(&dir).expect("create nested dirs");
-            for file_index in 0..6 {
-                std::fs::write(
-                    dir.join(format!("unit_{file_index}.omg")),
-                    format!(
-                        "data Item_{dir_index}_{file_index} {{ value: u64 }}
-"
-                    ),
-                )
-                .expect("write fixture file");
-            }
-        }
-        let limits = LocalSourceLimits::default();
-        let serial_budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
-        let wide_budget = worker_budget::ExecutionBudget::with_workers(8).unwrap();
-        let serial = serial_budget
-            .run(|| capture_local_source(&root, limits, SourceTreePolicy::LocalPackage))
-            .expect("serial capture");
-        let wide = wide_budget
-            .run(|| capture_local_source(&root, limits, SourceTreePolicy::LocalPackage))
-            .expect("wide budget capture");
-        assert_eq!(serial.normalized, wide.normalized);
-        assert_eq!(serial.entries.len(), wide.entries.len());
         std::fs::remove_dir_all(root).expect("remove fixture");
     }
 }

@@ -20,7 +20,6 @@ semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 build-model = { path = "../../../model" }
 target = { path = "../../../../psi-to-code/targets/target" }
 wire = { path = "../../../../../../foundation/wire" }
-worker-budget = { path = "../../../../foundation/worker-budget" }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.4", features = ["process"] }

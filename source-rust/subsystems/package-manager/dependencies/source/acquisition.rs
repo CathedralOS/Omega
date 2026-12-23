@@ -100,7 +100,6 @@ pub struct BuildSourceAcquisitions<'operation> {
     source_indices_by_root: Vec<u32>, // Indices into `sources` sorted by `root_request`, rebuilt lazily when `sources.len()` grows.
     pub(super) sources: Vec<AcquiredBuildSource>, // Sorted by `(lineage, navigation)` for binary search; capped at `max_packages`.
     pub(super) bundled: Option<super::bundled::BundledPackages>,
-    pub(super) bundled_prefetch: Option<super::bundled::BundledPrefetch>,
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
 }
 
@@ -196,7 +195,6 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             source_indices_by_root: Vec::new(),
             sources: Vec::new(),
             bundled: None,
-            bundled_prefetch: None,
             workspaces: Vec::new(),
         }
     }
@@ -559,38 +557,6 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
 
     pub(crate) fn is_locked(&self) -> bool {
         self.locked_source.is_some()
-    }
-
-    pub(crate) fn retain_pre_captured(
-        &mut self,
-        acquired: AcquiredBuildSource,
-    ) -> Result<(), String> {
-        if self.locked_source.is_some() {
-            return Err("cannot retain pre-captured source under locked acquisition".into());
-        }
-        self.retain_source(acquired).map(|_| ())
-    }
-
-    /// Record a canonicalization already performed in parallel by `pre_execute`
-    /// so sequential `acquire_source` avoids repeating the OS canonicalize call.
-    pub(crate) fn record_canonical_local_root(
-        &mut self,
-        root: PathBuf,
-        context: ExternalSourceContext,
-        resolved: ExternalLocalLineage,
-    ) {
-        if let Err(slot) =
-            self.canonical_local_roots
-                .binary_search_by(|(existing_root, existing_context, _)| {
-                    existing_root
-                        .as_path()
-                        .cmp(root.as_path())
-                        .then_with(|| existing_context.cmp(&context))
-                })
-        {
-            self.canonical_local_roots.push((root, context, resolved));
-            self.canonical_local_roots[slot..].rotate_right(1);
-        }
     }
 
     pub(super) fn retain_source(

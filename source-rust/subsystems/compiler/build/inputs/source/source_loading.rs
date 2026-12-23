@@ -19,7 +19,6 @@ pub(crate) fn load_source_files(
     timings.record_result_counted(
         stages::LOAD_FILES,
         || {
-            use worker_budget::prelude::*;
             let read_one = |(path, scope): (PathBuf, DependencyScope)| {
                 let source = core_files
                     .and_then(|files| files.read_direct(&path, filesystem))
@@ -45,17 +44,10 @@ pub(crate) fn load_source_files(
             // Captured reads usually just clone a retained UTF-8 view. As in
             // logical inventory loading, keep small batches on the caller,
             // which may already be one of several parallel dependency opens.
-            if frontier.len() >= 16 && worker_budget::current_workers() > 1 {
-                frontier
-                    .into_par_iter()
-                    .map(read_one)
-                    .collect::<Result<Vec<SourceContents>, Vec<Diagnostic>>>()
-            } else {
-                frontier
-                    .into_iter()
-                    .map(read_one)
-                    .collect::<Result<Vec<SourceContents>, Vec<Diagnostic>>>()
-            }
+            frontier
+                .into_iter()
+                .map(read_one)
+                .collect::<Result<Vec<SourceContents>, Vec<Diagnostic>>>()
         },
         |result| match result {
             Ok(loaded) => BoundaryCounts::new(

@@ -88,8 +88,7 @@ fn a_diamond_executes_four_builds_afresh_and_keeps_each_targets_handoffs() {
         result
     };
     let first = compile();
-    let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
-    let second = budget.run(compile);
+    let second = compile();
     assert_eq!(
         first, second,
         "fresh executions of the same graph produce identical handoffs"

@@ -34,7 +34,6 @@ semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
 syntax-trees = { path = "../../source-to-psi/representations/syntax-trees" }
 diagnostics = { path = "../../../../foundation/diagnostics" }
-worker-budget = { path = "../../foundation/worker-budget" }
 
 [dev-dependencies]
 source-compiler = { path = "../../source-to-psi", features = ["test-support"] }

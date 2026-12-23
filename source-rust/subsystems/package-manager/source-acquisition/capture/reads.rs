@@ -527,74 +527,7 @@ impl LocalDiscoveryReader {
                 .collect();
         }
 
-        if requests.len() >= 4
-            && worker_budget::on_budget_worker()
-            && worker_budget::current_workers() > 1
-        {
-            use worker_budget::prelude::*;
-            let scope_handle = current_scope();
-            return requests
-                .par_iter()
-                .map(|request| match &scope_handle {
-                    Some(active) => active.enter(|| read_one(request)),
-                    None => read_one(request),
-                })
-                .collect();
-        }
-
-        #[cfg(windows)]
-        const MAX_DISCOVERY_WORKERS: usize = 4;
-        #[cfg(not(windows))]
-        const MAX_DISCOVERY_WORKERS: usize = 8;
-
-        let workers = if requests.len() < 4 || worker_budget::on_budget_worker() {
-            1
-        } else {
-            std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(1)
-                .clamp(1, MAX_DISCOVERY_WORKERS)
-                .min(requests.len())
-        };
-
-        if workers <= 1 {
-            return requests.iter().map(read_one).collect();
-        }
-
-        let scope_handle = current_scope();
-        let next_index = AtomicUsize::new(0);
-        let mut results: Vec<Option<Arc<str>>> = vec![None; requests.len()];
-        let result_slots: Vec<std::sync::Mutex<Option<Arc<str>>>> = (0..requests.len())
-            .map(|_| std::sync::Mutex::new(None))
-            .collect();
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                let worker_scope = scope_handle.clone();
-                let requests_ref = &requests;
-                let next_ref = &next_index;
-                let slots_ref = &result_slots;
-                scope.spawn(move || {
-                    let run = || loop {
-                        let index = next_ref.fetch_add(1, Ordering::Relaxed);
-                        if index >= requests_ref.len() {
-                            break;
-                        }
-                        if let Some(text) = read_one(&requests_ref[index]) {
-                            *slots_ref[index].lock().expect("discovery slot poisoned") = Some(text);
-                        }
-                    };
-                    if let Some(active) = worker_scope {
-                        active.enter(run);
-                    } else {
-                        run();
-                    }
-                });
-            }
-        });
-        for (slot, mutex) in results.iter_mut().zip(result_slots) {
-            *slot = mutex.into_inner().expect("discovery slot poisoned");
-        }
-        results
+        requests.iter().map(read_one).collect()
     }
 }
 

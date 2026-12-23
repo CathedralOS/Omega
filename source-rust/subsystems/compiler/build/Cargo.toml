@@ -60,7 +60,6 @@ numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
 syntax-trees = { path = "../source-to-psi/representations/syntax-trees" }
-worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
 native-binding-admission = { path = "../psi-to-code/verification/native-bindings" }

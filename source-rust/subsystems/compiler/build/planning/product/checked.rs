@@ -6,7 +6,6 @@ use super::outgoing_operations::{
 use diagnostics::Diagnostic;
 use package_compilation::build_declarations::BuildDeclaration;
 use target::TargetProfile;
-use worker_budget::prelude::*;
 
 /// A single source judgment, the Build rows checked for every output, and each
 /// requested deployment's own provider and entry result.
@@ -257,9 +256,9 @@ impl ProductStage<'_> {
             let prepared = timings.record_result(
                 artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
                 || {
-                    Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
+                    Ok::<_, Vec<Diagnostic>>(
                         publications
-                            .into_par_iter()
+                            .into_iter()
                             .map(|(target, publication)| {
                                 let mut target_timings = if enabled {
                                     source_compiler::CompileTimings::enabled()
@@ -290,8 +289,8 @@ impl ProductStage<'_> {
                                     });
                                 (target_timings, target, selected, result)
                             })
-                            .collect::<Vec<_>>()
-                    }))
+                            .collect::<Vec<_>>(),
+                    )
                 },
             )?;
             for (target_timings, target, selected, result) in prepared {

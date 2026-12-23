@@ -138,7 +138,6 @@ pub(super) fn pre_parse_product_closure(
 ) {
     use crate::build_declarations::DependencyPurpose;
     use source_provenance::DependencyScope;
-    use worker_budget::prelude::*;
 
     let initial = imports.pending_product_paths();
     if initial.is_empty() {
@@ -205,18 +204,10 @@ pub(super) fn pre_parse_product_closure(
                 }
                 Some(canonical)
             };
-            let canonical_paths: Vec<PathBuf> =
-                if frontier_paths.len() >= 4 && worker_budget::current_workers() > 1 {
-                    frontier_paths
-                        .into_par_iter()
-                        .filter_map(canonicalize_one)
-                        .collect()
-                } else {
-                    frontier_paths
-                        .into_iter()
-                        .filter_map(canonicalize_one)
-                        .collect()
-                };
+            let canonical_paths: Vec<PathBuf> = frontier_paths
+                .into_iter()
+                .filter_map(canonicalize_one)
+                .collect();
             if canonical_paths.is_empty() {
                 continue;
             }
@@ -320,11 +311,7 @@ pub(super) fn pre_parse_product_closure(
                     Some((loaded, next_paths))
                 };
 
-            let scanned_wave: Vec<_> = if canonical_paths.len() >= 4 {
-                canonical_paths.par_iter().filter_map(scan_one).collect()
-            } else {
-                canonical_paths.iter().filter_map(scan_one).collect()
-            };
+            let scanned_wave: Vec<_> = canonical_paths.iter().filter_map(scan_one).collect();
 
             for (maybe_loaded, next_paths) in scanned_wave {
                 if let Some(loaded) = maybe_loaded {
@@ -371,9 +358,9 @@ pub(super) fn pre_parse_product_closure(
         if let Ok(parsed_units) = catalogue.parsed_units(&discovered_units, timings) {
             // Compute per-unit parse summaries in parallel across workers so
             // subsequent frontier admission never walks expressions serially.
-            parsed_units.par_iter().for_each(|unit| {
+            for unit in &parsed_units {
                 let _ = unit.declares_operator_family();
-            });
+            }
         }
     }
 }
@@ -397,7 +384,6 @@ fn load_source_frontiers_with_preparse(
     allow_preparse: bool,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
     if allow_preparse
-        && worker_budget::current_workers() > 1
         && let SourceRouting::Compilation {
             package_inputs: Some(packages),
             phase: PackageImportPhase::FrozenView,
@@ -451,37 +437,14 @@ fn load_source_frontiers_with_preparse(
             source_storage.build_library_files.as_deref(),
             timings,
         )?;
-        let prepared_metadata: Vec<_> = if loaded.len() >= 4 && worker_budget::current_workers() > 1
-        {
-            use worker_budget::prelude::*;
-            let admission = &catalogue.admission;
-            let storage_ref = &*source_storage;
-            loaded
-                .into_par_iter()
-                .map(|contents| {
-                    let (package_root, package_identity, origin) =
-                        storage_ref.resolve_admit_metadata(&contents.path, contents.scope, None);
-                    admission.prepare_file_fact(
-                        &contents.path,
-                        &contents.source,
-                        &package_root,
-                        package_identity,
-                        origin,
-                        SourceResolutionStratum::Base,
-                    );
-                    (contents, package_root, package_identity, origin)
-                })
-                .collect()
-        } else {
-            loaded
-                .into_iter()
-                .map(|contents| {
-                    let (package_root, package_identity, origin) =
-                        source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
-                    (contents, package_root, package_identity, origin)
-                })
-                .collect()
-        };
+        let prepared_metadata: Vec<_> = loaded
+            .into_iter()
+            .map(|contents| {
+                let (package_root, package_identity, origin) =
+                    source_storage.resolve_admit_metadata(&contents.path, contents.scope, None);
+                (contents, package_root, package_identity, origin)
+            })
+            .collect();
         let admitted = prepared_metadata
             .into_iter()
             .map(|(contents, package_root, package_identity, origin)| {
