@@ -39,7 +39,8 @@ pub use driver::interface_summary_store::{
 pub use driver::package_handoff::{InterpretedProviderSelections, PackageHandoffDeclarations};
 pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,
-    RetainedSourceParse, SourceImport, SourceImportTarget, SourceInput, SourceItems, SourceSyntax,
+    RetainedSourceParse, ScannedUseImport, SourceImport, SourceImportTarget, SourceInput,
+    SourceItems, SourceSyntax, scan_use_imports,
 };
 pub use driver::side_table_core_store::{
     SideTableCoreSnapshot, build_bundled_core_snapshot, bundled_core_snapshot,

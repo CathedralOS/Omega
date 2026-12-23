@@ -432,6 +432,21 @@ impl SourceInput {
     }
 }
 
+pub use source_syntax::ScannedUseImport;
+
+/// Scan top-level `use` imports from source text with thread-local lexer
+/// scratch, returning `false` when lexical scanning cannot read the file.
+pub fn scan_use_imports(text: &str, imports: &mut Vec<ScannedUseImport>) -> bool {
+    thread_local! {
+        static SCAN_SCRATCH: std::cell::RefCell<tokens::TokenScratch> =
+            std::cell::RefCell::new(tokens::TokenScratch::default());
+    }
+    SCAN_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        source_syntax::scan_use_imports_reusing(text, &mut scratch, imports)
+    })
+}
+
 #[cfg(test)]
 mod reused_sources;
 #[cfg(test)]

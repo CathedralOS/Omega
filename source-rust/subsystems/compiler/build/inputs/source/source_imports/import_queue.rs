@@ -22,18 +22,23 @@ pub(super) fn path_hash(path: &Path) -> u64 {
 /// `/` and `.` literal rather than normalizing them.
 #[inline]
 pub(super) fn has_unique_path_spelling(bytes: &[u8]) -> bool {
-    if crate::package::is_indexable_path(bytes) {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        if let Some(drive) = bytes.strip_prefix(br"\\?\") {
-            return matches!(drive, [b'A'..=b'Z', b':', b'\\', ..])
-                && drive[3..]
-                    .split(|&byte| byte == b'\\')
-                    .all(|segment| !segment.is_empty());
-        }
-    }
+    crate::package::is_indexable_path(bytes) || is_windows_verbatim_path(bytes)
+}
+
+#[cfg(windows)]
+#[inline]
+fn is_windows_verbatim_path(bytes: &[u8]) -> bool {
+    bytes.strip_prefix(br"\\?\").is_some_and(|drive| {
+        matches!(drive, [b'A'..=b'Z', b':', b'\\', ..])
+            && drive[3..]
+                .split(|&byte| byte == b'\\')
+                .all(|segment| !segment.is_empty())
+    })
+}
+
+#[cfg(not(windows))]
+#[inline]
+fn is_windows_verbatim_path(_bytes: &[u8]) -> bool {
     false
 }
 
