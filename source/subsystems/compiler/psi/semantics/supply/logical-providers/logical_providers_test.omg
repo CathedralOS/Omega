@@ -1,10 +1,36 @@
 use logical_providers.omg as lp;
 use conservation.omg as cons;
-use logical_providers_entrypoints.omg as entrypoints;
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as forwarding;
 
 public trait PsiSemanticsLogicalProvidersTests {
     machine run()
         crashes? Trap;
+}
+
+machine law(
+    input: u64,
+    output: u64
+) -> |forwarding|::ContentLaw {
+    |forwarding|::ContentLaw {
+        algebra: 12,
+        left: |forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: input,
+            version: 0,
+            path_tag: 3,
+            ..
+        },
+        right: |forwarding|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: output,
+            version: 1,
+            path_tag: 5,
+            ..
+        }
+    }
 }
 
 machine expect(
@@ -231,16 +257,16 @@ public machine conservation_formal_places_and_guarantees_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap {
     mutable b_params: [|cons|::ParamSlot; 2];
-    b_params[0u64] = |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32 };
-    b_params[1u64] = |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32 };
+    b_params[0u64] = |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32, owned: true };
+    b_params[1u64] = |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32, owned: true };
 
     mutable a_params: [|cons|::ParamSlot; 2];
-    a_params[0u64] = |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32 };
-    a_params[1u64] = |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32 };
+    a_params[0u64] = |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32, owned: true };
+    a_params[1u64] = |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32, owned: true };
 
-    mutable refs: [|cons|::RefinementPair; 2];
-    refs[0u64] = |cons|::RefinementPair { boundary_index: 0u32, candidate_index: 0u32 };
-    refs[1u64] = |cons|::RefinementPair { boundary_index: 1u32, candidate_index: 1u32 };
+    mutable refs: [|contracts|::ProviderParameterRefinement; 2];
+    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 };
+    refs[1u64] = |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 1u32 };
 
     mutable mappings: [|cons|::FormalMapping; 4];
     mappings[0u64] = |cons|::FormalMapping { formal_place: 0u32, actual_place: 0u32 };
@@ -264,24 +290,34 @@ public machine conservation_formal_places_and_guarantees_test()
     expect(mappings[0u64].formal_place == 10u32 && mappings[0u64].actual_place == 100u32);
     expect(mappings[2u64].formal_place == 30u32 && mappings[2u64].actual_place == 300u32);
 
-    mutable guarantees: [|cons|::ConservationClause; 1];
-    guarantees[0u64] = |cons|::ConservationClause { left_place: 20u32, right_place: 30u32 };
+    mutable guarantees: [|forwarding|::ContentLaw; 1];
+    guarantees[0u64] = law(20, 30);
 
-    mutable ensures: [|cons|::ConservationClause; 1];
-    ensures [0u64] = |cons|::ConservationClause { left_place: 200u32, right_place: 300u32 };
+    mutable ensures: [|forwarding|::ContentLaw; 1];
+    ensures [0u64] = law(200, 300);
 
     // Substituted guarantee (20, 30) -> (200, 300) matches ensure clause.
-    expect(|cons|::match_declared_guarantees(@guarantees[..], 1u64, @mappings[..], 3u64, @ensures [..]) == |cons|::CONS_OK);
+    expect(|cons|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures [..]) == |cons|::CONS_OK);
 
+    // Equal places do not establish a different algebra, projection or version.
+    ensures [0].algebra = 13;
+    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
+    ensures [0] = law(200, 300);
+    ensures [0].left.path_tag = 5;
+    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
+    ensures [0] = law(200, 300);
+    ensures [0].right.version = 0;
+    expect(|cons|::match_declared_guarantees(@guarantees[..], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
+    ensures [0] = law(200, 300);
     // Empty guarantees fast-path returns CONS_NO_GUARANTEES.
-    expect(|cons|::match_declared_guarantees(@guarantees[..], 0u64, @mappings[..], 3u64, @ensures [..]) == |cons|::CONS_NO_GUARANTEES);
+    expect(|cons|::match_declared_guarantees(@guarantees[..0], @mappings[..3], @ensures [..]) == |cons|::CONS_NO_GUARANTEES);
 
     // Missing ensure clause rejected.
-    ensures [0u64] = |cons|::ConservationClause { left_place: 100u32, right_place: 300u32 };
-    expect(|cons|::match_declared_guarantees(@guarantees[..], 1u64, @mappings[..], 3u64, @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
+    ensures [0u64] = law(100, 300);
+    expect(|cons|::match_declared_guarantees(@guarantees[..1], @mappings[..3], @ensures [..]) == |cons|::CONS_MISSING_ENSURE);
 
     // Permuted refinement rejected.
-    refs[0u64] = |cons|::RefinementPair { boundary_index: 1u32, candidate_index: 0u32 };
+    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 0u32 };
     let perm: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
@@ -296,7 +332,7 @@ public machine conservation_formal_places_and_guarantees_test()
     expect(perm.status == |cons|::CONS_PARAM_PERMUTED);
 
     // Duplicate formal place (result repeats param 10) rejected.
-    refs[0u64] = |cons|::RefinementPair { boundary_index: 0u32, candidate_index: 0u32 };
+    refs[0u64] = |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 };
     let dup: |cons|::FormalMapResult = |cons|::build_formal_places(
         @b_params[..],
         @a_params[..],
@@ -433,16 +469,16 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
 
     // Atomic build_formal_places: duplicate formal place leaves caller's out slice untouched.
     let b_params: [|cons|::ParamSlot; 2] = [
-        |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32 },
-        |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32 }
+        |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32, owned: true },
+        |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32, owned: true }
     ];
     let a_params: [|cons|::ParamSlot; 2] = [
-        |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32 },
-        |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32 }
+        |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32, owned: true },
+        |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32, owned: true }
     ];
-    let refs: [|cons|::RefinementPair; 2] = [
-        |cons|::RefinementPair { boundary_index: 0u32, candidate_index: 0u32 },
-        |cons|::RefinementPair { boundary_index: 1u32, candidate_index: 1u32 }
+    let refs: [|contracts|::ProviderParameterRefinement; 2] = [
+        |contracts|::ProviderParameterRefinement { boundary_index: 0u32, candidate_index: 0u32 },
+        |contracts|::ProviderParameterRefinement { boundary_index: 1u32, candidate_index: 1u32 }
     ];
     let sentinel: |cons|::FormalMapping = |cons|::FormalMapping { formal_place: 777u32, actual_place: 888u32 };
     mutable out: [|cons|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
@@ -465,30 +501,30 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
         |cons|::FormalMapping { formal_place: 30u32, actual_place: 300u32 },
         |cons|::FormalMapping { formal_place: 20u32, actual_place: 200u32 }
     ];
-    let g: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 20u32, right_place: 30u32 }];
-    let e: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 200u32, right_place: 300u32 }];
-    expect(|cons|::match_declared_guarantees(@g[..], 1u64, @unsorted_maps[..], 2u64, @e[..]) == |cons|::CONS_MISSING_ENSURE);
+    let g: [|forwarding|::ContentLaw; 1] = [law(20, 30)];
+    let e: [|forwarding|::ContentLaw; 1] = [law(200, 300)];
+    expect(|cons|::match_declared_guarantees(@g[..1], @unsorted_maps[..2], @e[..]) == |cons|::CONS_MISSING_ENSURE);
 }
 
-public machine test_wired_all_logical_providers_entrypoints()
+public machine test_empty_provider_catalogs()
     satisfies PsiSemanticsLogicalProvidersTests::run
     crashes? Trap {
-    let empty_clauses: [|cons|::ConservationClause; 0] = [];
+    let empty_clauses: [|forwarding|::ContentLaw; 0] = [];
     let empty_maps: [|cons|::FormalMapping; 0] = [];
-    expect(|entrypoints|::logical_providers_match_declared_guarantees(@empty_clauses[..], 0u64, @empty_maps[..], 0u64, @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
+    expect(|cons|::match_declared_guarantees(@empty_clauses[..], @empty_maps[..], @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
 
     let empty_rows: [|lp|::CandidateRow; 0] = [];
-    let rng: |lp|::SliceRange = |entrypoints|::logical_providers_chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
+    let rng: |lp|::SliceRange = |lp|::chosen_candidates_range(@empty_rows[..], 1u32, 2u32);
     expect(rng.begin == 0u64 && rng.end == 0u64);
 
     let empty_supplies: [|lp|::ExternalSupplyEntry; 0] = [];
-    expect(!|entrypoints|::logical_providers_has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
+    expect(!|lp|::has_sealed_external_for_choice(@empty_supplies[..], 1u32, 2u32, 3u32));
 }
 
 machine fill_conservation_params(
     b_params: @mutable [|cons|::ParamSlot],
     a_params: @mutable [|cons|::ParamSlot],
-    refs: @mutable [|cons|::RefinementPair],
+    refs: @mutable [|contracts|::ProviderParameterRefinement],
     idx: u64,
     count: u64,
     reverse: bool8
@@ -505,9 +541,19 @@ machine fill_conservation_params(
             };
             let place: u32 = (p_idx + 10u64) as u32;
             let actual: u32 = (p_idx + 1000u64) as u32;
-            b_params[idx] = |cons|::ParamSlot { place_id: place, type_id: 7u32, position: idx as u32 };
-            a_params[idx] = |cons|::ParamSlot { place_id: actual, type_id: 7u32, position: idx as u32 };
-            refs[idx] = |cons|::RefinementPair { boundary_index: idx as u32, candidate_index: idx as u32 };
+            b_params[idx] = |cons|::ParamSlot {
+                place_id: place,
+                type_id: 7u32,
+                position: idx as u32,
+                owned: true
+            };
+            a_params[idx] = |cons|::ParamSlot {
+                place_id: actual,
+                type_id: 7u32,
+                position: idx as u32,
+                owned: true
+            };
+            refs[idx] = |contracts|::ProviderParameterRefinement { boundary_index: idx as u32, candidate_index: idx as u32 };
             fill_conservation_params(b_params, a_params, refs, idx + 1u64, count, reverse)
         }
     }
@@ -536,7 +582,7 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
     crashes? Trap {
     mutable b_params: [|cons|::ParamSlot; 64];
     mutable a_params: [|cons|::ParamSlot; 64];
-    mutable refs: [|cons|::RefinementPair; 64];
+    mutable refs: [|contracts|::ProviderParameterRefinement; 64];
     mutable out: [|cons|::FormalMapping; 65];
 
     // 1. Reverse-ordered 64 params + result place 74u32 -> 65 sorted mappings via O(N log N) heapsort.
@@ -584,4 +630,146 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
         @mutable out[..]
     );
     expect(dup_res.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && dup_res.count == 0u64);
+}
+
+public machine test_provider_promises_and_actual_returns()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap {
+    let required: |cons|::ContentContract = |cons|::ContentContract {
+        parameters: |cons|::Range { start: 0, end: 1 },
+        laws: |cons|::Range { start: 0, end: 1 },
+        has_structural_result: true,
+        result_place: 30u32,
+        result_type: 16u32
+    };
+    mutable body: |cons|::ContentBody = |cons|::ContentBody {
+        contract: |cons|::ContentContract {
+            parameters: |cons|::Range { start: 1, end: 2 },
+            laws: |cons|::Range { start: 1, end: 2 },
+            has_structural_result: true,
+            result_place: 300u32,
+            result_type: 16u32
+        },
+        claims: |cons|::Range { start: 0, end: 1 },
+        operations: |cons|::Range { start: 0, end: 1 },
+        returns: |cons|::Range { start: 0, end: 2 }
+    };
+    let refinement: |contracts|::ProviderRefinement = |contracts|::ProviderRefinement { positional_params_len: 1, .. };
+    mutable parameters: [|cons|::ParamSlot; 2] = [
+        |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true },
+        |cons|::ParamSlot {
+            place_id: 200u32,
+            type_id: 15u32,
+            position: 0u32,
+            owned: true
+        }
+    ];
+    mutable positions: [|contracts|::ProviderParameterRefinement; 1];
+    mutable laws: [|forwarding|::ContentLaw; 2] = [law(20, 30), law(200, 300)];
+    let claims: [|forwarding|::EntryClaimRow; 1] = [|forwarding|::EntryClaimRow { claim: 9, input_place: 200, path_tag: 3, projection: 2, algebra: 12, owned_entry_matches: true }];
+    mutable operations: [|forwarding|::ForwardingOp; 1];
+    mutable returns: [|forwarding|::ForwardingBlockTerm; 2];
+    returns[0] = |forwarding|::ForwardingBlockTerm {
+        kind: 1,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 9,
+        ..
+    };
+    returns[1] = returns[0];
+    mutable mappings: [|cons|::FormalMapping; 2];
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_OK);
+    returns[1].returned_single_root_claim = 10;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_UNPROVED_RETURN);
+    returns[1] = returns[0];
+    parameters[1].owned = false;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_UNPROVED_RETURN);
+    parameters[1].owned = true;
+    operations[0].kind = 7;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_UNPROVED_RETURN);
+    operations[0].kind = 0;
+    laws[1].right.path_tag = 4;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_MISSING_ENSURE);
+    laws[1].right.path_tag = 5;
+    positions[0].candidate_index = 1u32;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_PARAM_PERMUTED);
+    positions[0].candidate_index = 0u32;
+    body.returns.end = 3;
+    expect(|cons|::verify(
+        required,
+        body,
+        refinement,
+        @parameters[..],
+        @positions[..],
+        @laws[..],
+        @claims[..],
+        @operations[..],
+        @returns[..],
+        @mutable mappings[..]
+    ) == |cons|::CONS_INVALID_RANGE);
 }

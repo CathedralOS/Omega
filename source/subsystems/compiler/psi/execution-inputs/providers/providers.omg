@@ -1,3 +1,7 @@
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_logical_providers}/conservation.omg as cons;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+
 // Provider installation for a Terminal artifact. The candidate and selection
 // rows refer to its identity table. Admission publishes sorted boundary rows
 // and their receiving region arguments together.
@@ -41,6 +45,7 @@ public data ProviderInstallationSelection [copy] {
 }
 
 public data BoundaryMachineDecl [copy] {
+    content: |cons|::ContentContract;
     id: u32;
     identity: u32;
     owner: u32;
@@ -54,23 +59,10 @@ public data BoundaryMachineDecl [copy] {
 }
 
 public data MachineDecl [copy] {
+    content: |cons|::ContentBody;
     id: u32;
     terminates: bool8;
     has_callable_formal: bool8;
-}
-
-public data ProviderCandidateConformance [copy] {
-    boundary: u32;
-    requirement_identity: u32;
-    source_requirement_identity: u32;
-    declaration_application: u32;
-    receiving_application: u32;
-    region_arg_start: u32;
-    region_arg_len: u32;
-    provider_identity: u32;
-    provider_declaration: u32;
-    candidate: u32;
-    conservation_ok: bool8;
 }
 
 public data AdmittedProviderSelection [copy] {
@@ -79,8 +71,8 @@ public data AdmittedProviderSelection [copy] {
     provider_declaration: u32;
     declaration_application: u32;
     receiving_application: u32;
-    region_arg_start: u32;
-    region_arg_len: u32;
+    region_arg_start: u64;
+    region_arg_len: u64;
 }
 
 // The two counts publish prefixes of the caller's row and region stores.
@@ -456,8 +448,8 @@ public machine admitted_provider_entry_slice(
         provider_declaration: 0u32,
         declaration_application: 0u32,
         receiving_application: 0u32,
-        region_arg_start: 0u32,
-        region_arg_len: 0u32
+        region_arg_start: 0u64,
+        region_arg_len: 0u64
     };
     match boundary > 0u32 {
         true -> {
@@ -494,7 +486,7 @@ public machine admitted_contains_candidate_slice(
     provider_count: u64,
     admitted_region_args: @[u32],
     admitted_region_arg_count: u64,
-    candidate: @ProviderCandidateConformance,
+    candidate: @|contracts|::ProviderCandidateConformance,
     module_region_args: @[u32]
 ) -> bool8
     requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length {
@@ -503,15 +495,15 @@ public machine admitted_contains_candidate_slice(
         false -> false,
         _ -> {
             let inst: AdmittedProviderSelection = entry.selection;
-            let same_ids: bool8 = inst.candidate == candidate.candidate && inst.provider_declaration == candidate.provider_declaration && inst.declaration_application == candidate.declaration_application
-                && inst.receiving_application == candidate.receiving_application;
+            let same_ids: bool8 = inst.candidate == candidate.candidate_machine && inst.provider_declaration == candidate.provider_declaration
+                && inst.declaration_application == candidate.declaration_application && inst.receiving_application == candidate.receiving_application;
             match same_ids {
                 false -> false,
                 _ -> {
-                    let a_s: u64 = inst.region_arg_start as u64;
-                    let a_l: u64 = inst.region_arg_len as u64;
-                    let b_s: u64 = candidate.region_arg_start as u64;
-                    let b_l: u64 = candidate.region_arg_len as u64;
+                    let a_s: u64 = inst.region_arg_start;
+                    let a_l: u64 = inst.region_arg_len;
+                    let b_s: u64 = candidate.receiving_region_args_start;
+                    let b_l: u64 = candidate.receiving_region_args_len;
                     let active_admitted_args: @[u32] = @admitted_region_args[0u64..admitted_region_arg_count];
                     match a_s <= active_admitted_args.length && a_l <= active_admitted_args.length - a_s && b_s <= module_region_args.length && b_l <= module_region_args.length - b_s {
                         true -> u32_slices_eq(active_admitted_args, a_s, a_l, module_region_args, b_s, b_l),
@@ -597,10 +589,10 @@ public machine admitted_is_subset_of_slice(
         requires sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length {
         let same_core: bool8 = o.boundary == row.boundary && o.candidate == row.candidate && o.provider_declaration == row.provider_declaration
             && o.declaration_application == row.declaration_application && o.receiving_application == row.receiving_application;
-        let a_s: u64 = row.region_arg_start as u64;
-        let a_l: u64 = row.region_arg_len as u64;
-        let b_s: u64 = o.region_arg_start as u64;
-        let b_l: u64 = o.region_arg_len as u64;
+        let a_s: u64 = row.region_arg_start;
+        let a_l: u64 = row.region_arg_len;
+        let b_s: u64 = o.region_arg_start;
+        let b_l: u64 = o.region_arg_len;
         let active_sub_args: @[u32] = @sub_region_args[0u64..sub_region_arg_count];
         let active_complete_args: @[u32] = @complete_region_args[0u64..complete_region_arg_count];
         same_core && a_s <= active_sub_args.length && a_l <= active_sub_args.length - a_s && b_s <= active_complete_args.length && b_l <= active_complete_args.length - b_s
@@ -700,7 +692,7 @@ public machine admitted_is_subset_of_slice(
 }
 
 public machine candidates_sorted_by_boundary_slice(
-    candidates: @[ProviderCandidateConformance],
+    candidates: @[|contracts|::ProviderCandidateConformance],
     candidate_count: u64
 ) -> bool8
     requires candidate_count <= candidates.length {
@@ -710,7 +702,7 @@ public machine candidates_sorted_by_boundary_slice(
     }
 
     machine check_order(
-        candidates: @[ProviderCandidateConformance],
+        candidates: @[|contracts|::ProviderCandidateConformance],
         candidate_count: u64,
         candidate_index: u64
     ) -> bool8
@@ -730,7 +722,7 @@ public machine candidates_sorted_by_boundary_slice(
 }
 
 machine lower_bound_candidate_boundary(
-    candidates: @[ProviderCandidateConformance],
+    candidates: @[|contracts|::ProviderCandidateConformance],
     candidate_count: u64,
     boundary: u32
 ) -> u64
@@ -756,7 +748,7 @@ machine lower_bound_candidate_boundary(
     }
 
     machine binary_search(
-        candidates: @[ProviderCandidateConformance],
+        candidates: @[|contracts|::ProviderCandidateConformance],
         candidate_count: u64,
         boundary: u32,
         low_index: u64,
@@ -793,7 +785,7 @@ machine find_unique_candidate_for_selection_slice(
     ident_bytes: @[u8],
     ident_spans: @[TextSpan],
     ident_count: u64,
-    candidates: @[ProviderCandidateConformance],
+    candidates: @[|contracts|::ProviderCandidateConformance],
     candidate_count: u64,
     selection: @ProviderInstallationSelection,
     candidates_sorted: bool8
@@ -810,7 +802,7 @@ machine find_unique_candidate_for_selection_slice(
         bytes: @[u8],
         spans: @[TextSpan],
         count: u64,
-        candidates: @[ProviderCandidateConformance],
+        candidates: @[|contracts|::ProviderCandidateConformance],
         limit: u64,
         selected: @ProviderInstallationSelection,
         ordered: bool8,
@@ -823,8 +815,8 @@ machine find_unique_candidate_for_selection_slice(
         transition cursor < limit {
             false -> found,
             true -> {
-                let row: ProviderCandidateConformance = candidates[cursor];
-                let exact: bool8 = row.boundary == selected.boundary && row.candidate == selected.candidate && identity_tables_same_nonempty_slice(
+                let row: |contracts|::ProviderCandidateConformance = candidates[cursor];
+                let exact: bool8 = row.boundary == selected.boundary && row.candidate_machine == selected.candidate && identity_tables_same_nonempty_slice(
                     bytes,
                     spans,
                     count,
@@ -938,325 +930,192 @@ public machine admit_provider_selections(
     boundary_count: u64,
     machines: @[MachineDecl],
     machine_count: u64,
-    candidates: @[ProviderCandidateConformance],
+    candidates: @[|contracts|::ProviderCandidateConformance],
     candidate_count: u64,
     module_region_args: @[u32],
     module_region_arg_count: u64,
+    parameters: @[|cons|::ParamSlot],
+    positions: @[|contracts|::ProviderParameterRefinement],
+    laws: @[|fw|::ContentLaw],
+    claims: @[|fw|::EntryClaimRow],
+    operations: @[|fw|::ForwardingOp],
+    returns: @[|fw|::ForwardingBlockTerm],
+    mappings: @mutable [|cons|::FormalMapping],
     selections: @[ProviderInstallationSelection],
-    selection_count: u64,
     out_providers: @mutable [AdmittedProviderSelection],
     out_region_args: @mutable [u32],
     out: @mutable AdmittedProviderSelections
-) -> AdmitProvidersResult
-    requires selection_count <= selections.length {
+) -> AdmitProvidersResult {
     $out = zero_value::<AdmittedProviderSelections>();
-    match ident_count <= ident_spans.length && boundary_count <= boundaries.length && machine_count <= machines.length && candidate_count <= candidates.length
-            && module_region_arg_count <= module_region_args.length {
-        false -> AdmitProvidersResult { error: PROV_ERR_CAPACITY, boundary: 0u32, candidate: 0u32 },
+    transition {
+        ident_count > ident_spans.length || boundary_count > boundaries.length || machine_count > machines.length || candidate_count > candidates.length || module_region_arg_count > module_region_args.length ->
+            AdmitProvidersResult { error: PROV_ERR_CAPACITY, .. },
         _ -> {
-            let candidates_sorted: bool8 = candidates_sorted_by_boundary_slice(candidates, candidate_count);
             mutable installed: AdmittedProviderSelections;
             installed.code_identity = code_identity;
-            let admitted: AdmitProvidersResult = loop_selections(
+            let ordered: bool8 = candidates_sorted_by_boundary_slice(candidates, candidate_count);
+            let result: AdmitProvidersResult = install(
                 ident_bytes,
-                ident_spans,
-                ident_count,
-                boundaries,
-                boundary_count,
-                machines,
-                machine_count,
-                candidates,
-                candidate_count,
-                module_region_args,
-                module_region_arg_count,
+                @ident_spans[..ident_count],
+                @boundaries[..boundary_count],
+                @machines[..machine_count],
+                @candidates[..candidate_count],
+                ordered,
+                @module_region_args[..module_region_arg_count],
+                parameters,
+                positions,
+                laws,
+                claims,
+                operations,
+                returns,
+                mappings,
                 selections,
-                selection_count,
-                candidates_sorted,
+                0,
                 out_providers,
-                @mutable installed.provider_count,
                 out_region_args,
-                @mutable installed.region_arg_count,
-                0u64
+                @mutable installed
             );
-            match admitted.error == PROV_OK {
+            match result.error == PROV_OK {
                 true -> {
                     $out = installed;
                 },
                 false -> {}
             };
-            admitted
+            result
         }
     }
+}
 
-    machine loop_selections(
-        ident_bytes: @[u8],
-        ident_spans: @[TextSpan],
-        ident_count: u64,
-        boundaries: @[BoundaryMachineDecl],
-        boundary_count: u64,
-        machines: @[MachineDecl],
-        machine_count: u64,
-        candidates: @[ProviderCandidateConformance],
-        candidate_count: u64,
-        module_region_args: @[u32],
-        module_region_arg_count: u64,
-        selections: @[ProviderInstallationSelection],
-        selection_count: u64,
-        candidates_sorted: bool8,
-        out_providers: @mutable [AdmittedProviderSelection],
-        out_provider_count: @mutable u64,
-        out_region_args: @mutable [u32],
-        out_region_arg_count: @mutable u64,
-        selection_index: u64
-    ) -> AdmitProvidersResult
-        requires ident_count <= ident_spans.length
-            && boundary_count <= boundaries.length
-            && machine_count <= machines.length
-            && candidate_count <= candidates.length
-            && module_region_arg_count <= module_region_args.length
-            && selection_count <= selections.length
-            && selection_index <= selection_count
-        terminates by selection_count - selection_index {
-        transition selection_index < selection_count {
-            true -> {
-                let selection_result: AdmitProvidersResult = admit_one(
-                    ident_bytes,
-                    ident_spans,
-                    ident_count,
-                    boundaries,
-                    boundary_count,
-                    machines,
-                    machine_count,
-                    candidates,
-                    candidate_count,
-                    module_region_args,
-                    module_region_arg_count,
-                    @selections[selection_index],
-                    candidates_sorted,
-                    out_providers,
-                    out_provider_count,
-                    out_region_args,
-                    out_region_arg_count
-                );
-                match selection_result.error == PROV_OK {
-                    true ->
-                        loop_selections(
-                            ident_bytes,
-                            ident_spans,
-                            ident_count,
-                            boundaries,
-                            boundary_count,
-                            machines,
-                            machine_count,
-                            candidates,
-                            candidate_count,
-                            module_region_args,
-                            module_region_arg_count,
-                            selections,
-                            selection_count,
-                            candidates_sorted,
-                            out_providers,
-                            out_provider_count,
-                            out_region_args,
-                            out_region_arg_count,
-                            selection_index + 1u64
-                        ),
-                    _ -> selection_result
-                }
-            },
-            _ -> AdmitProvidersResult { error: PROV_OK, boundary: 0u32, candidate: 0u32 }
-        }
-    }
-
-    machine admit_one(
-        ident_bytes: @[u8],
-        ident_spans: @[TextSpan],
-        ident_count: u64,
-        boundaries: @[BoundaryMachineDecl],
-        boundary_count: u64,
-        machines: @[MachineDecl],
-        machine_count: u64,
-        candidates: @[ProviderCandidateConformance],
-        candidate_count: u64,
-        module_region_args: @[u32],
-        module_region_arg_count: u64,
-        selection: @ProviderInstallationSelection,
-        candidates_sorted: bool8,
-        out_providers: @mutable [AdmittedProviderSelection],
-        out_provider_count: @mutable u64,
-        out_region_args: @mutable [u32],
-        out_region_arg_count: @mutable u64
-    ) -> AdmitProvidersResult
-        requires ident_count <= ident_spans.length
-            && boundary_count <= boundaries.length
-            && machine_count <= machines.length
-            && candidate_count <= candidates.length
-            && module_region_arg_count <= module_region_args.length {
-        let cur_out_count: u64 = $out_provider_count;
-        match cur_out_count <= out_providers.length {
-            false -> AdmitProvidersResult {
-                    error: PROV_ERR_UNKNOWN_OR_DUPLICATE,
-                    boundary: selection.boundary,
-                    candidate: selection.candidate
-                },
-            _ -> {
-                let boundary_index: u64 = find_boundary_in_slice(boundaries, boundary_count, selection.boundary);
-                let is_callable: bool8 = boundary_index < boundary_count && boundaries[boundary_index].role == ROLE_CALLABLE;
-                let existing: OptProviderSelection = admitted_provider_entry_slice(@out_providers[..], cur_out_count, selection.boundary);
-                let candidate_index: u64 = find_unique_candidate_for_selection_slice(
-                    ident_bytes,
-                    ident_spans,
-                    ident_count,
-                    candidates,
-                    candidate_count,
-                    selection,
-                    candidates_sorted
-                );
-                match !is_callable || existing.found || candidate_index >= candidate_count {
-                    true -> AdmitProvidersResult {
-                            error: PROV_ERR_UNKNOWN_OR_DUPLICATE,
-                            boundary: selection.boundary,
-                            candidate: selection.candidate
-                        },
-                    _ ->
-                        validate_and_install(
-                            boundaries,
-                            boundary_count,
-                            machines,
-                            machine_count,
-                            candidates,
-                            candidate_count,
-                            module_region_args,
-                            module_region_arg_count,
-                            selection,
-                            boundary_index,
-                            candidate_index,
-                            existing.index,
-                            out_providers,
-                            out_provider_count,
-                            out_region_args,
-                            out_region_arg_count
-                        )
-                }
+machine install(
+    bytes: @[u8],
+    spans: @[TextSpan],
+    boundaries: @[BoundaryMachineDecl],
+    machines: @[MachineDecl],
+    candidates: @[|contracts|::ProviderCandidateConformance],
+    ordered: bool8,
+    region_args: @[u32],
+    parameters: @[|cons|::ParamSlot],
+    positions: @[|contracts|::ProviderParameterRefinement],
+    laws: @[|fw|::ContentLaw],
+    claims: @[|fw|::EntryClaimRow],
+    operations: @[|fw|::ForwardingOp],
+    returns: @[|fw|::ForwardingBlockTerm],
+    mappings: @mutable [|cons|::FormalMapping],
+    selections: @[ProviderInstallationSelection],
+    index: u64,
+    providers: @mutable [AdmittedProviderSelection],
+    regions: @mutable [u32],
+    installed: @mutable AdmittedProviderSelections
+) -> AdmitProvidersResult
+    requires index <= selections.length
+    terminates by selections.length - index {
+    transition {
+        index >= selections.length -> AdmitProvidersResult { error: PROV_OK, .. },
+        installed.provider_count > providers.length -> AdmitProvidersResult { error: PROV_ERR_CAPACITY, .. },
+        _ -> {
+            let selected: ProviderInstallationSelection = selections[index];
+            let boundary: u64 = find_boundary_in_slice(boundaries, boundaries.length, selected.boundary);
+            let candidate: u64 = find_unique_candidate_for_selection_slice(bytes, spans, spans.length, candidates, candidates.length, @selected, ordered);
+            let slot: OptProviderSelection = admitted_provider_entry_slice(@providers[..], installed.provider_count, selected.boundary);
+            let status: u8 = match {
+                boundary >= boundaries.length || boundaries[boundary].role != ROLE_CALLABLE || slot.found || candidate >= candidates.length ->
+                    PROV_ERR_UNKNOWN_OR_DUPLICATE,
+                _ ->
+                    validate_and_install(
+                        boundaries[boundary],
+                        candidates[candidate],
+                        machines,
+                        region_args,
+                        parameters,
+                        positions,
+                        laws,
+                        claims,
+                        operations,
+                        returns,
+                        mappings,
+                        slot.index,
+                        providers,
+                        regions,
+                        installed
+                    )
+            };
+            match status == PROV_OK {
+                false -> AdmitProvidersResult {
+                        error: status,
+                        boundary: selected.boundary,
+                        candidate: selected.candidate
+                    },
+                true ->
+                    install(
+                        bytes,
+                        spans,
+                        boundaries,
+                        machines,
+                        candidates,
+                        ordered,
+                        region_args,
+                        parameters,
+                        positions,
+                        laws,
+                        claims,
+                        operations,
+                        returns,
+                        mappings,
+                        selections,
+                        index + 1,
+                        providers,
+                        regions,
+                        installed
+                    )
             }
         }
     }
+}
 
-    machine validate_and_install(
-        boundaries: @[BoundaryMachineDecl],
-        boundary_count: u64,
-        machines: @[MachineDecl],
-        machine_count: u64,
-        candidates: @[ProviderCandidateConformance],
-        candidate_count: u64,
-        module_region_args: @[u32],
-        module_region_arg_count: u64,
-        sel: @ProviderInstallationSelection,
-        b_idx: u64,
-        c_idx: u64,
-        slot: u64,
-        out_providers: @mutable [AdmittedProviderSelection],
-        out_provider_count: @mutable u64,
-        out_region_args: @mutable [u32],
-        out_region_arg_count: @mutable u64
-    ) -> AdmitProvidersResult
-        requires boundary_count <= boundaries.length
-            && machine_count <= machines.length
-            && candidate_count <= candidates.length
-            && module_region_arg_count <= module_region_args.length
-            && b_idx < boundary_count
-            && c_idx < candidate_count {
-        let boundary: BoundaryMachineDecl = boundaries[b_idx];
-        let cand: ProviderCandidateConformance = candidates[c_idx];
-        let m_idx: u64 = find_machine_in_slice(machines, machine_count, cand.candidate);
-        match m_idx < machine_count {
-            false -> AdmitProvidersResult {
-                    error: PROV_ERR_MISSING_MACHINE,
-                    boundary: sel.boundary,
-                    candidate: sel.candidate
-                },
-            _ -> {
-                let mach: MachineDecl = machines[m_idx];
-                match boundary.unconditional_termination && !mach.terminates {
-                    true -> AdmitProvidersResult {
-                            error: PROV_ERR_TERMINATION_GUARANTEE,
-                            boundary: sel.boundary,
-                            candidate: sel.candidate
-                        },
-                    _ ->
-                        match !cand.conservation_ok {
-                            true -> AdmitProvidersResult {
-                                    error: PROV_ERR_CONSERVATION,
-                                    boundary: sel.boundary,
-                                    candidate: sel.candidate
-                                },
-                            _ ->
-                                commit_provider(
-                                    module_region_args,
-                                    module_region_arg_count,
-                                    sel,
-                                    cand,
-                                    slot,
-                                    out_providers,
-                                    out_provider_count,
-                                    out_region_args,
-                                    out_region_arg_count
-                                )
-                        }
+machine validate_and_install(
+    boundary: BoundaryMachineDecl,
+    row: |contracts|::ProviderCandidateConformance,
+    machines: @[MachineDecl],
+    region_args: @[u32],
+    parameters: @[|cons|::ParamSlot],
+    positions: @[|contracts|::ProviderParameterRefinement],
+    laws: @[|fw|::ContentLaw],
+    claims: @[|fw|::EntryClaimRow],
+    operations: @[|fw|::ForwardingOp],
+    returns: @[|fw|::ForwardingBlockTerm],
+    mappings: @mutable [|cons|::FormalMapping],
+    slot: u64,
+    providers: @mutable [AdmittedProviderSelection],
+    regions: @mutable [u32],
+    installed: @mutable AdmittedProviderSelections
+) -> u8 {
+    let machine_index: u64 = find_machine_in_slice(machines, machines.length, row.candidate_machine);
+    let start: u64 = row.receiving_region_args_start;
+    let count: u64 = row.receiving_region_args_len;
+    let output_start: u64 = installed.region_arg_count;
+    transition {
+        machine_index >= machines.length -> PROV_ERR_MISSING_MACHINE,
+        boundary.unconditional_termination && !machines[machine_index].terminates -> PROV_ERR_TERMINATION_GUARANTEE,
+        |cons|::verify(boundary.content, machines[machine_index].content, row.refinement, parameters, positions, laws, claims, operations, returns, mappings) != |cons|::CONS_OK ->
+            PROV_ERR_CONSERVATION,
+        installed.provider_count >= providers.length || slot > installed.provider_count || start > region_args.length || count > region_args.length - start ->
+            PROV_ERR_CAPACITY,
+        _ ->
+            match copy_region_args_slice(region_args, start, count, regions, @mutable installed.region_arg_count) {
+                false -> PROV_ERR_CAPACITY,
+                true -> {
+                    let entry: AdmittedProviderSelection = AdmittedProviderSelection {
+                        boundary: row.boundary,
+                        candidate: row.candidate_machine,
+                        provider_declaration: row.provider_declaration,
+                        declaration_application: row.declaration_application,
+                        receiving_application: row.receiving_application,
+                        region_arg_start: output_start,
+                        region_arg_len: count
+                    };
+                    insert_provider_sorted_slice(providers, @mutable installed.provider_count, slot, entry);
+                    PROV_OK
                 }
             }
-        }
-    }
-
-    machine commit_provider(
-        module_region_args: @[u32],
-        module_region_arg_count: u64,
-        sel: @ProviderInstallationSelection,
-        cand: ProviderCandidateConformance,
-        slot: u64,
-        out_providers: @mutable [AdmittedProviderSelection],
-        out_provider_count: @mutable u64,
-        out_region_args: @mutable [u32],
-        out_region_arg_count: @mutable u64
-    ) -> AdmitProvidersResult
-        requires module_region_arg_count <= module_region_args.length {
-        let r_start: u64 = cand.region_arg_start as u64;
-        let r_len: u64 = cand.region_arg_len as u64;
-        let out_p_count: u64 = $out_provider_count;
-        let out_r_start: u64 = $out_region_arg_count;
-        let active_module_args: @[u32] = @module_region_args[0u64..module_region_arg_count];
-        match out_p_count < out_providers.length && slot <= out_p_count && r_start <= active_module_args.length && r_len <= active_module_args.length - r_start
-                && out_r_start <= out_region_args.length && out_r_start <= 4294967295u64 {
-            false -> AdmitProvidersResult {
-                    error: PROV_ERR_CAPACITY,
-                    boundary: sel.boundary,
-                    candidate: sel.candidate
-                },
-            _ ->
-                match copy_region_args_slice(active_module_args, r_start, r_len, out_region_args, out_region_arg_count) {
-                    false -> AdmitProvidersResult {
-                            error: PROV_ERR_CAPACITY,
-                            boundary: sel.boundary,
-                            candidate: sel.candidate
-                        },
-                    _ -> {
-                        let installed_row: AdmittedProviderSelection = AdmittedProviderSelection {
-                            boundary: sel.boundary,
-                            candidate: cand.candidate,
-                            provider_declaration: cand.provider_declaration,
-                            declaration_application: cand.declaration_application,
-                            receiving_application: cand.receiving_application,
-                            region_arg_start: out_r_start as u32,
-                            region_arg_len: cand.region_arg_len
-                        };
-                        insert_provider_sorted_slice(out_providers, out_provider_count, slot, installed_row);
-                        AdmitProvidersResult {
-                            error: PROV_OK,
-                            boundary: sel.boundary,
-                            candidate: sel.candidate
-                        }
-                    }
-                }
-        }
     }
 }

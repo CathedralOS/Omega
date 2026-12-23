@@ -1,3 +1,7 @@
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_logical_providers}/conservation.omg as cons;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+
 // Parity and behavioral tests for `psi_provider_selections`.
 // Ports `provider_admission_enforces_boundary_termination_guarantee` from
 // `source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs`
@@ -28,12 +32,18 @@ const ROUTE_OWNER_TEXT: [u8; 12] = "test::Issuer";
 const ROUTE_ISSUE_TEXT: [u8; 19] = "test::Issuer::issue";
 
 public data TestModule {
+    parameters: [|cons|::ParamSlot; 2];
+    positions: [|contracts|::ProviderParameterRefinement; 1];
+    laws: [|fw|::ContentLaw; 2];
+    claims: [|fw|::EntryClaimRow; 1];
+    operations: [|fw|::ForwardingOp; 1];
+    returns: [|fw|::ForwardingBlockTerm; 2];
     identities: |prov|::IdentityTable;
     boundaries: [|prov|::BoundaryMachineDecl; 2];
     boundary_count: u64;
     machines: [|prov|::MachineDecl; 2];
     machine_count: u64;
-    candidates: [|prov|::ProviderCandidateConformance; 2];
+    candidates: [|contracts|::ProviderCandidateConformance; 2];
     candidate_count: u64;
     region_args: [u32; 4];
     region_arg_count: u64;
@@ -128,14 +138,16 @@ machine setup_fixture(
         completion: 0u8,
         contract_hash: 42u64,
         memberships_ok: true,
-        lifetimes_ok: true
+        lifetimes_ok: true,
+        ..
     };
 
     m.machine_count = 1u64;
     m.machines[0u64] = |prov|::MachineDecl {
         id: 1u32,
         terminates: candidate_terminates,
-        has_callable_formal: false
+        has_callable_formal: false,
+        ..
     };
 
     m.region_arg_count = 2u64;
@@ -143,18 +155,18 @@ machine setup_fixture(
     m.region_args[1u64] = 200u32;
 
     m.candidate_count = 1u64;
-    m.candidates[0u64] = |prov|::ProviderCandidateConformance {
+    m.candidates[0u64] = |contracts|::ProviderCandidateConformance {
         boundary: 1u32,
         requirement_identity: req_id,
         source_requirement_identity: req_id,
         declaration_application: 7u32,
         receiving_application: 9u32,
-        region_arg_start: 0u32,
-        region_arg_len: 2u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 2u64,
         provider_identity: prov_id,
         provider_declaration: prov_decl,
-        candidate: 1u32,
-        conservation_ok: true
+        candidate_machine: 1u32,
+        ..
     };
 
     |prov|::ProviderInstallationSelection {
@@ -170,6 +182,7 @@ machine install_fixture(
     selected: @[|prov|::ProviderInstallationSelection],
     out: @mutable TestInstallation
 ) -> |prov|::AdmitProvidersResult {
+    mutable mappings: [|cons|::FormalMapping; 2];
     |prov|::admit_provider_selections(
         make_exec_id(3u8),
         @m.identities.bytes[..],
@@ -183,8 +196,14 @@ machine install_fixture(
         m.candidate_count,
         @m.region_args[..],
         m.region_arg_count,
+        @m.parameters[..],
+        @m.positions[..],
+        @m.laws[..],
+        @m.claims[..],
+        @m.operations[..],
+        @m.returns[..],
+        @mutable mappings[..],
         selected,
-        selected.length,
         @mutable out.providers[..],
         @mutable out.region_args[..],
         @mutable out.installation
@@ -258,23 +277,24 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
         completion: 0u8,
         contract_hash: 42u64,
         memberships_ok: true,
-        lifetimes_ok: true
+        lifetimes_ok: true,
+        ..
     };
     bufs.prov_mod.machine_count = 2u64;
-    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false };
+    bufs.prov_mod.machines[1u64] = |prov|::MachineDecl { id: 5u32, terminates: true, has_callable_formal: false, .. };
     bufs.prov_mod.candidate_count = 2u64;
-    bufs.prov_mod.candidates[1u64] = |prov|::ProviderCandidateConformance {
+    bufs.prov_mod.candidates[1u64] = |contracts|::ProviderCandidateConformance {
         boundary: 5u32,
         requirement_identity: 0u32,
         source_requirement_identity: 0u32,
         declaration_application: 11u32,
         receiving_application: 12u32,
-        region_arg_start: 0u32,
-        region_arg_len: 0u32,
+        receiving_region_args_start: 0u64,
+        receiving_region_args_len: 0u64,
         provider_identity: other_prov,
         provider_declaration: other_decl,
-        candidate: 5u32,
-        conservation_ok: true
+        candidate_machine: 5u32,
+        ..
     };
     let sel5: |prov|::ProviderInstallationSelection = |prov|::ProviderInstallationSelection {
         boundary: 5u32,
@@ -314,7 +334,7 @@ public machine test_admit_provider_selections_duplicate_unknown_and_subset(
     require_true(subset(@bufs.admitted_b, @bufs.admitted_b));
 
     // Unsorted candidate catalog falls back to linear scan with identical results.
-    let first_candidate: |prov|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
+    let first_candidate: |contracts|::ProviderCandidateConformance = bufs.prov_mod.candidates[0u64];
     bufs.prov_mod.candidates[0u64] = bufs.prov_mod.candidates[1u64];
     bufs.prov_mod.candidates[1u64] = first_candidate;
     require_true(!|prov|::candidates_sorted_by_boundary_slice(@bufs.prov_mod.candidates[..], 2));
@@ -383,6 +403,7 @@ machine install_component(
     tokens: @[|token|::LiveToken],
     sites: @[|linear|::TokenSiteMeta]
 ) -> u8 {
+    mutable mappings: [|cons|::FormalMapping; 2];
     |comp|::admit_component_provider(
         make_exec_id(10u8),
         make_exec_id(20u8),
@@ -406,6 +427,13 @@ machine install_component(
         bufs.prov_mod.candidate_count,
         @bufs.prov_mod.region_args[..],
         bufs.prov_mod.region_arg_count,
+        @bufs.prov_mod.parameters[..],
+        @bufs.prov_mod.positions[..],
+        @bufs.prov_mod.laws[..],
+        @bufs.prov_mod.claims[..],
+        @bufs.prov_mod.operations[..],
+        @bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         sel,
         @mutable bufs.admitted_a.providers[..],
         @mutable bufs.admitted_a.region_args[..]
@@ -1815,7 +1843,7 @@ public machine test_unbounded_memberships_slice(
 machine fill_unbounded_provider_fixture(
     boundaries: @mutable [|prov|::BoundaryMachineDecl],
     machines: @mutable [|prov|::MachineDecl],
-    candidates: @mutable [|prov|::ProviderCandidateConformance],
+    candidates: @mutable [|contracts|::ProviderCandidateConformance],
     region_args: @mutable [u32],
     selections: @mutable [|prov|::ProviderInstallationSelection],
     req_id: u32,
@@ -1845,9 +1873,10 @@ machine fill_unbounded_provider_fixture(
                 completion: 1u8,
                 contract_hash: 5000u64 + i,
                 memberships_ok: true,
-                lifetimes_ok: true
+                lifetimes_ok: true,
+                ..
             };
-            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false };
+            machines[i] = |prov|::MachineDecl { id: m_id, terminates: true, has_callable_formal: false, .. };
             let r_base: u64 = i * 4u64;
             region_args[r_base] = b_id;
             region_args[r_base + 1u64] = b_id + 100u32;
@@ -1859,47 +1888,47 @@ machine fill_unbounded_provider_fixture(
             match i < 60u64 {
                 true -> {
                     let c_idx: u64 = i * 2u64;
-                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id,
-                        conservation_ok: true
+                        candidate_machine: m_id,
+                        ..
                     };
-                    candidates[c_idx + 1u64] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx + 1u64] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 2000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id + 500u32,
-                        conservation_ok: true
+                        candidate_machine: m_id + 500u32,
+                        ..
                     };
                 },
                 _ -> {
                     let c_idx: u64 = 120u64 + (i - 60u64);
-                    candidates[c_idx] = |prov|::ProviderCandidateConformance {
+                    candidates[c_idx] = |contracts|::ProviderCandidateConformance {
                         boundary: b_id,
                         requirement_identity: req_id,
                         source_requirement_identity: req_id,
                         declaration_application: b_id,
                         receiving_application: b_id + 1000u32,
-                        region_arg_start: r_base as u32,
-                        region_arg_len: 4u32,
+                        receiving_region_args_start: r_base,
+                        receiving_region_args_len: 4u64,
                         provider_identity: prov_id,
                         provider_declaration: decl_id,
-                        candidate: m_id,
-                        conservation_ok: true
+                        candidate_machine: m_id,
+                        ..
                     };
                 }
             };
@@ -1980,7 +2009,7 @@ public machine test_unbounded_provider_and_component_admission(
 
     mutable boundaries: [|prov|::BoundaryMachineDecl; 70];
     mutable machines: [|prov|::MachineDecl; 70];
-    mutable candidates: [|prov|::ProviderCandidateConformance; 130];
+    mutable candidates: [|contracts|::ProviderCandidateConformance; 130];
     mutable region_args: [u32; 280];
     mutable selections: [|prov|::ProviderInstallationSelection; 70];
     fill_unbounded_provider_fixture(
@@ -2005,6 +2034,7 @@ public machine test_unbounded_provider_and_component_admission(
     require_true(|prov|::find_boundary_in_slice(@boundaries[..], 70u64, boundaries[69u64].id) == 69u64);
     require_true(|prov|::find_machine_in_slice(@machines[..], 70u64, machines[69u64].id) == 69u64);
     require_true(|prov|::candidates_sorted_by_boundary_slice(@candidates[..], 130u64));
+    mutable mappings: [|cons|::FormalMapping; 0];
     let r_ok: |prov|::AdmitProvidersResult = |prov|::admit_provider_selections(
         code_id,
         @ident_bytes[..],
@@ -2018,8 +2048,14 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable out_providers[..],
         @mutable out_region_args[..],
         @mutable published
@@ -2095,6 +2131,13 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         selections[0u64],
         @mutable comp_out_providers[..],
         @mutable comp_out_regions[..]
@@ -2122,8 +2165,14 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable small_out_providers[..],
         @mutable out_region_args[..],
         @mutable published
@@ -2144,8 +2193,14 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         @selections[..],
-        70u64,
         @mutable out_providers[..],
         @mutable small_out_regions[..],
         @mutable published
@@ -2177,9 +2232,99 @@ public machine test_unbounded_provider_and_component_admission(
         130u64,
         @region_args[..],
         280u64,
+        @_bufs.prov_mod.parameters[..],
+        @_bufs.prov_mod.positions[..],
+        @_bufs.prov_mod.laws[..],
+        @_bufs.prov_mod.claims[..],
+        @_bufs.prov_mod.operations[..],
+        @_bufs.prov_mod.returns[..],
+        @mutable mappings[..],
         selections[0u64],
         @mutable comp_out_providers[..],
         @mutable comp_out_regions[..]
     );
     require_true(c_mismatch == |comp|::COMP_ERR_CONTRACT_MISMATCH && component.installation.provider_count == 0 && component.installation.region_arg_count == 0);
+}
+
+public machine test_installation_checks_every_return(
+    bufs: @mutable ProviderTestBufs
+)
+    satisfies ProviderSelectionsTests::run
+    crashes? Trap {
+    _ = setup_fixture(@mutable bufs.recv_mod, true, true);
+    mutable selected: [|prov|::ProviderInstallationSelection; 1];
+    selected[0] = setup_fixture(@mutable bufs.prov_mod, true, true);
+    bufs.prov_mod.boundaries[0].content = |cons|::ContentContract {
+        parameters: |cons|::Range { start: 0, end: 1 },
+        laws: |cons|::Range { start: 0, end: 1 },
+        has_structural_result: true,
+        result_place: 30u32,
+        result_type: 16u32
+    };
+    bufs.prov_mod.machines[0].content = |cons|::ContentBody {
+        contract: |cons|::ContentContract {
+            parameters: |cons|::Range { start: 1, end: 2 },
+            laws: |cons|::Range { start: 1, end: 2 },
+            has_structural_result: true,
+            result_place: 300u32,
+            result_type: 16u32
+        },
+        claims: |cons|::Range { start: 0, end: 1 },
+        operations: |cons|::Range { start: 0, end: 1 },
+        returns: |cons|::Range { start: 0, end: 2 }
+    };
+    bufs.prov_mod.parameters[0] = |cons|::ParamSlot { place_id: 20u32, type_id: 15u32, position: 0u32, owned: true };
+    bufs.prov_mod.parameters[1] = |cons|::ParamSlot {
+        place_id: 200u32,
+        type_id: 15u32,
+        position: 0u32,
+        owned: true
+    };
+    bufs.prov_mod.candidates[0].refinement.positional_params_len = 1;
+    bufs.prov_mod.laws[0] = |fw|::ContentLaw {
+        algebra: 12,
+        left: |fw|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: 20,
+            version: 0,
+            path_tag: 3,
+            ..
+        },
+        right: |fw|::ContentLawSide {
+            is_projection: true,
+            projection: 2,
+            root_place: 30,
+            version: 1,
+            path_tag: 5,
+            ..
+        }
+    };
+    bufs.prov_mod.laws[1] = bufs.prov_mod.laws[0];
+    bufs.prov_mod.laws[1].left.root_place = 200;
+    bufs.prov_mod.laws[1].right.root_place = 300;
+    bufs.prov_mod.claims[0] = |fw|::EntryClaimRow {
+        claim: 9,
+        input_place: 200,
+        path_tag: 3,
+        projection: 2,
+        algebra: 12,
+        owned_entry_matches: true
+    };
+    bufs.prov_mod.returns[0] = |fw|::ForwardingBlockTerm {
+        kind: 1,
+        has_unique_returned_claim_at_path: true,
+        returned_single_root_claim: 9,
+        ..
+    };
+    bufs.prov_mod.returns[1] = bufs.prov_mod.returns[0];
+    mutable tokens: [|token|::LiveToken; 1];
+    mutable sites: [|linear|::TokenSiteMeta; 1];
+    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_OK);
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_OK);
+    require_true(bufs.admitted_a.installation.provider_count == 1 && bufs.admitted_a.installation.region_arg_count == 2);
+    bufs.prov_mod.returns[1].returned_single_root_claim = 10;
+    require_true(install_fixture(@bufs.prov_mod, @selected[..], @mutable bufs.admitted_a).error == |prov|::PROV_ERR_CONSERVATION);
+    require_true(bufs.admitted_a.installation.provider_count == 0 && bufs.admitted_a.installation.region_arg_count == 0);
+    require_true(install_component(bufs, selected[0], @tokens[..], @sites[..]) == |comp|::COMP_ERR_PROVIDER_ADMISSION);
 }

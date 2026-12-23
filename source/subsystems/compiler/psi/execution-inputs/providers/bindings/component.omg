@@ -1,3 +1,7 @@
+use {psi_interfaces_provider_contracts}/providers.omg as contracts;
+use {psi_semantics_logical_providers}/conservation.omg as cons;
+use {psi_semantics_content_forwarding_and_shape}/content_forwarding.omg as fw;
+
 // A component binds one receiving boundary to one admitted installation.
 // Membership maps and region arguments live in caller-owned storage.
 use providers.omg as prov;
@@ -113,10 +117,17 @@ public machine admit_component_provider(
     provider_boundary_count: u64,
     provider_machines: @[|prov|::MachineDecl],
     provider_machine_count: u64,
-    provider_candidates: @[|prov|::ProviderCandidateConformance],
+    provider_candidates: @[|contracts|::ProviderCandidateConformance],
     provider_candidate_count: u64,
     provider_region_args: @[u32],
     provider_region_arg_count: u64,
+    parameters: @[|cons|::ParamSlot],
+    positions: @[|contracts|::ProviderParameterRefinement],
+    laws: @[|fw|::ContentLaw],
+    claims: @[|fw|::EntryClaimRow],
+    operations: @[|fw|::ForwardingOp],
+    returns: @[|fw|::ForwardingBlockTerm],
+    mappings: @mutable [|cons|::FormalMapping],
     selected: |prov|::ProviderInstallationSelection,
     out_providers: @mutable [|prov|::AdmittedProviderSelection],
     out_region_args: @mutable [u32]
@@ -177,8 +188,14 @@ public machine admit_component_provider(
                                 provider_candidate_count,
                                 provider_region_args,
                                 provider_region_arg_count,
+                                parameters,
+                                positions,
+                                laws,
+                                claims,
+                                operations,
+                                returns,
+                                mappings,
                                 @one[..],
-                                1u64,
                                 out_providers,
                                 out_region_args,
                                 @mutable installation

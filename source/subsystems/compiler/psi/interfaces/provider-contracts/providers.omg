@@ -68,7 +68,7 @@ public data ProviderCandidateConformance [copy] {
     receiving_region_args_start: u64;
     receiving_region_args_len: u64;
     provider_identity: u32;
-    provider_declaration: u64;
+    provider_declaration: u32;
     candidate_identity: u32;
     source_candidate_identity: u32;
     has_source_candidate_package: bool8;

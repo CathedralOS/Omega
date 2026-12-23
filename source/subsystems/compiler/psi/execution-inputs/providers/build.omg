@@ -8,5 +8,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/storage/synchronization/linear" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/storage/synchronization/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../interfaces/provider-contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../semantics/supply/logical-providers" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../semantics/structural/content_transformations/forwarding-and-shape" })
+    );
     _ = builder.tests.group::<|ptest|::ProviderSelectionsTests::run, |ptest|::with_provider_selections_bufs>();
 }
