@@ -70,7 +70,10 @@ terminating callback (one omitting `terminates?`) discharges the dependency and
 yields a terminating application; instantiating it with a `terminates?`
 callback is allowed and stays `terminates?`. A callback requirement omitting
 `terminates?` unconditionally demands a terminating selection, and a binder
-premise never proves descent around a cycle through that binder.
+premise never proves descent around a cycle through that binder. A generic
+bodyless boundary declaration may opt into the same rule explicitly with
+`terminates? from Binder` under
+[boundary static-callback delegation](effects.md#boundary-static-callback-delegation).
 
 An acyclic checked body — private or exported — satisfies termination
 automatically as long as every callee it calls terminates (or the caller
