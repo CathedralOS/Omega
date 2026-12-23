@@ -38,11 +38,6 @@ pub(crate) const PREC_SHIFT: u8 = 8;
 pub(crate) const PREC_ADDITIVE: u8 = 9;
 pub(crate) const PREC_MULTIPLICATIVE: u8 = 10;
 
-// Legacy arithmetic constants for `lookup_arithmetic_operator` (used by `postfix.rs`).
-const SHIFT_PRECEDENCE: u8 = 3;
-const ADDITIVE_PRECEDENCE: u8 = 4;
-const MULTIPLICATIVE_PRECEDENCE: u8 = 5;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum InfixTag {
@@ -391,82 +386,13 @@ const fn build_infix_table() -> [InfixEntry; 256] {
 
 pub(crate) const INFIX_TABLE: [InfixEntry; 256] = build_infix_table();
 
-/// O(1) lookup for arithmetic chain operators over unary operands, returning
-/// `(operator, precedence, policy)` in a single dispatch.
+/// Returns whether `punctuation` begins an arithmetic or bitwise infix chain
+/// (`|`, `^`, `&`, `<<`, `+`, `-`, `*`, `/`, `%`, with optional arithmetic
+/// policy suffix), reading directly from [`INFIX_TABLE`].
 #[inline]
-pub(crate) const fn lookup_arithmetic_operator(
-    punctuation: PunctuationKind,
-) -> Option<(BinaryOperator, u8, ArithmeticDomain)> {
-    use ArithmeticDomain::{Exact, Saturating, Trapping, Wrapping};
-    use BinaryOperator::{
-        Add, BitwiseAnd, BitwiseOr, BitwiseXor, Divide, Modulo, Multiply, ShiftLeft, Subtract,
-    };
-
-    Some(match punctuation {
-        PunctuationKind::Pipe => (BitwiseOr, 0, Exact),
-        PunctuationKind::Caret => (BitwiseXor, 1, Exact),
-        PunctuationKind::Ampersand => (BitwiseAnd, 2, Exact),
-        PunctuationKind::LessLess => (ShiftLeft, SHIFT_PRECEDENCE, Exact),
-        PunctuationKind::LessLessWrapping => (ShiftLeft, SHIFT_PRECEDENCE, Wrapping),
-        PunctuationKind::LessLessSaturating => (ShiftLeft, SHIFT_PRECEDENCE, Saturating),
-        PunctuationKind::LessLessTrapping => (ShiftLeft, SHIFT_PRECEDENCE, Trapping),
-        PunctuationKind::Plus => (Add, ADDITIVE_PRECEDENCE, Exact),
-        PunctuationKind::PlusWrapping => (Add, ADDITIVE_PRECEDENCE, Wrapping),
-        PunctuationKind::PlusSaturating => (Add, ADDITIVE_PRECEDENCE, Saturating),
-        PunctuationKind::PlusTrapping => (Add, ADDITIVE_PRECEDENCE, Trapping),
-        PunctuationKind::Minus => (Subtract, ADDITIVE_PRECEDENCE, Exact),
-        PunctuationKind::MinusWrapping => (Subtract, ADDITIVE_PRECEDENCE, Wrapping),
-        PunctuationKind::MinusSaturating => (Subtract, ADDITIVE_PRECEDENCE, Saturating),
-        PunctuationKind::MinusTrapping => (Subtract, ADDITIVE_PRECEDENCE, Trapping),
-        PunctuationKind::Asterisk => (Multiply, MULTIPLICATIVE_PRECEDENCE, Exact),
-        PunctuationKind::AsteriskWrapping => (Multiply, MULTIPLICATIVE_PRECEDENCE, Wrapping),
-        PunctuationKind::AsteriskSaturating => (Multiply, MULTIPLICATIVE_PRECEDENCE, Saturating),
-        PunctuationKind::AsteriskTrapping => (Multiply, MULTIPLICATIVE_PRECEDENCE, Trapping),
-        PunctuationKind::Slash => (Divide, MULTIPLICATIVE_PRECEDENCE, Exact),
-        PunctuationKind::SlashWrapping => (Divide, MULTIPLICATIVE_PRECEDENCE, Wrapping),
-        PunctuationKind::SlashSaturating => (Divide, MULTIPLICATIVE_PRECEDENCE, Saturating),
-        PunctuationKind::SlashTrapping => (Divide, MULTIPLICATIVE_PRECEDENCE, Trapping),
-        PunctuationKind::Percent => (Modulo, MULTIPLICATIVE_PRECEDENCE, Exact),
-        PunctuationKind::PercentWrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Wrapping),
-        PunctuationKind::PercentSaturating => (Modulo, MULTIPLICATIVE_PRECEDENCE, Saturating),
-        PunctuationKind::PercentTrapping => (Modulo, MULTIPLICATIVE_PRECEDENCE, Trapping),
-        PunctuationKind::PlusEqual
-        | PunctuationKind::Arrow
-        | PunctuationKind::MinusEqual
-        | PunctuationKind::AsteriskEqual
-        | PunctuationKind::SlashEqual
-        | PunctuationKind::PercentEqual
-        | PunctuationKind::LessEqual
-        | PunctuationKind::Less
-        | PunctuationKind::ColonColon
-        | PunctuationKind::Colon
-        | PunctuationKind::DotDotEqual
-        | PunctuationKind::DotDot
-        | PunctuationKind::Dot
-        | PunctuationKind::EqualEqual
-        | PunctuationKind::Equal
-        | PunctuationKind::ExclamationEqual
-        | PunctuationKind::Exclamation
-        | PunctuationKind::GreaterEqual
-        | PunctuationKind::Greater
-        | PunctuationKind::Backslash
-        | PunctuationKind::Dollar
-        | PunctuationKind::At
-        | PunctuationKind::AndAnd
-        | PunctuationKind::PipePipe
-        | PunctuationKind::Apostrophe
-        | PunctuationKind::Comma
-        | PunctuationKind::Hash
-        | PunctuationKind::LeftBrace
-        | PunctuationKind::LeftBracket
-        | PunctuationKind::LeftParen
-        | PunctuationKind::RightBrace
-        | PunctuationKind::RightBracket
-        | PunctuationKind::RightParen
-        | PunctuationKind::Semicolon
-        | PunctuationKind::Question
-        | PunctuationKind::Tilde => return None,
-    })
+pub(crate) const fn is_arithmetic_infix_punctuation(punctuation: PunctuationKind) -> bool {
+    let entry = INFIX_TABLE[CompactTokenKind::encode_punctuation(punctuation) as usize];
+    matches!(entry.tag, InfixTag::Regular) && entry.precedence >= PREC_ARITH_MIN
 }
 
 /// Raw kinds include whitespace and comments, so only adjacent tokens
