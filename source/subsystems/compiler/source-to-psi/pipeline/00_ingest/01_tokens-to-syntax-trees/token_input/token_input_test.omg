@@ -201,6 +201,17 @@ public machine test_static_argument_end_respects_groups_and_cursor_bounds(
     };
     input.end = 12;
     require_true(|ti|::after_static_argument_list(@bufs.stream, input) in |ti|::StaticArgumentEnd::Unclosed);
+    // Body-boundary mode must stop at '{' rather than treating '{' as an operand group.
+    // Fixture: "< { } >" — OperandGroup closes on ">"; BodyBoundary stops at "{".
+    |cm|::stream_init(@mutable bufs.stream, 7u32);
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, less, 0u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_LEFT_BRACE, 1u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, |ti|::PUNCT_RIGHT_BRACE, 2u32));
+    require_true(|cm|::stream_push_raw(@mutable bufs.stream, greater, 3u32));
+    |cm|::stream_finish(@mutable bufs.stream);
+    let brace_input: |ti|::ParserCursor = |ti|::cursor_new(@bufs.stream, 7u32);
+    require_true(|ti|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, true) in |ti|::StaticArgumentEnd::Closed);
+    require_true(|ti|::after_static_argument_list_with_brace_mode(@bufs.stream, brace_input, false) in |ti|::StaticArgumentEnd::Unclosed);
 }
 
 public machine test_leading_group_ignores_nested_and_following_commas(
