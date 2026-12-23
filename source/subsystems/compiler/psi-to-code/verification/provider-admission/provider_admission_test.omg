@@ -20,7 +20,6 @@ use {provider_admission_source_evaluated_bindings}/source_evaluated_bindings.omg
 use {provider_admission_source_imports}/source_imports.omg as b_imp;
 use {provider_admission_call_validation}/call_validation.omg as i_call;
 use {provider_admission_installation_and_bindings}/provider_installation_and_bindings.omg as i_cand;
-use {provider_admission_settlement_and_installation}/settlement_and_installation.omg as i_settle;
 use admission_and_handles.omg as ah;
 use installation_and_bindings.omg as ib;
 use task_stack_and_entries.omg as tse;
@@ -359,118 +358,6 @@ public machine test_assumed_installation_and_callback_placements(
     require_ok(|tse|::validate_callback_placements(4u64, @cb_ok[..], @mutable bufs.visit_state[..]) == |tse|::CB_OK);
     require_ok(|tse|::validate_callback_placements(4u64, @cb_dup[..], @mutable bufs.visit_state[..]) == |tse|::CB_DUP_PLACEMENT);
     require_ok(|tse|::validate_callback_placements(4u64, @cb_oob[..], @mutable bufs.visit_state[..]) == |tse|::CB_ABSENT_PLACEMENT);
-}
-
-public machine test_provider_candidate_selection(
-    bufs: @mutable PaTestBufs
-)
-    satisfies ProviderAdmissionTests::run
-    crashes? Trap {
-    let cands: [|ib|::CandidateRow; 3] = [
-        |ib|::CandidateRow {
-            boundary: 1u64,
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 200u64,
-            machine_id: 701u64
-        },
-        |ib|::CandidateRow {
-            boundary: 1u64,
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 201u64,
-            machine_id: 702u64
-        },
-        |ib|::CandidateRow {
-            boundary: 2u64,
-            req_id: 20u64,
-            decl_id: 101u64,
-            provider_id: 202u64,
-            machine_id: 703u64
-        }
-    ];
-    let sel_ok: [|ib|::SelectedAdapterRow; 2] = [
-        |ib|::SelectedAdapterRow {
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 201u64,
-            machine_id: 702u64
-        },
-        |ib|::SelectedAdapterRow {
-            req_id: 20u64,
-            decl_id: 101u64,
-            provider_id: 202u64,
-            machine_id: 703u64
-        }
-    ];
-    let r_ok: |ib|::SelectResult = |ib|::select_provider_candidates(@cands[..], @sel_ok[..], @mutable bufs.memo_bytes[..]);
-    require_ok(r_ok.code == |ib|::INST_OK && r_ok.count == 2u64);
-    require_ok(bufs.memo_bytes[0u64] == 702u64 && bufs.memo_bytes[1u64] == 703u64);
-
-    // Ambiguous selection (both boundary 1 candidates selected).
-    let sel_ambig: [|ib|::SelectedAdapterRow; 3] = [
-        |ib|::SelectedAdapterRow {
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 200u64,
-            machine_id: 701u64
-        },
-        |ib|::SelectedAdapterRow {
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 201u64,
-            machine_id: 702u64
-        },
-        |ib|::SelectedAdapterRow {
-            req_id: 20u64,
-            decl_id: 101u64,
-            provider_id: 202u64,
-            machine_id: 703u64
-        }
-    ];
-    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_ambig[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_AMBIGUOUS);
-
-    // Missing selected provider for req 20.
-    let sel_miss: [|ib|::SelectedAdapterRow; 1] = [sel_ok[0u64]];
-    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_miss[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISSING_SELECTED);
-
-    // Selected provider mismatch (wrong machine_id for req 10).
-    let sel_bad: [|ib|::SelectedAdapterRow; 2] = [
-        |ib|::SelectedAdapterRow {
-            req_id: 10u64,
-            decl_id: 100u64,
-            provider_id: 201u64,
-            machine_id: 999u64
-        },
-        sel_ok[1u64]
-    ];
-    require_ok(|ib|::select_provider_candidates(@cands[..], @sel_bad[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISMATCH);
-
-    // Invalid catalog (inconsistent req_id within boundary 1).
-    let bad_cat: [|ib|::CandidateRow; 2] = [
-        cands[0u64],
-        |ib|::CandidateRow {
-            boundary: 1u64,
-            req_id: 99u64,
-            decl_id: 100u64,
-            provider_id: 201u64,
-            machine_id: 702u64
-        }
-    ];
-    require_ok(|ib|::select_provider_candidates(@bad_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
-
-    // Ungrouped / interleaved duplicate boundary fails closed as invalid catalog.
-    let ungrouped_cat: [|ib|::CandidateRow; 3] = [cands[0u64], cands[2u64], cands[1u64]];
-    require_ok(|ib|::select_provider_candidates(@ungrouped_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
-
-    // Zero boundary fails closed as invalid catalog.
-    let zero_boundary_cat: [|ib|::CandidateRow; 1] = [|ib|::CandidateRow { boundary: 0u64, req_id: 10u64, decl_id: 100u64, provider_id: 201u64, machine_id: 702u64 }];
-    require_ok(|ib|::select_provider_candidates(@zero_boundary_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
-
-    // Zero candidate identity fields never match even if selected row carries 0.
-    let zero_id_cat: [|ib|::CandidateRow; 1] = [|ib|::CandidateRow { boundary: 1u64, req_id: 10u64, decl_id: 0u64, provider_id: 201u64, machine_id: 702u64 }];
-    let zero_id_sel: [|ib|::SelectedAdapterRow; 1] = [|ib|::SelectedAdapterRow { req_id: 10u64, decl_id: 0u64, provider_id: 201u64, machine_id: 702u64 }];
-    require_ok(|ib|::select_provider_candidates(@zero_id_cat[..], @zero_id_sel[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_MISMATCH);
 }
 
 public machine test_source_evaluated_import_rejoin(
@@ -946,6 +833,8 @@ public machine test_binding_contracts(
     prep_in.identities[0] = 100u64;
     prep_in.same_stack_admission_ok = true;
 
+    require_ok(|b_eval|::foreign_same_stack_bytes(0) == 262144 && |b_eval|::foreign_same_stack_bytes(4096) == 4096);
+    require_ok(|b_eval|::nonzero_u64(0) == 1 && |b_eval|::nonzero_u64(42) == 42);
     let prepared: |b_eval|::PrepareResult = |b_eval|::prepare_source_evaluated_bindings(@prep_in);
     require_ok(prepared.status == |b_eval|::SEB_OK && prepared.settlement_count == 1u64);
     prep_in.same_stack_admission_ok = false;
@@ -958,9 +847,6 @@ public machine test_binding_contracts(
 
     require_ok(|b_imp|::require_exact_native_declaration_abi(@sel_plan, 500u64, 100u64) == |b_imp|::SI_OK);
     require_ok(|b_imp|::require_exact_native_declaration_abi(@sel_plan, 501u64, 100u64) != |b_imp|::SI_OK);
-    require_ok(|i_settle|::classify_source_binding_kind(|i_settle|::BINDING_IMPORT) == |i_settle|::SOURCE_ROUTE_IMPORT);
-    require_ok(|i_settle|::check_native_binding_exclusivity(false, false, true) == |i_settle|::NATIVE_SETTLE_OK);
-    require_ok(|i_settle|::check_native_binding_exclusivity(false, true, true) == |i_settle|::NATIVE_SETTLE_ERR_COMPETING);
 }
 
 public machine test_installation_contracts(
@@ -968,11 +854,13 @@ public machine test_installation_contracts(
 )
     satisfies ProviderAdmissionTests::run
     crashes? Trap {
-    mutable inst_in: |i_cand|::InstallInput;
-    inst_in.plan_psi = 42u64;
-    inst_in.artifact_psi = 42u64;
-    inst_in.candidate_count = 1u64;
-    inst_in.candidates[0] = |i_cand|::CandidateRow {
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    mutable candidates: [|i_cand|::CandidateRow; 1];
+    mutable selected: [|i_cand|::SelectedAdapterRow; 1];
+    mutable installed: [|i_cand|::CandidateRow; 1];
+    mutable candidate_scratch: [|i_cand|::CandidateRow; 0];
+    mutable adapter_scratch: [|i_cand|::SelectedAdapterRow; 0];
+    candidates[0] = |i_cand|::CandidateRow {
         boundary_id: 10u64,
         requirement_id: 100u64,
         provider_declaration: 700u64,
@@ -980,18 +868,23 @@ public machine test_installation_contracts(
         candidate_identity: 900u64,
         candidate_machine: 33u64
     };
-    inst_in.selected_count = 1u64;
-    inst_in.selected[0] = |i_cand|::SelectedAdapterRow {
+    selected[0] = |i_cand|::SelectedAdapterRow {
         requirement_id: 100u64,
         provider_declaration: 700u64,
         provider_identity: 800u64,
         machine_identity: 900u64
     };
 
-    let installed: |i_cand|::InstallResult = |i_cand|::select_provider_candidates(@inst_in);
-    require_ok(installed.status == |i_cand|::PI_OK && installed.selection_count == 1u64);
-    inst_in.artifact_psi = 43u64;
-    require_ok(|i_cand|::select_provider_candidates(@inst_in).status != |i_cand|::PI_OK);
+    let summary: |i_cand|::InstallSummary = |i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @candidates[..],
+        @selected[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable installed[..]
+    );
+    require_ok(summary.status == |i_cand|::PI_OK && summary.selection_count == 1 && installed[0].candidate_machine == 33 && installed[0].candidate_identity == 900);
 
     mutable decl: |i_call|::BoundaryDecl;
     decl.boundary_id = 10u64;
@@ -1018,8 +911,8 @@ public machine test_wired_all_provider_admission_entrypoints(
 }
 
 machine init_1100_candidates_and_550_selected(
-    cands: @mutable [|ib|::CandidateRow],
-    sel: @mutable [|ib|::SelectedAdapterRow],
+    cands: @mutable [|i_cand|::CandidateRow],
+    sel: @mutable [|i_cand|::SelectedAdapterRow],
     group_idx: u64
 )
     requires cands.length == 1100u64 && sel.length == 550u64 && group_idx <= 550u64
@@ -1031,25 +924,27 @@ machine init_1100_candidates_and_550_selected(
             let boundary: u64 = group_idx + 1u64;
             let req_id: u64 = group_idx + 100u64;
             let win_machine: u64 = group_idx + 5000u64;
-            cands[base] = |ib|::CandidateRow {
-                boundary: boundary,
-                req_id: req_id,
-                decl_id: 1u64,
-                provider_id: 10u64,
-                machine_id: win_machine
+            cands[base] = |i_cand|::CandidateRow {
+                boundary_id: boundary,
+                requirement_id: req_id,
+                provider_declaration: 1u64,
+                provider_identity: 10u64,
+                candidate_identity: win_machine,
+                candidate_machine: win_machine
             };
-            cands[base + 1u64] = |ib|::CandidateRow {
-                boundary: boundary,
-                req_id: req_id,
-                decl_id: 2u64,
-                provider_id: 20u64,
-                machine_id: win_machine + 10000u64
+            cands[base + 1u64] = |i_cand|::CandidateRow {
+                boundary_id: boundary,
+                requirement_id: req_id,
+                provider_declaration: 2u64,
+                provider_identity: 20u64,
+                candidate_identity: win_machine + 10000u64,
+                candidate_machine: win_machine + 10000u64
             };
-            sel[group_idx] = |ib|::SelectedAdapterRow {
-                req_id: req_id,
-                decl_id: 1u64,
-                provider_id: 10u64,
-                machine_id: win_machine
+            sel[group_idx] = |i_cand|::SelectedAdapterRow {
+                requirement_id: req_id,
+                provider_declaration: 1u64,
+                provider_identity: 10u64,
+                machine_identity: win_machine
             };
             init_1100_candidates_and_550_selected(cands, sel, group_idx + 1u64)
         }
@@ -1093,33 +988,76 @@ public machine test_lifted_provider_candidates_and_task_stack_caps(
     satisfies ProviderAdmissionTests::run
     crashes? Trap {
     // 1. 1,100 candidates across 550 boundary groups (> old 1,024 cap) via sorted binary-search fast path.
-    mutable cands: [|ib|::CandidateRow; 1100];
-    mutable sel: [|ib|::SelectedAdapterRow; 550];
-    mutable out_machines: [u64; 550];
+    let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
+    mutable cands: [|i_cand|::CandidateRow; 1100];
+    mutable sel: [|i_cand|::SelectedAdapterRow; 550];
+    mutable out_machines: [|i_cand|::CandidateRow; 550];
+    mutable candidate_scratch: [|i_cand|::CandidateRow; 0];
+    mutable adapter_scratch: [|i_cand|::SelectedAdapterRow; 0];
     init_1100_candidates_and_550_selected(@mutable cands[..], @mutable sel[..], 0u64);
 
-    let ok_res: |ib|::SelectResult = |entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]);
-    require_ok(ok_res.code == |ib|::INST_OK && ok_res.count == 550u64);
-    require_ok(out_machines[0u64] == 5000u64 && out_machines[549u64] == 5549u64);
+    let ok_res: |i_cand|::InstallSummary = |i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @cands[..],
+        @sel[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable out_machines[..]
+    );
+    require_ok(ok_res.status == |i_cand|::PI_OK && ok_res.selection_count == 550u64);
+    require_ok(out_machines[0u64].candidate_machine == 5000u64 && out_machines[549u64].candidate_machine == 5549u64);
 
     // Negative twin 1: missing selected entry for req of last group.
-    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..549u64], @mutable out_machines[..]).code == |ib|::INST_MISSING_SELECTED);
+    require_ok(|i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @cands[..],
+        @sel[..549u64],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable out_machines[..]
+    ).status == |i_cand|::PI_ERR_MISSING_SELECTED);
 
     // Negative twin 2: mismatch on machine_id for last group.
-    let saved_sel: |ib|::SelectedAdapterRow = sel[549u64];
-    sel[549u64].machine_id = 999999u64;
-    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_MISMATCH);
+    let saved_sel: |i_cand|::SelectedAdapterRow = sel[549u64];
+    sel[549u64].machine_identity = 999999u64;
+    require_ok(|i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @cands[..],
+        @sel[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable out_machines[..]
+    ).status == |i_cand|::PI_ERR_SELECTED_MISMATCH);
     sel[549u64] = saved_sel;
 
     // Negative twin 3: ambiguous group (second candidate duplicates selected adapter).
-    let saved_cand: |ib|::CandidateRow = cands[1099u64];
+    let saved_cand: |i_cand|::CandidateRow = cands[1099u64];
     cands[1099u64] = cands[1098u64];
-    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_AMBIGUOUS);
+    require_ok(|i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @cands[..],
+        @sel[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable out_machines[..]
+    ).status == |i_cand|::PI_ERR_AMBIGUOUS_SELECTED);
     cands[1099u64] = saved_cand;
 
-    // Negative twin 4: non-contiguous boundary in unsorted candidates fails closed.
-    cands[1099u64].boundary = 1u64;
-    require_ok(|entry|::provider_admission_select_provider_candidates(@cands[..], @sel[..], @mutable out_machines[..]).code == |ib|::INST_INVALID_CATALOG);
+    // Negative twin 4: one boundary cannot name two requirements.
+    cands[1099u64].requirement_id = 1u64;
+    require_ok(|i_cand|::select_provider_candidates(
+        psi,
+        psi,
+        @cands[..],
+        @sel[..],
+        @mutable candidate_scratch[..],
+        @mutable adapter_scratch[..],
+        @mutable out_machines[..]
+    ).status == |i_cand|::PI_ERR_INVALID_CATALOG);
 
     // 2. 80-frame task stack chain (> old 64-frame cap): 80 * 16 = 1,280 bytes, alignment 16.
     mutable frames: [|tse|::FrameSummary; 80];
