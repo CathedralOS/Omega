@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/c_layout.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -318,7 +319,50 @@ public machine unload(
     _ = Loader::unload(handle);
 }
 
-boundary trait ResourceText {
+// Resolve the Xlib/XCB bridge only for a settings read. XCB cookies
+// contain just the unsigned request sequence on both Linux LP64 ABIs.
+data PropertyCalls {
+    xcb_connection: Symbol in Entry::Loaded;
+    selection_owner: Symbol in Entry::Loaded;
+    get_property: Symbol in Entry::Loaded;
+    property_reply: Symbol in Entry::Loaded;
+}
+
+machine load_bridge(
+) -> u64 {
+    let name: [u8; 16] = "libX11-xcb.so.1\0";
+    Loader::load(@name[0], 2)
+}
+
+machine property_calls(
+    library: u64,
+    bridge: u64
+) -> PropertyCalls {
+    let xcb_connection: [u8; 18] = "XGetXCBConnection\0";
+    let selection_owner: [u8; 19] = "XGetSelectionOwner\0";
+    let get_property: [u8; 17] = "xcb_get_property\0";
+    let property_reply: [u8; 23] = "xcb_get_property_reply\0";
+    PropertyCalls {
+        xcb_connection: Loader::lookup(bridge, @xcb_connection[0]),
+        selection_owner: Loader::lookup(library, @selection_owner[0]),
+        get_property: Loader::lookup(library, @get_property[0]),
+        property_reply: Loader::lookup(library, @property_reply[0])
+    }
+}
+
+machine available(
+    functions: @PropertyCalls
+) -> bool8 {
+    functions.xcb_connection.target != (0 as address) && functions.selection_owner.target != (0 as address) && functions.get_property.target != (0 as address)
+        && functions.property_reply.target != (0 as address)
+}
+
+boundary trait ResourceMemory {
+    machine release(
+        allocation: u64
+    )
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine length(
         source: u64,
         limit: u64
@@ -331,6 +375,86 @@ boundary trait ResourceText {
         count: u64
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+}
+
+// A settings manager can disappear between XGetSelectionOwner and
+// GetProperty. A checked XCB request reports that error to this caller
+// without installing a process-wide Xlib handler or grabbing the server.
+public machine read_settings(
+    display: u64,
+    library: u64,
+    selection: u64,
+    property: u64,
+    output: @mutable [u8]
+) -> u64 {
+    transition {
+        display == 0 || library == 0 || selection == 0 || property == 0 || property > 4294967295 || output.length < 12 -> 0,
+        _ -> {
+            let bridge: u64 = load_bridge();
+            transition bridge != 0 {
+                true -> {
+                    let functions: PropertyCalls = property_calls(library, bridge);
+                    let size: u64 = match available(@functions) {
+                        true -> query(display, selection, property as u32, output, @functions),
+                        false -> 0
+                    };
+                    unload(bridge);
+                    size
+                },
+                false -> 0
+            }
+        }
+    }
+
+    machine query(
+        display: u64,
+        selection: u64,
+        property: u32,
+        output: @mutable [u8],
+        functions: @PropertyCalls
+    ) -> u64 {
+        let owner: u64 = Calls::selection_owner(display, selection, functions);
+        let connection: u64 = Calls::xcb_connection(display, functions);
+        let units: u64 = output.length / 4;
+        transition connection != 0 && owner != 0 && owner <= 4294967295 && units > 0 && units <= 4294967295 {
+            true -> {
+                let sequence: u32 = Calls::get_property(connection, 0, owner as u32, property, property, 0, units as u32, functions);
+                let reply: u64 = Calls::property_reply(connection, sequence, 0, functions);
+                transition reply != 0 {
+                    true -> {
+                        let size: u64 = copy_reply(reply, property, output);
+                        ResourceMemory::release(reply);
+                        size
+                    },
+                    false -> 0
+                }
+            },
+            false -> 0
+        }
+    }
+
+    machine copy_reply(
+        reply: u64,
+        property: u32,
+        output: @mutable [u8]
+    ) -> u64 {
+        // XCB returns the 32-byte reply header in client byte order.
+        // XSETTINGS itself has a separate byte-order field.
+        mutable header: [u8; 32];
+        _ = ResourceMemory::copy(@mutable header[0], reply, 32);
+        let units: u64 = |bytes|::load_u32_le(@header[..], 4) as u64;
+        let kind: u32 = |bytes|::load_u32_le(@header[..], 8);
+        let remaining: u32 = |bytes|::load_u32_le(@header[..], 12);
+        let size: u64 = |bytes|::load_u32_le(@header[..], 16) as u64;
+        transition header[0] == 1 && header[1] == 8 && kind == property && remaining == 0 && size >= 12 && size <= output.length && size == units * 4
+                && reply <= 18446744073709551583 {
+            true -> {
+                _ = ResourceMemory::copy(@mutable output[0], reply + 32, size);
+                size
+            },
+            false -> 0
+        }
+    }
 }
 
 // The display owns XGetDefault's string. Copy only complete values while
@@ -349,10 +473,10 @@ public machine read_default(
             transition source != 0 {
                 false -> 0,
                 true -> {
-                    let length: u64 = ResourceText::length(source, output.length);
+                    let length: u64 = ResourceMemory::length(source, output.length);
                     transition length < output.length {
                         true -> {
-                            _ = ResourceText::copy(@mutable output[0], source, length + 1);
+                            _ = ResourceMemory::copy(@mutable output[0], source, length + 1);
                             length
                         },
                         false -> 0
@@ -488,6 +612,39 @@ public boundary trait Calls {
         symbols: @Symbols
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
+
+    machine xcb_connection(
+        display: u64,
+        functions: @PropertyCalls
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine selection_owner(
+        display: u64,
+        selection: u64,
+        functions: @PropertyCalls
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine get_property(
+        connection: u64,
+        remove: u8,
+        window: u32,
+        property: u32,
+        kind: u32,
+        offset: u32,
+        units: u32,
+        functions: @PropertyCalls
+    ) -> u32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine property_reply(
+        connection: u64,
+        sequence: u32,
+        error: u64,
+        functions: @PropertyCalls
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
 
     machine get_default(
         display: u64,
@@ -813,6 +970,39 @@ boundary trait X64Imports: |abi|::Calling<X64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
+    machine xcb_connection(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine selection_owner(
+        display: u64,
+        selection: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine get_property(
+        connection: u64,
+        remove: u8,
+        window: u32,
+        property: u32,
+        kind: u32,
+        offset: u32,
+        units: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine property_reply(
+        connection: u64,
+        sequence: u32,
+        error: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine get_default(
         display: u64,
         program: @u8,
@@ -1123,6 +1313,43 @@ X64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         X64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine xcb_connection(
+        display: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        X64Imports::xcb_connection(display, @functions.xcb_connection)
+    }
+
+    machine selection_owner(
+        display: u64,
+        selection: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        X64Imports::selection_owner(display, selection, @functions.selection_owner)
+    }
+
+    machine get_property(
+        connection: u64,
+        remove: u8,
+        window: u32,
+        property: u32,
+        kind: u32,
+        offset: u32,
+        units: u32,
+        functions: @PropertyCalls
+    ) -> u32 {
+        X64Imports::get_property(connection, remove, window, property, kind, offset, units, @functions.get_property)
+    }
+
+    machine property_reply(
+        connection: u64,
+        sequence: u32,
+        error: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        X64Imports::property_reply(connection, sequence, error, @functions.property_reply)
     }
 
     machine get_default(
@@ -1469,6 +1696,39 @@ boundary trait Arm64Imports: |abi|::Calling<Arm64Calling> {
     ) -> i32
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 
+    machine xcb_connection(
+        display: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine selection_owner(
+        display: u64,
+        selection: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine get_property(
+        connection: u64,
+        remove: u8,
+        window: u32,
+        property: u32,
+        kind: u32,
+        offset: u32,
+        units: u32,
+        table: @Symbol in Entry::Loaded
+    ) -> u32
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
+    machine property_reply(
+        connection: u64,
+        sequence: u32,
+        error: u64,
+        table: @Symbol in Entry::Loaded
+    ) -> u64
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement;
+
     machine get_default(
         display: u64,
         program: @u8,
@@ -1779,6 +2039,43 @@ Arm64Calls satisfies Calls {
         symbols: @Symbols
     ) -> i32 {
         Arm64Imports::select_input(display, window, mask, @symbols.select_input)
+    }
+
+    machine xcb_connection(
+        display: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        Arm64Imports::xcb_connection(display, @functions.xcb_connection)
+    }
+
+    machine selection_owner(
+        display: u64,
+        selection: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        Arm64Imports::selection_owner(display, selection, @functions.selection_owner)
+    }
+
+    machine get_property(
+        connection: u64,
+        remove: u8,
+        window: u32,
+        property: u32,
+        kind: u32,
+        offset: u32,
+        units: u32,
+        functions: @PropertyCalls
+    ) -> u32 {
+        Arm64Imports::get_property(connection, remove, window, property, kind, offset, units, @functions.get_property)
+    }
+
+    machine property_reply(
+        connection: u64,
+        sequence: u32,
+        error: u64,
+        functions: @PropertyCalls
+    ) -> u64 {
+        Arm64Imports::property_reply(connection, sequence, error, @functions.property_reply)
     }
 
     machine get_default(

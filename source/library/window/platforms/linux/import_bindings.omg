@@ -5,7 +5,21 @@ use platforms/linux/imports.omg;
 machine configure<'selection>(
     builder: @mutable BuildPlan
 ) {
-    Build::bind_native::<|imports|::ResourceText::length>(
+    Build::bind_native::<|imports|::ResourceMemory::release>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "free", version: "GLIBC_2.2.5" }
+        }
+    );
+    Build::bind_native::<|imports|::ResourceMemory::release>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "free", version: "GLIBC_2.17" }
+        }
+    );
+    Build::bind_native::<|imports|::ResourceMemory::length>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
@@ -16,7 +30,7 @@ machine configure<'selection>(
             }
         }
     );
-    Build::bind_native::<|imports|::ResourceText::length>(
+    Build::bind_native::<|imports|::ResourceMemory::length>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -27,14 +41,14 @@ machine configure<'selection>(
             }
         }
     );
-    Build::bind_native::<|imports|::ResourceText::copy>(
+    Build::bind_native::<|imports|::ResourceMemory::copy>(
         builder,
         linux_x86_64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "memcpy", version: "GLIBC_2.14" }
         }
     );
-    Build::bind_native::<|imports|::ResourceText::copy>(
+    Build::bind_native::<|imports|::ResourceMemory::copy>(
         builder,
         linux_arm64,
         |native|::ForeignBinding::DllImport {
@@ -92,6 +106,26 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::X64Imports::select_input>(builder, linux_x86_64, x64_select_input);
+    let x64_xcb_connection: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::xcb_connection::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::xcb_connection>(builder, linux_x86_64, x64_xcb_connection);
+    let x64_selection_owner: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::selection_owner::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::selection_owner>(builder, linux_x86_64, x64_selection_owner);
+    let x64_get_property: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::get_property::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::get_property>(builder, linux_x86_64, x64_get_property);
+    let x64_property_reply: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::property_reply::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::property_reply>(builder, linux_x86_64, x64_property_reply);
     let x64_get_default: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::X64Imports::get_default::table),
         field: |reflect|::field(|imports|::Entry::target)
@@ -248,6 +282,26 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::select_input>(builder, linux_arm64, arm64_select_input);
+    let arm64_xcb_connection: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::xcb_connection::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::xcb_connection>(builder, linux_arm64, arm64_xcb_connection);
+    let arm64_selection_owner: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::selection_owner::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::selection_owner>(builder, linux_arm64, arm64_selection_owner);
+    let arm64_get_property: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::get_property::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::get_property>(builder, linux_arm64, arm64_get_property);
+    let arm64_property_reply: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::property_reply::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::property_reply>(builder, linux_arm64, arm64_property_reply);
     let arm64_get_default: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::Arm64Imports::get_default::table),
         field: |reflect|::field(|imports|::Entry::target)

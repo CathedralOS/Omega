@@ -236,8 +236,12 @@ machine adjust_hidden(
     window: @mutable |api|::Window
 ) -> bool8 {
     mutable value: [u8; 64];
+    mutable settings: [u8; 65536];
+    let settings_length: u64 = |linux|::x11_settings(window, @mutable settings[..]);
     let length: u64 = |linux|::x11_default(window, "Xft\0", "dpi\0", @mutable value[..]);
     transition {
+        |linux|::x11_settings(window, @mutable settings[0..8]) != 0 || settings_length > settings.length -> false,
+        settings_length != 0 && (window.backend != 2 || settings_length < 12) -> false,
         |linux|::x11_default(window, "Xft", "dpi\0", @mutable value[..]) != 0 -> false,
         window.backend != 2 -> length == 0 && !|linux|::x11_resize_hidden(window, 160, 120, 100, 75),
         length >= value.length || value[length] != 0 -> false,
