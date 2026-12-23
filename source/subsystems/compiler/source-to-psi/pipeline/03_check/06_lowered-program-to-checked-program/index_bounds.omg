@@ -748,7 +748,7 @@ machine guarded_index_below_length(
             let access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
             let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, collection);
             let affine_index: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, index);
-            let first: |branch_bounds|::Operand = match affine_index.local != 0u32 {
+            let access_start: |branch_bounds|::Operand = match affine_index.local != 0u32 {
                 true -> affine_index,
                 false -> |branch_bounds|::Operand { local: count_local(program, facts, index), .. }
             };
@@ -756,10 +756,10 @@ machine guarded_index_below_length(
             // mathematical integers. Proofs about a single field or
             // unadjusted sum cannot establish a wider access.
             let index_op: |branch_bounds|::Operand = match width == 1 {
-                true -> first,
+                true -> access_start,
                 false -> |branch_bounds|::Operand {
-                        local: first.local,
-                        delta: first.delta +| ((width -| 1) as i128),
+                        local: access_start.local,
+                        delta: access_start.delta +| ((width -| 1) as i128),
                         ..
                     }
             };
