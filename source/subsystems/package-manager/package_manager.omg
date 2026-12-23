@@ -519,6 +519,8 @@ public machine pm_evaluate_upgrade_review_diff_with_scratch(
     baseline_source_bytes: @[u8],
     candidate_source_bytes: @[u8],
     aligned_pairs_scratch: @mutable [|compare_assembly|::AlignedPackagePair],
+    old_dep_order_scratch: @mutable [u32],
+    new_dep_order_scratch: @mutable [u32],
     replacement_records_scratch: @mutable [|compare_replacements|::SourceReplacementRecord],
     row_changes_scratch: @mutable [|compare_merge|::PolicyRowChangeRecord]
 ) -> |ucmp|::UpgradeReviewDiffSummary {
@@ -542,6 +544,8 @@ public machine pm_evaluate_upgrade_review_diff_with_scratch(
         baseline_source_bytes,
         candidate_source_bytes,
         aligned_pairs_scratch,
+        old_dep_order_scratch,
+        new_dep_order_scratch,
         replacement_records_scratch,
         row_changes_scratch
     )

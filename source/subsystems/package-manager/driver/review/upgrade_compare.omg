@@ -263,6 +263,8 @@ public machine evaluate_upgrade_review_diff_with_scratch(
     baseline_source_bytes: @[u8],
     candidate_source_bytes: @[u8],
     aligned_pairs_scratch: @mutable [|compare_assembly|::AlignedPackagePair],
+    old_dep_order_scratch: @mutable [u32],
+    new_dep_order_scratch: @mutable [u32],
     replacement_records_scratch: @mutable [|compare_replacements|::SourceReplacementRecord],
     row_changes_scratch: @mutable [|compare_merge|::PolicyRowChangeRecord]
 ) -> UpgradeReviewDiffSummary {
@@ -297,7 +299,7 @@ public machine evaluate_upgrade_review_diff_with_scratch(
                                         candidate_source_bytes
                                     );
                                     let comparison_fingerprint: [u8; 32] = |digest_encoder|::dde_finish(@encoder);
-                                    let replacements_outcome: |compare_replacements|::ReplacementsResult = |compare_replacements|::compare_replacements(
+                                    let replacements_outcome: |compare_replacements|::ReplacementsResult = |compare_replacements|::compare_replacements_unbounded(
                                         has_baseline,
                                         baseline_root_digest,
                                         candidate_root_digest,
@@ -306,6 +308,8 @@ public machine evaluate_upgrade_review_diff_with_scratch(
                                         @comparison_fingerprint,
                                         @mutable budget,
                                         @mutable encoder,
+                                        old_dep_order_scratch,
+                                        new_dep_order_scratch,
                                         replacement_records_scratch
                                     );
                                     match replacements_outcome.status != |compare_limits|::CMP_OK {

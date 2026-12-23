@@ -452,17 +452,6 @@ public machine recover_review_document_into(
     }
 }
 
-public machine recover_review_document(
-    tmpl: @[u8],
-    edited: @[u8],
-    maximum_bytes: u64,
-    tmpl_lines_scratch: @mutable [LineSpan; 16],
-    edit_lines_scratch: @mutable [LineSpan; 16],
-    dispositions_out: @mutable [u8; 16]
-) -> RecoveryResult {
-    recover_review_document_into(tmpl, edited, maximum_bytes, @mutable tmpl_lines_scratch[..], @mutable edit_lines_scratch[..], @mutable dispositions_out[..])
-}
-
 // =========================================================================
 // 2. Package inspection report consistency & Name disambiguation (`report.rs`)
 // =========================================================================

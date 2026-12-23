@@ -35,9 +35,6 @@ public const ERR_LOCAL_CANNOT_USE_REV: u8 = 12;
 
 public const CONTEXT_LINES: u64 = 3;
 public const MAX_OUT_BUF: u64 = 512;
-public const MAX_DIFF_LINES: u64 = 16;
-public const MAX_DIFF_WIDTH: u64 = 65; // 2 * (16 + 16) + 1
-public const MAX_EDITS: u64 = 32;
 
 // =========================================================================
 // 1. BoundedOutput (`audit.rs` — batched clean ASCII runs + stack u64/hex32)
@@ -378,13 +375,6 @@ public machine split_lines_into(
     split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, out)
 }
 
-public machine split_lines(
-    bytes: @[u8],
-    out: @mutable [SourceLineSpan; 16]
-) -> SplitLinesResult {
-    split_lines_into(bytes, @mutable out[..])
-}
-
 // ASCII-subset model text check (rejects NUL bytes; UTF-8 multi-byte valid flag passed for non-ASCII).
 public machine is_model_text(
     bytes: @[u8],
@@ -721,15 +711,6 @@ public machine coalesce_hunk_ranges_into(
         false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
         true -> coalesce_hunks_slice_loop(edits, 0u64, 0u64, hunks)
     }
-}
-
-public machine coalesce_hunk_ranges(
-    edits: @[EditStep],
-    edit_len: u64,
-    hunks: @mutable [HunkRange; 16]
-) -> CoalesceHunksResult
-    requires edit_len <= edits.length, edit_len <= MAX_EDITS {
-    coalesce_hunk_ranges_into(@edits[0u64..edit_len], @mutable hunks[..])
 }
 
 // =========================================================================
