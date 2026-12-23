@@ -973,6 +973,9 @@ pub(super) fn describe(
     // The callee's guarantee states what that result implies, so the edge
     // also knows the conclusion. The result itself may not cross the join,
     // but the conclusion can once its operands are restated in scope.
+    let mut imp_scope_table: Vec<u8> = Vec::new();
+    let mut available_by_hash: Option<Vec<(u64, &Proposition)>> = None;
+    let mut decided_booleans: Option<Vec<(ValueId, &ScalarTerm)>> = None;
     for &(justification, proposition, path, _, _) in &available {
         if !path {
             continue;
@@ -982,61 +985,82 @@ pub(super) fn describe(
                 premise,
                 conclusion,
             } => {
-                if in_scope(proposition)
-                    || !available
-                        .iter()
-                        .any(|&(_, known, _, _, _)| known == premise.as_ref())
-                {
+                if in_scope_indexed(
+                    lowered,
+                    tables,
+                    dominating_bindings,
+                    join.id,
+                    entry_reads,
+                    proposition,
+                    &mut imp_scope_table,
+                ) {
+                    continue;
+                }
+                let index = available_by_hash.get_or_insert_with(|| {
+                    use std::hash::BuildHasher;
+                    let mut rows: Vec<(u64, &Proposition)> = Vec::with_capacity(available.len());
+                    for &(_, known, _, _, _) in &available {
+                        rows.push((hash_builder.hash_one(known), known));
+                    }
+                    rows.sort_unstable_by_key(|&(hash, _)| hash);
+                    rows
+                });
+                let premise_hash = {
+                    use std::hash::BuildHasher;
+                    hash_builder.hash_one(premise.as_ref())
+                };
+                let start = index.partition_point(|&(hash, _)| hash < premise_hash);
+                let found = index[start..]
+                    .iter()
+                    .take_while(|&&(hash, _)| hash == premise_hash)
+                    .any(|&(_, known)| known == premise.as_ref());
+                if !found {
                     continue;
                 }
                 (**conclusion).clone()
             }
             // A guarantee may instead equate the result with a comparison.
             // The decided literal then states that comparison's outcome.
-            Proposition::Equal(result @ ScalarTerm::Value { .. }, meaning)
+            Proposition::Equal(result @ ScalarTerm::Value { id: result_id, .. }, meaning)
                 if matches!(justification, Justification::CalleeGuarantee { .. })
                     && result.scalar_type() == ScalarType::Boolean =>
             {
-                if in_scope(proposition) {
+                if in_scope_indexed(
+                    lowered,
+                    tables,
+                    dominating_bindings,
+                    join.id,
+                    entry_reads,
+                    proposition,
+                    &mut imp_scope_table,
+                ) {
                     continue;
                 }
-                let decided = available
-                    .iter()
-                    .find_map(|&(_, known, _, _, _)| match known {
-                        Proposition::Equal(subject, literal @ ScalarTerm::Boolean(_))
-                            if subject == result =>
+                let bools = decided_booleans.get_or_insert_with(|| {
+                    let mut rows: Vec<(ValueId, &ScalarTerm)> = Vec::new();
+                    for &(_, known, _, _, _) in &available {
+                        if let Proposition::Equal(
+                            ScalarTerm::Value {
+                                id: subject_id,
+                                scalar_type,
+                            },
+                            literal @ ScalarTerm::Boolean(_),
+                        ) = known
+                            && *scalar_type == ScalarType::Boolean
                         {
-                            Some(literal)
+                            rows.push((*subject_id, literal));
                         }
-                        Proposition::Truth
-                        | Proposition::Falsehood
-                        | Proposition::Atom(_)
-                        | Proposition::CpuSupports(_)
-                        | Proposition::Equal(..)
-                        | Proposition::LessThan(..)
-                        | Proposition::LessOrEqual(..)
-                        | Proposition::IntegerMathEqual(..)
-                        | Proposition::IntegerMathLessThan(..)
-                        | Proposition::IntegerMathLessOrEqual(..)
-                        | Proposition::IeeeFloatComparison { .. }
-                        | Proposition::ScalarIeeeFloatComparison { .. }
-                        | Proposition::StructuralCaseMembership { .. }
-                        | Proposition::Conjunction(_)
-                        | Proposition::Disjunction(_)
-                        | Proposition::Implication { .. }
-                        | Proposition::ContentConservation(_)
-                        | Proposition::FloatIntegerConversion(_)
-                        | Proposition::IeeeFloatIntegerExact { .. }
-                        | Proposition::IntegerIeeeFloatExact { .. }
-                        | Proposition::DeclarationIdentity(_)
-                        | Proposition::IsMere(_)
-                        | Proposition::Squash(_)
-                        | Proposition::Boxed(_)
-                        | Proposition::Universal { .. }
-                        | Proposition::PortWritten { .. }
-                        | Proposition::ModelSpecificWritten { .. } => None,
-                    });
-                let Some(decided) = decided else {
+                    }
+                    // Preserve first-seen order per ValueId so lookup matches `find_map`.
+                    rows.sort_by_key(|&(subject_id, _)| subject_id);
+                    rows.dedup_by_key(|(subject_id, _)| *subject_id);
+                    rows
+                });
+                let Some(decided) = bools
+                    .binary_search_by_key(result_id, |&(subject_id, _)| subject_id)
+                    .ok()
+                    .map(|position| bools[position].1)
+                else {
                     continue;
                 };
                 Proposition::Equal(meaning.clone(), decided.clone())
@@ -1074,7 +1098,16 @@ pub(super) fn describe(
             .unwrap_or(conclusion);
         let denotation = rename(denotation, &renaming).map_err(rename_error)?;
         parts.push(project(denotation, &mut |atom| {
-            in_scope(&atom).then_some(atom)
+            in_scope_indexed(
+                lowered,
+                tables,
+                dominating_bindings,
+                join.id,
+                entry_reads,
+                &atom,
+                &mut imp_scope_table,
+            )
+            .then_some(atom)
         }));
     }
     // A part outside the scope is left out: that weakens the disjunct, never
@@ -1125,6 +1158,100 @@ pub(super) fn describe(
             }
         }
     }
+    if !disjunctions.is_empty() {
+        let mut known_literals = LiteralEqualities::default();
+        for fact in &common {
+            known_literals.record(fact);
+        }
+        for &(_, fact, path, _, _) in &available {
+            if !path {
+                known_literals.record(fact);
+            }
+        }
+        // Fixpoint simplification: prune disjunction arms that directly contradict
+        // known literal equalities on this edge, and flatten any disjunction that
+        // collapses to a single surviving arm back into `common` (exposing any
+        // further literal equalities or nested disjunctions it carried).
+        let mut progress = true;
+        while progress && !disjunctions.is_empty() {
+            progress = false;
+            let current = std::mem::take(&mut disjunctions);
+            for choice in current {
+                match prune_disjunction_with_literals(choice, &known_literals) {
+                    Proposition::Falsehood => return Ok(Proposition::Falsehood),
+                    Proposition::Truth => {
+                        progress = true;
+                    }
+                    still_disjunction @ Proposition::Disjunction(_) => {
+                        disjunctions.push(still_disjunction);
+                    }
+                    collapsed @ Proposition::Conjunction(_)
+                    | collapsed @ Proposition::Atom(_)
+                    | collapsed @ Proposition::CpuSupports(_)
+                    | collapsed @ Proposition::Equal(..)
+                    | collapsed @ Proposition::LessThan(..)
+                    | collapsed @ Proposition::LessOrEqual(..)
+                    | collapsed @ Proposition::IntegerMathEqual(..)
+                    | collapsed @ Proposition::IntegerMathLessThan(..)
+                    | collapsed @ Proposition::IntegerMathLessOrEqual(..)
+                    | collapsed @ Proposition::IeeeFloatComparison { .. }
+                    | collapsed @ Proposition::ScalarIeeeFloatComparison { .. }
+                    | collapsed @ Proposition::StructuralCaseMembership { .. }
+                    | collapsed @ Proposition::Implication { .. }
+                    | collapsed @ Proposition::ContentConservation(_)
+                    | collapsed @ Proposition::FloatIntegerConversion(_)
+                    | collapsed @ Proposition::IeeeFloatIntegerExact { .. }
+                    | collapsed @ Proposition::IntegerIeeeFloatExact { .. }
+                    | collapsed @ Proposition::DeclarationIdentity(_)
+                    | collapsed @ Proposition::IsMere(_)
+                    | collapsed @ Proposition::Squash(_)
+                    | collapsed @ Proposition::Boxed(_)
+                    | collapsed @ Proposition::Universal { .. }
+                    | collapsed @ Proposition::PortWritten { .. }
+                    | collapsed @ Proposition::ModelSpecificWritten { .. } => {
+                        progress = true;
+                        stack.push(collapsed);
+                        while let Some(mut fact) = stack.pop() {
+                            match &mut fact {
+                                Proposition::Falsehood => return Ok(Proposition::Falsehood),
+                                Proposition::Truth => {}
+                                Proposition::Conjunction(conjuncts) => {
+                                    stack.extend(std::mem::take(conjuncts).into_iter().rev());
+                                }
+                                Proposition::Disjunction(_) => disjunctions.push(fact),
+                                Proposition::Atom(_)
+                                | Proposition::CpuSupports(_)
+                                | Proposition::Equal(..)
+                                | Proposition::LessThan(..)
+                                | Proposition::LessOrEqual(..)
+                                | Proposition::IntegerMathEqual(..)
+                                | Proposition::IntegerMathLessThan(..)
+                                | Proposition::IntegerMathLessOrEqual(..)
+                                | Proposition::IeeeFloatComparison { .. }
+                                | Proposition::ScalarIeeeFloatComparison { .. }
+                                | Proposition::StructuralCaseMembership { .. }
+                                | Proposition::Implication { .. }
+                                | Proposition::ContentConservation(_)
+                                | Proposition::FloatIntegerConversion(_)
+                                | Proposition::IeeeFloatIntegerExact { .. }
+                                | Proposition::IntegerIeeeFloatExact { .. }
+                                | Proposition::DeclarationIdentity(_)
+                                | Proposition::IsMere(_)
+                                | Proposition::Squash(_)
+                                | Proposition::Boxed(_)
+                                | Proposition::Universal { .. }
+                                | Proposition::PortWritten { .. }
+                                | Proposition::ModelSpecificWritten { .. } => {
+                                    known_literals.record(&fact);
+                                    common.push(fact);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if dominating_bindings.is_some() && !common.is_empty() {
         common.retain(|fact| !already_dominates(fact));
     }
@@ -1169,19 +1296,33 @@ pub(super) fn describe(
             }
             fit_common
         };
-        let disjunction_start = selected.len();
+        let mut kept_disjunction_hashes: Vec<(u64, usize)> = Vec::new();
         for choice in disjunctions {
             let mut trial = budget;
             if trial.proposition(&choice, 0).is_err() {
                 continue;
             }
+            if dominating_bindings.is_some()
+                && let Proposition::Disjunction(arms) = &choice
+                && arms.iter().any(&already_dominates)
+            {
+                continue;
+            }
             if dominating_bindings.is_some() && already_dominates(&choice) {
                 continue;
             }
-            if selected[disjunction_start..].contains(&choice) {
+            let choice_hash = {
+                use std::hash::BuildHasher;
+                hash_builder.hash_one(&choice)
+            };
+            let duplicate = kept_disjunction_hashes
+                .iter()
+                .any(|&(hash, index)| hash == choice_hash && selected[index] == choice);
+            if duplicate {
                 continue;
             }
             budget = trial;
+            kept_disjunction_hashes.push((choice_hash, selected.len()));
             selected.push(choice);
         }
         selected
@@ -1198,6 +1339,228 @@ pub(super) fn describe(
         kept.pop();
     }
     Ok(result)
+}
+
+/// Exact literal equalities known on one arrival edge, indexed by `(ValueId, ScalarType)`.
+/// Conflicting literals for the same value and type mark the entry `None` so pruning
+/// never assumes an unproved choice.
+#[derive(Default)]
+struct LiteralEqualities {
+    booleans: Vec<((ValueId, ScalarType), Option<bool>)>,
+    integers: Vec<(
+        (ValueId, ScalarType),
+        Option<semantic_vocabulary::IntegerValue>,
+    )>,
+}
+
+fn extract_value_literal(proposition: &Proposition) -> Option<(ValueId, ScalarType, &ScalarTerm)> {
+    let Proposition::Equal(left, right) = proposition else {
+        return None;
+    };
+    if let ScalarTerm::Value { id, scalar_type } = left
+        && matches!(right, ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. })
+    {
+        return Some((*id, *scalar_type, right));
+    }
+    if let ScalarTerm::Value { id, scalar_type } = right
+        && matches!(left, ScalarTerm::Boolean(_) | ScalarTerm::Integer { .. })
+    {
+        return Some((*id, *scalar_type, left));
+    }
+    None
+}
+
+impl LiteralEqualities {
+    fn record(&mut self, proposition: &Proposition) {
+        let Some((value_id, scalar_type, literal)) = extract_value_literal(proposition) else {
+            return;
+        };
+        let key = (value_id, scalar_type);
+        if let ScalarTerm::Boolean(flag) = literal {
+            if let Some((_, existing)) = self.booleans.iter_mut().find(|(entry, _)| *entry == key) {
+                if *existing != Some(*flag) {
+                    *existing = None;
+                }
+            } else {
+                self.booleans.push((key, Some(*flag)));
+            }
+        } else if let ScalarTerm::Integer {
+            scalar_type: literal_type,
+            value,
+        } = literal
+            && ScalarType::Integer(*literal_type) == scalar_type
+        {
+            if let Some((_, existing)) = self.integers.iter_mut().find(|(entry, _)| *entry == key) {
+                if existing.as_ref() != Some(value) {
+                    *existing = None;
+                }
+            } else {
+                self.integers.push((key, Some(*value)));
+            }
+        }
+    }
+
+    fn contradicts(&self, proposition: &Proposition) -> bool {
+        let Some((value_id, scalar_type, literal)) = extract_value_literal(proposition) else {
+            return false;
+        };
+        let key = (value_id, scalar_type);
+        if let ScalarTerm::Boolean(flag) = literal {
+            return self
+                .booleans
+                .iter()
+                .find(|(entry, _)| *entry == key)
+                .is_some_and(|&(_, known)| known.is_some_and(|expected| expected != *flag));
+        }
+        if let ScalarTerm::Integer {
+            scalar_type: literal_type,
+            value,
+        } = literal
+            && ScalarType::Integer(*literal_type) == scalar_type
+        {
+            return self
+                .integers
+                .iter()
+                .find(|(entry, _)| *entry == key)
+                .is_some_and(|(_, known)| {
+                    known.as_ref().is_some_and(|expected| expected != value)
+                });
+        }
+        false
+    }
+}
+
+/// Remove disjunction arms directly contradicted by known literal equalities on this edge,
+/// and recursively simplify nested conjunctions and disjunctions. Every dropped arm
+/// contradicts an exact `(ValueId, ScalarType)` literal equality already in force.
+fn prune_disjunction_with_literals(
+    mut proposition: Proposition,
+    known: &LiteralEqualities,
+) -> Proposition {
+    if known.booleans.is_empty() && known.integers.is_empty() {
+        return proposition;
+    }
+    match &mut proposition {
+        Proposition::Disjunction(arms) => {
+            let arms = std::mem::take(arms);
+            let mut surviving = Vec::with_capacity(arms.len());
+            let mut changed = false;
+            for arm in arms {
+                let simplified = prune_disjunction_with_literals(arm, known);
+                match simplified {
+                    Proposition::Falsehood => {
+                        changed = true;
+                    }
+                    Proposition::Truth => return Proposition::Truth,
+                    other @ Proposition::Atom(_)
+                    | other @ Proposition::CpuSupports(_)
+                    | other @ Proposition::Equal(..)
+                    | other @ Proposition::LessThan(..)
+                    | other @ Proposition::LessOrEqual(..)
+                    | other @ Proposition::IntegerMathEqual(..)
+                    | other @ Proposition::IntegerMathLessThan(..)
+                    | other @ Proposition::IntegerMathLessOrEqual(..)
+                    | other @ Proposition::IeeeFloatComparison { .. }
+                    | other @ Proposition::ScalarIeeeFloatComparison { .. }
+                    | other @ Proposition::StructuralCaseMembership { .. }
+                    | other @ Proposition::Conjunction(_)
+                    | other @ Proposition::Disjunction(_)
+                    | other @ Proposition::Implication { .. }
+                    | other @ Proposition::ContentConservation(_)
+                    | other @ Proposition::FloatIntegerConversion(_)
+                    | other @ Proposition::IeeeFloatIntegerExact { .. }
+                    | other @ Proposition::IntegerIeeeFloatExact { .. }
+                    | other @ Proposition::DeclarationIdentity(_)
+                    | other @ Proposition::IsMere(_)
+                    | other @ Proposition::Squash(_)
+                    | other @ Proposition::Boxed(_)
+                    | other @ Proposition::Universal { .. }
+                    | other @ Proposition::PortWritten { .. }
+                    | other @ Proposition::ModelSpecificWritten { .. } => surviving.push(other),
+                }
+            }
+            if !changed {
+                Proposition::Disjunction(surviving)
+            } else {
+                connective(surviving, false)
+            }
+        }
+        Proposition::Conjunction(parts) => {
+            let parts = std::mem::take(parts);
+            let mut surviving = Vec::with_capacity(parts.len());
+            let mut changed = false;
+            for part in parts {
+                let simplified = prune_disjunction_with_literals(part, known);
+                match simplified {
+                    Proposition::Falsehood => return Proposition::Falsehood,
+                    Proposition::Truth => {
+                        changed = true;
+                    }
+                    other @ Proposition::Atom(_)
+                    | other @ Proposition::CpuSupports(_)
+                    | other @ Proposition::Equal(..)
+                    | other @ Proposition::LessThan(..)
+                    | other @ Proposition::LessOrEqual(..)
+                    | other @ Proposition::IntegerMathEqual(..)
+                    | other @ Proposition::IntegerMathLessThan(..)
+                    | other @ Proposition::IntegerMathLessOrEqual(..)
+                    | other @ Proposition::IeeeFloatComparison { .. }
+                    | other @ Proposition::ScalarIeeeFloatComparison { .. }
+                    | other @ Proposition::StructuralCaseMembership { .. }
+                    | other @ Proposition::Conjunction(_)
+                    | other @ Proposition::Disjunction(_)
+                    | other @ Proposition::Implication { .. }
+                    | other @ Proposition::ContentConservation(_)
+                    | other @ Proposition::FloatIntegerConversion(_)
+                    | other @ Proposition::IeeeFloatIntegerExact { .. }
+                    | other @ Proposition::IntegerIeeeFloatExact { .. }
+                    | other @ Proposition::DeclarationIdentity(_)
+                    | other @ Proposition::IsMere(_)
+                    | other @ Proposition::Squash(_)
+                    | other @ Proposition::Boxed(_)
+                    | other @ Proposition::Universal { .. }
+                    | other @ Proposition::PortWritten { .. }
+                    | other @ Proposition::ModelSpecificWritten { .. } => surviving.push(other),
+                }
+            }
+            if !changed {
+                Proposition::Conjunction(surviving)
+            } else {
+                connective(surviving, true)
+            }
+        }
+        Proposition::Truth
+        | Proposition::Falsehood
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
+        | Proposition::Equal(..)
+        | Proposition::LessThan(..)
+        | Proposition::LessOrEqual(..)
+        | Proposition::IntegerMathEqual(..)
+        | Proposition::IntegerMathLessThan(..)
+        | Proposition::IntegerMathLessOrEqual(..)
+        | Proposition::IeeeFloatComparison { .. }
+        | Proposition::ScalarIeeeFloatComparison { .. }
+        | Proposition::StructuralCaseMembership { .. }
+        | Proposition::Implication { .. }
+        | Proposition::ContentConservation(_)
+        | Proposition::FloatIntegerConversion(_)
+        | Proposition::IeeeFloatIntegerExact { .. }
+        | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::DeclarationIdentity(_)
+        | Proposition::IsMere(_)
+        | Proposition::Squash(_)
+        | Proposition::Boxed(_)
+        | Proposition::Universal { .. }
+        | Proposition::PortWritten { .. }
+        | Proposition::ModelSpecificWritten { .. } => {
+            if known.contradicts(&proposition) {
+                Proposition::Falsehood
+            } else {
+                proposition
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1426,6 +1789,67 @@ mod dominance_row_index_tests {
                 (k_op2, false),
                 (k_entry1, false),
             ]
+        );
+    }
+
+    #[test]
+    fn prune_disjunction_drops_contradicted_nested_arms_and_preserves_consistent_ones() {
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+        let flag_id = ValueId::new(8).unwrap();
+        let count_id = ValueId::new(12).unwrap();
+        let flag = ScalarTerm::value(flag_id, ScalarType::Boolean);
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let count = ScalarTerm::value(count_id, ScalarType::Integer(u64_ty));
+        let num = |value: u128| ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(value)).unwrap();
+
+        let mut known = LiteralEqualities::default();
+        known.record(&Proposition::Equal(
+            flag.clone(),
+            ScalarTerm::Boolean(false),
+        ));
+        known.record(&Proposition::Equal(count.clone(), num(2)));
+
+        let surviving_fact = Proposition::LessOrEqual(num(0), count.clone());
+        let nested = Proposition::Disjunction(vec![
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+                Proposition::Equal(count.clone(), num(9)),
+            ]),
+            Proposition::Conjunction(vec![
+                Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+                surviving_fact.clone(),
+            ]),
+        ]);
+        // Direct contradiction collapses the two-arm disjunction to the surviving conjuncts.
+        assert_eq!(
+            prune_disjunction_with_literals(nested, &known),
+            connective(
+                vec![
+                    Proposition::Equal(flag.clone(), ScalarTerm::Boolean(false)),
+                    surviving_fact.clone(),
+                ],
+                true
+            )
+        );
+        // Integer equality mismatch prunes only the mismatched arm, keeping the consistent arm.
+        let int_disj = Proposition::Disjunction(vec![
+            Proposition::Equal(count.clone(), num(5)),
+            Proposition::Equal(count.clone(), num(2)),
+        ]);
+        assert_eq!(
+            prune_disjunction_with_literals(int_disj, &known),
+            Proposition::Equal(count.clone(), num(2))
+        );
+        // Conflicting literal equalities disable pruning for that value (fail closed).
+        known.record(&Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)));
+        let ambiguous = Proposition::Disjunction(vec![
+            Proposition::Equal(flag.clone(), ScalarTerm::Boolean(true)),
+            Proposition::Equal(flag, ScalarTerm::Boolean(false)),
+        ]);
+        assert_eq!(
+            prune_disjunction_with_literals(ambiguous.clone(), &known),
+            ambiguous
         );
     }
 }
