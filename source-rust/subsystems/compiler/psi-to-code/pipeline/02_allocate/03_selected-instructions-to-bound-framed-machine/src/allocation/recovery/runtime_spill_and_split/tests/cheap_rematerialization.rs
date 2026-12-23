@@ -159,6 +159,7 @@ fn x86_rebuilds_frequent_constants_and_frame_addresses_before_spilling_loop_stat
         id: slot,
         byte_size: 8 * (capacity + 2),
         alignment: 8,
+        reason: selected_instructions::StackSlotReason::for_test_slot(slot),
     }];
     let mut selected = program(&environment, slots.clone(), registers, body, vec![]);
     loop_from(&mut selected, &environment, (capacity + 1) as usize);

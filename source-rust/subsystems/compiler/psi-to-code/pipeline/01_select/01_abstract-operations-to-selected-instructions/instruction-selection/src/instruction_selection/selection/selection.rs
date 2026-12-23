@@ -23,6 +23,7 @@ pub(crate) mod edge_transfers;
 pub(crate) mod identity;
 pub(crate) mod inputs;
 pub(crate) mod model;
+pub(crate) mod residency_verifier;
 #[path = "scalar_graph/scalar_graph.rs"]
 pub(crate) mod scalar_graph;
 #[path = "structural/structural.rs"]

@@ -72,6 +72,7 @@ pub(crate) fn prepare(
             },
             byte_size: placement.shape.byte_size,
             alignment: placement.shape.alignment,
+            reason: selected_instructions::StackSlotReason::NonInlinedAbiCall(operation.operation),
         });
     address(operation, builder)
 }

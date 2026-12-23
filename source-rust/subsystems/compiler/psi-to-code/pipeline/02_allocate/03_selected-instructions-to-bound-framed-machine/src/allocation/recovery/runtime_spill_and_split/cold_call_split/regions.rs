@@ -346,6 +346,7 @@ pub(crate) fn split(
                 id: slot,
                 byte_size: descriptor.byte_size,
                 alignment: descriptor.alignment,
+                reason: selected_instructions::StackSlotReason::RegisterSpill(register),
             });
             for &(entry, exit) in &boundaries {
                 for block in [entry, exit] {

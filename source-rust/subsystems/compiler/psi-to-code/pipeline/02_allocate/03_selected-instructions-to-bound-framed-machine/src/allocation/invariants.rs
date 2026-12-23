@@ -942,6 +942,7 @@ mod tests {
                         id: slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                     }]
                 } else {
                     Vec::new()
@@ -1202,6 +1203,7 @@ mod tests {
                     id: spill_slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(spill_slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),
@@ -1358,6 +1360,7 @@ mod tests {
                     id: spill_slot,
                     byte_size: 32,
                     alignment: 32,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(spill_slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),
@@ -1569,6 +1572,7 @@ mod tests {
                         id: spill_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(spill_slot),
                     }],
                     outgoing_arguments: Vec::new(),
                     calls: Vec::new(),
@@ -1668,6 +1672,7 @@ mod tests {
                     id: spill_slot,
                     byte_size: 8,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(spill_slot),
                 }],
                 outgoing_arguments: Vec::new(),
                 calls: Vec::new(),

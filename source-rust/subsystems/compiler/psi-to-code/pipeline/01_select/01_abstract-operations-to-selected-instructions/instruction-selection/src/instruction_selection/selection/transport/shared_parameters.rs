@@ -3420,11 +3420,13 @@ mod tests {
                         id: s1,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(s1),
                     },
                     SelectedLocalStorageSlot {
                         id: s2,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(s2),
                     },
                 ],
                 outgoing_arguments: Vec::new(),
@@ -3653,11 +3655,13 @@ mod tests {
                         id: s1,
                         byte_size,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(s1),
                     },
                     SelectedLocalStorageSlot {
                         id: s2,
                         byte_size,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(s2),
                     },
                 ],
                 outgoing_arguments: Vec::new(),
@@ -3815,6 +3819,7 @@ mod tests {
                     id: slot,
                     byte_size,
                     alignment: 8,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 });
             for (id, instruction) in [(destination, 7), (length, 8)] {
                 contracts.virtual_registers.push(VirtualRegister {
@@ -4045,6 +4050,11 @@ mod tests {
                 },
                 byte_size,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(
+                    LocalStorageSlotId::InvocationResult {
+                        edge: semantic_vocabulary::EdgeId::new(raw).unwrap(),
+                    },
+                ),
             };
         let small = vec![make_slot(5, 16), make_slot(2, 8), make_slot(5, 64)];
         let small_lookup = LocalSlotByteSizeLookup::new(&small);

@@ -226,11 +226,63 @@ pub enum FrameStorageSlotId {
     Local(LocalStorageSlotId),
 }
 
+/// Explicit justification for every local stack slot in a `SelectedFunction`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StackSlotReason {
+    /// Place whose address escapes into a pointer, reference, or indirect memory consumer.
+    EscapedAddress(PlaceId),
+    /// Structural aggregate that cannot live purely in scalar or vector SSA registers.
+    NonRegisterAggregate(PlaceId),
+    /// Non-inlined ABI call boundary buffer (indirect result, call argument, or foreign call).
+    NonInlinedAbiCall(OperationId),
+    /// Structural entry parameter homed on the frame for ABI or indirect access.
+    StructuralParameterHome(PlaceId),
+    /// Structural block parameter homed on the frame.
+    StructuralBlockParameterHome(PlaceId),
+    /// Edge-transfer snapshot or invocation argument/result scratch slot.
+    EdgeTransferScratch(EdgeId),
+    /// Boundary descriptor or boundary result staging slot.
+    BoundaryStaging(OperationId),
+    /// Multiword fixed-width integer (`> 64`-bit) home or scratch slot.
+    WideIntegerHome,
+    /// Register allocator spill slot emitted under genuine register pressure.
+    RegisterSpill(crate::VirtualRegisterId),
+}
+
+impl StackSlotReason {
+    /// Derives a matching `StackSlotReason` from a `LocalStorageSlotId` for test fixtures.
+    #[doc(hidden)]
+    pub const fn for_test_slot(id: LocalStorageSlotId) -> Self {
+        match id {
+            LocalStorageSlotId::InvocationResult { edge }
+            | LocalStorageSlotId::InvocationArgument { edge, .. }
+            | LocalStorageSlotId::EdgeSnapshot { edge, .. } => Self::EdgeTransferScratch(edge),
+            LocalStorageSlotId::StructuralParameter { place } => {
+                Self::StructuralParameterHome(place)
+            }
+            LocalStorageSlotId::StructuralBlockParameter { place, .. } => {
+                Self::StructuralBlockParameterHome(place)
+            }
+            LocalStorageSlotId::Spill { register } => Self::RegisterSpill(register),
+            LocalStorageSlotId::Structural { place, .. } => Self::NonRegisterAggregate(place),
+            LocalStorageSlotId::StructuralCallArgument { operation, .. } => {
+                Self::NonInlinedAbiCall(operation)
+            }
+            LocalStorageSlotId::Boundary { operation }
+            | LocalStorageSlotId::BoundaryResult { operation } => Self::BoundaryStaging(operation),
+            LocalStorageSlotId::Inlined { .. }
+            | LocalStorageSlotId::WideScalar { .. }
+            | LocalStorageSlotId::WideScratch { .. } => Self::WideIntegerHome,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedLocalStorageSlot {
     pub id: LocalStorageSlotId,
     pub byte_size: u32,
     pub alignment: u16, // Power-of-two byte alignment required by the slot's value layout.
+    pub reason: StackSlotReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

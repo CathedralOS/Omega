@@ -2933,6 +2933,11 @@ mod tests {
                             },
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                LocalStorageSlotId::Spill {
+                                    register: VirtualRegisterId(1),
+                                },
+                            ),
                         }]
                     } else {
                         vec![]
@@ -3309,6 +3314,7 @@ mod tests {
                         id: local_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],

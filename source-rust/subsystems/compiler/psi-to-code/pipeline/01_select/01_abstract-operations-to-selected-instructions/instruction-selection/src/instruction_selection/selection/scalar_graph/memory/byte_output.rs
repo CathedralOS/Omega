@@ -48,6 +48,7 @@ pub(crate) fn emit(
             id: slot,
             byte_size: 1,
             alignment: 1,
+            reason: selected_instructions::StackSlotReason::BoundaryStaging(row.operation),
         });
     let instruction_index = builder
         .instructions

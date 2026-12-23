@@ -6,12 +6,13 @@ use legalized_operations::LegalizedRuntimeIndexOperand;
 
 /// Resolve retained proof keys against the admitted catalog, without reading
 /// an earlier function body or recomputing its structural projection.
-pub(crate) fn retained_operands(
-    facts: &[optimization_unit::AcceptedObligationFact],
+pub(crate) fn retained_operands<'a>(
+    facts: impl Into<super::obligations::ObligationFacts<'a>>,
     machine: semantic_vocabulary::MachineId,
     owner: impl Into<optimization_unit::AcceptedObligationOwner>,
     indices: &[target_operations::TargetStructuralRuntimeIndex],
 ) -> Result<Vec<LegalizedRuntimeIndexOperand>, LegalizationError> {
+    let facts = facts.into();
     let owner = owner.into();
     indices
         .iter()

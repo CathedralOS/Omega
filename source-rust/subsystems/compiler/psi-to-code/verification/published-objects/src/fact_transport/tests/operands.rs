@@ -128,7 +128,7 @@ fn byte_length_reuse_requires_the_whole_descriptor_and_exact_width() {
             right_value: Some(cursor),
             ..token
         };
-        audit_tokens_with_provenance(&[token], &[selected], &[], &inputs, true)
+        audit_tokens_with_provenance(&[token], &[selected], &[], &inputs, &[], true)
     };
     let valid = check(length(1, 2), position);
     assert!(valid.is_clean(true));
@@ -229,7 +229,14 @@ fn initial_field_snapshot_cannot_justify_a_later_load_or_a_different_field() {
         right_value: Some(value(5)),
     };
     let compare = |expected, selected| {
-        audit_tokens_with_provenance(&[token(expected)], &[token(selected)], &[], &inputs, true)
+        audit_tokens_with_provenance(
+            &[token(expected)],
+            &[token(selected)],
+            &[],
+            &inputs,
+            &[],
+            true,
+        )
     };
     let captured = compare(snapshot, initializer);
     assert!(captured.is_clean(true));
@@ -410,6 +417,7 @@ fn sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities(
                 arithmetic: vec![first, other],
                 ..Default::default()
             },
+            &[],
             true,
         )
     };
@@ -466,7 +474,14 @@ fn sibling_forwarded_values_share_canonical_root_without_reversing_edges() {
             forwarded,
             ..Default::default()
         };
-        audit_tokens_with_provenance(&[token(expected)], &[token(selected)], &[], &inputs, true)
+        audit_tokens_with_provenance(
+            &[token(expected)],
+            &[token(selected)],
+            &[],
+            &inputs,
+            &[],
+            true,
+        )
     };
     let siblings = vec![(machine, header_read, root), (machine, body_read, root)];
     for (expected, selected) in [(body_read, header_read), (header_read, body_read)] {

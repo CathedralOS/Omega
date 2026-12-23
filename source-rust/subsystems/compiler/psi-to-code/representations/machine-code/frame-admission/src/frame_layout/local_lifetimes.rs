@@ -710,6 +710,11 @@ mod tests {
                 },
                 byte_size: 64,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(
+                    LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(index),
+                    },
+                ),
             })
             .collect()
     }
@@ -802,6 +807,11 @@ mod tests {
                 },
                 byte_size,
                 alignment,
+                reason: selected_instructions::StackSlotReason::for_test_slot(
+                    LocalStorageSlotId::Spill {
+                        register: VirtualRegisterId(i as u32),
+                    },
+                ),
             })
             .collect();
         let mut lives: Vec<_> = [(0, 1), (3, 5), (4, 6), (7, 8), (9, 10), (11, 12)]

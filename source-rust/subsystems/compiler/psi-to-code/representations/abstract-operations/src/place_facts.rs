@@ -1,0 +1,456 @@
+// Dense per-place layout, register-class, and address-escape facts attached to
+// `AbstractFunction` directly from Terminal Psi, plus exact provenance origin
+// maps carried when target-neutral acyclic call inlining splices callee
+// operations, edges, and blocks into a caller.
+
+use semantic_vocabulary::{IeeeFloatFormat, PlaceId, ScalarType, StructuralTypeId};
+use terminal_psi::{
+    ArrayExtent, RecordFieldValue, StructuralAccess, StructuralFieldType,
+    StructuralTypeDeclaration, StructuralTypeShape,
+};
+
+use crate::{
+    AbstractBoundaryResult, AbstractCallTarget, AbstractFunction, AbstractFunctionResult,
+    AbstractOperation, AbstractStructuralCallResult,
+};
+
+pub use operation_operands::place_facts::{
+    InlinedBlockOrigin, InlinedEdgeOrigin, InlinedOperationOrigin, InlinedProvenanceOrigins,
+    PlaceFact, PlaceRegisterClass,
+};
+
+fn scalar_layout(scalar: ScalarType) -> (u32, u16) {
+    match scalar {
+        ScalarType::BooleanBits(width) => {
+            let bytes = (width.bits().div_ceil(8) as u32)
+                .next_power_of_two()
+                .clamp(1, 16);
+            (bytes, bytes as u16)
+        }
+        ScalarType::Integer(integer) => {
+            let bits = match integer.width() {
+                Some(semantic_vocabulary::IntegerWidth::Bits(bits)) => bits,
+                Some(semantic_vocabulary::IntegerWidth::Parameter(_)) | None => 64,
+            };
+            let bytes = (bits.div_ceil(8) as u32).next_power_of_two().clamp(1, 16);
+            (bytes, bytes as u16)
+        }
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, 4),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) | ScalarType::Callable(_) => (8, 8),
+    }
+}
+
+fn find_structural_type(
+    structural_types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<&StructuralTypeDeclaration> {
+    if let Some(index) = (id.get() as usize).checked_sub(1)
+        && let Some(decl) = structural_types.get(index)
+        && decl.id == id
+    {
+        return Some(decl);
+    }
+    structural_types.iter().find(|decl| decl.id == id)
+}
+
+pub fn classify_structural_type(
+    structural_types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> (u32, u16, PlaceRegisterClass) {
+    classify_structural_type_depth(structural_types, id, 0)
+}
+
+fn classify_structural_type_depth(
+    structural_types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+    depth: u32,
+) -> (u32, u16, PlaceRegisterClass) {
+    if depth >= 16 {
+        return (0, 1, PlaceRegisterClass::Aggregate);
+    }
+    let Some(decl) = find_structural_type(structural_types, id) else {
+        return (0, 1, PlaceRegisterClass::Aggregate);
+    };
+    match &decl.shape {
+        StructuralTypeShape::PrimitiveScalar(scalar) => {
+            let (byte_size, alignment) = scalar_layout(*scalar);
+            (byte_size, alignment, PlaceRegisterClass::Scalar(*scalar))
+        }
+        StructuralTypeShape::FixedArray { element, length } => {
+            let ArrayExtent::Literal(count) = *length else {
+                return (0, 1, PlaceRegisterClass::Aggregate);
+            };
+            let (elem_size, elem_align, elem_class) =
+                classify_structural_type_depth(structural_types, *element, depth + 1);
+            let Some(total_size) = u32::try_from(count)
+                .ok()
+                .and_then(|c| c.checked_mul(elem_size))
+            else {
+                return (0, 1, PlaceRegisterClass::Aggregate);
+            };
+            let reg_class = if matches!(elem_class, PlaceRegisterClass::Scalar(_)) {
+                match total_size {
+                    16 => PlaceRegisterClass::Vector128,
+                    32 => PlaceRegisterClass::Vector256,
+                    64 => PlaceRegisterClass::Vector512,
+                    _ => PlaceRegisterClass::Aggregate,
+                }
+            } else {
+                PlaceRegisterClass::Aggregate
+            };
+            let align = match reg_class {
+                PlaceRegisterClass::Vector128 => elem_align.max(16),
+                PlaceRegisterClass::Vector256 => elem_align.max(32),
+                PlaceRegisterClass::Vector512 => elem_align.max(64),
+                PlaceRegisterClass::Scalar(_) | PlaceRegisterClass::Aggregate => elem_align,
+            };
+            (total_size, align, reg_class)
+        }
+        StructuralTypeShape::Record { fields, .. } => {
+            let mut runtime_fields = fields.iter().filter(|field| !field.relevance.is_erased());
+            let Some(only_field) = runtime_fields.next() else {
+                return (0, 1, PlaceRegisterClass::Aggregate);
+            };
+            if runtime_fields.next().is_some() {
+                return (0, 1, PlaceRegisterClass::Aggregate);
+            }
+            match &only_field.field_type {
+                StructuralFieldType::Scalar(scalar) => {
+                    let (byte_size, alignment) = scalar_layout(*scalar);
+                    (byte_size, alignment, PlaceRegisterClass::Scalar(*scalar))
+                }
+                StructuralFieldType::IeeeFloat(format) => {
+                    let scalar = ScalarType::IeeeFloat(*format);
+                    let (byte_size, alignment) = scalar_layout(scalar);
+                    (byte_size, alignment, PlaceRegisterClass::Scalar(scalar))
+                }
+                StructuralFieldType::Structural(inner_id) => {
+                    classify_structural_type_depth(structural_types, *inner_id, depth + 1)
+                }
+                StructuralFieldType::Atomic(_)
+                | StructuralFieldType::AtomicBoundedInteger(_)
+                | StructuralFieldType::BoundedInteger(_)
+                | StructuralFieldType::RefinedScalar(_)
+                | StructuralFieldType::ByteSequence(_)
+                | StructuralFieldType::PredicateByteSequence { .. }
+                | StructuralFieldType::Erased { .. } => (0, 1, PlaceRegisterClass::Aggregate),
+            }
+        }
+        StructuralTypeShape::Opaque
+        | StructuralTypeShape::BorrowingOpaque { .. }
+        | StructuralTypeShape::Reference { .. }
+        | StructuralTypeShape::ByteSequence(_)
+        | StructuralTypeShape::ElementView { .. }
+        | StructuralTypeShape::Sum { .. }
+        | StructuralTypeShape::Mixed { .. }
+        | StructuralTypeShape::TargetSum { .. }
+        | StructuralTypeShape::AtomicCell(_)
+        | StructuralTypeShape::TypeParameter => (0, 1, PlaceRegisterClass::Aggregate),
+    }
+}
+
+/// Computes the dense sorted `PlaceFact` table for `function` from its
+/// structural declarations and operations. Exhaustive over all 104
+/// `AbstractOperation` variants (zero wildcard arms).
+pub fn compute_function_place_facts(
+    function: &AbstractFunction,
+    structural_types: &[StructuralTypeDeclaration],
+) -> Vec<PlaceFact> {
+    let mut facts: Vec<PlaceFact> = Vec::new();
+
+    let mut register =
+        |place: PlaceId, structural_type: StructuralTypeId, escapes_address: bool| {
+            if let Some(existing) = facts.iter_mut().find(|entry| entry.place == place) {
+                existing.escapes_address |= escapes_address;
+                return;
+            }
+            let (byte_size, alignment, reg_class) =
+                classify_structural_type(structural_types, structural_type);
+            facts.push(PlaceFact {
+                place,
+                structural_type,
+                byte_size,
+                alignment,
+                reg_class,
+                escapes_address,
+            });
+        };
+
+    for parameter in &function.structural_parameters {
+        let escapes = parameter.access != StructuralAccess::Owned;
+        register(parameter.place, parameter.structural_type, escapes);
+    }
+    if let AbstractFunctionResult::Structural(result) = &function.result {
+        register(result.place, result.structural_type, false);
+    }
+    for block in &function.blocks {
+        for parameter in &block.structural_parameters {
+            let escapes = parameter.access != StructuralAccess::Owned;
+            register(parameter.place, parameter.structural_type, escapes);
+        }
+    }
+
+    let mut escaped_places: Vec<PlaceId> = Vec::new();
+    let mut shared_ref_sources: Vec<(PlaceId, PlaceId)> = Vec::new();
+    for block in &function.blocks {
+        for operation in &block.operations {
+            match operation {
+                AbstractOperation::EstablishRecord { result, .. }
+                | AbstractOperation::EstablishCase { result, .. }
+                | AbstractOperation::EstablishScalarArray { result, .. }
+                | AbstractOperation::EstablishStructuralArray { result, .. }
+                | AbstractOperation::EstablishZeroedStructural { result, .. }
+                | AbstractOperation::EstablishStructuralLocal { result, .. }
+                | AbstractOperation::EstablishPrimitiveLocal { result, .. }
+                | AbstractOperation::PackedIntegerUnary { result, .. }
+                | AbstractOperation::PackedIntegerBinary { result, .. }
+                | AbstractOperation::PackedIntegerTernary { result, .. }
+                | AbstractOperation::PackedFloatUnary { result, .. }
+                | AbstractOperation::PackedFloatBinary { result, .. }
+                | AbstractOperation::PackedFloatTernary { result, .. }
+                | AbstractOperation::StructuralLeafCopy { result, .. }
+                | AbstractOperation::MoveStructuralField { result, .. }
+                | AbstractOperation::MoveStructuralValue { result, .. }
+                | AbstractOperation::ByteSequenceSubslice { result, .. }
+                | AbstractOperation::ElementViewSubslice { result, .. }
+                | AbstractOperation::ElementViewFixedArray { result, .. }
+                | AbstractOperation::EstablishByteSequenceConcatenation { result, .. }
+                | AbstractOperation::EstablishNativeCodeLayout { result, .. }
+                | AbstractOperation::EstablishActivationClaim { result, .. }
+                | AbstractOperation::SplitActivationClaim { result, .. }
+                | AbstractOperation::MergeActivationClaim { result, .. }
+                | AbstractOperation::TransformContent { result, .. } => {
+                    register(result.place, result.structural_type, false);
+                }
+                AbstractOperation::EstablishElementView { result, source, .. } => {
+                    register(result.place, result.structural_type, false);
+                    escaped_places.push(source.place);
+                }
+                AbstractOperation::EstablishReference {
+                    result,
+                    source,
+                    storage,
+                    ..
+                } => {
+                    register(result.place, result.structural_type, false);
+                    let is_plain_shared = storage.is_none()
+                        && source.path.is_empty()
+                        && find_structural_type(structural_types, result.structural_type)
+                            .is_some_and(|decl| {
+                                matches!(
+                                    decl.shape,
+                                    StructuralTypeShape::Reference {
+                                        access: StructuralAccess::SharedBorrow,
+                                        ..
+                                    }
+                                )
+                            });
+                    if is_plain_shared {
+                        shared_ref_sources.push((result.place, source.place));
+                    } else {
+                        escaped_places.push(source.place);
+                    }
+                }
+                AbstractOperation::EstablishAccessReference { result, source, .. }
+                | AbstractOperation::UpgradeMutability { result, source, .. } => {
+                    register(result.place, result.structural_type, false);
+                    escaped_places.push(source.place);
+                }
+                AbstractOperation::BorrowAt { result, .. } => {
+                    register(result.place, result.structural_type, false);
+                }
+                AbstractOperation::EstablishByteSequenceLiteral {
+                    place,
+                    structural_type,
+                    ..
+                }
+                | AbstractOperation::EstablishTrivialAffineLocal {
+                    place,
+                    structural_type,
+                    ..
+                } => {
+                    register(place.id, structural_type.id, false);
+                }
+                AbstractOperation::CallStructural {
+                    callee,
+                    structural_arguments,
+                    result,
+                    ..
+                } => {
+                    if let AbstractStructuralCallResult::Structural { result, .. } = result {
+                        register(result.place, result.structural_type, false);
+                    }
+                    let _ = callee;
+                    for argument in structural_arguments {
+                        escaped_places.push(argument.place);
+                    }
+                }
+                AbstractOperation::BoundaryCall {
+                    structural_arguments,
+                    result,
+                    ..
+                } => {
+                    if let AbstractBoundaryResult::Structural(result) = result {
+                        register(result.place, result.structural_type, true);
+                    }
+                    for argument in structural_arguments {
+                        escaped_places.push(argument.place);
+                    }
+                }
+                AbstractOperation::AtomicEvent { event, .. } => {
+                    if let Some(location) = event.location() {
+                        escaped_places.push(location.root);
+                    }
+                    if let crate::AbstractAtomicEvent::CompareExchangeOnce { outcome, .. } = event {
+                        register(outcome.place, outcome.structural_type, true);
+                    }
+                }
+                AbstractOperation::ObserveStorageLocation { source, .. } => {
+                    escaped_places.push(*source);
+                }
+                AbstractOperation::GlobalDescriptorTable { source, .. }
+                | AbstractOperation::FxState { source, .. } => {
+                    escaped_places.push(source.place);
+                }
+                AbstractOperation::ActivateTaskRegister {
+                    gdt,
+                    task_state,
+                    scratch,
+                    ..
+                } => {
+                    escaped_places.push(gdt.place);
+                    escaped_places.push(task_state.place);
+                    escaped_places.push(scratch.place);
+                }
+                AbstractOperation::ReloadSegmentDescriptors { gdt, scratch, .. } => {
+                    escaped_places.push(gdt.place);
+                    escaped_places.push(scratch.place);
+                }
+                AbstractOperation::InvokeNoNormal {
+                    structural_arguments,
+                    ..
+                }
+                | AbstractOperation::ExternalCompletion {
+                    structural_arguments,
+                    ..
+                } => {
+                    for argument in structural_arguments {
+                        escaped_places.push(argument.place);
+                    }
+                }
+                AbstractOperation::PrivilegeExit {
+                    restored_registers, ..
+                } => {
+                    if let Some(argument) = restored_registers {
+                        escaped_places.push(argument.place);
+                    }
+                }
+                AbstractOperation::RegisterAccess { event, .. } => {
+                    if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = event {
+                        escaped_places.push(*source);
+                    }
+                }
+                AbstractOperation::ReturnStructural {
+                    trivial_affine_locals,
+                    ..
+                } => {
+                    for (_, place, structural_type) in trivial_affine_locals {
+                        register(place.id, structural_type.id, false);
+                    }
+                }
+                AbstractOperation::ReleaseActivationClaim { .. }
+                | AbstractOperation::MachineAddress { .. }
+                | AbstractOperation::ReadSegmentSelector { .. }
+                | AbstractOperation::ReadTaskRegister { .. }
+                | AbstractOperation::PrimitiveLocalStore { .. }
+                | AbstractOperation::PrimitiveScalarRead { .. }
+                | AbstractOperation::StructuralCaseMembership { .. }
+                | AbstractOperation::ByteSequenceRead { .. }
+                | AbstractOperation::ByteSequencePredicate { .. }
+                | AbstractOperation::ByteSequenceEqual { .. }
+                | AbstractOperation::ByteSequenceWrite { .. }
+                | AbstractOperation::StructuralByteSequenceFieldByteStore { .. }
+                | AbstractOperation::ByteSequenceStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldStore { .. }
+                | AbstractOperation::StructuralByteViewFieldStore { .. }
+                | AbstractOperation::StructuralByteSequenceFieldRead { .. }
+                | AbstractOperation::StructuralByteSequenceFieldLength { .. }
+                | AbstractOperation::ByteSequenceLength { .. }
+                | AbstractOperation::ElementViewLength { .. }
+                | AbstractOperation::ElementViewRead { .. }
+                | AbstractOperation::ElementViewWrite { .. }
+                | AbstractOperation::WriteOnlyPrimitiveStore { .. }
+                | AbstractOperation::StructuralScalarFieldStore { .. }
+                | AbstractOperation::DecomposeStructuralValue { .. }
+                | AbstractOperation::StoreStructuralField { .. }
+                | AbstractOperation::SelectMachine { .. }
+                | AbstractOperation::PortWrite { .. }
+                | AbstractOperation::Call { .. }
+                | AbstractOperation::IntegerConstant { .. }
+                | AbstractOperation::IeeeFloatConstant { .. }
+                | AbstractOperation::FloatResultPolicy { .. }
+                | AbstractOperation::NearestIeeeFloatFusedMultiplyAdd { .. }
+                | AbstractOperation::IeeeFloatCompare { .. }
+                | AbstractOperation::BooleanConstant { .. }
+                | AbstractOperation::StructuralScalarFieldRead { .. }
+                | AbstractOperation::BooleanNot { .. }
+                | AbstractOperation::BooleanEqual { .. }
+                | AbstractOperation::IntegerEqual { .. }
+                | AbstractOperation::IntegerLessThan { .. }
+                | AbstractOperation::IntegerLessOrEqual { .. }
+                | AbstractOperation::IntegerBitwiseNot { .. }
+                | AbstractOperation::IntegerBitOp { .. }
+                | AbstractOperation::IntegerWiden { .. }
+                | AbstractOperation::IntegerExactCast { .. }
+                | AbstractOperation::ScalarRepresentationView { .. }
+                | AbstractOperation::IntegerBitwiseAnd { .. }
+                | AbstractOperation::IntegerBitwiseOr { .. }
+                | AbstractOperation::IntegerBitwiseXor { .. }
+                | AbstractOperation::IntegerShift { .. }
+                | AbstractOperation::IntegerArithmetic { .. }
+                | AbstractOperation::TrappingInteger { .. }
+                | AbstractOperation::Jump { .. }
+                | AbstractOperation::Conditional { .. }
+                | AbstractOperation::StructuralCase { .. }
+                | AbstractOperation::Return { .. }
+                | AbstractOperation::ReturnUnit { .. }
+                | AbstractOperation::ReleaseReference { .. }
+                | AbstractOperation::EliminateEmpty { .. }
+                | AbstractOperation::Crash { .. } => {}
+            }
+            // Mark record/case initializer structural sources as non-escaping (value move/copy).
+            let _ = (
+                &AbstractCallTarget::Machine,
+                &RecordFieldValue::Uninitialized,
+            );
+        }
+    }
+
+    if facts.len() > 1 {
+        facts.sort_unstable_by_key(|entry| entry.place);
+    }
+    if !shared_ref_sources.is_empty() {
+        loop {
+            escaped_places.sort_unstable();
+            escaped_places.dedup();
+            let mut newly_escaped = Vec::new();
+            for &(ref_place, src_place) in &shared_ref_sources {
+                if escaped_places.binary_search(&ref_place).is_ok()
+                    && escaped_places.binary_search(&src_place).is_err()
+                {
+                    newly_escaped.push(src_place);
+                }
+            }
+            if newly_escaped.is_empty() {
+                break;
+            }
+            escaped_places.extend(newly_escaped);
+        }
+    }
+    for place in escaped_places {
+        if let Ok(index) = facts.binary_search_by_key(&place, |entry| entry.place) {
+            facts[index].escapes_address = true;
+        }
+    }
+    facts
+}

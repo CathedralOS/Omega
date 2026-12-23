@@ -26,7 +26,7 @@
 // - `branch_and_compare_rewrites/mod.rs`: compile-time constant boolean materialization, constant branch folding, and dead/redundant/equivalent compare elimination.
 // - `literal_fold_rewrites/mod.rs`: selected-lowering rule catalog and incoming literal folding.
 // - `structural_rewrites/structural_rewrites.rs`: selected-lowering whole-program rewrites that run before the pair rules.
-// - `call_inlining/call_inlining.rs`: `SelectedAcyclicCallInlining`, acyclic internal-call inlining.
+// - `cfg_cleanup.rs`: CFG cleanup helpers (edge-transfer folding, trivial jump threading, block merging).
 // - `vector_promotion/vector_promotion.rs`: `SelectedPackedVectorPromotion`, packed register promotion.
 
 use selected_instruction_analyses as analyses;
@@ -40,10 +40,11 @@ pub use selected_instruction_analyses::ValidatedSelectedAnalysis;
 mod rewrites;
 mod address_and_load_rewrites;
 mod branch_and_compare_rewrites;
-#[path = "call_inlining/call_inlining.rs"]
-pub(crate) mod call_inlining;
+pub(crate) mod cfg_cleanup;
 #[cfg(test)]
-pub(crate) use call_inlining::tests::{CallerAndCallee, caller_and_callee};
+pub(crate) mod test_support;
+#[cfg(test)]
+pub(crate) use test_support::{CallerAndCallee, caller_and_callee};
 mod copy_and_extension_rewrites;
 mod literal_fold_rewrites;
 mod machine_contexts;

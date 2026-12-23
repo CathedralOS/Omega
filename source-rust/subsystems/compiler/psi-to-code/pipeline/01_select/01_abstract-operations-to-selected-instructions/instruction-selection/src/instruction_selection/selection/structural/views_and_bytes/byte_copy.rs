@@ -35,10 +35,12 @@ pub(crate) fn copy(
         return bulk(builder, origin, provenance, from, to, byte_size, false);
     }
     let architecture = builder.environment.target().architecture;
-    let use_zmm = byte_size == 64
-        && extent_copy::allows_x86_vector512_copy(architecture, builder.x86_deployment_features);
-    let use_ymm = !use_zmm
-        && extent_copy::allows_x86_vector256_copy(architecture, builder.x86_deployment_features);
+    let proven_features = builder
+        .wide_features
+        .union(builder.x86_deployment_features.with_implied());
+    let use_zmm =
+        byte_size == 64 && extent_copy::allows_x86_vector512_copy(architecture, proven_features);
+    let use_ymm = !use_zmm && extent_copy::allows_x86_vector256_copy(architecture, proven_features);
     let vector_bytes = if use_zmm { 64 } else { 32 };
     let vector_keys = (builder.allow_vector128_copy
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES

@@ -12,7 +12,7 @@ use semantic_vocabulary::{PackedIntegerBinaryOperation as Bin, PackedIntegerUnar
 use terminal_psi::StructuralAccess;
 use terminal_semantics::{PackedArrayRole, PackedFloatRole};
 
-pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
+pub(crate) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
     matches!(
         kind,
         LegalizedScalarInstructionKind::PackedIntegerBinary {
@@ -204,8 +204,10 @@ pub(super) fn emit_int256(
 ) -> Result<(), SelectedInstructionError> {
     let wide_feature =
         crate::instruction_selection::selection::scalar_graph::wide_x86_feature(&row.kind);
-    let vector_bytes = if wide_feature.is_some()
-        || matches!(row.kind, LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
+    let vector_bytes = if matches!(
+        wide_feature,
+        Some(target::X86TargetFeature::Avx512f | target::X86TargetFeature::Avx512Vnni)
+    ) || matches!(row.kind, LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
     {
         64
     } else {
@@ -379,7 +381,12 @@ pub(super) fn emit_int256(
         return Err(invalid());
     }
 
-    let mut input_ptrs = [(VirtualRegisterId(0), result.place, 0u32, 0u32); 3];
+    let mut input_ptrs: [(
+        Option<VirtualRegisterId>,
+        semantic_vocabulary::PlaceId,
+        u32,
+        u32,
+    ); 3] = [(None, result.place, 0u32, 0u32); 3];
     for (idx, (argument, expected_bytes, role)) in raw_inputs[..input_count]
         .iter()
         .flatten()
@@ -441,18 +448,25 @@ pub(super) fn emit_int256(
             return Err(invalid());
         }
         let projected = leaf_copy::project_operand(source, row, builder, argument, &[])?;
-        let pointer = projected.pointer.ok_or_else(invalid)?;
-        let address = if projected.byte_offset == 0 {
-            pointer
+        let address = if let Some(pointer) = projected.pointer {
+            Some(if projected.byte_offset == 0 {
+                pointer
+            } else {
+                let address = transport_register(builder, argument.place, projected.byte_offset)?;
+                transport_at_byte_offset(
+                    builder,
+                    pointer,
+                    address,
+                    projected.byte_offset,
+                    provenance(row),
+                )?
+            })
+        } else if projected.indices.is_empty()
+            && builder.transport.has_packed_vector(argument.place)
+        {
+            None
         } else {
-            let address = transport_register(builder, argument.place, projected.byte_offset)?;
-            transport_at_byte_offset(
-                builder,
-                pointer,
-                address,
-                projected.byte_offset,
-                provenance(row),
-            )?
+            return Err(invalid());
         };
         input_ptrs[idx] = (
             address,
@@ -462,23 +476,38 @@ pub(super) fn emit_int256(
         );
     }
 
-    let slot = builder.transport.push_structural_local_slot(
-        row.operation,
-        result.place,
-        result_shape.byte_size,
-        result_shape.alignment,
-    );
-    let destination = local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)?;
+    let result_vector_ssa = builder.transport.vector_ssa.spec(result.place);
+    let ensure_destination =
+        |builder: &mut Builder<'_>| -> Result<VirtualRegisterId, SelectedInstructionError> {
+            let slot = builder.transport.push_structural_local_slot(
+                row.operation,
+                result.place,
+                result_shape.byte_size,
+                result_shape.alignment,
+            );
+            local_storage::address(builder, row, slot, 0, result_shape.byte_size, false)
+        };
     // Prefer a single 512-bit ZMM VNNI instruction for 64-byte dot-accumulate when
     // the target advertises AVX-512 VNNI; otherwise fall through to 32-byte AVX2 or
     // 16-byte chunked loops.
-    if wide_feature.is_some_and(|feature| builder.wide_features.contains(feature)) {
+    if wide_feature == Some(target::X86TargetFeature::Avx512Vnni)
+        && builder
+            .wide_features
+            .contains(target::X86TargetFeature::Avx512Vnni)
+    {
+        let dest_ptr = if result_vector_ssa
+            .is_some_and(|spec| spec.total_bytes == 64 && spec.chunk_bytes == 64)
+        {
+            None
+        } else {
+            Some(ensure_destination(builder)?)
+        };
         return super::packed_f32x8::emit_zmm_operation(
             builder,
             row,
             &input_ptrs[..input_count],
             result.place,
-            destination,
+            dest_ptr,
             SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16,
             MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16,
         );
@@ -513,13 +542,20 @@ pub(super) fn emit_int256(
             Bin::MaxI8x64 => (Binary::MaxSignedByte, Avx512bw),
             _ => return Err(invalid()),
         };
-        if builder.x86_deployment_features.contains(feature) {
+        if builder.wide_features.contains(feature) {
+            let dest_ptr = if result_vector_ssa
+                .is_some_and(|spec| spec.total_bytes == 64 && spec.chunk_bytes == 64)
+            {
+                None
+            } else {
+                Some(ensure_destination(builder)?)
+            };
             return super::packed_f32x8::emit_zmm_operation(
                 builder,
                 row,
                 &input_ptrs[..input_count],
                 result.place,
-                destination,
+                dest_ptr,
                 SelectedInstructionKind::PackedIntegerBinary512 { operation },
                 MachineSemanticKind::PackedIntegerBinary512,
             );
@@ -534,27 +570,34 @@ pub(super) fn emit_int256(
         let u64_ty = ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
         );
-        let store_key = builder.constraints.store.ok_or_else(invalid)?;
-        if let (Some(load256), Some(mm256_key)) = (
+        let mask_result = if let (Some(load256), Some(mm256_key)) = (
             builder.constraints.packed_load_256,
             builder.constraints.packed_movemask_u8x32_reg,
         ) {
-            let (ptr, place, base_off, bytes) = input_ptrs[0];
-            let vsrc = push_typed_scratch(builder, load256, 1, vec256_ty)?;
-            memory(
-                builder,
-                row,
-                place,
-                base_off,
-                bytes,
-                SelectedMemoryAccessRole::ReadPlace,
-            )?;
-            builder.emit(
-                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                load256,
-                &[ptr, vsrc],
-                provenance(row),
-            )?;
+            let (ptr_opt, place, base_off, bytes) = input_ptrs[0];
+            let vsrc = if let Some(ptr) = ptr_opt {
+                let vsrc = push_typed_scratch(builder, load256, 1, vec256_ty)?;
+                memory(
+                    builder,
+                    row,
+                    place,
+                    base_off,
+                    bytes,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+                builder.emit(
+                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                    load256,
+                    &[ptr, vsrc],
+                    provenance(row),
+                )?;
+                vsrc
+            } else {
+                builder
+                    .transport
+                    .packed_vector_chunk(place, base_off, 32)
+                    .ok_or_else(invalid)?
+            };
             let mask_gpr = push_typed_scratch(builder, mm256_key, 1, u64_ty)?;
             builder.emit(
                 SelectedInstructionKind::PackedMovemaskU8x32Reg,
@@ -562,23 +605,7 @@ pub(super) fn emit_int256(
                 &[vsrc, mask_gpr],
                 provenance(row),
             )?;
-            memory(
-                builder,
-                row,
-                result.place,
-                0,
-                4,
-                SelectedMemoryAccessRole::WritePlace,
-            )?;
-            builder.emit(
-                SelectedInstructionKind::Store {
-                    byte_offset: 0,
-                    byte_size: 4,
-                },
-                store_key,
-                &[destination, mask_gpr],
-                provenance(row),
-            )?;
+            mask_gpr
         } else {
             let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
             let mm128_key = builder
@@ -590,24 +617,32 @@ pub(super) fn emit_int256(
                 .constraints
                 .for_semantic(MachineSemanticKind::BitwiseOrI64)
                 .ok_or_else(invalid)?;
-            let (ptr, place, base_off, _) = input_ptrs[0];
+            let (ptr_opt, place, base_off, _) = input_ptrs[0];
             let mut halves = [VirtualRegisterId(0); 2];
             for (idx, off) in [0u32, 16u32].into_iter().enumerate() {
-                let vsrc = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                memory(
-                    builder,
-                    row,
-                    place,
-                    base_off + off,
-                    16,
-                    SelectedMemoryAccessRole::ReadPlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedLoad128 { byte_offset: off },
-                    load128,
-                    &[ptr, vsrc],
-                    provenance(row),
-                )?;
+                let vsrc = if let Some(ptr) = ptr_opt {
+                    let vsrc = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        base_off + off,
+                        16,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: off },
+                        load128,
+                        &[ptr, vsrc],
+                        provenance(row),
+                    )?;
+                    vsrc
+                } else {
+                    builder
+                        .transport
+                        .packed_vector_chunk(place, base_off + off, 16)
+                        .ok_or_else(invalid)?
+                };
                 let m = push_typed_scratch(builder, mm128_key, 1, u64_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedMovemaskU8x16Reg,
@@ -631,24 +666,49 @@ pub(super) fn emit_int256(
                 &[halves[0], hi_shifted, combined],
                 provenance(row),
             )?;
-            memory(
-                builder,
-                row,
-                result.place,
-                0,
-                4,
-                SelectedMemoryAccessRole::WritePlace,
-            )?;
-            builder.emit(
-                SelectedInstructionKind::Store {
+            combined
+        };
+        if result.claims.is_empty()
+            && result.qualification_establishments.is_empty()
+            && (builder
+                .transport
+                .place_aliasing
+                .is_fragment_eligible(result.place)
+                || builder
+                    .transport
+                    .place_aliasing
+                    .is_deferred_fragment_eligible(source, row.operation, result.place))
+        {
+            builder
+                .transport
+                .fragments
+                .push(super::super::TransportFragment {
+                    place: result.place,
                     byte_offset: 0,
                     byte_size: 4,
-                },
-                store_key,
-                &[destination, combined],
-                provenance(row),
-            )?;
+                    register: mask_result,
+                });
+            return Ok(());
         }
+        let store_key = builder.constraints.store.ok_or_else(invalid)?;
+        let destination = ensure_destination(builder)?;
+        memory(
+            builder,
+            row,
+            result.place,
+            0,
+            4,
+            SelectedMemoryAccessRole::WritePlace,
+        )?;
+        builder.emit(
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+            store_key,
+            &[destination, mask_result],
+            provenance(row),
+        )?;
         builder.transport.pointers.push((result.place, destination));
         return Ok(());
     }
@@ -658,6 +718,7 @@ pub(super) fn emit_int256(
         builder.constraints.packed_load_256,
         builder.constraints.packed_store_256,
     ) else {
+        let destination = ensure_destination(builder)?;
         return emit_integer_chunks_128(
             builder,
             row,
@@ -667,11 +728,28 @@ pub(super) fn emit_int256(
             vector_bytes,
         );
     };
+    let ssa_256 = result_vector_ssa
+        .is_some_and(|spec| spec.total_bytes == vector_bytes && spec.chunk_bytes == 32);
+    let ssa_128 =
+        result_vector_ssa.is_some_and(|spec| spec.total_bytes == 16 && spec.chunk_bytes == 16);
+    let destination = if ssa_256 || ssa_128 {
+        None
+    } else {
+        Some(ensure_destination(builder)?)
+    };
+    let before_instructions = builder.instructions.len();
     for byte_offset in (0..vector_bytes).step_by(32) {
         let emit_load256 = |builder: &mut Builder<'_>,
                             idx: usize|
          -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let (ptr, place, base_off, bytes) = input_ptrs[idx];
+            let (ptr_opt, place, base_off, bytes) = input_ptrs[idx];
+            if ptr_opt.is_none() {
+                return builder
+                    .transport
+                    .packed_vector_chunk(place, base_off + byte_offset, 32)
+                    .ok_or_else(invalid);
+            }
+            let ptr = ptr_opt.ok_or_else(invalid)?;
             let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(
                 builder,
@@ -723,10 +801,26 @@ pub(super) fn emit_int256(
                     kind,
                     SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg { .. }
                 ) {
+                    let tied_acc = if input_ptrs[2].0.is_none() {
+                        let copy256 = builder
+                            .constraints
+                            .packed_copy_256_reg
+                            .ok_or_else(invalid)?;
+                        let fresh = push_typed_scratch(builder, copy256, 1, vec256_ty)?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedCopy256Reg,
+                            copy256,
+                            &[accumulator, fresh],
+                            provenance(row),
+                        )?;
+                        fresh
+                    } else {
+                        accumulator
+                    };
                     builder.emit(
                         kind,
                         key,
-                        &[left, right, accumulator, destination],
+                        &[left, right, tied_acc, destination],
                         provenance(row),
                     )?;
                 } else {
@@ -755,22 +849,30 @@ pub(super) fn emit_int256(
                         .constraints
                         .for_semantic(MachineSemanticKind::PackedConvertF16x8ToF32x8Reg)
                         .ok_or_else(invalid)?;
-                    let (ptr, place, off, bytes) = input_ptrs[0];
-                    let input = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        off,
-                        bytes,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                        load128,
-                        &[ptr, input],
-                        provenance(row),
-                    )?;
+                    let (ptr_opt, place, off, bytes) = input_ptrs[0];
+                    let input = if let Some(ptr) = ptr_opt {
+                        let input = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            off,
+                            bytes,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                            load128,
+                            &[ptr, input],
+                            provenance(row),
+                        )?;
+                        input
+                    } else {
+                        builder
+                            .transport
+                            .packed_vector_chunk(place, off, 16)
+                            .ok_or_else(invalid)?
+                    };
                     let out = push_typed_scratch(builder, key, 1, vec256_ty)?;
                     builder.emit(
                         SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg,
@@ -793,21 +895,27 @@ pub(super) fn emit_int256(
                         &[input, out],
                         provenance(row),
                     )?;
-                    memory(
-                        builder,
-                        row,
-                        result.place,
-                        0,
-                        16,
-                        SelectedMemoryAccessRole::WritePlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                        store128,
-                        &[destination, out],
-                        provenance(row),
-                    )?;
-                    builder.transport.pointers.push((result.place, destination));
+                    if let Some(destination) = destination {
+                        memory(
+                            builder,
+                            row,
+                            result.place,
+                            0,
+                            16,
+                            SelectedMemoryAccessRole::WritePlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                            store128,
+                            &[destination, out],
+                            provenance(row),
+                        )?;
+                        builder.transport.pointers.push((result.place, destination));
+                    } else {
+                        builder
+                            .transport
+                            .push_packed_vector(result.place, 0, 16, out);
+                    }
                     return Ok(());
                 }
             }
@@ -828,23 +936,30 @@ pub(super) fn emit_int256(
                     .ok_or_else(invalid)?;
                 let mut halves = [VirtualRegisterId(0); 2];
                 for (slot_index, half) in halves.iter_mut().enumerate() {
-                    let (ptr, place, base_off, bytes) = input_ptrs[slot_index];
-                    let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        base_off,
-                        bytes,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                        load128,
-                        &[ptr, v],
-                        provenance(row),
-                    )?;
-                    *half = v;
+                    let (ptr_opt, place, base_off, bytes) = input_ptrs[slot_index];
+                    *half = if let Some(ptr) = ptr_opt {
+                        let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            base_off,
+                            bytes,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                            load128,
+                            &[ptr, v],
+                            provenance(row),
+                        )?;
+                        v
+                    } else {
+                        builder
+                            .transport
+                            .packed_vector_chunk(place, base_off, 16)
+                            .ok_or_else(invalid)?
+                    };
                 }
                 let out = push_typed_scratch(builder, insert_key, 2, vec256_ty)?;
                 builder.emit(
@@ -868,7 +983,8 @@ pub(super) fn emit_int256(
                     .ok_or_else(invalid)?;
                 let mut halves = [VirtualRegisterId(0); 2];
                 for (slot_index, half) in halves.iter_mut().enumerate() {
-                    let (ptr, place, base_off, bytes) = input_ptrs[slot_index];
+                    let (ptr_opt, place, base_off, bytes) = input_ptrs[slot_index];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
                     memory(
                         builder,
@@ -922,21 +1038,27 @@ pub(super) fn emit_int256(
                 let vsrc = emit_load256(builder, 0)?;
                 let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, half], provenance(row))?;
-                memory(
-                    builder,
-                    row,
-                    result.place,
-                    0,
-                    16,
-                    SelectedMemoryAccessRole::WritePlace,
-                )?;
-                builder.emit(
-                    SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
-                    store128,
-                    &[destination, half],
-                    provenance(row),
-                )?;
-                builder.transport.pointers.push((result.place, destination));
+                if let Some(destination) = destination {
+                    memory(
+                        builder,
+                        row,
+                        result.place,
+                        0,
+                        16,
+                        SelectedMemoryAccessRole::WritePlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                        store128,
+                        &[destination, half],
+                        provenance(row),
+                    )?;
+                    builder.transport.pointers.push((result.place, destination));
+                } else {
+                    builder
+                        .transport
+                        .push_packed_vector(result.place, 0, 16, half);
+                }
                 return Ok(());
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
@@ -1374,22 +1496,30 @@ pub(super) fn emit_int256(
                         _ => unreachable!(),
                     };
                     let reg_key = builder.constraints.for_semantic(sem).ok_or_else(invalid)?;
-                    let (ptr, place, base_off, bytes) = input_ptrs[0];
-                    let v_xmm = push_typed_scratch(builder, load128, 1, vec_ty)?;
-                    memory(
-                        builder,
-                        row,
-                        place,
-                        base_off,
-                        bytes,
-                        SelectedMemoryAccessRole::ReadPlace,
-                    )?;
-                    builder.emit(
-                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
-                        load128,
-                        &[ptr, v_xmm],
-                        provenance(row),
-                    )?;
+                    let (ptr_opt, place, base_off, bytes) = input_ptrs[0];
+                    let v_xmm = if let Some(ptr) = ptr_opt {
+                        let v_xmm = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                        memory(
+                            builder,
+                            row,
+                            place,
+                            base_off,
+                            bytes,
+                            SelectedMemoryAccessRole::ReadPlace,
+                        )?;
+                        builder.emit(
+                            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                            load128,
+                            &[ptr, v_xmm],
+                            provenance(row),
+                        )?;
+                        v_xmm
+                    } else {
+                        builder
+                            .transport
+                            .packed_vector_chunk(place, base_off, 16)
+                            .ok_or_else(invalid)?
+                    };
                     let out = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                     builder.emit(reg_kind, reg_key, &[v_xmm, out], provenance(row))?;
                     out
@@ -1403,7 +1533,8 @@ pub(super) fn emit_int256(
                         .constraints
                         .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI32x8Reg)
                         .ok_or_else(invalid)?;
-                    let (ptr, place, base_off, bytes) = input_ptrs[0];
+                    let (ptr_opt, place, base_off, bytes) = input_ptrs[0];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let v_xmm = push_typed_scratch(builder, load64, 1, vec_ty)?;
                     memory(
                         builder,
@@ -1432,22 +1563,36 @@ pub(super) fn emit_int256(
             },
             _ => unreachable!(),
         };
-        memory(
-            builder,
-            row,
-            result.place,
-            byte_offset,
-            32,
-            SelectedMemoryAccessRole::WritePlace,
-        )?;
-        builder.emit(
-            SelectedInstructionKind::PackedStore256 { byte_offset },
-            store256,
-            &[destination, vout],
-            provenance(row),
-        )?;
+        if let Some(destination) = destination {
+            memory(
+                builder,
+                row,
+                result.place,
+                byte_offset,
+                32,
+                SelectedMemoryAccessRole::WritePlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::PackedStore256 { byte_offset },
+                store256,
+                &[destination, vout],
+                provenance(row),
+            )?;
+        } else {
+            builder
+                .transport
+                .push_packed_vector(result.place, byte_offset, 32, vout);
+        }
     }
-    builder.transport.pointers.push((result.place, destination));
+    if let Some(destination) = destination {
+        builder.transport.pointers.push((result.place, destination));
+    } else if builder.instructions.len() == before_instructions {
+        builder.pending_provenance.operations.push(row.operation);
+        builder
+            .pending_provenance
+            .work
+            .extend(row.work.iter().cloned());
+    }
     Ok(())
 }
 
@@ -1488,7 +1633,12 @@ fn emit_integer_chunks_128(
     builder: &mut Builder<'_>,
     row: &LegalizedScalarInstruction,
     result: &terminal_psi::StructuralOperationResult,
-    input_ptrs: &[(VirtualRegisterId, semantic_vocabulary::PlaceId, u32, u32); 3],
+    input_ptrs: &[(
+        Option<VirtualRegisterId>,
+        semantic_vocabulary::PlaceId,
+        u32,
+        u32,
+    ); 3],
     destination: VirtualRegisterId,
     vector_bytes: u32,
 ) -> Result<(), SelectedInstructionError> {
@@ -1496,27 +1646,35 @@ fn emit_integer_chunks_128(
     let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
     let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
 
-    let emit_load128 = |builder: &mut Builder<'_>,
-                        (ptr, place, base_off, _): (VirtualRegisterId, PlaceId, u32, u32),
-                        off: u32|
-     -> Result<VirtualRegisterId, SelectedInstructionError> {
-        let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
-        memory(
-            builder,
-            row,
-            place,
-            base_off + off,
-            16,
-            SelectedMemoryAccessRole::ReadPlace,
-        )?;
-        builder.emit(
-            SelectedInstructionKind::PackedLoad128 { byte_offset: off },
-            load128,
-            &[ptr, v],
-            provenance(row),
-        )?;
-        Ok(v)
-    };
+    let emit_load128 =
+        |builder: &mut Builder<'_>,
+         (ptr_opt, place, base_off, _): (Option<VirtualRegisterId>, PlaceId, u32, u32),
+         off: u32|
+         -> Result<VirtualRegisterId, SelectedInstructionError> {
+            if ptr_opt.is_none() {
+                return builder
+                    .transport
+                    .packed_vector_chunk(place, base_off + off, 16)
+                    .ok_or_else(invalid);
+            }
+            let ptr = ptr_opt.ok_or_else(invalid)?;
+            let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+            memory(
+                builder,
+                row,
+                place,
+                base_off + off,
+                16,
+                SelectedMemoryAccessRole::ReadPlace,
+            )?;
+            builder.emit(
+                SelectedInstructionKind::PackedLoad128 { byte_offset: off },
+                load128,
+                &[ptr, v],
+                provenance(row),
+            )?;
+            Ok(v)
+        };
     let emit_store128 = |builder: &mut Builder<'_>,
                          v: VirtualRegisterId,
                          off: u32|
@@ -1598,7 +1756,8 @@ fn emit_integer_chunks_128(
                 };
                 let key = builder.constraints.for_semantic(sem).ok_or_else(invalid)?;
                 for half in [0u32, 1] {
-                    let (ptr, place, off, _) = input_ptrs[0];
+                    let (ptr_opt, place, off, _) = input_ptrs[0];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let input = if widen {
                         let load64 = builder
                             .constraints
@@ -2056,7 +2215,8 @@ fn emit_integer_chunks_128(
                     .for_semantic(MachineSemanticKind::PackedShuffleI16x8Reg)
                     .ok_or_else(invalid)?;
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
-                    let (ptr, place, base_off, _) = input_ptrs[input_idx];
+                    let (ptr_opt, place, base_off, _) = input_ptrs[input_idx];
+                    let ptr = ptr_opt.ok_or_else(invalid)?;
                     let v = push_typed_scratch(builder, load64, 1, vec_ty)?;
                     memory(
                         builder,
@@ -2195,8 +2355,10 @@ fn emit_integer_chunks_128(
                 let u64_ty = ScalarType::Integer(
                     IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 integer type"),
                 );
-                let (val_ptr, val_place, val_base_off, _) = input_ptrs[0];
-                let (idx_ptr, idx_place, idx_base_off, _) = input_ptrs[1];
+                let (val_ptr_opt, val_place, val_base_off, _) = input_ptrs[0];
+                let val_ptr = val_ptr_opt.ok_or_else(invalid)?;
+                let (idx_ptr_opt, idx_place, idx_base_off, _) = input_ptrs[1];
+                let idx_ptr = idx_ptr_opt.ok_or_else(invalid)?;
                 for lane in 0u32..8 {
                     let off = lane * 4;
                     let idx = push_typed_scratch(builder, load32, 1, u64_ty)?;
@@ -2380,7 +2542,8 @@ fn emit_integer_chunks_128(
                     .constraints
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
-                let (ptr, place, base_off, _) = input_ptrs[0];
+                let (ptr_opt, place, base_off, _) = input_ptrs[0];
+                let ptr = ptr_opt.ok_or_else(invalid)?;
                 for (src_off, dst_off) in [(0u32, 0u32), (8u32, 16u32)] {
                     let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
                     memory(
@@ -2418,7 +2581,8 @@ fn emit_integer_chunks_128(
                     .constraints
                     .for_semantic(MachineSemanticKind::PackedWidenU8x8ToI16x8Reg)
                     .ok_or_else(invalid)?;
-                let (ptr, place, base_off, _) = input_ptrs[0];
+                let (ptr_opt, place, base_off, _) = input_ptrs[0];
+                let ptr = ptr_opt.ok_or_else(invalid)?;
                 let start = if matches!(operation, Un::WidenLowInLanesU8x32ToI16x16) {
                     0u32
                 } else {
@@ -2514,7 +2678,8 @@ fn emit_integer_chunks_128(
                     .constraints
                     .for_semantic(MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg)
                     .ok_or_else(invalid)?;
-                let (ptr, place, base_off, _) = input_ptrs[0];
+                let (ptr_opt, place, base_off, _) = input_ptrs[0];
+                let ptr = ptr_opt.ok_or_else(invalid)?;
                 let vsrc = push_typed_scratch(builder, load64, 1, vec_ty)?;
                 memory(
                     builder,

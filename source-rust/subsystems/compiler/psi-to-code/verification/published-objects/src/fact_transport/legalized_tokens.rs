@@ -12,7 +12,7 @@ use legalized_operations::{
     LegalizedExactIntegerOperator, LegalizedOperationPlan, LegalizedScalarInstructionKind,
 };
 use selected_instructions::SelectedInstructionPlan;
-use semantic_vocabulary::{MachineId, ValueId};
+use semantic_vocabulary::{MachineId, ObligationId, ValueId};
 use terminal_psi::TerminalModule;
 
 pub(super) fn collect_legalized_exact_tokens(
@@ -25,6 +25,7 @@ pub(super) fn collect_legalized_exact_tokens(
     Vec<ExactOperationTokenRecord>,
     Vec<ProofKey>,
     OperandDefinitions,
+    Vec<(MachineId, ObligationId)>,
 ) {
     use operation_evidence::fact_transport::{ObligationOrigin, SealedSiteOwner};
     let mut evidence = Vec::new();
@@ -48,6 +49,7 @@ pub(super) fn collect_legalized_exact_tokens(
     let mut retained_proofs = Vec::new();
     let mut definitions = OperandDefinitions::default();
     let mut tokens = Vec::new();
+    let mut origin_obligations = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
@@ -55,8 +57,10 @@ pub(super) fn collect_legalized_exact_tokens(
         let start = definitions.forwarded.len();
         collect_single_edge_inputs(function, &mut definitions.forwarded);
         sort_by_key_if_needed(&mut definitions.forwarded[start..], |row| row.1);
+        let inlined_origins = legalized_plan.inlined_origins_for(function.machine);
         let widened = widening::collect(
             function,
+            inlined_origins,
             selected_plan,
             &definitions.forwarded[start..],
             &evidence,
@@ -246,8 +250,12 @@ pub(super) fn collect_legalized_exact_tokens(
             }
             let record = tokens.last().expect("exact instruction");
             let key = proof_key(record);
+            let (evidence_machine, evidence_operation) = inlined_origins
+                .map(|origins| origins.resolve_operation(function.machine, instruction.operation))
+                .unwrap_or((function.machine, instruction.operation));
+            origin_obligations.push((evidence_machine, key.1));
             if evidence
-                .binary_search(&(key.0, instruction.operation, key.1, key.2))
+                .binary_search(&(evidence_machine, evidence_operation, key.1, key.2))
                 .is_ok()
             {
                 retained_proofs.push(key);
@@ -268,7 +276,7 @@ pub(super) fn collect_legalized_exact_tokens(
     });
     sort_if_needed(&mut definitions.hoisted);
     sort_if_needed(&mut definitions.forwarded);
-    (tokens, retained_proofs, definitions)
+    (tokens, retained_proofs, definitions, origin_obligations)
 }
 
 pub(super) fn collect_integer_constants(

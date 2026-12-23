@@ -919,6 +919,7 @@ mod tests {
                 id,
                 byte_size: 16,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(id),
             }],
             blocks: Vec::new(),
         };
@@ -1000,6 +1001,7 @@ mod tests {
             id: slot,
             byte_size: size,
             alignment,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         };
         frame.functions[0].local_storage_slots[0] = machine_code::LocalStorageFrameSlot {
             id: slot,

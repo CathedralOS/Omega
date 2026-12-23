@@ -42,6 +42,7 @@ fn halves(bytes: u32, projection: Option<bool>) -> SelectedFunction {
             id: slot(index as u32),
             byte_size,
             alignment: bytes as u16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot(index as u32)),
         })
         .collect();
     let count = sizes[2] / bytes;
@@ -267,6 +268,7 @@ fn binary_pair(kind: Kind, wide: bool) -> SelectedFunction {
             id: slot,
             byte_size: 64,
             alignment: 1,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
         }],
         registers,
         rows,

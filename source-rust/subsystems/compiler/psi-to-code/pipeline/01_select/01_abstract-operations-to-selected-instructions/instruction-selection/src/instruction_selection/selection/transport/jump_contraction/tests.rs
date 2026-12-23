@@ -1636,6 +1636,12 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
                 },
                 byte_size: 16,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(
+                    LocalStorageSlotId::Structural {
+                        operation: OperationId::new(1).unwrap(),
+                        place: PlaceId::new(1).unwrap(),
+                    },
+                ),
             }]
         } else {
             Vec::new()

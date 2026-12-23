@@ -233,6 +233,8 @@ fn encode_function(bytes: &mut CanonicalBytes, function: &abstract_operations::A
         block_entry_claims,
         published_service_ceiling,
         blocks,
+        place_facts,
+        inlined_origins,
     } = function;
     bytes.id(*machine);
     encode_optional(bytes, attachment.as_ref(), |bytes, attachment| {
@@ -256,6 +258,38 @@ fn encode_function(bytes: &mut CanonicalBytes, function: &abstract_operations::A
         bytes.slice(parameters, encode_parameter);
         bytes.slice(structural_parameters, encode_structural_parameter);
         bytes.slice(operations, encode_operation);
+    });
+    bytes.slice(place_facts, |bytes, fact| {
+        bytes.id(fact.place);
+        bytes.id(fact.structural_type);
+        bytes.u32(fact.byte_size);
+        bytes.u16(fact.alignment);
+        match fact.reg_class {
+            abstract_operations::PlaceRegisterClass::Scalar(scalar) => {
+                bytes.u8(1);
+                encode_scalar_type(bytes, scalar);
+            }
+            abstract_operations::PlaceRegisterClass::Vector128 => bytes.u8(2),
+            abstract_operations::PlaceRegisterClass::Vector256 => bytes.u8(3),
+            abstract_operations::PlaceRegisterClass::Vector512 => bytes.u8(4),
+            abstract_operations::PlaceRegisterClass::Aggregate => bytes.u8(5),
+        }
+        bytes.boolean(fact.escapes_address);
+    });
+    bytes.slice(&inlined_origins.operations, |bytes, row| {
+        bytes.id(row.operation);
+        bytes.id(row.origin_machine);
+        bytes.id(row.origin_operation);
+    });
+    bytes.slice(&inlined_origins.edges, |bytes, row| {
+        bytes.id(row.edge);
+        bytes.id(row.origin_machine);
+        bytes.id(row.origin_edge);
+    });
+    bytes.slice(&inlined_origins.blocks, |bytes, row| {
+        bytes.id(row.block);
+        bytes.id(row.origin_machine);
+        bytes.id(row.origin_block);
     });
 }
 

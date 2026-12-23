@@ -105,6 +105,30 @@ pub(crate) fn prepare(
             .class;
         Some((key, class))
     });
+    let copy_vec128 = constraints.packed_copy_128_reg.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
+    let copy_vec256 = constraints.packed_copy_256_reg.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
+    let copy_vec512 = constraints.packed_copy_512_reg.and_then(|key| {
+        let class = crate::instruction_selection::selection::constraints::row(catalog, key)
+            .ok()?
+            .operands
+            .first()?
+            .class;
+        Some((key, class))
+    });
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
     for source in &mut function.blocks {
         if has_conditional_branch {
@@ -291,7 +315,23 @@ pub(crate) fn prepare(
                             definition_site: source_register.definition_site,
                             entry_fixed_view: None,
                         });
-                        let (copy_kind, copy_key) = if let Some((key, float_class)) = copy_float64
+                        let (copy_kind, copy_key) = if let Some((key, vec512_class)) = copy_vec512
+                            && source_register.class == vec512_class
+                        {
+                            (SelectedInstructionKind::PackedCopy512Reg, key)
+                        } else if let Some((key, vec256_class)) = copy_vec256
+                            && source_register.class == vec256_class
+                        {
+                            (SelectedInstructionKind::PackedCopy256Reg, key)
+                        } else if let Some((key, vec128_class)) = copy_vec128
+                            && source_register.class == vec128_class
+                            && !matches!(
+                                source_register.scalar_type,
+                                semantic_vocabulary::ScalarType::IeeeFloat(_)
+                            )
+                        {
+                            (SelectedInstructionKind::PackedCopy128Reg, key)
+                        } else if let Some((key, float_class)) = copy_float64
                             && source_register.class == float_class
                         {
                             (SelectedInstructionKind::CopyFloat64, key)
@@ -1735,6 +1775,7 @@ mod tests {
                         id: dest_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(dest_slot),
                     }],
                     outgoing_arguments: Vec::new(),
                     calls: Vec::new(),

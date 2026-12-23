@@ -597,6 +597,7 @@ pub(crate) fn establish(
             id: slot,
             byte_size: descriptor_size,
             alignment: 8,
+            reason: selected_instructions::StackSlotReason::NonRegisterAggregate(*destination),
         });
     store(builder, row, slot, 0, backing)?;
     if descriptor == terminal_semantics::CollectionViewDescriptor::StoredLength {

@@ -38,7 +38,6 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StructuralRewrite {
     ScalarCleanup,
-    AcyclicCallInlining,
     PackedVectorPromotion,
     GraphSearch(crate::aegraph::dp_extract::SearchPolicy),
     ReductionReassociation,
@@ -67,7 +66,6 @@ impl StructuralRewrite {
     fn supports(self, environment: &ValidatedTargetRegisterEnvironment) -> bool {
         match self {
             Self::ScalarCleanup
-            | Self::AcyclicCallInlining
             | Self::ReductionReassociation
             | Self::LoopOptimization
             | Self::PressureAwareScheduling => true,
@@ -85,7 +83,7 @@ impl StructuralRewrite {
         self,
         functions: &mut Vec<SelectedFunction>,
         contracts: &selected_instructions::SelectedProgramContracts,
-        entry: semantic_vocabulary::MachineId,
+        _entry: semantic_vocabulary::MachineId,
         budget: optimization_core::OptimizationWorkBudget,
         environment: &ValidatedTargetRegisterEnvironment,
     ) -> Result<
@@ -191,47 +189,6 @@ impl StructuralRewrite {
                     },
                 );
                 Ok((Vec::new(), Vec::new()))
-            }
-            Self::AcyclicCallInlining => {
-                let outcome = crate::selected_rewrites::call_inlining::inline_and_simplify_vec(
-                    functions,
-                    environment,
-                    requires_assembly_sequence,
-                )?;
-                let existing_max_machine = contracts
-                    .function_abis()
-                    .iter()
-                    .map(|row| row.machine)
-                    .chain(functions.iter().map(|function| function.machine))
-                    .max()
-                    .unwrap_or(entry);
-                let mut candidates = outcome.pruned_candidates.into_iter();
-                let mut kept = Vec::with_capacity(functions.len());
-                let mut pruned = Vec::new();
-                for function in functions.drain(..) {
-                    let should_prune = candidates.next().expect("one decision per selected body")
-                        && internal_body(contracts, entry, function.machine);
-                    if should_prune {
-                        pruned.push(function);
-                    } else {
-                        kept.push(function);
-                    }
-                }
-                *functions = kept;
-                if pruned.len() > 1 && worker_budget::current_workers() > 1 {
-                    use worker_budget::prelude::*;
-                    pruned.into_par_iter().for_each(drop);
-                } else {
-                    drop(pruned);
-                }
-                let specialized_clones = crate::selected_rewrites::call_inlining::const_arg_specialization::specialize_constant_arguments(
-                    functions,
-                    existing_max_machine,
-                    environment,
-                    |machine| internal_body(contracts, entry, machine),
-                    requires_assembly_sequence,
-                )?;
-                Ok((outcome.inlined_callees, specialized_clones))
             }
             Self::PackedVectorPromotion => {
                 if !contracts.allows_opportunistic_vector_registers() {
@@ -573,6 +530,8 @@ pub(crate) mod checks;
 // The same closed-world census used for entry normalization includes callbacks,
 // installations, native addresses and independent roots. Absent facts keep
 // every body. Descriptors can publish a code address even without an invocation.
+
+#[cfg(test)]
 fn internal_body(
     contracts: &selected_instructions::SelectedProgramContracts,
     entry: semantic_vocabulary::MachineId,

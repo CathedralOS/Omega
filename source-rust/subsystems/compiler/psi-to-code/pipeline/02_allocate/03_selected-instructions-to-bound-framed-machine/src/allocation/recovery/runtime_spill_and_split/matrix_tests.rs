@@ -485,6 +485,12 @@ fn build_forty_two_live_workload(
             },
             byte_size: padding_frame_bytes,
             alignment: 16,
+            reason: selected_instructions::StackSlotReason::for_test_slot(
+                LocalStorageSlotId::Inlined {
+                    call_site: 99,
+                    slot_index: 0,
+                },
+            ),
         });
     }
 
@@ -515,6 +521,7 @@ fn build_forty_two_live_workload(
         id: array_slot,
         byte_size: stride * COUNT,
         alignment: elem_align,
+        reason: selected_instructions::StackSlotReason::for_test_slot(array_slot),
     });
 
     // Materialize 42 live values of `class` (non-rematerializable via Load/Copy/Add
@@ -1454,11 +1461,13 @@ fn build_diamond_edge_program(
             id: slot_in,
             byte_size: slot_size,
             alignment: slot_align,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot_in),
         },
         SelectedLocalStorageSlot {
             id: slot_out,
             byte_size: slot_size,
             alignment: slot_align,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot_out),
         },
     ];
     let _ = next_vreg;
@@ -1947,6 +1956,7 @@ fn cyclic_back_edge_swap_with_spilled_and_resident_parameters_all_six_targets() 
                 id: slot_out,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot_out),
             }],
             vregs,
             vec![b0, b1, b2],
@@ -2248,6 +2258,7 @@ fn live_across_call_spills_and_preserves_abi_across_all_six_targets() {
                     id: array_slot,
                     byte_size: stride * LIVE,
                     alignment: elem_align,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(array_slot),
                 }],
                 vregs,
                 vec![block],
@@ -2325,6 +2336,7 @@ fn pure_float_and_packed_zero_constants_rematerialize_across_all_six_targets() {
                 id: slot_out,
                 byte_size: 16,
                 alignment: 16,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot_out),
             }],
             vec![
                 VirtualRegister {
@@ -2429,6 +2441,7 @@ fn pure_float_and_packed_zero_constants_rematerialize_across_all_six_targets() {
                 id: slot_out,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot_out),
             }],
             vec![
                 VirtualRegister {

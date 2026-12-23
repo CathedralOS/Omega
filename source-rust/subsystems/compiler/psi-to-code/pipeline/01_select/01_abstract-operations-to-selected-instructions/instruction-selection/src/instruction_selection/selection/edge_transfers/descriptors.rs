@@ -44,6 +44,7 @@ pub(crate) fn snapshot(
             id: slot,
             byte_size: byte_size.max(1), // Keep snapshot slots non-zero so frame layout assigns a valid address.
             alignment,
+            reason: selected_instructions::StackSlotReason::EdgeTransferScratch(emission.edge),
         });
         let pointer = frame_address(emission, slot, binding.semantic.argument.place)?;
         copy(

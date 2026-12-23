@@ -10159,3 +10159,265 @@ fn standard_integer_widths_follow_the_deployment_guarantee() {
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn first_class_ssa_hot_loops_have_zero_frame_and_zero_stack_spills() {
+    let source = r#"
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/numeric/integer.omg as integer;
+use {hardware}/simd/simd.omg as simd;
+use {hardware}/simd/u8x16.omg as u8x16;
+use {hardware}/simd/u8x32.omg as u8x32;
+
+public trait RatchetChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+machine u8x32_avx2_nibble_loop(
+    input: @[u8],
+    pos: u64,
+    limit: u64,
+    mask_0f: @|simd|::Lanes<u8, 32>,
+    lut_lo: @|simd|::Lanes<u8, 32>,
+    lut_hi: @|simd|::Lanes<u8, 32>,
+    acc: u64
+) -> u64
+    requires input.length >= 32u64 && limit == input.length - 32u64 && pos <= input.length
+    requires |x86|::cpu_supports(|x86|::Feature::Avx2)
+    terminates by input.length - pos
+{
+    transition pos <= limit {
+        false -> (acc),
+        true -> {
+            let chunk: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(input, pos);
+            let lo: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@chunk, mask_0f);
+            let hi_raw: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@chunk);
+            let hi: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@hi_raw, mask_0f);
+            let cls_lo: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(lut_lo, @lo);
+            let cls_hi: |simd|::Lanes<u8, 32> = |u8x32|::shuffle_bytes(lut_hi, @hi);
+            let hit: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@cls_lo, @cls_hi);
+            let bits: u32 = |u8x32|::to_bitmask(@hit);
+            let count: u64 = |integer|::count_ones_u64(bits as u64);
+            u8x32_avx2_nibble_loop(input, pos + 32u64, limit, mask_0f, lut_lo, lut_hi, acc +% count)
+        }
+    }
+}
+
+machine u8x16_sse_acc_loop(
+    input: @[u8],
+    pos: u64,
+    limit: u64,
+    key: @|simd|::Lanes<u8, 16>,
+    acc: |simd|::Lanes<u8, 16>
+) -> u64
+    requires input.length >= 16u64 && limit == input.length - 16u64 && pos <= input.length
+    terminates by input.length - pos
+{
+    transition pos <= limit {
+        false -> (|u8x16|::low_u64(@acc)),
+        true -> {
+            let chunk: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(input, pos);
+            let mixed: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@chunk, key);
+            let next_acc: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@acc, @mixed);
+            u8x16_sse_acc_loop(input, pos + 16u64, limit, key, next_acc)
+        }
+    }
+}
+
+machine f64_hot_loop(
+    remaining: u64,
+    x: f64,
+    scale: f64,
+    acc: f64
+) -> f64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> (acc),
+        false -> f64_hot_loop(remaining - 1u64, x + 0.25f64, scale, acc * scale + x)
+    }
+}
+
+public machine main()
+    satisfies RatchetChecks::compare
+    crashes? Trap
+{
+    let data: [u8; 64] = [
+        0x80u8, 0x01u8, 0x82u8, 0x03u8, 0x84u8, 0x05u8, 0x86u8, 0x07u8,
+        0x88u8, 0x09u8, 0x8Au8, 0x0Bu8, 0x8Cu8, 0x0Du8, 0x8Eu8, 0x0Fu8,
+        0x90u8, 0x11u8, 0x92u8, 0x13u8, 0x94u8, 0x15u8, 0x96u8, 0x17u8,
+        0x98u8, 0x19u8, 0x9Au8, 0x1Bu8, 0x9Cu8, 0x1Du8, 0x9Eu8, 0x1Fu8,
+        0xA0u8, 0x21u8, 0xA2u8, 0x23u8, 0xA4u8, 0x25u8, 0xA6u8, 0x27u8,
+        0xA8u8, 0x29u8, 0xAAu8, 0x2Bu8, 0xACu8, 0x2Du8, 0xAEu8, 0x2Fu8,
+        0xB0u8, 0x31u8, 0xB2u8, 0x33u8, 0xB4u8, 0x35u8, 0xB6u8, 0x37u8,
+        0xB8u8, 0x39u8, 0xBAu8, 0x3Bu8, 0xBCu8, 0x3Du8, 0xBEu8, 0x3Fu8
+    ];
+    let mask_0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(0x0Fu8);
+    let lut_lo: |simd|::Lanes<u8, 32> = |u8x32|::splat(0x80u8);
+    let lut_hi: |simd|::Lanes<u8, 32> = |u8x32|::splat(0xFFu8);
+    let c32: u64 = match |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        true -> u8x32_avx2_nibble_loop(@data[0..64], 0u64, 32u64, @mask_0f, @lut_lo, @lut_hi, 0u64),
+        false -> 64u64
+    };
+    let key16: |simd|::Lanes<u8, 16> = |u8x16|::splat(0x5Au8);
+    let zero16: |simd|::Lanes<u8, 16> = |u8x16|::splat(0u8);
+    let c16: u64 = u8x16_sse_acc_loop(@data[0..64], 0u64, 48u64, @key16, zero16);
+    let fsum: f64 = f64_hot_loop(8u64, 1.0f64, 1.5f64, 0.0f64);
+    let ok: bool8 = c32 == 64u64 && c16 != 0u64 && fsum > 0.0f64;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+"#;
+    let scratch = project_source(source);
+    let build_path = scratch.path().join("build.omg");
+    let build = fs::read_to_string(&build_path).unwrap().replacen(
+        "    Build::bind(",
+        "    builder.x86_deployment_features = X86DeploymentFeatures::Baseline;\n    Build::bind(",
+        1,
+    );
+    fs::write(&build_path, &build).unwrap();
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--every-validator", "--target", "linux_x86_64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "build failed: {report}");
+
+    let binary = scratch.path().join("build/omega-program");
+    let disassembly = disassemble_linux_x86_64(&binary);
+
+    // Split disassembly into individual function bodies using `call <addr>` targets
+    // (every standalone loop machine is reached by a direct `call` from `main`).
+    let insns: Vec<(u64, &str, &str)> = disassembly
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let (addr_hex, rest) = trimmed.split_once(":\t")?;
+            let addr = u64::from_str_radix(addr_hex.trim(), 16).ok()?;
+            let mnemonic = rest.rsplit('\t').next().unwrap_or("").trim();
+            Some((addr, line, mnemonic))
+        })
+        .collect();
+    let mut func_starts: Vec<u64> = vec![0x1000];
+    for &(_, _, mnemonic) in &insns {
+        if let Some(target_hex) = mnemonic
+            .strip_prefix("call")
+            .map(str::trim)
+            .and_then(|s| s.strip_prefix("0x"))
+            && let Ok(target) = u64::from_str_radix(target_hex, 16)
+        {
+            func_starts.push(target);
+        }
+    }
+    func_starts.sort_unstable();
+    func_starts.dedup();
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for (idx, &start) in func_starts.iter().enumerate() {
+        let next_start = func_starts.get(idx + 1).copied().unwrap_or(u64::MAX);
+        let mut body: Vec<&str> = Vec::new();
+        for &(addr, line, mnemonic) in &insns {
+            if addr < start {
+                continue;
+            }
+            if addr >= next_start {
+                break;
+            }
+            body.push(line);
+            if mnemonic == "ret" {
+                break;
+            }
+        }
+        if !body.is_empty() {
+            blocks.push(body);
+        }
+    }
+
+    let check_zero_frame_and_spills = |label: &str, predicate: fn(&[&str]) -> bool| {
+        let matching: Vec<&Vec<&str>> = blocks
+            .iter()
+            .filter(|block| predicate(block.as_slice()))
+            .collect();
+        assert!(
+            !matching.is_empty(),
+            "expected hot loop function for {label} in disassembly:\n{disassembly}"
+        );
+        for block in matching {
+            let body = block.join("\n");
+            let frame_allocs = block
+                .iter()
+                .filter(|line| line.contains("sub") && line.contains("rsp"))
+                .count();
+            let stack_refs = block
+                .iter()
+                .filter(|line| line.contains("[rsp") || line.contains("[rbp"))
+                .count();
+            assert_eq!(
+                frame_allocs, 0,
+                "{label}: expected frame_size == 0 (zero `sub rsp`), got:\n{body}"
+            );
+            assert_eq!(
+                stack_refs, 0,
+                "{label}: expected stack_spills == 0 & vec_stack_ops == 0 (zero `[rsp`/`[rbp`), got:\n{body}"
+            );
+        }
+    };
+
+    // 1. u8x32 AVX2 hot loop (vpmovmskb + ymm + vpshufb)
+    check_zero_frame_and_spills("u8x32 AVX2 hot loop", |block| {
+        block
+            .iter()
+            .any(|line| line.contains("vpmovmskb") && line.contains("ymm"))
+            && block.iter().any(|line| line.contains("vpshufb"))
+    });
+    // 2. u8x16 SSE/AVX hot loop (pxor + paddb + xmm)
+    check_zero_frame_and_spills("u8x16 hot loop", |block| {
+        block
+            .iter()
+            .any(|line| line.contains("pxor") && line.contains("xmm"))
+            && block.iter().any(|line| line.contains("paddb"))
+    });
+    // 3. f64 hot loop (mulsd + addsd)
+    check_zero_frame_and_spills("f64 hot loop", |block| {
+        block.iter().any(|line| line.contains("mulsd"))
+            && block.iter().any(|line| line.contains("addsd"))
+    });
+
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt") {
+        let execution = std::process::Command::new(&binary)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            execution.status.success()
+                && execution.stdout.is_empty()
+                && execution.stderr.is_empty(),
+            "native run failed: {execution:?}"
+        );
+        let comparison_build = build.replacen(
+            "    Build::bind(",
+            "    _ = builder.tests.group::<|app|::RatchetChecks::compare>();\n    Build::bind(",
+            1,
+        );
+        fs::write(&build_path, comparison_build).unwrap();
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64", "--compare-tests"],
+            &["build.omg"],
+        );
+        assert!(
+            output.status.success() && report.contains("native/Psi comparison agrees"),
+            "compare-tests failed: {report}"
+        );
+    }
+}

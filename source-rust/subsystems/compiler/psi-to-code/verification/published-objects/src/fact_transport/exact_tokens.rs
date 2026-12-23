@@ -102,6 +102,7 @@ pub(super) fn audit_tokens_with_provenance(
     downstream_tokens: &[ExactOperationTokenRecord],
     retained_proofs: &[ProofKey],
     definitions: &OperandDefinitions,
+    integer_constants: &[(MachineId, ValueId, i128)],
     strict: bool,
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
@@ -207,7 +208,12 @@ pub(super) fn audit_tokens_with_provenance(
                 OperandMatch::Exact => (false, false),
                 OperandMatch::Commuted => (true, false),
                 OperandMatch::Mismatch(_)
-                    if equivalent_definitions(definitions, candidate, downstream) =>
+                    if equivalent_definitions(
+                        definitions,
+                        integer_constants,
+                        candidate,
+                        downstream,
+                    ) =>
                 {
                     (false, true)
                 }
@@ -271,15 +277,21 @@ pub(super) fn audit_tokens_with_provenance(
         if retained_flags[index] || upstream_invalid[index] {
             continue;
         }
-        // One accepted site cannot account for two copies of the same proof.
-        // Any malformed downstream token was already rejected above.
+        // Every upstream copy of a proof key must be backed by its own verified
+        // site in `retained_proofs` (one accepted site cannot cover two copies,
+        // while N distinct inlined sites carry N verified entries).
         let key = proof_key(missing);
-        if retained_proofs.binary_search(&key).is_ok()
-            && (index == 0 || proof_key(&sorted_upstream[index - 1]) != key)
-            && sorted_upstream
-                .get(index + 1)
-                .is_none_or(|other| proof_key(other) != key)
-        {
+        let proof_start = retained_proofs.partition_point(|candidate| *candidate < key);
+        let proof_count = retained_proofs[proof_start..]
+            .iter()
+            .take_while(|candidate| **candidate == key)
+            .count();
+        let upstream_start = sorted_upstream.partition_point(|record| proof_key(record) < key);
+        let upstream_count = sorted_upstream[upstream_start..]
+            .iter()
+            .take_while(|record| proof_key(record) == key)
+            .count();
+        if proof_count >= upstream_count && proof_count != 0 {
             report.exact_tokens_as_provenance += 1;
             continue;
         }
@@ -409,6 +421,7 @@ pub(super) fn reconcile_selected_tokens_with_provenance(
         &remaining_downstream,
         retained_proofs,
         definitions,
+        integer_constants,
         strict,
     );
     report.merge(&token_report);

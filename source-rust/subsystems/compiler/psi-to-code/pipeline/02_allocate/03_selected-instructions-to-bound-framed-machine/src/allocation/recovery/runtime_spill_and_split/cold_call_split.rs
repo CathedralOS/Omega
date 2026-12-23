@@ -1258,6 +1258,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                 id: slot_id,
                 byte_size: descriptor.byte_size,
                 alignment: descriptor.alignment,
+                reason: selected_instructions::StackSlotReason::for_test_slot(slot_id),
             },
             constraints,
             intervals_by_block,

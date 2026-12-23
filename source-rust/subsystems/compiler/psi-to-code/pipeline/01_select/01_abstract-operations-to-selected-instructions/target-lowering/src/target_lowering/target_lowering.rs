@@ -323,6 +323,7 @@ pub(crate) mod optimized {
                 | Optimization::TargetTailCallOptimization
                 | Optimization::TargetInstructionFusion
                 | Optimization::TargetScalarCleanup
+                | Optimization::SelectedAcyclicCallInlining
                 | Optimization::WasmPostLoweringOptimizations => {}
                 Optimization::X86ScaledIndexedLoad
                     if target.architecture == target::Architecture::X86_64 => {}

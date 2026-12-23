@@ -60,6 +60,8 @@ fn function(
         block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
         blocks,
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     }
 }
 fn body(value: u64, operations: Vec<O>) -> AbstractBlock {
@@ -495,6 +497,8 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
                 },
             ],
         )],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     };
 
     let caller = AbstractFunction {
@@ -543,6 +547,8 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
                 },
             ],
         )],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     };
 
     let opt_functions: Vec<_> = [&caller, &callee]

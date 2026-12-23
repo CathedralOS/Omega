@@ -14,6 +14,23 @@ pub(crate) fn block_entry(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     for parameter in block.structural_parameters.iter() {
+        if let Some(promoted) = builder
+            .transport
+            .vector_ssa
+            .block_parameter(block.id, parameter.place)
+            .copied()
+        {
+            for chunk_idx in 0..usize::from(promoted.chunk_count) {
+                let cursor = (chunk_idx as u32) * promoted.spec.chunk_bytes;
+                builder.transport.push_packed_vector(
+                    parameter.place,
+                    cursor,
+                    promoted.spec.chunk_bytes,
+                    promoted.chunks[chunk_idx].1,
+                );
+            }
+            continue;
+        }
         let joined = crate::instruction_selection::selection::address_join_input::join(
             source,
             parameter.place,
@@ -40,6 +57,9 @@ pub(crate) fn block_entry(
                 id: slot,
                 byte_size: shape.byte_size.max(1),
                 alignment: shape.alignment,
+                reason: selected_instructions::StackSlotReason::StructuralBlockParameterHome(
+                    parameter.place,
+                ),
             });
         let pointer = transport_register(builder, parameter.place, 0)?;
         super::memory_at_origin(

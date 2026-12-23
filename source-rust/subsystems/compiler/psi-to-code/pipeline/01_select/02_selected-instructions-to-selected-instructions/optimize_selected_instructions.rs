@@ -125,12 +125,6 @@ pub fn optimize_selected_instructions_strict(
     let initial_plan = body
         .retains_stage_inputs()
         .then(|| std::sync::Arc::clone(&program.plan));
-    crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-        &mut program,
-        &register_environment,
-        &selections,
-    )
-    .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
     let after_simd = initial_plan.map(|initial| (initial, std::sync::Arc::clone(&program.plan)));
     crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
         &mut program,
@@ -1383,6 +1377,7 @@ mod tests {
                     id: slot,
                     byte_size: 16,
                     alignment: 16,
+                    reason: selected_instructions::StackSlotReason::for_test_slot(slot),
                 });
             contracts.virtual_registers.extend([
                 VirtualRegister {
@@ -1485,12 +1480,6 @@ mod tests {
             register_environment: environment.identity(),
         };
 
-        crate::selected_rewrites::call_inlining::normalize_baseline_simd(
-            &mut program,
-            &environment,
-            &empty,
-        )
-        .unwrap();
         let after_simd = Arc::clone(&program.plan);
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut program,

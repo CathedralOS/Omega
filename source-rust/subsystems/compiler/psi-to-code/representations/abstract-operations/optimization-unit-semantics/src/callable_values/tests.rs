@@ -58,6 +58,8 @@ fn function(
             parameters: Vec::new(),
             operations,
         }],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
     }
 }
 fn call(id: u64, callee: AbstractCallTarget, arguments: Vec<ValueId>) -> AbstractOperation {

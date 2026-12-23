@@ -469,4 +469,24 @@ impl AdmittedLoweringFacts {
             .ok()?;
         Some(&rows[index].origins)
     }
+
+    pub fn call_origins_by_operation(
+        &self,
+        machine: MachineId,
+        operation: OperationId,
+    ) -> Option<&[DescriptorCallOrigin]> {
+        let rows = &self.native_calls.results;
+        let start = rows.partition_point(|row| (row.key.0, row.key.1) < (machine, operation));
+        let row = rows.get(start)?;
+        if row.key.0 != machine || row.key.1 != operation {
+            return None;
+        }
+        if rows
+            .get(start + 1)
+            .is_some_and(|next| next.key.0 == machine && next.key.1 == operation)
+        {
+            return None;
+        }
+        Some(&row.origins)
+    }
 }

@@ -4047,11 +4047,13 @@ mod tests {
                             id: slot_a,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(slot_a),
                         },
                         SelectedLocalStorageSlot {
                             id: slot_b,
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(slot_b),
                         },
                     ],
                     outgoing_arguments: Vec::new(),
@@ -4408,6 +4410,9 @@ mod tests {
                             id: LocalStorageSlotId::Spill { register: ld_dup },
                             byte_size: 8,
                             alignment: 8,
+                            reason: selected_instructions::StackSlotReason::for_test_slot(
+                                LocalStorageSlotId::Spill { register: ld_dup },
+                            ),
                         }]
                     } else {
                         vec![]
@@ -5106,6 +5111,7 @@ mod tests {
                         id: dst_slot,
                         byte_size: 8,
                         alignment: 8,
+                        reason: selected_instructions::StackSlotReason::for_test_slot(dst_slot),
                     }],
                     outgoing_arguments: vec![],
                     calls: vec![],
@@ -5386,6 +5392,7 @@ mod tests {
                 id: local_slot,
                 byte_size: 8,
                 alignment: 8,
+                reason: selected_instructions::StackSlotReason::for_test_slot(local_slot),
             });
         contracts_mut.virtual_registers.extend([
             VirtualRegister {
