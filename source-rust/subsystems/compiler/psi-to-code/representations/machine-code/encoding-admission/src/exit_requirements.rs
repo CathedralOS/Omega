@@ -226,8 +226,8 @@ pub fn prepare_exit_requirements(
                         instruction: instruction.id,
                         alternative: crate::layout_requirements::prepare_alternative(machine)
                             .alternative,
-                        unit_defs: machine.unit_defs.as_slice().into(),
-                        unit_clobbers: machine.unit_clobbers.as_slice().into(),
+                        unit_defs: machine.unit_defs.clone(),
+                        unit_clobbers: machine.unit_clobbers.clone(),
                         source,
                     });
                 }
@@ -246,6 +246,7 @@ pub fn prepare_exit_requirements(
         use worker_budget::prelude::*;
         function_slices
             .into_par_iter()
+            .with_min_len(64)
             .map(prepare_function)
             .collect::<Result<Vec<_>, _>>()?
     } else {
@@ -276,8 +277,8 @@ pub fn prepare_non_return(
     row: &SelectedFormEncodingRow,
     encoded: &SelectedFormEncodedRowStore,
 ) -> Result<NonReturnRequirements, WholeFunctionExitContractError> {
-    let expected = if let Some(footprint) = encoded.share_footprint(row.footprint) {
-        NonReturnExpectedEffects::Shared(footprint)
+    let expected = if encoded.footprint(row.footprint).is_some() {
+        NonReturnExpectedEffects::SharedHandle(row.footprint)
     } else if let SelectedFormEncodingState::DeferredControl { alternatives, .. } = &row.state {
         NonReturnExpectedEffects::Inline(Box::new(alternatives.baseline.footprint.encoded.clone()))
     } else {
@@ -285,11 +286,14 @@ pub fn prepare_non_return(
             instruction,
         ));
     };
+    let expected_effects = expected.encoded(encoded).ok_or(
+        WholeFunctionExitContractError::InstructionRosterMismatch(instruction),
+    )?;
     validate_non_return_effects(
         architecture,
         instruction,
         kind,
-        expected.encoded(),
+        expected_effects,
         row.address(),
     )?;
     Ok(NonReturnRequirements {

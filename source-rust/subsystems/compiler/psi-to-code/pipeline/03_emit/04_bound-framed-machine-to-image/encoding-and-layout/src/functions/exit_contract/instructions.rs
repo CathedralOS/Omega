@@ -575,7 +575,10 @@ pub(super) fn validate_current_non_return(
         NonReturnStackEffect,
     };
     let expected = obligation.as_ref().map_err(Clone::clone)?;
-    let expected_effects = expected.effects.encoded();
+    let expected_effects = expected
+        .effects
+        .encoded(encoded)
+        .ok_or(InstructionRosterMismatch(instruction))?;
     let expected_control = expected_effects.control;
     let branch_terminator = matches!(
         expected_control,

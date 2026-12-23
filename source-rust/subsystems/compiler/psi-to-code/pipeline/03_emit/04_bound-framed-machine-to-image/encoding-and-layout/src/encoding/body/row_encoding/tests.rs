@@ -424,7 +424,7 @@ fn unrouted_address_refuses_in_producer_and_replay(kind: Option<SelectedInstruct
         replay_fixture_row(target, &selected, &machine, physical, &row, &encoded).unwrap();
     }
     let mut changed = row;
-    changed.address = unrouted.map(Box::new);
+    changed.address = unrouted.map(std::sync::Arc::new);
     assert!(replay_fixture_row(target, &selected, &machine, physical, &changed, &encoded).is_err());
 }
 
@@ -618,7 +618,10 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                                 byte_count: 8,
                             }
                     }
-                    1 => changed_row.address.as_mut().unwrap().displacement = 4,
+                    1 => {
+                        std::sync::Arc::make_mut(changed_row.address.as_mut().unwrap())
+                            .displacement = 4
+                    }
                     2 => changed_machine.operands[0].view = machine.operands[1].view,
                     3 => {
                         assert!(matches!(
@@ -682,7 +685,7 @@ fn narrow_loads_join_catalog_address_encoder_and_receiving_replay_on_four_target
                 Err(Error::ArtifactMismatch)
             ));
             let mut changed_row = row.clone();
-            changed_row.address = foreign.map(Box::new);
+            changed_row.address = foreign.map(std::sync::Arc::new);
             assert!(
                 replay_fixture_row(
                     target,

@@ -380,15 +380,14 @@ fn encode_functions(
             })
             .collect();
         batches.sort_unstable_by_key(|(start, _)| *start);
-        let mut rows = Vec::with_capacity(row_count);
         let mut encoded = SelectedFormEncodedRowStore::with_row_capacity(row_count);
         let mut counts = machine_code::SelectedFormEncodingCounts::default();
-        let mut encoded_shards = Vec::with_capacity(batches.len());
+        let mut ready = Vec::with_capacity(batches.len());
+        let mut total_encoded_bytes = 0usize;
         for (_, item) in batches {
-            let (mut local_rows, local_encoded, local_counts) = item?;
-            encoded.append_from(&local_encoded, &mut local_rows);
-            encoded_shards.push(local_encoded);
-            rows.extend(local_rows);
+            let (local_rows, local_encoded, local_counts) = item?;
+            total_encoded_bytes += local_encoded.byte_len();
+            ready.push((local_rows, local_encoded));
             counts.ordinary_encoded += local_counts.ordinary_encoded;
             counts.ordinary_deferred_control += local_counts.ordinary_deferred_control;
             counts.ordinary_encoded_call_templates += local_counts.ordinary_encoded_call_templates;
@@ -399,7 +398,28 @@ fn encode_functions(
                 local_counts.ordinary_normalized_foreign_import_fixups;
             counts.ordinary_image_address_fixups += local_counts.ordinary_image_address_fixups;
         }
-        encoded_shards.into_par_iter().for_each(drop);
+        encoded.reserve_bytes(total_encoded_bytes);
+        let mut remaps = Vec::with_capacity(ready.len());
+        let mut encoded_shards = Vec::with_capacity(ready.len());
+        for (local_rows, local_encoded) in ready {
+            let (byte_base, handle_map) = encoded.merge_store(&local_encoded);
+            remaps.push((local_rows, byte_base, handle_map));
+            encoded_shards.push(local_encoded);
+        }
+        worker_budget::join(
+            || {
+                remaps
+                    .par_iter_mut()
+                    .for_each(|(local_rows, byte_base, handle_map)| {
+                        SelectedFormEncodedRowStore::remap_rows(local_rows, *byte_base, handle_map);
+                    });
+            },
+            || encoded_shards.into_par_iter().for_each(drop),
+        );
+        let mut rows = Vec::with_capacity(row_count);
+        for (local_rows, _, _) in remaps {
+            rows.extend(local_rows);
+        }
         (rows, encoded, counts)
     } else {
         let mut rows = Vec::with_capacity(row_count);
