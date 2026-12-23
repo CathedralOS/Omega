@@ -325,12 +325,12 @@ public machine input_bound(
         length: goal.value_param_is_length,
         offset: 0
     };
-    goal.owner < program.machines.length && goal.owner < 4294967295u64 && u64_field(program, facts, record, field) && inherited(
+    goal.owner < program.machines.length && goal.owner < 4294967295u64 && u64_field(program, facts, record, field) && (inherited(
         program,
         (goal.owner + 1) as u32,
         limit,
         program.guard_count
-    )
+    ) || returned(program, facts, value, limit))
 }
 
 // A direct result field can be bounded by a parameter of its producer.

@@ -1,7 +1,8 @@
-// Prove result.field <= parameter on each normal path. A match may
+// Prove record field bounds at calls and normal returns. A match may
 // choose either the record constructor or the value of the field.
 // Inspect each incoming value before the join loses its branch facts.
 use result_fields.omg;
+use proofs/bounds/projection_bounds.omg as projection;
 use call_preconditions.omg as preconditions;
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/parameter_order.omg as order;
@@ -20,6 +21,30 @@ machine proves(
     return_block_idx: u32,
     return_block_local: u64,
     result_value: u32
+) -> bool8 {
+    goal.owner < program.machines.length && proves_record(
+        program,
+        facts,
+        workspace,
+        verdict,
+        goal,
+        return_block_idx,
+        return_block_local,
+        result_value,
+        program.machines[goal.owner].return_type
+    )
+}
+
+machine proves_record(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    goal: |ir|::EnsuresFieldBound,
+    return_block_idx: u32,
+    return_block_local: u64,
+    result_value: u32,
+    record_type: u32
 ) -> bool8 {
     let param: u64 = goal.value_param as u64;
     transition {
@@ -44,8 +69,9 @@ machine proves(
             };
             mutable pending: [Value; |flow|::MAX_MACHINE_EDGES];
             pending[0] = Value {
+                effect: 0,
                 id: result_value,
-                record: true,
+                record: record_type,
                 block_idx: return_block_idx,
                 block_local: return_block_local
             };
@@ -54,11 +80,54 @@ machine proves(
     }
 }
 
+// A by-value argument observes the same record snapshot as a return.
+// Keep the caller's block and parameter identities, even when the
+// caller returns an unrelated type.
+machine argument_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    block_idx: u32,
+    block_local: u64,
+    value: u32,
+    field: u32,
+    limit: u32,
+    length: bool8
+) -> bool8 {
+    let load: |ir|::LoweredInst = |records|::instruction(program, value);
+    transition {
+        caller == 0 || caller > program.machine_count || caller > program.machines.length || field == 0 || block_local >= workspace.dominators.length -> false,
+        |records|::proves(program, facts, verdict, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
+            true,
+        load.op != |ir|::OP_LOAD_LOCAL || !owned_record(program, facts, load) -> false,
+        _ -> {
+            let param: u32 = match length {
+                true -> |bounds|::stable_collection_local(program, facts, limit),
+                false -> |bounds|::stable_local(program, limit)
+            };
+            mutable goal: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
+                owner: (caller as u64) - 1,
+                prefix_depth: 1,
+                upper: true,
+                value_param: param,
+                value_param_is_length: length,
+                ..
+            };
+            goal.prefix_offsets[0] = field - 1;
+            proves_record(program, facts, workspace, verdict, goal, block_idx, block_local, value, load.type_id)
+        }
+    }
+}
+
 // Start with a returned record. Each constructor replaces the record
 // with its selected field. A join adds all normal predecessor values.
 data Value [copy] {
+    effect: u32;
     id: u32;
-    record: bool8;
+    // Zero selects the scalar field value. Otherwise require this record type.
+    record: u32;
     block_idx: u32;
     block_local: u64;
 }
@@ -87,8 +156,8 @@ machine visit(
                     let owner: |ir|::LoweredMachine = program.machines[goal.owner];
                     let inst: |ir|::LoweredInst = program.insts[id - 1];
                     let block: u64 = workspace.val_def_block[id - 1] as u64;
-                    let expected: u32 = match item.record {
-                        true -> owner.return_type,
+                    let expected: u32 = match item.record != 0 {
+                        true -> item.record,
                         false -> |types|::TYPE_U64
                     };
                     transition {
@@ -100,7 +169,7 @@ machine visit(
                                 false -> false
                             }
                         },
-                        !item.record -> {
+                        item.record == 0 -> {
                             transition scalar(program, facts, workspace, verdict, goal, item.block_idx, item.block_local, block - 1, item.id, id, inst) {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
                                 false -> false
@@ -113,6 +182,17 @@ machine visit(
                             }
                         },
                         inst.op == |ir|::OP_CALL -> visit_call_record(program, facts, workspace, verdict, goal, item, id, inst, pending, slot, count, remaining),
+                        inst.op == |ir|::OP_LOAD_LOCAL && owned_record(program, facts, inst) -> {
+                            let effect: u32 = match item.effect == 0 {
+                                true -> workspace.history.previous[id - 1],
+                                false -> item.effect
+                            };
+                            let next: u64 = reaching(program, facts, workspace, goal, pending, slot, id as u32, inst.arg_a, effect, program.insts.length);
+                            transition next > slot {
+                                true -> visit(program, facts, workspace, verdict, goal, pending, next, remaining - 1),
+                                false -> false
+                            }
+                        },
                         inst.op == |ir|::OP_LOAD_LOCAL || inst.op == |ir|::OP_PARAM -> {
                             transition |records|::input_bound(program, facts, id as u32, goal) {
                                 true -> visit(program, facts, workspace, verdict, goal, pending, slot, remaining - 1),
@@ -126,8 +206,9 @@ machine visit(
                             transition field < inst.arg_b && pos < (program.arg_count as u64) && pos < program.args.length {
                                 true -> {
                                     pending[slot] = Value {
+                                        effect: 0,
                                         id: program.args[pos],
-                                        record: false,
+                                        record: 0,
                                         block_idx: item.block_idx,
                                         block_local: item.block_local
                                     };
@@ -136,6 +217,124 @@ machine visit(
                                 false -> false
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine owned_record(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    load: |ir|::LoweredInst
+) -> bool8 {
+    let id: u64 = load.arg_a as u64;
+    transition id > 0 && id <= program.local_count && id <= program.locals.length {
+        false -> false,
+        true -> {
+            let local: |ir|::LoweredLocal = program.locals[id - 1];
+            local.is_mutable && !local.is_param && local.type_id == load.type_id && |types|::type_kind(@facts.pool, local.type_id) == |types|::TY_KIND_DATA
+        }
+    }
+}
+
+// Follow effects back from the load, not from the return. Stop at the
+// first definition of this projection or its entire record. A join
+// carries a separate proof obligation for each normal predecessor.
+machine reaching(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    workspace: @|flow|::MachineCheckWorkspace,
+    goal: |ir|::EnsuresFieldBound,
+    pending: @mutable [Value],
+    count: u64,
+    load: u32,
+    local: u32,
+    effect: u32,
+    fuel: u64
+) -> u64
+    terminates by fuel {
+    let id: u64 = effect as u64;
+    transition {
+        id == 0 || count >= pending.length || fuel == 0 || goal.owner >= program.machines.length -> 0,
+        id > |ir|::MAX_LOWERED_INSTS -> {
+            let def_slot: u64 = id - |ir|::MAX_LOWERED_INSTS;
+            transition def_slot <= |flow|::MAX_MACHINE_BLOCKS && def_slot <= program.machines[goal.owner].block_count {
+                false -> 0,
+                true ->
+                    predecessors(
+                        workspace,
+                        pending,
+                        count,
+                        load,
+                        |records|::instruction(program, load).type_id,
+                        workspace.pred_offsets[def_slot - 1],
+                        workspace.pred_offsets[def_slot]
+                    )
+            }
+        },
+        id > program.inst_count || id > program.insts.length -> 0,
+        _ -> {
+            let write: |ir|::LoweredInst = program.insts[id - 1];
+            let whole: bool8 = write.op == |ir|::OP_STORE_LOCAL && write.arg_a == local;
+            let target: u32 = |bounds|::loaded_local(program, write.arg_a);
+            let field: u64 = goal.prefix_offsets[0] as u64;
+            let def_slot: u64 = workspace.val_def_block[id - 1] as u64;
+            let prior: u32 = workspace.history.previous[id - 1];
+            transition {
+                def_slot == 0 || def_slot > program.machines[goal.owner].block_count || def_slot > |flow|::MAX_MACHINE_BLOCKS -> 0,
+                whole || (write.op == |ir|::OP_FIELD_WRITE && target == local && write.imm_u64 == field) -> {
+                    pending[count] = Value {
+                        id: write.arg_b,
+                        effect: 0,
+                        record: match whole {
+                            true -> write.type_id,
+                            false -> 0
+                        },
+                        block_idx: program.machines[goal.owner].block_start +| (def_slot as u32),
+                        block_local: def_slot - 1
+                    };
+                    count + 1
+                },
+                // A caller-supplied collection cannot point into a
+                // by-value local allocated in the current frame.
+                write.op == |ir|::OP_INDEX_WRITE && target > 0 && target <= program.locals.length && program.locals[(target as u64) - 1].is_param && |bounds|::stable_collection_local(program, facts, write.arg_a) == target ->
+                    reaching(program, facts, workspace, goal, pending, count, load, local, prior, fuel - 1),
+                |projection|::unchanged_with_types(program, facts, @workspace.history, effect, prior, local, field + 1, 1) ->
+                    reaching(program, facts, workspace, goal, pending, count, load, local, prior, fuel - 1),
+                _ -> 0
+            }
+        }
+    }
+
+    machine predecessors(
+        workspace: @|flow|::MachineCheckWorkspace,
+        pending: @mutable [Value],
+        count: u64,
+        load: u32,
+        carrier: u32,
+        edge: u64,
+        end: u64
+    ) -> u64
+        terminates by end -| edge {
+        transition {
+            edge == end -> count,
+            edge > end || end > workspace.pred_sources.length -> 0,
+            _ -> {
+                let source: u64 = workspace.pred_sources[edge];
+                transition {
+                    source >= workspace.block_checked.length || !workspace.block_checked[source] -> 0,
+                    !workspace.normal_exit[source] -> predecessors(workspace, pending, count, load, carrier, edge + 1, end),
+                    count >= pending.length || workspace.dominators[source].effect == 0 -> 0,
+                    _ -> {
+                        pending[count] = Value {
+                            id: load,
+                            effect: workspace.dominators[source].effect,
+                            record: carrier,
+                            ..
+                        };
+                        predecessors(workspace, pending, count + 1, load, carrier, edge + 1, end)
                     }
                 }
             }
@@ -335,8 +534,9 @@ machine visit_call_record(
                             },
                             false -> {
                                 pending[slot] = Value {
+                                    effect: 0,
                                     id: actual_arg,
-                                    record: false,
+                                    record: 0,
                                     block_idx: item.block_idx,
                                     block_local: item.block_local
                                 };
@@ -358,7 +558,7 @@ machine inputs(
     owner: |ir|::LoweredMachine,
     block: u64,
     id: u64,
-    record: bool8,
+    record: u32,
     pending: @mutable [Value],
     count: u64,
     incoming: u64
@@ -384,6 +584,7 @@ machine inputs(
                         count >= pending.length || jump.term_val_a == 0 || (jump.term_val_a as u64) >= id -> 0,
                         _ -> {
                             pending[count] = Value {
+                                effect: 0,
                                 id: jump.term_val_a,
                                 record: record,
                                 block_idx: (slot + 1u64) as u32,
@@ -443,8 +644,8 @@ machine scalar(
             transition {
                 local == 0 || read.op != |ir|::OP_FIELD_READ || read.imm_u64 != 0 || read.type_id != |types|::TYPE_U64 || read.arg_b == 4294967295u32 -> false,
                 !step -> inherited(program, goal, local, read.arg_b + 1, program.guard_count),
-                goal.value_param_is_length || def_block >= workspace.dominators.length -> false,
-                _ -> strict_edge(program, workspace, @workspace.dominators[def_block], local, read.arg_b + 1, goal.value_param, 0)
+                def_block >= workspace.dominators.length -> false,
+                _ -> strict_edge(program, workspace, @workspace.dominators[def_block], local, read.arg_b + 1, goal.value_param, goal.value_param_is_length, 0)
             }
         }
     }
@@ -484,6 +685,7 @@ machine strict_edge(
     local: u32,
     field: u32,
     limit: u32,
+    length: bool8,
     slot: u64
 ) -> bool8
     requires slot <= |flow|::MAX_MACHINE_BLOCKS
@@ -495,9 +697,13 @@ machine strict_edge(
             let yes: bool8 = |bounds|::has_block(@path.positive, slot);
             let edge: |records|::Comparison = |records|::comparison(branch, yes, |bounds|::has_block(@path.negative, slot));
             let order: |bounds|::Order = |bounds|::order(branch.op, yes, true);
-            transition !order.equal && |records|::reads_field(program, edge.low, local, field) && |bounds|::stable_local(program, edge.high) == limit {
+            let high: u32 = match length {
+                false -> |bounds|::stable_local(program, edge.high),
+                true -> |bounds|::stable_collection_local(program, @program.types, |bounds|::measured_collection(program, edge.high))
+            };
+            transition !order.equal && |records|::reads_field(program, edge.low, local, field) && high == limit {
                 true -> true,
-                false -> strict_edge(program, workspace, path, local, field, limit, slot + 1)
+                false -> strict_edge(program, workspace, path, local, field, limit, length, slot + 1)
             }
         }
     }
