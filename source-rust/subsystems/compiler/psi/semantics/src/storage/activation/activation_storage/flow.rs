@@ -662,10 +662,11 @@ pub fn validate_module(module: &TerminalModule) -> Result<(), &'static str> {
             .collect();
         let mut first_error: Option<(usize, &'static str)> = None;
         for (slot, result) in outcomes {
-            if let Err(reason) = result
-                && first_error.is_none_or(|(best, _)| slot < best)
-            {
-                first_error = Some((slot, reason));
+            if let Err(reason) = result {
+                first_error = match first_error {
+                    Some((best, best_reason)) if best <= slot => Some((best, best_reason)),
+                    Some(_) | None => Some((slot, reason)),
+                };
             }
         }
         if let Some((_, reason)) = first_error {
