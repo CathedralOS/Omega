@@ -989,7 +989,16 @@ public machine test_root_data_overrides_implicit_core_type()
 
     |resolver|::init_side_table(@mutable resolved);
     let unit: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 4), is_public: true, .. };
-    require_ok(|resolver|::index_data_definition("Unit", @tables, unit, 0, @mutable resolved) != 0);
+    let unit_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Unit");
+    let unit_symbol: u32 = |resolver|::index_data_definition("Unit", @tables, unit, 0, @mutable resolved);
+    require_ok(unit_symbol != 0 && |resolver|::is_ok(@resolved));
+    require_ok(|resolver|::lookup_lexical(@resolved, root, unit_name, |resolver|::NS_TYPE) == unit_symbol);
+    require_ok(|rside|::find_direct_child_in_namespace(@resolved, root, unit_name, |resolver|::NS_VALUE) == unit_symbol);
+    require_ok(|resolver|::index_data_definition("Unit", @tables, unit, 2, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_DUPLICATE_DECLARATION && resolved.refusal.existing_symbol == unit_symbol);
+
+    // A builtin outside the redeclarable core types still conflicts.
+    |resolver|::init_side_table(@mutable resolved);
     require_ok(|resolver|::index_data_definition("bool", @tables, unit, 1, @mutable resolved) == 0);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_BINDING_NAME_CONFLICT);
 }

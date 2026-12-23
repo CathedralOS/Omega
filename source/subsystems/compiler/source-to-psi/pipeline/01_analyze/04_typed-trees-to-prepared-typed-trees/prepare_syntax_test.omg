@@ -2095,6 +2095,74 @@ public machine test_measure_selection_preserves_component_order_and_rejects_stal
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
 }
 
+// Node zero is one. Every later node adds one to the sum before it, so the
+// last node holds one pending operator for each addition below it.
+machine write_unit_sum_chain(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    next: u64,
+    additions: u64
+)
+    requires next >= 1 && additions < 1024 && next <= additions + 1
+    terminates by additions + 1 - next {
+    transition next <= additions {
+        false -> {},
+        true -> {
+            tables.expressions.nodes[next] = |exprs|::ExpressionNode::Binary {
+                expression: |exprs|::TableBinaryExpression {
+                    left: make_handle(next - 1),
+                    operator: |exprs|::BinaryOperator::Add,
+                    right: make_handle(0),
+                    policy: |numeric|::ARITH_EXACT,
+                    ..
+                }
+            };
+            typed.expr_types[next] = |tside|::TYPE_UNTYPED_INT;
+            write_unit_sum_chain(tables, typed, next + 1, additions)
+        }
+    }
+}
+
+public machine test_anonymous_sum_widens_past_the_small_walk()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.nodes[0] = make_uint_node(1);
+    typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // Twelve pending additions overflow the eight-row table.
+    write_unit_sum_chain(@mutable tables, @mutable typed, 1, 12);
+    tables.expressions.nodes[13] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(12), .. }
+    };
+    typed.expr_types[13] = |tside|::TYPE_U8;
+    tables.expressions.count = 14;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let widened: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(13), .. };
+    prepare_one_constant(@tables, @resolved, @typed, widened, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.expr_const[13].kind == |pside|::CONST_UINT && prepared.expr_const[13].u64_val == 13);
+
+    // The large table holds 512 pending operators. One more is refused.
+    write_unit_sum_chain(@mutable tables, @mutable typed, 1, 513);
+    tables.expressions.nodes[514] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression { domain: |numeric|::ARITH_EXACT, value: make_handle(513), .. }
+    };
+    typed.expr_types[514] = |tside|::TYPE_U64;
+    tables.expressions.count = 515;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let refused: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(514), .. };
+    prepare_one_constant(@tables, @resolved, @typed, refused, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CAPACITY && prepared.expr_const[514].kind == |pside|::CONST_NONE);
+}
+
 public machine test_ranking_cast_preserves_fractional_intermediates()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {

@@ -40,46 +40,64 @@ public machine prepare(
     explicit_cast: bool8,
     prepared: @mutable |prep|::PreparedSyntaxSideTable
 ) {
-    mutable walk: SmallWalk;
-    walk.current = root;
-    let error: u8 = evaluate_slice(
-        page,
-        typed,
-        root.generation,
-        explicit_cast,
-        @mutable walk.frames[..],
-        @mutable walk.depth,
-        @mutable walk.current,
-        @mutable walk.value,
-        |exprs|::EXPRESSION_CAPACITY * 2
-    );
-    transition error == |prep|::PREP_REFUSAL_CAPACITY {
-        true -> prepare_large(page, typed, root, explicit_cast, prepared),
-        false -> publish_result(page, root, error, walk.current, walk.value, prepared)
-    }
+    prepare_widening(page, typed, root, explicit_cast, prepared, 0)
 }
 
-machine prepare_large(
+const WALK_ATTEMPTS: u64 = 2;
+
+// Try the small table, then start over with the large one if it fills.
+//
+// The large table takes 156 KB of this machine's frame, which is probed on
+// every activation. A machine that repeats itself is never inlined, so the
+// preparation worklist does not carry that frame for bodies that have no
+// anonymous arithmetic.
+machine prepare_widening(
     page: @|exprs|::ExpressionTable,
     typed: @|types|::TypedSyntaxSideTable,
     root: |rel|::PageHandle,
     explicit_cast: bool8,
-    prepared: @mutable |prep|::PreparedSyntaxSideTable
-) {
-    mutable walk: Walk;
-    walk.current = root;
-    let error: u8 = evaluate_slice(
-        page,
-        typed,
-        root.generation,
-        explicit_cast,
-        @mutable walk.frames[..],
-        @mutable walk.depth,
-        @mutable walk.current,
-        @mutable walk.value,
-        |exprs|::EXPRESSION_CAPACITY * 2
-    );
-    publish_result(page, root, error, walk.current, walk.value, prepared);
+    prepared: @mutable |prep|::PreparedSyntaxSideTable,
+    attempt: u64
+)
+    requires attempt < WALK_ATTEMPTS
+    terminates by WALK_ATTEMPTS - attempt {
+    transition attempt == 0 {
+        true -> {
+            mutable walk: SmallWalk;
+            walk.current = root;
+            let error: u8 = evaluate_slice(
+                page,
+                typed,
+                root.generation,
+                explicit_cast,
+                @mutable walk.frames[..],
+                @mutable walk.depth,
+                @mutable walk.current,
+                @mutable walk.value,
+                |exprs|::EXPRESSION_CAPACITY * 2
+            );
+            transition error == |prep|::PREP_REFUSAL_CAPACITY {
+                true -> prepare_widening(page, typed, root, explicit_cast, prepared, 1),
+                false -> publish_result(page, root, error, walk.current, walk.value, prepared)
+            }
+        },
+        false -> {
+            mutable walk: Walk;
+            walk.current = root;
+            let error: u8 = evaluate_slice(
+                page,
+                typed,
+                root.generation,
+                explicit_cast,
+                @mutable walk.frames[..],
+                @mutable walk.depth,
+                @mutable walk.current,
+                @mutable walk.value,
+                |exprs|::EXPRESSION_CAPACITY * 2
+            );
+            publish_result(page, root, error, walk.current, walk.value, prepared);
+        }
+    }
 }
 
 machine publish_result(

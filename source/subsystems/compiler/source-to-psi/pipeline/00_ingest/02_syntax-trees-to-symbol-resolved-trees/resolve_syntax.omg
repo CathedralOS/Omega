@@ -343,6 +343,50 @@ machine bind_runtime_name(
     }
 }
 
+const REDECLARABLE_CORE_TYPES: u64 = 2;
+
+// A standalone file shares the root with the implicit core names.
+// Its own data declaration wins there, just as it does inside a
+// source module. Keep one binding for both direct and lexical lookup.
+//
+// Rebinding rebuilds the symbol index, and an exhausted epoch clears whole
+// 16 MiB columns through this machine's frame. Every activation probes that
+// frame. Machines with a loop are never inlined, so the walk over the core
+// names also keeps the frame out of insert_unique_symbol.
+machine redeclare_core_type(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    kind: u8,
+    name_id: u32,
+    is_public: bool8,
+    decl_index: u32,
+    span_start: u64,
+    span_end: u64,
+    existing: u32,
+    candidate: u64
+) -> u32
+    requires candidate <= REDECLARABLE_CORE_TYPES
+    terminates by REDECLARABLE_CORE_TYPES - candidate {
+    transition candidate < REDECLARABLE_CORE_TYPES {
+        false -> {
+            record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, existing, SYMBOL_NONE);
+            SYMBOL_NONE
+        },
+        true -> {
+            let core_name: @[u8] = match candidate == 0 {
+                true -> "Never",
+                false -> "Unit"
+            };
+            transition |rside|::name_equals(@resolved.names, name_id, core_name) {
+                true -> {
+                    |rside|::rebind_symbol_kind_and_decl(resolved, (existing as u64) -| 1, kind, is_public, decl_index);
+                    existing
+                },
+                false -> redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, existing, candidate + 1)
+            }
+        }
+    }
+}
+
 machine insert_unique_symbol(
     resolved: @mutable ResolvedSyntaxSideTable,
     kind: u8,
@@ -358,13 +402,8 @@ machine insert_unique_symbol(
     let slot: u64 = (duplicate as u64) -| 1;
     transition {
         duplicate == SYMBOL_NONE -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end),
-        // A standalone file shares the root with the implicit core names.
-        // Its own data declaration wins there, just as it does inside a
-        // source module. Keep one binding for both direct and lexical lookup.
-        parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION && (|rside|::name_equals(@resolved.names, name_id, "Never") || |rside|::name_equals(@resolved.names, name_id, "Unit")) -> {
-            |rside|::rebind_symbol_kind_and_decl(resolved, slot, kind, is_public, decl_index);
-            duplicate
-        },
+        parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION ->
+            redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, duplicate, 0),
         _ -> {
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
             SYMBOL_NONE
