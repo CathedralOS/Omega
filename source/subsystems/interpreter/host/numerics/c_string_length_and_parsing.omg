@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Interpret exact C `strlen` (`CStringLengthImport`) and `strtol` (`IntegerParsingImport`)
 // bindings over captured typed storage and original byte-loan allocations.
 // Mirrors:
@@ -222,13 +223,53 @@ machine bytes_equal_loop(
     requires index <= left.length
     terminates by left.length - index
     reaches none {
-    match index < left.length {
-        false -> true,
-        true ->
-            match left[index] == right[index] {
-                false -> false,
-                true -> bytes_equal_loop(left, right, index + 1u64)
+    transition left.length >= 32u64 && index <= left.length - 32u64 {
+        true -> {
+            let diff0: u64 = |byte_obs|::load_u64_le(left, index) ^ |byte_obs|::load_u64_le(right, index);
+            let diff1: u64 = |byte_obs|::load_u64_le(left, index + 8u64) ^ |byte_obs|::load_u64_le(right, index + 8u64);
+            let diff2: u64 = |byte_obs|::load_u64_le(left, index + 16u64) ^ |byte_obs|::load_u64_le(right, index + 16u64);
+            let diff3: u64 = |byte_obs|::load_u64_le(left, index + 24u64) ^ |byte_obs|::load_u64_le(right, index + 24u64);
+            match ((diff0 | diff1) | (diff2 | diff3)) != 0u64 {
+                true -> false,
+                false -> bytes_equal_loop(left, right, index + 32u64)
             }
+        },
+        false -> equal_tail(left, right, index)
+    }
+
+    machine equal_tail(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length
+        requires index <= left.length
+        terminates by left.length - index
+        reaches none {
+        transition left.length >= 8u64 && index <= left.length - 8u64 {
+            true ->
+                match |byte_obs|::load_u64_le(left, index) != |byte_obs|::load_u64_le(right, index) {
+                    true -> false,
+                    false -> equal_tail(left, right, index + 8u64)
+                },
+            false ->
+                match left.length >= 4u64 && index <= left.length - 4u64 {
+                    true ->
+                        match |byte_obs|::load_u32_le(left, index) != |byte_obs|::load_u32_le(right, index) {
+                            true -> false,
+                            false -> equal_tail(left, right, index + 4u64)
+                        },
+                    false ->
+                        match index < left.length {
+                            false -> true,
+                            true ->
+                                match left[index] == right[index] {
+                                    false -> false,
+                                    true -> equal_tail(left, right, index + 1u64)
+                                }
+                        }
+                }
+        }
     }
 }
 
@@ -256,77 +297,18 @@ public machine matches_c_string_length_locator(
     let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "strlen"
     let underscore_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "_strlen"
     let glibc_2_2_5: [u8; 11] = [
-        71u8,
-        76u8,
-        73u8,
-        66u8,
-        67u8,
-        95u8,
-        50u8,
-        46u8,
-        50u8,
-        46u8,
-        53u8
+        71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
     ]; // "GLIBC_2.2.5"
     let glibc_2_17: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8]; // "GLIBC_2.17"
     let darwin_full: [u8; 26] = [
-        47u8,
-        117u8,
-        115u8,
-        114u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8,
+        108u8, 105u8, 98u8
     ]; // "/usr/lib/libSystem.B.dylib"
     let darwin_short: [u8; 17] = [
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8, 108u8, 105u8, 98u8
     ]; // "libSystem.B.dylib"
     let msvcrt: [u8; 10] = [
-        109u8,
-        115u8,
-        118u8,
-        99u8,
-        114u8,
-        116u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ]; // "msvcrt.dll"
     match target == TARGET_LINUX_X64 {
         true ->
@@ -375,46 +357,12 @@ public machine matches_integer_parsing_locator(
             let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8]; // "strtol"
             let underscore_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8]; // "_strtol"
             let glibc_2_2_5: [u8; 11] = [
-                71u8,
-                76u8,
-                73u8,
-                66u8,
-                67u8,
-                95u8,
-                50u8,
-                46u8,
-                50u8,
-                46u8,
-                53u8
+                71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 50u8, 46u8, 53u8
             ]; // "GLIBC_2.2.5"
             let glibc_2_17: [u8; 10] = [71u8, 76u8, 73u8, 66u8, 67u8, 95u8, 50u8, 46u8, 49u8, 55u8]; // "GLIBC_2.17"
             let darwin_full: [u8; 26] = [
-                47u8,
-                117u8,
-                115u8,
-                114u8,
-                47u8,
-                108u8,
-                105u8,
-                98u8,
-                47u8,
-                108u8,
-                105u8,
-                98u8,
-                83u8,
-                121u8,
-                115u8,
-                116u8,
-                101u8,
-                109u8,
-                46u8,
-                66u8,
-                46u8,
-                100u8,
-                121u8,
-                108u8,
-                105u8,
-                98u8
+                47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8,
+                121u8, 108u8, 105u8, 98u8
             ]; // "/usr/lib/libSystem.B.dylib"
             match target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 {
                 true ->
@@ -1158,13 +1106,65 @@ machine find_nul_byte_loop(
     requires index <= count
     terminates by count - index
     reaches none {
-    match index < count {
-        false -> NulScanOutcome { found: false, nul_offset: 0u64 },
-        true ->
-            match bytes[index] == 0u8 {
-                true -> NulScanOutcome { found: true, nul_offset: index },
-                false -> find_nul_byte_loop(bytes, count, index + 1u64)
+    transition count >= 32u64 && index <= count - 32u64 {
+        true -> {
+            let word0: u64 = |byte_obs|::load_u64_le(bytes, index);
+            let word1: u64 = |byte_obs|::load_u64_le(bytes, index + 8u64);
+            let word2: u64 = |byte_obs|::load_u64_le(bytes, index + 16u64);
+            let word3: u64 = |byte_obs|::load_u64_le(bytes, index + 24u64);
+            let ones: u64 = 0x0101010101010101u64;
+            let highs: u64 = 0x8080808080808080u64;
+            let zero0: u64 = (word0 -% ones) & (word0 ^ 0xffffffffffffffffu64) & highs;
+            let zero1: u64 = (word1 -% ones) & (word1 ^ 0xffffffffffffffffu64) & highs;
+            let zero2: u64 = (word2 -% ones) & (word2 ^ 0xffffffffffffffffu64) & highs;
+            let zero3: u64 = (word3 -% ones) & (word3 ^ 0xffffffffffffffffu64) & highs;
+            match ((zero0 | zero1) | (zero2 | zero3)) != 0u64 {
+                true -> find_nul_exact(bytes, count, index),
+                false -> find_nul_byte_loop(bytes, count, index + 32u64)
             }
+        },
+        false -> find_nul_tail(bytes, count, index)
+    }
+
+    machine find_nul_tail(
+        bytes: @[u8],
+        count: u64,
+        index: u64
+    ) -> NulScanOutcome
+        requires count <= bytes.length
+        requires index <= count
+        terminates by count - index
+        reaches none {
+        transition count >= 8u64 && index <= count - 8u64 {
+            true -> {
+                let word: u64 = |byte_obs|::load_u64_le(bytes, index);
+                let has_zero: bool8 = ((word -% 0x0101010101010101u64) & (word ^ 0xffffffffffffffffu64) & 0x8080808080808080u64) != 0u64;
+                match has_zero {
+                    true -> find_nul_exact(bytes, count, index),
+                    false -> find_nul_tail(bytes, count, index + 8u64)
+                }
+            },
+            false -> find_nul_exact(bytes, count, index)
+        }
+    }
+
+    machine find_nul_exact(
+        bytes: @[u8],
+        count: u64,
+        index: u64
+    ) -> NulScanOutcome
+        requires count <= bytes.length
+        requires index <= count
+        terminates by count - index
+        reaches none {
+        match index < count {
+            false -> NulScanOutcome { found: false, nul_offset: 0u64 },
+            true ->
+                match bytes[index] == 0u8 {
+                    true -> NulScanOutcome { found: true, nul_offset: index },
+                    false -> find_nul_exact(bytes, count, index + 1u64)
+                }
+        }
     }
 }
 

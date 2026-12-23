@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Byte-sequence equality evaluation with boolean result validation.
 // Mirrors `source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/equality.rs`.
 
@@ -20,13 +21,54 @@ machine byte_slices_equal_loop(
     requires byte_count <= left_bytes.length
     requires byte_count <= right_bytes.length
     terminates by byte_count - byte_index {
-    match byte_index >= byte_count {
-        true -> true,
-        false ->
-            match left_bytes[byte_index] != right_bytes[byte_index] {
+    transition byte_count >= 32u64 && byte_index <= byte_count - 32u64 {
+        true -> {
+            let diff0: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index) ^ |byte_obs|::load_u64_le(right_bytes, byte_index);
+            let diff1: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index + 8u64) ^ |byte_obs|::load_u64_le(right_bytes, byte_index + 8u64);
+            let diff2: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index + 16u64) ^ |byte_obs|::load_u64_le(right_bytes, byte_index + 16u64);
+            let diff3: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index + 24u64) ^ |byte_obs|::load_u64_le(right_bytes, byte_index + 24u64);
+            match ((diff0 | diff1) | (diff2 | diff3)) != 0u64 {
                 true -> false,
-                false -> byte_slices_equal_loop(left_bytes, right_bytes, byte_count, byte_index + 1u64)
+                false -> byte_slices_equal_loop(left_bytes, right_bytes, byte_count, byte_index + 32u64)
             }
+        },
+        false -> equal_tail(left_bytes, right_bytes, byte_count, byte_index)
+    }
+
+    machine equal_tail(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_count: u64,
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= byte_count
+        requires byte_count <= left_bytes.length
+        requires byte_count <= right_bytes.length
+        terminates by byte_count - byte_index {
+        transition byte_count >= 8u64 && byte_index <= byte_count - 8u64 {
+            true ->
+                match |byte_obs|::load_u64_le(left_bytes, byte_index) != |byte_obs|::load_u64_le(right_bytes, byte_index) {
+                    true -> false,
+                    false -> equal_tail(left_bytes, right_bytes, byte_count, byte_index + 8u64)
+                },
+            false ->
+                match byte_count >= 4u64 && byte_index <= byte_count - 4u64 {
+                    true ->
+                        match |byte_obs|::load_u32_le(left_bytes, byte_index) != |byte_obs|::load_u32_le(right_bytes, byte_index) {
+                            true -> false,
+                            false -> equal_tail(left_bytes, right_bytes, byte_count, byte_index + 4u64)
+                        },
+                    false ->
+                        match byte_index >= byte_count {
+                            true -> true,
+                            false ->
+                                match left_bytes[byte_index] != right_bytes[byte_index] {
+                                    true -> false,
+                                    false -> equal_tail(left_bytes, right_bytes, byte_count, byte_index + 1u64)
+                                }
+                        }
+                }
+        }
     }
 }
 
