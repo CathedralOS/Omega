@@ -225,6 +225,8 @@ pub(crate) fn compute_reusing(
                 .get((offset / 2) as usize)
                 .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
     };
+    let mut write_points: Vec<LiveRangePoint> = Vec::new();
+    let mut boundaries: Vec<LiveRangePoint> = Vec::new();
     let mut register_legality =
         |reg_index: usize,
          register: &selected_instructions::VirtualLiveRange|
@@ -284,13 +286,15 @@ pub(crate) fn compute_reusing(
                     reservations,
                 ))
             });
-            let spans = live_points::compute(
+            let spans = live_points::compute_with_scratch(
                 function_index,
                 register,
                 available,
                 entry_point,
                 candidates,
                 &after_direct_call,
+                &mut write_points,
+                &mut boundaries,
             )?;
             let early_reg_slot = register.virtual_register.0 as usize;
             let early_slice = if early_reg_slot + 1 < early_offsets.len() {
