@@ -185,6 +185,13 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
+    pub(crate) fn first_token_len(&self) -> usize {
+        debug_assert!(self.start < self.end);
+        let span = self.token_span(self.start as usize);
+        span.end - span.start
+    }
+
+    #[inline(always)]
     pub(crate) fn first_spelling_str(&self) -> &'tokens str {
         debug_assert!(self.start < self.end);
         self.token_spelling(self.start as usize)
