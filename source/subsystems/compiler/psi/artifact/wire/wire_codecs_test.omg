@@ -83,11 +83,11 @@ public machine test_wire_codecs()
     assert_true(|tact|::ta_validate_module(@ta_mod, @mutable ta_scratch) == |tact|::TA_OK);
 
     // math_proof_slots: sentinel-only table [0] passes; empty table fails closed.
-    mutable mp_scratch: |mproof|::MpSlotScratch = zero_value::<|mproof|::MpSlotScratch>();
+    mutable mp_scratch_sorted: [u64; 1] = [0u64];
     let valid_ids: [u64; 1] = [0u64];
     let empty_ids: [u64; 0] = [];
-    assert_true(|mproof|::mp_validate_identity_table(@valid_ids[..], @mutable mp_scratch) == 0u8);
-    assert_true(|mproof|::mp_validate_identity_table(@empty_ids[..], @mutable mp_scratch) != 0u8);
+    assert_true(|mproof|::mp_validate_identity_table_slice(@valid_ids[..], @mutable mp_scratch_sorted[..]) == 0u8);
+    assert_true(|mproof|::mp_validate_identity_table_slice(@empty_ids[..], @mutable mp_scratch_sorted[..]) != 0u8);
 
     // installed_interrupts: empty install/reg/callback tables pass cleanly.
     mutable ii_scratch: |iint|::InstalledInterruptsScratch = zero_value::<|iint|::InstalledInterruptsScratch>();

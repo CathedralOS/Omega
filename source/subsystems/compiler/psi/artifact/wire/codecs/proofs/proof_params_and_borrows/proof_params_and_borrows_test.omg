@@ -55,31 +55,12 @@ public machine test_theorem_and_conformance_wire_codecs()
     );
     require_true(bad_formal_ovf.code == |ppb|::ERR_VALUE_OVERFLOW && bad_formal_ovf.offset == 0u64);
 
-    let empty_ds: |ppb|::DataSubjectRow = |ppb|::DataSubjectRow { place: 0u64, structural_type: 0u64 };
-    let good_hyp: |ppb|::HypothesisHeader = |ppb|::HypothesisHeader {
-        param_count: 0u32,
-        subject_count: 1u64,
-        subjects: [
-            |ppb|::DataSubjectRow { place: 1u64, structural_type: 4u64 },
-            empty_ds,
-            empty_ds,
-            empty_ds,
-            empty_ds,
-            empty_ds,
-            empty_ds,
-            empty_ds
-        ],
-        requires_count: 0u32,
-        ensures_count: 0u32,
-        proof_param_count: 0u32
-    };
+    let good_subjects: [|ppb|::DataSubjectRow; 1] = [|ppb|::DataSubjectRow { place: 1u64, structural_type: 4u64 }];
     // 4 (param_count) + 4 (subject_count) + 16 (2 x u64 IDs) + 4 (requires) + 4 (ensures) = 32 bytes.
-    let hc: |ppb|::WireCursor = |ppb|::write_hypothesis_header(@mutable buf[..], 0u64, @good_hyp);
+    let hc: |ppb|::WireCursor = |ppb|::write_hypothesis_header_slice(@mutable buf[..], 0u64, 0u32, @good_subjects[..], 0u32, 0u32, 0u32);
     require_true(hc.code == |ppb|::OK && hc.offset == 32u64);
 
-    mutable nested_hyp: |ppb|::HypothesisHeader = good_hyp;
-    nested_hyp.proof_param_count = 1u32;
-    require_true(|ppb|::write_hypothesis_header(@mutable buf[..], 0u64, @nested_hyp).code == |ppb|::ERR_NESTED_PROOF_PARAMS);
+    require_true(|ppb|::write_hypothesis_header_slice(@mutable buf[..], 0u64, 0u32, @good_subjects[..], 0u32, 0u32, 1u32).code == |ppb|::ERR_NESTED_PROOF_PARAMS);
 
     // ClosedConformanceCallableResult round-trip + tag bounds (1 + 2 + 9 = 12 bytes).
     let struct_id: u64 = 8589934634u64;

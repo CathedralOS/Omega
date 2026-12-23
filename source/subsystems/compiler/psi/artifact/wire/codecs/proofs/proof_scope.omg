@@ -5,8 +5,6 @@
 // dense declaration-flag table, dense state-owner table, and zero-allocation
 // small-span distinctness scans instead of BTreeMap/BTreeSet allocations.
 
-public const PS_MAX_ITEMS: u64 = 32u64;
-
 public const PS_OK: u8 = 0u8;
 public const PS_ERR_ABSENT_DECL: u8 = 1u8;
 public const PS_ERR_DECL_ENTRY: u8 = 2u8;
@@ -119,77 +117,6 @@ public data ProofStaticBindingSpec [copy] {
 public data ProofProviderCandidateSpec [copy] {
     requirement: u32;
     realization: u32;
-}
-
-public data ProofScopeModel {
-    identity_nonempty: [bool8; 32];
-    identity_len: u64;
-    decls: [ProofScopeDeclSpec; 32];
-    decls_len: u64;
-    headers: [ProofCallableHeaderSpec; 32];
-    headers_len: u64;
-    sync_targets: [ProofSyncTargetSpec; 32];
-    sync_targets_len: u64;
-    pending_eval_owners: [u32; 32];
-    pending_eval_len: u64;
-    rec_components: [ProofRecursiveComponentSpec; 16];
-    rec_components_len: u64;
-    rec_members: [u32; 32];
-    rec_members_len: u64;
-    rec_calls: [ProofRecursiveCallSpec; 32];
-    rec_calls_len: u64;
-    callables: [ProofCallableAssocSpec; 32];
-    callables_len: u64;
-    plan_symbols: [u32; 32];
-    plan_symbols_len: u64;
-    plan_machines: [ProofPlanMachineSpec; 32];
-    plan_machines_len: u64;
-    plan_deps: [u32; 32];
-    plan_deps_len: u64;
-    plan_providers: [ProofProviderCandidateSpec; 32];
-    plan_providers_len: u64;
-    graph_machines: [ProofCallSummarySpec; 32];
-    graph_machines_len: u64;
-    graph_calls: [ProofCallEdgeSpec; 32];
-    graph_calls_len: u64;
-    graph_bindings: [ProofStaticBindingSpec; 32];
-    graph_bindings_len: u64;
-    graph_cleanup: [u32; 32];
-    graph_cleanup_len: u64;
-}
-
-public data ProofScopeScratch {
-    decl_flags: [u8; 32];
-    state_owners: [u32; 32];
-    emitted_callables: [u64; 32];
-    emitted_callables_len: u64;
-}
-
-public machine ps_zero_scratch(
-    scratch: @mutable ProofScopeScratch
-)
-    reaches none {
-    ps_zero_loop(scratch, 0u64)
-}
-
-machine ps_zero_loop(
-    scratch: @mutable ProofScopeScratch,
-    i: u64
-)
-    requires i <= PS_MAX_ITEMS
-    reaches none
-    terminates by PS_MAX_ITEMS - i {
-    transition i < PS_MAX_ITEMS {
-        true -> {
-            scratch.decl_flags[i] = 0u8;
-            scratch.state_owners[i] = 0u32;
-            scratch.emitted_callables[i] = 0u64;
-            ps_zero_loop(scratch, i + 1u64)
-        },
-        _ -> {
-            scratch.emitted_callables_len = 0u64;
-        }
-    }
 }
 
 machine ps_zero_u8_slice(
@@ -1306,45 +1233,6 @@ public machine ps_validate_scope_slice(
                     }
                 }
             }
-        }
-    }
-}
-
-public machine ps_validate_scope(
-    m: @ProofScopeModel,
-    scratch: @mutable ProofScopeScratch
-) -> u8
-    reaches none {
-    transition m.identity_len > PS_MAX_ITEMS || m.decls_len > PS_MAX_ITEMS || m.headers_len > PS_MAX_ITEMS || m.sync_targets_len > PS_MAX_ITEMS
-            || m.pending_eval_len > PS_MAX_ITEMS || m.rec_components_len > 16u64 || m.rec_members_len > PS_MAX_ITEMS || m.rec_calls_len > PS_MAX_ITEMS
-            || m.callables_len > PS_MAX_ITEMS || m.plan_symbols_len > PS_MAX_ITEMS || m.plan_machines_len > PS_MAX_ITEMS || m.plan_deps_len > PS_MAX_ITEMS
-            || m.plan_providers_len > PS_MAX_ITEMS || m.graph_machines_len > PS_MAX_ITEMS || m.graph_calls_len > PS_MAX_ITEMS || m.graph_bindings_len > PS_MAX_ITEMS
-            || m.graph_cleanup_len > PS_MAX_ITEMS {
-        true -> PS_ERR_SPAN,
-        _ -> {
-            ps_zero_scratch(scratch);
-            ps_validate_scope_slice(
-                @m.identity_nonempty[..m.identity_len],
-                @m.decls[..m.decls_len],
-                @m.headers[..m.headers_len],
-                @m.sync_targets[..m.sync_targets_len],
-                @m.pending_eval_owners[..m.pending_eval_len],
-                @m.rec_components[..m.rec_components_len],
-                @m.rec_members[..m.rec_members_len],
-                @m.rec_calls[..m.rec_calls_len],
-                @m.callables[..m.callables_len],
-                @m.plan_symbols[..m.plan_symbols_len],
-                @m.plan_machines[..m.plan_machines_len],
-                @m.plan_deps[..m.plan_deps_len],
-                @m.plan_providers[..m.plan_providers_len],
-                @m.graph_machines[..m.graph_machines_len],
-                @m.graph_calls[..m.graph_calls_len],
-                @m.graph_bindings[..m.graph_bindings_len],
-                @m.graph_cleanup[..m.graph_cleanup_len],
-                @mutable scratch.decl_flags[..],
-                @mutable scratch.state_owners[..],
-                @mutable scratch.emitted_callables[..]
-            )
         }
     }
 }
