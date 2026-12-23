@@ -14,12 +14,6 @@ use flags_and_scratch.omg as fs;
 use instruction_contracts.omg as ic;
 
 // 1. clobbers.omg
-public machine asm_clobber_reset(
-    set: @mutable |cs|::ClobberSet
-) {
-    |cs|::clobber_reset(set);
-}
-
 public machine asm_clobber_insert_slice(
     regs: @mutable [|cs|::RegSlice],
     len: u64,
