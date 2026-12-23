@@ -608,17 +608,19 @@ impl SourceHost<'_, '_> {
                 }
                 ExecutedSourceResolution::Request(pending) => pending,
             };
-            let requester = if declaration.identity() == pending.requester() {
-                &declaration
-            } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
-                id.cmp(&pending.requester())
-            }) {
-                &self.settled[self.settled_by_identity[slot].1].declaration
-            } else {
-                return Err("source resolution lost the requesting Build declaration"
-                    .to_owned()
-                    .into());
-            };
+            let (requester, requester_settled_index) =
+                if declaration.identity() == pending.requester() {
+                    (&declaration, None)
+                } else if let Ok(slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
+                    id.cmp(&pending.requester())
+                }) {
+                    let index = self.settled_by_identity[slot].1;
+                    (&self.settled[index].declaration, Some(index))
+                } else {
+                    return Err("source resolution lost the requesting Build declaration"
+                        .to_owned()
+                        .into());
+                };
             let purpose = pending.purpose();
             let alias = pending.explicit_alias().map(str::to_owned);
             let backing = pending.backing(requester).cloned().unwrap_or_default();
@@ -630,6 +632,45 @@ impl SourceHost<'_, '_> {
                         .map(|index| self.settled[index].source.clone())
                 })
                 .transpose()?;
+            // Fast path: when an unlocked requester is already settled with its
+            // verified source graph and the target edge is already settled with
+            // matching registration grants, skip repeating path normalization,
+            // canonical lookup, source cloning, and `find_settled_by_source`.
+            if frozen.is_none()
+                && !self.acquisitions.is_locked()
+                && !self.active_bundled_children.has_active_frame()
+                && let Some(requester_index) = requester_settled_index
+                && let Some(settled_graph) = &self.settled[requester_index].graph
+                && let Some(requester_node) = settled_graph.closure.graph().package(requester.key())
+                && let Some(edge) = requester_node.dependencies().iter().find(|edge| {
+                    edge.purpose() == purpose
+                        && edge.dependency_index() == pending.dependency_index()
+                })
+                && let Some(target_custody) = settled_graph.closure.custody(edge.target())
+                && let Ok(target_slot) = search_sorted_by(&self.settled_by_identity, |(id, _)| {
+                    id.cmp(&target_custody.key().identity())
+                })
+            {
+                let target_index = self.settled_by_identity[target_slot].1;
+                let target_settled = &self.settled[target_index];
+                if target_settled.declaration.key() == target_custody.key()
+                    && let Some(registration) = target_settled
+                        .registrations
+                        .iter()
+                        .find(|registration| registration.matches(&backing))
+                    && require_programs(&registration.required_programs, &backing.programs).is_ok()
+                {
+                    self.acquisitions
+                        .admit_build_descent(&self.active, &target_settled.source)?;
+                    let (reused, completed_next) =
+                        pending.complete_settled(target_custody.clone())?;
+                    if !reused {
+                        settled_source_indexes.push(target_index);
+                    }
+                    next = completed_next;
+                    continue;
+                }
+            }
             let mut acquisition = self.acquisitions.acquire_or_reuse(pending, frozen)?;
             next = loop {
                 match acquisition {

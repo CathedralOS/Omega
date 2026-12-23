@@ -166,6 +166,10 @@ impl PendingBuildSource {
         self.request.purpose()
     }
 
+    pub(crate) fn dependency_index(&self) -> usize {
+        self.request.dependency_index()
+    }
+
     pub(crate) fn explicit_alias(&self) -> Option<&str> {
         self.request
             .source()
@@ -207,6 +211,35 @@ impl PendingBuildSource {
             pending: self.request,
             acquired,
         }))
+    }
+
+    /// Complete a dependency edge directly from a previously settled graph's
+    /// verified custody, returning `(reused, next)` so callers preserve
+    /// `settled_source_indexes` identically without repeating path/canonicalize
+    /// or `find_settled_by_source` work.
+    pub(crate) fn complete_settled(
+        self,
+        custody: crate::resolution::source::PackageSourceCustody,
+    ) -> Result<(bool, ExecutedSourceResolution), String> {
+        let reused = if let Some(existing) = self
+            .request
+            .acquired_source(custody.key().source_lineage(), custody.navigation())
+        {
+            if existing.resolution() != custody.resolution() || existing.key() != custody.key() {
+                return Err(self
+                    .request
+                    .fail("source requests select conflicting immutable content")
+                    .to_string());
+            }
+            true
+        } else {
+            false
+        };
+        let next = self
+            .request
+            .complete::<String>(custody)
+            .map_err(|error| error.to_string())?;
+        Ok((reused, ExecutedSourceResolution::from_step(next)))
     }
 }
 
