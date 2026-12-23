@@ -559,7 +559,6 @@ public machine run_operand_inline(
                 // Fast path: integer literal.
                 code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
                     let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
                     transition |literals|::parse_integer_literal(source, token_span, |tokens|::decode_integer_literal_kind(code), after) {
                         |literals|::IntegerResult::Invalid -> refuse(ExpressionError::InvalidInteger, cursor),
                         |literals|::IntegerResult::UnknownSuffix -> refuse(ExpressionError::UnknownIntegerSuffix, cursor),
