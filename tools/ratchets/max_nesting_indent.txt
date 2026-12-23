@@ -243,7 +243,6 @@
 52 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/view_descriptor_loads/hoist/hoist_and_pure_cse.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/view_descriptor_loads/model/descriptor_model.omg
 112 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/select_pipeline.omg
-160 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/boundary_custody_and_writes/operation_dispatch_lowering.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/lowering/call_routing.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/lowering/roster_and_borrowed_calls.omg
 68 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/calls/control_flow_and_calls/model/control_flow_model.omg
@@ -476,7 +475,6 @@
 104 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/hosted_builtins_and_settlement_identity.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/native_artifact_replay.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/provider_execution.omg
-136 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/provider_settlements.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/publication/fragment_and_receipt_publication.omg
 120 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/publication/package_publication.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/publication/package_wasm_and_dynamic_elf.omg

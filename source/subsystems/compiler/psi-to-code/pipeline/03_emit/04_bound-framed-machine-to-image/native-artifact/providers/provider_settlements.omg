@@ -132,6 +132,64 @@ public machine is_supported_inplace_realization(
         || realization_kind == REALIZATION_CLAIM_COMPLETION_ONLY
 }
 
+machine ps_fail(
+    status: u8
+) -> ProviderSettlementValidation {
+    ProviderSettlementValidation { status: status, has_port_effect: false }
+}
+
+machine validate_provider_settlement_bytes(
+    input: ProviderSettlementChildInput,
+    function_bytes: @[u8],
+    object_text_bytes: @[u8],
+    final_image_bytes: @[u8],
+    text_relocations: @[|hbsi|::TextRelocationSpan],
+    has_port: bool8
+) -> ProviderSettlementValidation {
+    match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
+        true -> ps_fail(PS_ERR_SPAN_OVERFLOW),
+        false -> {
+            let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
+            match input.installed_text_offset != expected_obj_off {
+                true -> ps_fail(PS_ERR_DETACHED_OBJECT_SPAN),
+                false -> {
+                    let bounds_ok: bool8 = input.settlement_code_offset <= function_bytes.length && input.byte_count <= function_bytes.length - input.settlement_code_offset
+                        && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
+                        && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
+                    match !bounds_ok {
+                        true -> ps_fail(PS_ERR_BYTES_OUT_OF_BOUNDS),
+                        false -> {
+                            let fn_eq_obj: bool8 = bytes_eq_range(
+                                function_bytes,
+                                input.settlement_code_offset,
+                                object_text_bytes,
+                                input.installed_text_offset,
+                                input.byte_count,
+                                0u64
+                            );
+                            let obj_eq_img: bool8 = bytes_eq_range(
+                                object_text_bytes,
+                                input.installed_text_offset,
+                                final_image_bytes,
+                                input.installed_text_offset,
+                                input.byte_count,
+                                0u64
+                            );
+                            match {
+                                !(fn_eq_obj && obj_eq_img) -> ps_fail(PS_ERR_BYTES_MISMATCH),
+                                input.byte_count > 18446744073709551615u64 - input.installed_text_offset -> ps_fail(PS_ERR_SPAN_OVERFLOW),
+                                reloc_intersects_range(text_relocations, input.installed_text_offset, input.installed_text_offset + input.byte_count, 0u64) ->
+                                    ps_fail(PS_ERR_RELOCATION_CONFLICT),
+                                _ -> ProviderSettlementValidation { status: PS_OK, has_port_effect: has_port }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `derive_admitted_provider_settlement_child` validation gates 1:1.
 public machine validate_admitted_provider_settlement_child(
     input: ProviderSettlementChildInput,
@@ -140,153 +198,31 @@ public machine validate_admitted_provider_settlement_child(
     final_image_bytes: @[u8],
     text_relocations: @[|hbsi|::TextRelocationSpan]
 ) -> ProviderSettlementValidation {
-    match input.execution_record_kind != EXEC_RECORD_ADMITTED_PROVIDER || !is_supported_inplace_realization(input.realization_kind) {
-        true -> ProviderSettlementValidation { status: PS_SKIP_NOT_APPLICABLE, has_port_effect: false },
-        false ->
-            match !input.has_sole_terminal_op {
-                true -> ProviderSettlementValidation { status: PS_ERR_NO_SOLE_OPERATION, has_port_effect: false },
-                false ->
-                    match !input.op_is_boundary_call {
-                        true -> ProviderSettlementValidation { status: PS_ERR_NOT_BOUNDARY_CALL, has_port_effect: false },
-                        false ->
-                            match !input.has_boundary_decl {
-                                true -> ProviderSettlementValidation { status: PS_ERR_ABSENT_BOUNDARY, has_port_effect: false },
-                                false -> {
-                                    let sem_ok: bool8 = input.op_boundary == input.occ_boundary && input.settlement_invocation_site == input.occ_invocation_site
-                                        && input.settlement_boundary == input.op_boundary && input.decl_identity_matches && input.op_scalar_args_empty
-                                        && input.structural_args_match && input.completion_receipts_match;
-                                    match !sem_ok {
-                                        true -> ProviderSettlementValidation { status: PS_ERR_SEMANTIC_CUSTODY, has_port_effect: false },
-                                        false ->
-                                            match !input.completion_custody_exact {
-                                                true -> ProviderSettlementValidation { status: PS_ERR_COMPLETION_CUSTODY, has_port_effect: false },
-                                                false ->
-                                                    match !input.has_object_function {
-                                                        true -> ProviderSettlementValidation { status: PS_ERR_ABSENT_FUNCTION, has_port_effect: false },
-                                                        false ->
-                                                            match !input.function_prov_contains_op {
-                                                                true ->
-                                                                    ProviderSettlementValidation { status: PS_ERR_FUNCTION_PROVENANCE, has_port_effect: false },
-                                                                false -> {
-                                                                    let real_ok: bool8 = match {
-                                                                        input.realization_kind == REALIZATION_METADATA_ONLY_PORT ->
-                                                                            input.metadata_port_effect_ok,
-                                                                        input.realization_kind == REALIZATION_DIRECT_PORT_READ_U8 -> input.direct_port_read_ok,
-                                                                        input.realization_kind == REALIZATION_LINUX_WRITE_LINE ->
-                                                                            input.linux_write_line_exact && input.function_has_unit_stack && !input.function_has_scalar_stack
-                                                                                && input.op_result_is_unit && input.decl_result_is_unit,
-                                                                        _ ->
-                                                                            input.settlement_scalar_args_empty && input.settlement_runtime_scalar_args_empty
-                                                                                && input.settlement_byte_seq_args_empty && input.settlement_native_result_is_unit
-                                                                                && input.byte_count == 0u64 && input.op_result_is_unit && input.decl_result_is_unit
-                                                                    };
-                                                                    let has_port: bool8 = input.realization_kind == REALIZATION_METADATA_ONLY_PORT;
-                                                                    match !real_ok {
-                                                                        true ->
-                                                                            ProviderSettlementValidation {
-                                                                                status: PS_ERR_REALIZATION_CUSTODY,
-                                                                                has_port_effect: false
-                                                                            },
-                                                                        false ->
-                                                                            match !input.provider_execution_rejoined {
-                                                                                true ->
-                                                                                    ProviderSettlementValidation {
-                                                                                        status: PS_ERR_PROVIDER_REJOIN,
-                                                                                        has_port_effect: false
-                                                                                    },
-                                                                                false ->
-                                                                                    match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
-                                                                                        true ->
-                                                                                            ProviderSettlementValidation {
-                                                                                                status: PS_ERR_SPAN_OVERFLOW,
-                                                                                                has_port_effect: false
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
-                                                                                            match input.installed_text_offset != expected_obj_off {
-                                                                                                true ->
-                                                                                                    ProviderSettlementValidation {
-                                                                                                        status: PS_ERR_DETACHED_OBJECT_SPAN,
-                                                                                                        has_port_effect: false
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match input.settlement_code_offset <= function_bytes.length
-                                                                                                            && input.byte_count <= function_bytes.length - input.settlement_code_offset
-                                                                                                            && input.installed_text_offset <= object_text_bytes.length
-                                                                                                            && input.byte_count <= object_text_bytes.length - input.installed_text_offset
-                                                                                                            && input.installed_text_offset <= final_image_bytes.length
-                                                                                                            && input.byte_count <= final_image_bytes.length - input.installed_text_offset {
-                                                                                                        false ->
-                                                                                                            ProviderSettlementValidation {
-                                                                                                                status: PS_ERR_BYTES_OUT_OF_BOUNDS,
-                                                                                                                has_port_effect: false
-                                                                                                            },
-                                                                                                        true -> {
-                                                                                                            let fn_eq_obj: bool8 = bytes_eq_range(
-                                                                                                                function_bytes,
-                                                                                                                input.settlement_code_offset,
-                                                                                                                object_text_bytes,
-                                                                                                                input.installed_text_offset,
-                                                                                                                input.byte_count,
-                                                                                                                0u64
-                                                                                                            );
-                                                                                                            let obj_eq_img: bool8 = bytes_eq_range(
-                                                                                                                object_text_bytes,
-                                                                                                                input.installed_text_offset,
-                                                                                                                final_image_bytes,
-                                                                                                                input.installed_text_offset,
-                                                                                                                input.byte_count,
-                                                                                                                0u64
-                                                                                                            );
-                                                                                                            match !(fn_eq_obj && obj_eq_img) {
-                                                                                                                true ->
-                                                                                                                    ProviderSettlementValidation {
-                                                                                                                        status: PS_ERR_BYTES_MISMATCH,
-                                                                                                                        has_port_effect: false
-                                                                                                                    },
-                                                                                                                false ->
-                                                                                                                    match input.byte_count > 18446744073709551615u64 - input.installed_text_offset {
-                                                                                                                        true ->
-                                                                                                                            ProviderSettlementValidation {
-                                                                                                                                status: PS_ERR_SPAN_OVERFLOW,
-                                                                                                                                has_port_effect: false
-                                                                                                                            },
-                                                                                                                        false ->
-                                                                                                                            match reloc_intersects_range(
-                                                                                                                                    text_relocations,
-                                                                                                                                    input.installed_text_offset,
-                                                                                                                                    input.installed_text_offset + input.byte_count,
-                                                                                                                                    0u64
-                                                                                                                                ) {
-                                                                                                                                true ->
-                                                                                                                                    ProviderSettlementValidation {
-                                                                                                                                        status: PS_ERR_RELOCATION_CONFLICT,
-                                                                                                                                        has_port_effect: false
-                                                                                                                                    },
-                                                                                                                                false ->
-                                                                                                                                    ProviderSettlementValidation {
-                                                                                                                                        status: PS_OK,
-                                                                                                                                        has_port_effect: has_port
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
+    let sem_ok: bool8 = input.op_boundary == input.occ_boundary && input.settlement_invocation_site == input.occ_invocation_site && input.settlement_boundary == input.op_boundary
+        && input.decl_identity_matches && input.op_scalar_args_empty && input.structural_args_match && input.completion_receipts_match;
+    let real_ok: bool8 = match {
+        input.realization_kind == REALIZATION_METADATA_ONLY_PORT -> input.metadata_port_effect_ok,
+        input.realization_kind == REALIZATION_DIRECT_PORT_READ_U8 -> input.direct_port_read_ok,
+        input.realization_kind == REALIZATION_LINUX_WRITE_LINE ->
+            input.linux_write_line_exact && input.function_has_unit_stack && !input.function_has_scalar_stack && input.op_result_is_unit && input.decl_result_is_unit,
+        _ ->
+            input.settlement_scalar_args_empty && input.settlement_runtime_scalar_args_empty && input.settlement_byte_seq_args_empty && input.settlement_native_result_is_unit
+                && input.byte_count == 0u64 && input.op_result_is_unit && input.decl_result_is_unit
+    };
+    let has_port: bool8 = input.realization_kind == REALIZATION_METADATA_ONLY_PORT;
+    match {
+        input.execution_record_kind != EXEC_RECORD_ADMITTED_PROVIDER || !is_supported_inplace_realization(input.realization_kind) ->
+            ps_fail(PS_SKIP_NOT_APPLICABLE),
+        !input.has_sole_terminal_op -> ps_fail(PS_ERR_NO_SOLE_OPERATION),
+        !input.op_is_boundary_call -> ps_fail(PS_ERR_NOT_BOUNDARY_CALL),
+        !input.has_boundary_decl -> ps_fail(PS_ERR_ABSENT_BOUNDARY),
+        !sem_ok -> ps_fail(PS_ERR_SEMANTIC_CUSTODY),
+        !input.completion_custody_exact -> ps_fail(PS_ERR_COMPLETION_CUSTODY),
+        !input.has_object_function -> ps_fail(PS_ERR_ABSENT_FUNCTION),
+        !input.function_prov_contains_op -> ps_fail(PS_ERR_FUNCTION_PROVENANCE),
+        !real_ok -> ps_fail(PS_ERR_REALIZATION_CUSTODY),
+        !input.provider_execution_rejoined -> ps_fail(PS_ERR_PROVIDER_REJOIN),
+        _ -> validate_provider_settlement_bytes(input, function_bytes, object_text_bytes, final_image_bytes, text_relocations, has_port)
     }
 }
 
@@ -320,52 +256,8 @@ public machine admitted_provider_settlement_identity(
     port_effect_encoded: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 46] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        100u8,
-        52u8,
-        49u8,
-        45u8,
-        98u8,
-        111u8,
-        117u8,
-        110u8,
-        100u8,
-        97u8,
-        114u8,
-        121u8,
-        45u8,
-        116u8,
-        114u8,
-        97u8,
-        105u8,
-        116u8,
-        45u8,
-        115u8,
-        101u8,
-        116u8,
-        116u8,
-        108u8,
-        101u8,
-        109u8,
-        101u8,
-        110u8,
-        116u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        52u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 100u8, 52u8, 49u8, 45u8, 98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8, 45u8, 116u8, 114u8, 97u8, 105u8,
+        116u8, 45u8, 115u8, 101u8, 116u8, 116u8, 108u8, 101u8, 109u8, 101u8, 110u8, 116u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 52u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @occurrence_identity[..]);
@@ -406,52 +298,8 @@ public machine admitted_provider_boundary_trait_settlement_identity(
     structural_params_encoded: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 46] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        100u8,
-        52u8,
-        49u8,
-        45u8,
-        98u8,
-        111u8,
-        117u8,
-        110u8,
-        100u8,
-        97u8,
-        114u8,
-        121u8,
-        45u8,
-        116u8,
-        114u8,
-        97u8,
-        105u8,
-        116u8,
-        45u8,
-        115u8,
-        101u8,
-        116u8,
-        116u8,
-        108u8,
-        101u8,
-        109u8,
-        101u8,
-        110u8,
-        116u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        55u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 100u8, 52u8, 49u8, 45u8, 98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8, 45u8, 116u8, 114u8, 97u8, 105u8,
+        116u8, 45u8, 115u8, 101u8, 116u8, 116u8, 108u8, 101u8, 109u8, 101u8, 110u8, 116u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 55u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @occurrence_identity[..]);
