@@ -1387,7 +1387,6 @@
 56 source/subsystems/interpreter/host/host-imports/serial_synchronization.omg
 64 source/subsystems/interpreter/host/host-imports/wasm/clock_and_wasm_host.omg
 72 source/subsystems/interpreter/host/host-imports/wasm/topology_and_wasm_intrinsics.omg
-196 source/subsystems/interpreter/host/host-imports/wasm/wasi_filesystem_and_preview1.omg
 164 source/subsystems/interpreter/host/host-imports/wasm/wasi_preview2_codecs.omg
 64 source/subsystems/interpreter/host/linux-arguments/linux_arguments.omg
 52 source/subsystems/interpreter/host/native-worker/filesystem/host_filesystem.omg
@@ -1401,7 +1400,6 @@
 76 source/subsystems/interpreter/host/numerics/c_integer_word.omg
 84 source/subsystems/interpreter/host/numerics/c_string_length_and_parsing.omg
 76 source/subsystems/interpreter/host/numerics/scalar_codec_and_native_word.omg
-176 source/subsystems/interpreter/host/numerics/scalar_record.omg
 72 source/subsystems/interpreter/host/storage-allocation/allocation_admission.omg
 72 source/subsystems/interpreter/host/storage-allocation/allocation_ledger.omg
 80 source/subsystems/interpreter/host/storage-allocation/borrowed_storage_and_vm.omg
