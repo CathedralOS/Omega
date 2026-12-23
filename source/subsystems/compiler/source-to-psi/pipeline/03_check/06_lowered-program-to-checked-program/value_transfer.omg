@@ -191,7 +191,7 @@ machine check_arg_list(
                             false -> {}
                         };
                         match !shared {
-                            true -> transfer_value(program, facts, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                            true -> transfer_value(program, facts, slot, (at + 1) as u32, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
                             false -> {}
                         };
                     },
@@ -215,13 +215,14 @@ machine transfer_value(
     slot: u64,
     position: u32,
     inst_id: u32,
+    block_local: u64,
     machine_idx: u32,
     block_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
+    requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
     let source: |lpir|::LoweredInst = program.insts[slot];
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id) as u64;
@@ -242,12 +243,14 @@ machine transfer_value(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     verdict.moved_into_argument[slot] = position;
+                    |check_workspace|::mark_val_dirty(workspace, slot);
+                    workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
                 }
             }
         },
         op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
             transition {
-                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS ->
+                root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || verdict.moved_into_argument[slot] != 0 || verdict.moved_into_local[slot] != 0 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 position == 0 && !local_store(program, slot, inst_id, source.type_id, resident, block_idx) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
@@ -278,6 +281,8 @@ machine transfer_value(
                                     verdict.moved_into_argument[slot] = position;
                                 }
                             };
+                            |check_workspace|::mark_val_dirty(workspace, slot);
+                            workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
                             match field || position == 0 {
                                 true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
                                 false -> {}
@@ -289,7 +294,14 @@ machine transfer_value(
             }
         },
         op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_BOUNDARY_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
-            verdict.moved_into_argument[slot] = position;
+            transition verdict.moved_into_argument[slot] != 0 || verdict.moved_into_local[slot] != 0 {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, (slot + 1u64) as u32),
+                false -> {
+                    verdict.moved_into_argument[slot] = position;
+                    |check_workspace|::mark_val_dirty(workspace, slot);
+                    workspace.val_moved_block[slot] = (block_local + 1u64) as u32;
+                }
+            }
         },
         _ -> {}
     }
