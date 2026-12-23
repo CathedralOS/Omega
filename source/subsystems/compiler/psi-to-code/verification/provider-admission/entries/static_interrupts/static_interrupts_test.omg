@@ -158,7 +158,7 @@ machine reachability(
     edges: @[|cfg|::CfgEdge],
     to_install: @mutable [bool8],
     from_entry: @mutable [bool8]
-) -> u64 {
+) -> u32 {
     mutable forward_offsets: [u64; 7];
     mutable reverse_offsets: [u64; 7];
     mutable forward_cursors: [u64; 6];
@@ -785,7 +785,7 @@ public machine test_pre_install_reachability_csr()
     ];
     mutable to_install: [bool8; 6];
     mutable from_entry: [bool8; 6];
-    let reach: u64 = reachability(6u64, true, 4u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let reach: u32 = reachability(6u64, true, 4u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(reach == |si|::SI_OK);
     require_true(!to_install[0u64]);
     require_true(!to_install[1u64]);
@@ -802,30 +802,30 @@ public machine test_pre_install_reachability_csr()
     require_true(!from_entry[5u64]);
 
     // Positive twin without an entry block (entry_block_index is ignored when has_entry is false)
-    let no_entry: u64 = reachability(6u64, false, 99u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let no_entry: u32 = reachability(6u64, false, 99u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(no_entry == |si|::SI_OK);
     require_true(to_install[2u64] && to_install[4u64]);
     require_true(!from_entry[4u64]);
 
     // Negative twins: capacity overflow and malformed block/edge indices fail closed
-    let over_blocks: u64 = reachability(17u64, true, 0u64, 1u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let over_blocks: u32 = reachability(17u64, true, 0u64, 1u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(over_blocks == |si|::SI_ERR_CAPACITY);
 
     mutable too_many_edges: [|cfg|::CfgEdge; 65];
-    let over_edges: u64 = reachability(2u64, true, 0u64, 1u64, @too_many_edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let over_edges: u32 = reachability(2u64, true, 0u64, 1u64, @too_many_edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(over_edges == |si|::SI_ERR_CAPACITY);
 
-    let bad_install: u64 = reachability(6u64, true, 4u64, 6u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let bad_install: u32 = reachability(6u64, true, 4u64, 6u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(bad_install == |si|::SI_ERR_INVALID_CFG);
 
-    let bad_entry: u64 = reachability(6u64, true, 6u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let bad_entry: u32 = reachability(6u64, true, 6u64, 2u64, @edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(bad_entry == |si|::SI_ERR_INVALID_CFG);
 
     let oob_edges: [|cfg|::CfgEdge; 2] = [
         |cfg|::CfgEdge { source_block: 0u64, target_block: 1u64 },
         |cfg|::CfgEdge { source_block: 1u64, target_block: 6u64 }
     ];
-    let bad_edge: u64 = reachability(6u64, true, 0u64, 2u64, @oob_edges[..], @mutable to_install[..], @mutable from_entry[..]);
+    let bad_edge: u32 = reachability(6u64, true, 0u64, 2u64, @oob_edges[..], @mutable to_install[..], @mutable from_entry[..]);
     require_true(bad_edge == |si|::SI_ERR_INVALID_CFG);
 }
 
@@ -1054,7 +1054,7 @@ public machine test_helper_associations_and_settle()
     mutable empty_b_idx: [|si|::SiKeyIndex; 0];
     mutable empty_reached_scratch: [|si|::OperationSite; 0];
     mutable empty_covered_scratch: [|si|::OperationSite; 0];
-    let h_sorted_status: u64 = |si|::require_helper_associations(
+    let h_sorted_status: u32 = |si|::require_helper_associations(
         @reached[..],
         @bounds[..],
         @mod_ops[..],
@@ -1098,7 +1098,7 @@ public machine test_helper_associations_and_settle()
     mutable b_idx_scratch: [|si|::SiKeyIndex; 48];
     mutable r_scratch: [|si|::OperationSite; 48];
     mutable c_scratch: [|si|::OperationSite; 24];
-    let h_unsorted_status: u64 = |si|::require_helper_associations(
+    let h_unsorted_status: u32 = |si|::require_helper_associations(
         @rev_reached[..],
         @rev_bounds[..],
         @mod_ops[..],
@@ -1363,7 +1363,7 @@ public machine test_pre_install_reachability_large_graph()
     mutable rev_src: [u64; 76];
     mutable queue: [u64; 40];
 
-    let ok_status: u64 = |cfg|::compute_pre_install_reachability_csr(
+    let ok_status: u32 = |cfg|::compute_pre_install_reachability_csr(
         40,
         true,
         38,
@@ -1383,7 +1383,7 @@ public machine test_pre_install_reachability_large_graph()
     require_true(verify_cfg_reach(@can_reach[..], @before_install[..], 0));
 
     // Positive twin without entry clears prior before_install flags
-    let no_entry_status: u64 = |cfg|::compute_pre_install_reachability_csr(
+    let no_entry_status: u32 = |cfg|::compute_pre_install_reachability_csr(
         40,
         false,
         999,

@@ -287,7 +287,7 @@ public machine verify_provider_admission_gates(
                 true -> AdmissionCheckResult {
                         passed: false,
                         status_code: PROV_ADM_ERR_STATIC_INTERRUPTS,
-                        detail_code: interrupts.status as u32
+                        detail_code: interrupts.status
                     },
                 false -> {
                     let select_result: |prov_install|::SelectResult = |prov_install|::select_provider_candidates(

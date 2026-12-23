@@ -22,7 +22,7 @@ public machine compute_pre_install_reachability_csr(
     forward_targets_scratch: @mutable [u64],
     reverse_sources_scratch: @mutable [u64],
     queue_scratch: @mutable [u64]
-) -> u64 {
+) -> u32 {
     let edge_count: u64 = edges.length;
     transition block_count >= 9223372036854775807 || edge_count >= 9223372036854775807 || can_reach_install_out.length < block_count || reachable_before_install_out.length < block_count
             || forward_offsets_scratch.length <= block_count || reverse_offsets_scratch.length <= block_count || forward_cursors_scratch.length < block_count

@@ -16,84 +16,84 @@ public const OP_KIND_OTHER: u64 = 0;
 
 public const OP_KIND_BOUNDARY_CALL: u64 = 1;
 
-public const SI_OK: u64 = 0;
+public const SI_OK: u32 = 0;
 
-public const SI_ERR_HELPER_UNCOVERED: u64 = 1;
+public const SI_ERR_HELPER_UNCOVERED: u32 = 1;
 
-public const SI_ERR_PROGRAM_MISMATCH: u64 = 2;
+public const SI_ERR_PROGRAM_MISMATCH: u32 = 2;
 
-public const SI_ERR_WASM_UNSUPPORTED: u64 = 3;
+public const SI_ERR_WASM_UNSUPPORTED: u32 = 3;
 
-public const SI_ERR_DUPLICATE_OPERATION: u64 = 4;
+public const SI_ERR_DUPLICATE_OPERATION: u32 = 4;
 
-public const SI_ERR_DUPLICATE_REGISTRATION: u64 = 5;
+public const SI_ERR_DUPLICATE_REGISTRATION: u32 = 5;
 
-public const SI_ERR_DUPLICATE_CALLBACK: u64 = 6;
+public const SI_ERR_DUPLICATE_CALLBACK: u32 = 6;
 
-public const SI_ERR_NO_REGISTRATION: u64 = 7;
+public const SI_ERR_NO_REGISTRATION: u32 = 7;
 
-public const SI_ERR_NO_OPERATION: u64 = 8;
+public const SI_ERR_NO_OPERATION: u32 = 8;
 
-public const SI_ERR_INSTALLER_CHANGED: u64 = 9;
+public const SI_ERR_INSTALLER_CHANGED: u32 = 9;
 
-public const SI_ERR_CALLBACK_ABSENT: u64 = 10;
+public const SI_ERR_CALLBACK_ABSENT: u32 = 10;
 
-public const SI_ERR_CALLBACK_CONTRACT_CHANGED: u64 = 11;
+public const SI_ERR_CALLBACK_CONTRACT_CHANGED: u32 = 11;
 
-public const SI_ERR_PLACEMENT_IDENTITY_CHANGED: u64 = 12;
+public const SI_ERR_PLACEMENT_IDENTITY_CHANGED: u32 = 12;
 
-public const SI_ERR_OCCURRENCE_MISSING: u64 = 13;
+public const SI_ERR_OCCURRENCE_MISSING: u32 = 13;
 
-public const SI_ERR_OCCURRENCE_CHANGED: u64 = 14;
+public const SI_ERR_OCCURRENCE_CHANGED: u32 = 14;
 
-public const SI_ERR_UNREACHED_NON_ENTRY: u64 = 15;
+public const SI_ERR_UNREACHED_NON_ENTRY: u32 = 15;
 
-public const SI_ERR_CUSTODY_REFUSED: u64 = 16;
+public const SI_ERR_CUSTODY_REFUSED: u32 = 16;
 
-public const SI_ERR_REGISTRAR_MISSING: u64 = 17;
+public const SI_ERR_REGISTRAR_MISSING: u32 = 17;
 
-public const SI_ERR_MATERIALIZATION_MISSING: u64 = 18;
+public const SI_ERR_MATERIALIZATION_MISSING: u32 = 18;
 
-public const SI_ERR_REGISTRAR_PLAN_CHANGED: u64 = 19;
+public const SI_ERR_REGISTRAR_PLAN_CHANGED: u32 = 19;
 
-public const SI_ERR_BINDER_NOT_UNIQUE: u64 = 20;
+public const SI_ERR_BINDER_NOT_UNIQUE: u32 = 20;
 
-public const SI_ERR_BINDER_CONTRACT_CHANGED: u64 = 21;
+public const SI_ERR_BINDER_CONTRACT_CHANGED: u32 = 21;
 
-public const SI_ERR_GEOMETRY_CHANGED: u64 = 22;
+public const SI_ERR_GEOMETRY_CHANGED: u32 = 22;
 
-public const SI_ERR_DUPLICATE_APP_OR_PLACEMENT: u64 = 23;
+public const SI_ERR_DUPLICATE_APP_OR_PLACEMENT: u32 = 23;
 
-public const SI_ERR_MISSING_REACHED_HANDLER: u64 = 24;
+public const SI_ERR_MISSING_REACHED_HANDLER: u32 = 24;
 
-public const SI_ERR_COHORT_PSI_MISMATCH: u64 = 25;
+public const SI_ERR_COHORT_PSI_MISMATCH: u32 = 25;
 
-public const SI_ERR_DUPLICATE_SCOPE: u64 = 26;
+public const SI_ERR_DUPLICATE_SCOPE: u32 = 26;
 
-public const SI_ERR_CONFLICTING_HELPER_KIND: u64 = 27;
+public const SI_ERR_CONFLICTING_HELPER_KIND: u32 = 27;
 
-public const SI_ERR_DUPLICATE_BOUNDARY: u64 = 28;
+public const SI_ERR_DUPLICATE_BOUNDARY: u32 = 28;
 
-public const SI_ERR_NO_ADMITTED_SCOPE: u64 = 29;
+public const SI_ERR_NO_ADMITTED_SCOPE: u32 = 29;
 
-public const SI_ERR_SCOPE_BOUNDARY_CHANGED: u64 = 30;
+public const SI_ERR_SCOPE_BOUNDARY_CHANGED: u32 = 30;
 
-public const SI_ERR_NO_ADMITTED_HELPER: u64 = 31;
+public const SI_ERR_NO_ADMITTED_HELPER: u32 = 31;
 
-public const SI_ERR_HELPER_KIND_CHANGED: u64 = 32;
+public const SI_ERR_HELPER_KIND_CHANGED: u32 = 32;
 
-public const SI_ERR_CONFLICTING_EXECUTION_KIND: u64 = 33;
+public const SI_ERR_CONFLICTING_EXECUTION_KIND: u32 = 33;
 
-public const SI_ERR_POLICY_REFUSED: u64 = 34;
+public const SI_ERR_POLICY_REFUSED: u32 = 34;
 
-public const SI_ERR_CATALOG_ABSENT: u64 = 35;
+public const SI_ERR_CATALOG_ABSENT: u32 = 35;
 
-public const SI_ERR_CAPACITY: u64 = 36;
+public const SI_ERR_CAPACITY: u32 = 36;
 
-public const SI_ERR_INVALID_KIND: u64 = 37;
+public const SI_ERR_INVALID_KIND: u32 = 37;
 
-public const SI_ERR_INVALID_CFG: u64 = 38;
-public const SI_ERR_REGISTRAR_AMBIGUOUS: u64 = 39;
+public const SI_ERR_INVALID_CFG: u32 = 38;
+public const SI_ERR_REGISTRAR_AMBIGUOUS: u32 = 39;
 
 public data OperationSite [copy] {
     machine_id: u64;
@@ -948,7 +948,7 @@ public data SiSiteIndex [copy] {
 }
 
 public data SettleSummary [copy] {
-    status: u64;
+    status: u32;
     settlement_count: u64;
 }
 
@@ -1707,7 +1707,7 @@ machine check_reached_helpers(
     helpers_direct: bool8,
     covered_sorted: @[OperationSite],
     covered_count: u64
-) -> u64
+) -> u32
     requires item_index <= operations.length
         && (reached_direct || reached.length <= reached_sorted.length)
         && (bounds_direct || boundaries.length <= boundary_indices.length)
@@ -1845,7 +1845,7 @@ public machine require_helper_associations(
     boundary_index_scratch: @mutable [SiKeyIndex],
     reached_scratch: @mutable [OperationSite],
     covered_scratch: @mutable [OperationSite]
-) -> u64 {
+) -> u32 {
     let boundary_count: u64 = boundaries.length;
     let helper_count: u64 = helpers.length;
     let reached_count: u64 = reached.length;
@@ -1853,7 +1853,7 @@ public machine require_helper_associations(
         true -> SI_ERR_INVALID_KIND,
         _ -> {
             let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
-            let bounds_status: u64 = match bounds_direct {
+            let bounds_status: u32 = match bounds_direct {
                 true -> SI_OK,
                 _ ->
                     match boundary_index_scratch.length < boundary_count {
@@ -1949,7 +1949,7 @@ machine collect_settle_executions(
     sorted_helper_count: u64,
     executions_out: @mutable [ExecutionPair],
     execution_count: @mutable u64
-) -> u64
+) -> u32
     requires item_index <= plan_ops.length
         && (bounds_direct || boundaries.length <= boundary_indices.length)
         && (scopes_direct || scopes.length <= scope_indices.length)
@@ -2027,7 +2027,7 @@ machine collect_settle_executions(
                                                         machine_id: operation_record.machine_id,
                                                         operation_id: operation_record.psi_operation
                                                     };
-                                                    let check_status: u64 = match site_key == SI_OP_INSTALL {
+                                                    let check_status: u32 = match site_key == SI_OP_INSTALL {
                                                         true ->
                                                             match scopes_direct {
                                                                 true -> {
@@ -2141,7 +2141,7 @@ machine classify_executions(
     boundaries: @[BoundaryDecl],
     bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex]
-) -> u64
+) -> u32
     requires item_index <= item_count && item_count <= executions.length && (bounds_direct || boundaries.length <= boundary_indices.length)
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2189,7 +2189,7 @@ public machine settle_static_interrupts(
                 },
                 _ -> {
                     let scopes_direct: bool8 = scopes_strictly_sorted(scopes, 0, scope_count);
-                    let scopes_status: u64 = match scopes_direct {
+                    let scopes_status: u32 = match scopes_direct {
                         true -> SI_OK,
                         _ ->
                             match scope_index_scratch.length < scope_count {
@@ -2212,7 +2212,7 @@ public machine settle_static_interrupts(
                         _ -> {
                             let helpers_direct: bool8 = helpers_strictly_sorted_sites(helpers, 0, helper_count);
                             mutable helpers_sorted_n: u64 = 0;
-                            let helpers_status: u64 = match helpers_direct {
+                            let helpers_status: u32 = match helpers_direct {
                                 true -> SI_OK,
                                 _ ->
                                     match helper_scratch.length < helper_count {
@@ -2237,7 +2237,7 @@ public machine settle_static_interrupts(
                                 },
                                 _ -> {
                                     let bounds_direct: bool8 = boundaries_strictly_sorted(boundaries, 0, boundary_count);
-                                    let bounds_status: u64 = match bounds_direct {
+                                    let bounds_status: u32 = match bounds_direct {
                                         true -> SI_OK,
                                         _ ->
                                             match boundary_index_scratch.length < boundary_count {
@@ -2273,7 +2273,7 @@ public machine settle_static_interrupts(
                                                         },
                                                         _ -> {
                                                             mutable execs_len: u64 = 0;
-                                                            let collect_status: u64 = collect_settle_executions(
+                                                            let collect_status: u32 = collect_settle_executions(
                                                                 plan_ops,
                                                                 0,
                                                                 boundaries,
@@ -2337,7 +2337,7 @@ public machine settle_static_interrupts(
                                                                                             out
                                                                                         },
                                                                                         _ -> {
-                                                                                            let cls_status: u64 = classify_executions(
+                                                                                            let cls_status: u32 = classify_executions(
                                                                                                 executions_out,
                                                                                                 0,
                                                                                                 final_settled,
@@ -2376,7 +2376,7 @@ public machine settle_static_interrupts(
 }
 
 public data AdmitSummary [copy] {
-    status: u64;
+    status: u32;
     admitted_count: u64;
 }
 
@@ -2769,7 +2769,7 @@ machine check_single_proposal(
     occurrences: @[RetainedOccurrence],
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder]
-) -> u64
+) -> u32
     requires operations_direct || operations.length <= op_indices.length
     requires registrations_direct || registrations.length <= reg_indices.length
     requires callbacks_direct || callbacks.length <= cb_indices.length
@@ -2817,7 +2817,7 @@ machine check_materialization(
     materialization: Materialization,
     registrars: @[SelectedRegistrar],
     binders: @[RegistrarBinder]
-) -> u64 {
+) -> u32 {
     let boundary: u64 = registration.registrar_boundary;
     let application: u64 = registration.registrar_app_id;
     let i: u64 = find_selected_registrar(registrars, 0, registrars.length, boundary, application);
@@ -2877,7 +2877,7 @@ machine verify_proposals_loop(
     binders: @[RegistrarBinder],
     admitted_apps: @mutable [SiKeyIndex],
     admitted_placements: @mutable [SiKeyIndex]
-) -> u64
+) -> u32
     requires proposal_index <= proposals.length
     requires proposals.length <= admitted_apps.length && proposals.length <= admitted_placements.length
     requires operations_direct || operations.length <= op_indices.length
@@ -2888,7 +2888,7 @@ machine verify_proposals_loop(
     transition proposal_index < proposals.length {
         true -> {
             let proposal: InstalledInterruptProposal = proposals[proposal_index];
-            let status: u64 = check_single_proposal(
+            let status: u32 = check_single_proposal(
                 plan_psi,
                 plan_entry,
                 proposal,
@@ -2969,7 +2969,7 @@ machine check_reached_handlers_complete(
     reached_sorted: @[OperationSite],
     proposals: @[InstalledInterruptProposal],
     apps: @[SiKeyIndex]
-) -> u64
+) -> u32
     requires i <= callbacks.length
     requires reached_direct || reached.length <= reached_sorted.length
     terminates by callbacks.length - i {
@@ -3040,7 +3040,7 @@ public machine admit_static_interrupts(
     let plan_entry: u64 = plan.plan_entry;
     let is_wasm: bool8 = plan.is_wasm;
     mutable summary: AdmitSummary;
-    let helper_status: u64 = match valid_registrations(registrations, 0) {
+    let helper_status: u32 = match valid_registrations(registrations, 0) {
         false -> SI_ERR_INVALID_KIND,
         true -> require_helper_associations(reached, boundaries, operations, helpers, boundary_index_scratch, reached_scratch, covered_scratch)
     };
@@ -3096,7 +3096,7 @@ public machine admit_static_interrupts(
                                         _ -> {
                                             let operation_count: u64 = operations.length;
                                             let operations_direct: bool8 = operation_count <= 1u64 || operations_are_sorted(operations, 1u64, operation_count);
-                                            let operations_status: u64 = match operations_direct {
+                                            let operations_status: u32 = match operations_direct {
                                                 true ->
                                                     match operation_count > 1u64 && operations_have_duplicate_site(operations, 1u64, operation_count) {
                                                         true -> SI_ERR_DUPLICATE_OPERATION,
@@ -3127,7 +3127,7 @@ public machine admit_static_interrupts(
                                                         1u64,
                                                         registration_count
                                                     );
-                                                    let registrations_status: u64 = match registrations_direct {
+                                                    let registrations_status: u32 = match registrations_direct {
                                                         true ->
                                                             match registration_count > 1u64 && registrations_have_duplicate_site(
                                                                     registrations,
@@ -3167,7 +3167,7 @@ public machine admit_static_interrupts(
                                                                 1u64,
                                                                 callback_count
                                                             );
-                                                            let callbacks_status: u64 = match callbacks_direct {
+                                                            let callbacks_status: u32 = match callbacks_direct {
                                                                 true ->
                                                                     match callback_count > 1u64 && callbacks_have_duplicate_key(callbacks, 1u64, callback_count) {
                                                                         true -> SI_ERR_DUPLICATE_CALLBACK,
@@ -3202,7 +3202,7 @@ public machine admit_static_interrupts(
                                                                             summary
                                                                         },
                                                                         _ -> {
-                                                                            let proposal_status: u64 = verify_proposals_loop(
+                                                                            let proposal_status: u32 = verify_proposals_loop(
                                                                                 plan_psi,
                                                                                 plan_entry,
                                                                                 proposals,
@@ -3234,7 +3234,7 @@ public machine admit_static_interrupts(
                                                                                     let n: u64 = proposals.length;
                                                                                     heapsort_key_indices(admitted_applications_out, n);
                                                                                     heapsort_key_indices(admitted_placements_out, n);
-                                                                                    let complete_status: u64 = match {
+                                                                                    let complete_status: u32 = match {
                                                                                         key_indices_have_duplicate(@admitted_applications_out[..], 0, n) || key_indices_have_duplicate(@admitted_placements_out[..], 0, n) ->
                                                                                             SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
                                                                                         _ ->

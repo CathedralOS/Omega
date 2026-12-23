@@ -1174,7 +1174,7 @@ public machine test_installation_provider_and_binding_admission(
         @exact_plans[..],
         @supplied_imports[..]
     );
-    require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH as u32);
+    require_true(!wrong_program.passed && wrong_program.status_code == |admission_verifier|::PROV_ADM_ERR_STATIC_INTERRUPTS && wrong_program.detail_code == |si|::SI_ERR_PROGRAM_MISMATCH);
 
     // Negative twin 1: masked preemption attempting interrupt enable fails closed.
     mutable bad_preempt_install: |admission_verifier|::InstallationAdmissionInput = install_input;
