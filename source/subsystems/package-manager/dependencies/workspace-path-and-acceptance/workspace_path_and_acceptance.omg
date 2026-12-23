@@ -36,16 +36,6 @@ data PathStep [copy] {
     seg_count: u64;
 }
 
-public data MemberPathResult [copy] {
-    err: u64;
-    // Normalized stack of component hashes / lengths representing joined member segments
-    seg_starts: [u64; 8];
-    seg_lens: [u64; 8];
-    seg_from_req: [bool8; 8];
-    seg_count: u64;
-    per_component_heap_allocs: u64;
-}
-
 public data PackageEntry [copy] {
     key: u64;
     resolution: u64;
@@ -69,44 +59,9 @@ public data PinDecodeResult [copy] {
 machine zero32(
 ) -> [u8; 32] {
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
-}
-
-machine empty_path_segment(
-) -> PathSegment {
-    PathSegment { start: 0u64, len: 0u64, from_req: false }
 }
 
 machine is_bad_location_byte(
@@ -425,79 +380,6 @@ machine resolve_segments(
     }
 }
 
-machine copy_segments_to_legacy_loop(
-    src: @[PathSegment; 8],
-    count: u64,
-    idx: u64,
-    dst: @mutable MemberPathResult
-)
-    requires count <= 8u64 && idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
-        true -> {},
-        false -> {
-            let seg: PathSegment = src[idx];
-            dst.seg_starts[idx] = seg.start;
-            dst.seg_lens[idx] = seg.len;
-            dst.seg_from_req[idx] = seg.from_req;
-            copy_segments_to_legacy_loop(src, count, idx + 1u64, dst)
-        }
-    }
-}
-
-public machine normalize_member_path(
-    has_requester: bool8,
-    requester: @[u8; 64],
-    requester_len: u64,
-    location: @[u8; 64],
-    location_len: u64
-) -> MemberPathResult {
-    mutable state: MemberPathResult = MemberPathResult {
-        err: PATH_OK,
-        seg_starts: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        seg_lens: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        seg_from_req: [false, false, false, false, false, false, false, false],
-        seg_count: 0u64,
-        per_component_heap_allocs: 0u64
-    };
-    transition (location_len == 0u64 || location_len > 64u64 || (has_requester && requester_len > 64u64)) {
-        true -> {
-            state.err = PATH_NOT_PORTABLE;
-            state
-        },
-        false -> {
-            mutable segs: [PathSegment; 8] = [
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment(),
-                empty_path_segment()
-            ];
-            let req_len_safe: u64 = match (has_requester) {
-                true -> requester_len,
-                false -> 0u64
-            };
-            let header: MemberPathHeader = normalize_member_path_into(
-                has_requester,
-                @requester[0u64..req_len_safe],
-                @location[0u64..location_len],
-                @mutable segs[..]
-            );
-            state.err = match (header.err == PATH_ERR_CAPACITY) {
-                true -> PATH_NOT_PORTABLE,
-                false -> header.err
-            };
-            state.seg_count = header.seg_count;
-            state.per_component_heap_allocs = header.per_component_heap_allocs;
-            copy_segments_to_legacy_loop(@segs, header.seg_count, 0u64, @mutable state);
-            state
-        }
-    }
-}
-
 machine is_strictly_ascending_keys_loop(
     packages: @[PackageEntry],
     count: u64,
@@ -807,19 +689,6 @@ public machine require_current_acceptance_in_slice(
     }
 }
 
-public machine require_current_acceptance(
-    context_matches: bool8,
-    root_matches: bool8,
-    deps_match: bool8,
-    current: @[PackageEntry; 4],
-    cur_count: u64,
-    accepted: @[PackageEntry; 4],
-    acc_count: u64,
-    expected_compiler: u64
-) -> AcceptanceResult {
-    require_current_acceptance_in_slice(context_matches, root_matches, deps_match, @current[..], cur_count, @accepted[..], acc_count, expected_compiler)
-}
-
 machine ascii_hex_nibble(
     b: u8
 ) -> u8 {
@@ -879,15 +748,5 @@ public machine decode_hex_digest_ignore_case_slice(
             let ok: bool8 = decode_hex_pin_slice_loop(src, @mutable out, 0u64);
             PinDecodeResult { ok: ok, bytes: out, heap_allocs: 0u64 }
         }
-    }
-}
-
-public machine decode_hex_digest_ignore_case(
-    src: @[u8; 64],
-    len: u64
-) -> PinDecodeResult {
-    transition (len != 64u64) {
-        true -> PinDecodeResult { ok: false, bytes: zero32(), heap_allocs: 0u64 },
-        false -> decode_hex_digest_ignore_case_slice(@src[..])
     }
 }

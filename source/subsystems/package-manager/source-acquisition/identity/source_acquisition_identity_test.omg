@@ -20,394 +20,30 @@ machine assert_true(
     }
 }
 
-machine str_github_https(
-) -> |gl|::Str64 {
-    // "HTTPS://GitHub.COM/CathedralOS/Omega.git" (40 bytes)
-    |gl|::Str64 {
-        bytes: [
-            72u8,
-            84u8,
-            84u8,
-            80u8,
-            83u8,
-            58u8,
-            47u8,
-            47u8,
-            71u8,
-            105u8,
-            116u8,
-            72u8,
-            117u8,
-            98u8,
-            46u8,
-            67u8,
-            79u8,
-            77u8,
-            47u8,
-            67u8,
-            97u8,
-            116u8,
-            104u8,
-            101u8,
-            100u8,
-            114u8,
-            97u8,
-            108u8,
-            79u8,
-            83u8,
-            47u8,
-            79u8,
-            109u8,
-            101u8,
-            103u8,
-            97u8,
-            46u8,
-            103u8,
-            105u8,
-            116u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 40u64
-    }
-}
-
-machine str_github_scp(
-) -> |gl|::Str64 {
-    // "git@github.com:cathedralos/omega" (32 bytes)
-    |gl|::Str64 {
-        bytes: [
-            103u8,
-            105u8,
-            116u8,
-            64u8,
-            103u8,
-            105u8,
-            116u8,
-            104u8,
-            117u8,
-            98u8,
-            46u8,
-            99u8,
-            111u8,
-            109u8,
-            58u8,
-            99u8,
-            97u8,
-            116u8,
-            104u8,
-            101u8,
-            100u8,
-            114u8,
-            97u8,
-            108u8,
-            111u8,
-            115u8,
-            47u8,
-            111u8,
-            109u8,
-            101u8,
-            103u8,
-            97u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 32u64
-    }
-}
-
-machine str_gitlab_no_suffix(
-) -> |gl|::Str64 {
-    // "https://gitlab.com/org/sub/repo" (31 bytes)
-    |gl|::Str64 {
-        bytes: [
-            104u8,
-            116u8,
-            116u8,
-            112u8,
-            115u8,
-            58u8,
-            47u8,
-            47u8,
-            103u8,
-            105u8,
-            116u8,
-            108u8,
-            97u8,
-            98u8,
-            46u8,
-            99u8,
-            111u8,
-            109u8,
-            47u8,
-            111u8,
-            114u8,
-            103u8,
-            47u8,
-            115u8,
-            117u8,
-            98u8,
-            47u8,
-            114u8,
-            101u8,
-            112u8,
-            111u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 31u64
-    }
-}
-
-machine str_generic_ssh_port(
-) -> |gl|::Str64 {
-    // "ssh://git@git.dev:2222/team/k.git" (33 bytes)
-    |gl|::Str64 {
-        bytes: [
-            115u8,
-            115u8,
-            104u8,
-            58u8,
-            47u8,
-            47u8,
-            103u8,
-            105u8,
-            116u8,
-            64u8,
-            103u8,
-            105u8,
-            116u8,
-            46u8,
-            100u8,
-            101u8,
-            118u8,
-            58u8,
-            50u8,
-            50u8,
-            50u8,
-            50u8,
-            47u8,
-            116u8,
-            101u8,
-            97u8,
-            109u8,
-            47u8,
-            107u8,
-            46u8,
-            103u8,
-            105u8,
-            116u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 33u64
-    }
-}
-
-machine str_bad_traversal(
-) -> |gl|::Str64 {
-    // "https://git.dev/team/../secret" (30 bytes)
-    |gl|::Str64 {
-        bytes: [
-            104u8,
-            116u8,
-            116u8,
-            112u8,
-            115u8,
-            58u8,
-            47u8,
-            47u8,
-            103u8,
-            105u8,
-            116u8,
-            46u8,
-            100u8,
-            101u8,
-            118u8,
-            47u8,
-            116u8,
-            101u8,
-            97u8,
-            109u8,
-            47u8,
-            46u8,
-            46u8,
-            47u8,
-            115u8,
-            101u8,
-            99u8,
-            114u8,
-            101u8,
-            116u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ],
-        len: 30u64
-    }
-}
-
 public machine test_github_and_gitlab_normalization_and_zero_rescan()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap {
-    let p_https: |gl|::ParsedGitLocator = |gl|::parse_git_locator(str_github_https());
+    let gh_https_url: @[u8] = "HTTPS://GitHub.COM/CathedralOS/Omega.git";
+    let gh_scp_url: @[u8] = "git@github.com:cathedralos/omega";
+    let gl_clean_url: @[u8] = "https://gitlab.com/org/sub/repo";
+
+    let p_https: |gl|::ParsedGitLocatorSpan = |gl|::parse_git_locator_slice(gh_https_url);
     assert_true(p_https.err == |gl|::ID_OK);
     assert_true(p_https.scheme_allocs == 0u64);
     assert_true(p_https.transport == |gl|::TRANSPORT_HTTPS);
 
-    let gh_https: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_github_https());
-    let gh_scp: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_github_scp());
+    let gh_https: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_https_url);
+    let gh_scp: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gh_scp_url);
     assert_true(gh_https.err == |gl|::ID_OK);
     assert_true(gh_scp.err == |gl|::ID_OK);
     assert_true(gh_https.kind == |gl|::LINEAGE_GITHUB);
     assert_true(gh_scp.kind == |gl|::LINEAGE_GITHUB);
-    assert_true(|gl|::str64_eq(gh_https.field_a, gh_scp.field_a));
-    assert_true(|gl|::str64_eq(gh_https.field_b, gh_scp.field_b));
+    assert_true(|gl|::span_eq_ascii_lower(gh_https_url, gh_https.field_a, "cathedralos"));
+    assert_true(|gl|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_a, "cathedralos"));
+    assert_true(|gl|::span_eq_ascii_lower(gh_https_url, gh_https.field_b, "omega"));
+    assert_true(|gl|::span_eq_ascii_lower(gh_scp_url, gh_scp.field_b, "omega"));
 
-    let gl_clean: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_gitlab_no_suffix());
+    let gl_clean: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice(gl_clean_url);
     assert_true(gl_clean.err == |gl|::ID_OK);
     assert_true(gl_clean.kind == |gl|::LINEAGE_GITLAB);
     assert_true(gl_clean.gitlab_rescans == 0u64);
@@ -417,7 +53,7 @@ public machine test_github_and_gitlab_normalization_and_zero_rescan()
 public machine test_generic_git_port_and_rejection_rules()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap {
-    let gen: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_generic_ssh_port());
+    let gen: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("ssh://git@git.dev:2222/team/k.git");
     assert_true(gen.err == |gl|::ID_OK);
     assert_true(gen.kind == |gl|::LINEAGE_GIT);
     assert_true(gen.transport == |gl|::TRANSPORT_SSH_URL);
@@ -426,19 +62,11 @@ public machine test_generic_git_port_and_rejection_rules()
     assert_true(gen.port_num == 2222u64);
     assert_true(gen.host.len == 7u64);
 
-    let bad_path: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(str_bad_traversal());
+    let bad_path: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("https://git.dev/team/../secret");
     assert_true(bad_path.err == |gl|::ERR_MALFORMED_REPO_PATH);
 
-    mutable with_query: |gl|::Str64 = str_github_https();
-    with_query.bytes[40u64] = 63u8;
-    with_query.len = 41u64;
-    let q_res: |gl|::NormalizedGitLineage = |gl|::normalize_git_lineage(with_query);
+    let q_res: |gl|::NormalizedGitLineageSpan = |gl|::normalize_git_lineage_slice("HTTPS://GitHub.COM/CathedralOS/Omega.git?");
     assert_true(q_res.err == |gl|::ERR_QUERY_OR_FRAGMENT);
-
-    // Overlong locator (> 64 bytes) fails closed rather than silently clamping.
-    mutable overlong_loc: |gl|::Str64 = str_github_https();
-    overlong_loc.len = 65u64;
-    assert_true(|gl|::parse_git_locator(overlong_loc).err == |gl|::ERR_MALFORMED_LOCATOR);
 }
 
 machine matches_hex(
@@ -514,38 +142,7 @@ public machine test_local_resolution_families()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap {
     let source: [u8; 32] = [
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7,
-        7
+        7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7
     ];
     check_identity(
         |ir|::ImmutableResolution::Workspace { content: source },
@@ -567,8 +164,7 @@ public machine test_local_resolution_families()
 public machine test_wired_source_acquisition_identity_entrypoints()
     satisfies SourceAcquisitionIdentityTests::run
     crashes? Trap {
-    let empty_loc: |gl|::Str64 = |gl|::empty_str64();
-    let parsed_bad: |gl|::ParsedGitLocator = |ep|::identity_parse_git_locator(empty_loc);
+    let parsed_bad: |gl|::ParsedGitLocatorSpan = |ep|::identity_parse_git_locator_slice("");
     assert_true(parsed_bad.err != |gl|::ID_OK);
 }
 

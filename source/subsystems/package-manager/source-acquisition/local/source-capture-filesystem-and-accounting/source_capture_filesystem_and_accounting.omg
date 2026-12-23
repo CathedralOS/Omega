@@ -144,26 +144,6 @@ public machine check_mount_exact_capture_slice(
     }
 }
 
-// Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture` (legacy fixed-8 wrapper).
-public machine check_mount_exact_capture(
-    mounts: @[MountedCapture; 8],
-    count: u64,
-    candidate_desc: CaptureRootDescriptor,
-    candidate_root_id: u64,
-    candidate_tree_hash: u64
-) -> u64 {
-    let root_status: u64 = validate_capture_root(candidate_desc);
-    transition (root_status != STATUS_OK) {
-        true -> root_status,
-        false -> {
-            transition (candidate_root_id == 0u64 || count > 8u64) {
-                true -> ERR_INVALID_ROOT,
-                false -> check_mount_exact_capture_slice(@mounts[0u64..count], candidate_desc, candidate_root_id, candidate_tree_hash)
-            }
-        }
-    }
-}
-
 machine find_mount_at_node_slice_loop(
     mounts: @[MountedCapture],
     idx: u64,
@@ -280,35 +260,6 @@ public machine route_capture_path_slice(
                         final_depth: 0u64
                     },
                 false -> route_steps_slice_loop(mounts, steps, 0u64, 0u64, 0u64, 0u64)
-            }
-        }
-    }
-}
-
-// Mirrors `filesystem.rs::SourceFileSystem::route_capture_spelling` (legacy fixed-8 wrapper).
-public machine route_capture_path(
-    mounts: @[MountedCapture; 8],
-    mount_count: u64,
-    steps: @[PathStep; 8],
-    step_count: u64,
-    redirect_hops: u64
-) -> RouteOutcome {
-    transition (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
-        true -> RouteOutcome {
-                status: ERR_ALIAS_CYCLE,
-                route_kind: ROUTE_PHYSICAL,
-                matched_root_id: 0u64,
-                final_depth: 0u64
-            },
-        false -> {
-            transition (mount_count > 8u64 || step_count > 8u64) {
-                true -> RouteOutcome {
-                        status: ERR_INVALID_ROOT,
-                        route_kind: ROUTE_PHYSICAL,
-                        matched_root_id: 0u64,
-                        final_depth: 0u64
-                    },
-                false -> route_capture_path_slice(@mounts[0u64..mount_count], @steps[0u64..step_count], redirect_hops)
             }
         }
     }
@@ -536,20 +487,6 @@ public machine join_sorted_captures_slice(
                 }
             }
         }
-    }
-}
-
-// Mirrors `filesystem.rs::SourceFileSystem::join_captures` (legacy fixed-8/16 wrapper).
-public machine join_sorted_captures(
-    existing: @[SortedCaptureEntry; 8],
-    existing_count: u64,
-    supplied: @[SortedCaptureEntry; 8],
-    supplied_count: u64,
-    merged: @mutable [SortedCaptureEntry; 16]
-) -> JoinCapturesOutcome {
-    transition (existing_count > 8u64 || supplied_count > 8u64) {
-        true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
-        false -> join_sorted_captures_slice(@existing[0u64..existing_count], @supplied[0u64..supplied_count], @mutable merged[..])
     }
 }
 

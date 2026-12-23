@@ -3,8 +3,8 @@
 // source-rust/subsystems/package-manager/source-acquisition/identity/{locator.rs, git.rs}.
 //
 // Matches URL schemes case-insensitively without allocating, validates repository paths
-// in a single component pass, returns zero-copy ByteSpan views over arbitrary-length
-// caller slices, and preserves the legacy Str64 wrappers as thin materializing delegations.
+// in a single component pass, and returns zero-copy ByteSpan views over arbitrary-length
+// caller slices.
 
 public const ID_OK: u64 = 0u64;
 public const ERR_QUERY_OR_FRAGMENT: u64 = 1u64;
@@ -57,46 +57,9 @@ public data NormalizedGitLineageSpan [copy] {
     gitlab_rescans: u64;
 }
 
-public data Str64 [copy] {
-    bytes: [u8; 64];
-    len: u64;
-}
-
-public data ParsedGitLocator [copy] {
-    err: u64;
-    transport: u64;
-    has_user: bool8;
-    user: Str64;
-    host: Str64;
-    has_port: bool8;
-    port_num: u64;
-    repo_path: Str64;
-    scheme_allocs: u64;
-}
-
-public data NormalizedGitLineage [copy] {
-    err: u64;
-    kind: u64;
-    transport: u64;
-    has_user: bool8;
-    user: Str64;
-    host: Str64;
-    has_port: bool8;
-    port_num: u64;
-    field_a: Str64;
-    field_b: Str64;
-    gitlab_rescans: u64;
-}
-
 public machine empty_byte_span(
 ) -> ByteSpan {
     ByteSpan { start: 0u64, len: 0u64 }
-}
-
-public machine empty_str64(
-) -> Str64 {
-    mutable bytes: [u8; 64];
-    Str64 { bytes: bytes, len: 0u64 }
 }
 
 machine to_ascii_lower(
@@ -147,75 +110,6 @@ machine maybe_lower(
     transition (lowercase) {
         true -> to_ascii_lower(raw),
         false -> raw
-    }
-}
-
-machine copy_span_to_str64_loop(
-    src: @[u8],
-    dst: @mutable Str64,
-    start: u64,
-    idx: u64,
-    len: u64,
-    lowercase: bool8
-)
-    requires start <= src.length
-    requires len <= src.length - start
-    requires len <= 64u64
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx < len) {
-        true -> {
-            dst.bytes[idx] = maybe_lower(src[start + idx], lowercase);
-            copy_span_to_str64_loop(src, dst, start, idx + 1u64, len, lowercase)
-        },
-        false -> {}
-    }
-}
-
-machine span_to_str64(
-    src: @[u8],
-    span: ByteSpan,
-    lowercase: bool8
-) -> Str64 {
-    mutable out: Str64 = empty_str64();
-    let start: u64 = span.start;
-    let len: u64 = span.len;
-    transition (start <= src.length && len <= src.length - start && len <= 64u64) {
-        true -> {
-            copy_span_to_str64_loop(src, @mutable out, start, 0u64, len, lowercase);
-            out.len = len;
-            out
-        },
-        false -> out
-    }
-}
-
-machine bytes_eq_slice_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
-) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition (idx < a.length) {
-        true -> {
-            transition (a[idx] == b[idx]) {
-                true -> bytes_eq_slice_loop(a, b, idx + 1u64),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-public machine str64_eq(
-    a: Str64,
-    b: Str64
-) -> bool8 {
-    transition (a.len == b.len && a.len <= 64u64) {
-        true -> bytes_eq_slice_loop(@a.bytes[0u64..a.len], @b.bytes[0u64..b.len], 0u64),
-        false -> false
     }
 }
 
@@ -588,17 +482,6 @@ public machine validate_repository_path_slice(
     validate_repo_path_range_slice(src, 0u64, src.length)
 }
 
-public machine validate_repository_path(
-    src: Str64,
-    start: u64,
-    end: u64
-) -> bool8 {
-    transition (start < end && end <= 64u64) {
-        true -> validate_repo_path_range_slice(@src.bytes[..], start, end),
-        false -> false
-    }
-}
-
 machine locator_span_err(
     err: u64
 ) -> ParsedGitLocatorSpan {
@@ -611,22 +494,6 @@ machine locator_span_err(
         has_port: false,
         port_num: 0u64,
         repo_path: empty_byte_span(),
-        scheme_allocs: 0u64
-    }
-}
-
-machine locator_err(
-    err: u64
-) -> ParsedGitLocator {
-    ParsedGitLocator {
-        err: err,
-        transport: 0u64,
-        has_user: false,
-        user: empty_str64(),
-        host: empty_str64(),
-        has_port: false,
-        port_num: 0u64,
-        repo_path: empty_str64(),
         scheme_allocs: 0u64
     }
 }
@@ -862,33 +729,6 @@ public machine parse_git_locator_slice(
     }
 }
 
-public machine parse_git_locator(
-    locator: Str64
-) -> ParsedGitLocator {
-    transition (locator.len > 64u64) {
-        true -> locator_err(ERR_MALFORMED_LOCATOR),
-        false -> {
-            let slice: @[u8] = @locator.bytes[0u64..locator.len];
-            let parsed: ParsedGitLocatorSpan = parse_git_locator_slice(slice);
-            transition (parsed.err != ID_OK) {
-                true -> locator_err(parsed.err),
-                false ->
-                    ParsedGitLocator {
-                        err: ID_OK,
-                        transport: parsed.transport,
-                        has_user: parsed.has_user,
-                        user: span_to_str64(slice, parsed.user, false),
-                        host: span_to_str64(slice, parsed.host, true),
-                        has_port: parsed.has_port,
-                        port_num: parsed.port_num,
-                        repo_path: span_to_str64(slice, parsed.repo_path, false),
-                        scheme_allocs: parsed.scheme_allocs
-                    }
-            }
-        }
-    }
-}
-
 machine ends_with_dot_git_slice(
     src: @[u8],
     start: u64,
@@ -988,24 +828,6 @@ machine lineage_span_err(
         port_num: 0u64,
         field_a: empty_byte_span(),
         field_b: empty_byte_span(),
-        gitlab_rescans: 0u64
-    }
-}
-
-machine lineage_err(
-    err: u64
-) -> NormalizedGitLineage {
-    NormalizedGitLineage {
-        err: err,
-        kind: 0u64,
-        transport: 0u64,
-        has_user: false,
-        user: empty_str64(),
-        host: empty_str64(),
-        has_port: false,
-        port_num: 0u64,
-        field_a: empty_str64(),
-        field_b: empty_str64(),
         gitlab_rescans: 0u64
     }
 }
@@ -1196,37 +1018,6 @@ public machine normalize_git_lineage_slice(
                                 field_b: empty_byte_span(),
                                 gitlab_rescans: 0u64
                             }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine normalize_git_lineage(
-    locator: Str64
-) -> NormalizedGitLineage {
-    transition (locator.len > 64u64) {
-        true -> lineage_err(ERR_MALFORMED_LOCATOR),
-        false -> {
-            let slice: @[u8] = @locator.bytes[0u64..locator.len];
-            let norm: NormalizedGitLineageSpan = normalize_git_lineage_slice(slice);
-            transition (norm.err != ID_OK) {
-                true -> lineage_err(norm.err),
-                false -> {
-                    let lower_fields: bool8 = norm.kind == LINEAGE_GITHUB;
-                    NormalizedGitLineage {
-                        err: ID_OK,
-                        kind: norm.kind,
-                        transport: norm.transport,
-                        has_user: norm.has_user,
-                        user: span_to_str64(slice, norm.user, false),
-                        host: span_to_str64(slice, norm.host, true),
-                        has_port: norm.has_port,
-                        port_num: norm.port_num,
-                        field_a: span_to_str64(slice, norm.field_a, lower_fields),
-                        field_b: span_to_str64(slice, norm.field_b, lower_fields),
-                        gitlab_rescans: norm.gitlab_rescans
                     }
                 }
             }
