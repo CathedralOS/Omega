@@ -9,22 +9,13 @@ Covers:
   single-partition-point range joining across selected plans and external binding
   rows with plan-fingerprint filtering, native-binding join, and native callback
   registrar authentication for both selected-provider and native-binding paths)
-- `derive_source_evaluated_mechanisms` (ABI lookup, exact declaration check,
+- `derive_source_evaluated_mechanisms_into` (ABI lookup, exact declaration check,
   unique selected-row enforcement, syscall and normalized import mechanism
   derivation with unanimous registrar-plan & context check across callbacks,
   optional Darwin clock cohort row dedup, and guarded output ordering)
 
 All loops are structurally total (`terminates by`, zero `terminates?`).
 */
-
-public const MAX_BOUNDARIES: u64 = 16;
-public const MAX_OPS: u64 = 32;
-public const MAX_PLANS: u64 = 16;
-public const MAX_EXTERNALS: u64 = 16;
-public const MAX_NATIVE_BINDINGS: u64 = 16;
-public const MAX_CALLBACKS: u64 = 16;
-public const MAX_INSTALLED_CALLING: u64 = 16;
-
 // Plan operation kinds.
 public const OP_OTHER: u64 = 0;
 public const OP_BOUNDARY_CALL: u64 = 1;
@@ -141,37 +132,10 @@ public data AdmittedMechanismRow [copy] {
     mechanism_hash: u64;
 }
 
-public data SourceImportsInput [copy] {
-    boundary_count: u64;
-    boundaries: [BoundaryInfo; 16];
-    op_count: u64;
-    ops: [PlanOp; 32];
-    target_count: u64;
-    targets: [RequirementTarget; 16];
-    plan_row_count: u64;
-    plan_rows: [SelectedPlanRow; 16];
-    external_count: u64;
-    externals: [ExternalRow; 16];
-    native_binding_count: u64;
-    native_bindings: [NativeBindingRow; 16];
-    installed_calling_count: u64;
-    installed_calling: [InstalledCallingRow; 16];
-    callback_count: u64;
-    callbacks: [CallbackProposal; 16];
-}
-
 public data SourceImportsHeader [copy] {
     status: u64;
     mechanism_count: u64;
     darwin_clock_count: u64;
-}
-
-public data SourceImportsResult [copy] {
-    status: u64;
-    mechanism_count: u64;
-    mechanisms: [AdmittedMechanismRow; 16];
-    darwin_clock_count: u64;
-    darwin_clock_rows: [u64; 16];
 }
 
 public data DemandedRow [copy] {
@@ -2162,42 +2126,4 @@ public machine derive_source_evaluated_mechanisms_into(
             }
         }
     }
-}
-
-public machine derive_source_evaluated_mechanisms(
-    input: @SourceImportsInput
-) -> SourceImportsResult {
-    mutable out: SourceImportsResult;
-    mutable bounds_scratch: [BoundaryInfo; 16];
-    mutable cb_sites_scratch: [CallbackSiteEntry; 16];
-    mutable demanded_scratch: [DemandedRow; 16];
-    mutable exp_scratch: [ExpectedReqKey; 16];
-    let header: SourceImportsHeader = derive_source_evaluated_mechanisms_into(
-        @input.boundaries[..],
-        input.boundary_count,
-        @input.ops[..],
-        input.op_count,
-        @input.targets[..],
-        input.target_count,
-        @input.plan_rows[..],
-        input.plan_row_count,
-        @input.externals[..],
-        input.external_count,
-        @input.native_bindings[..],
-        input.native_binding_count,
-        @input.installed_calling[..],
-        input.installed_calling_count,
-        @input.callbacks[..],
-        input.callback_count,
-        @mutable bounds_scratch[..],
-        @mutable cb_sites_scratch[..],
-        @mutable demanded_scratch[..],
-        @mutable exp_scratch[..],
-        @mutable out.mechanisms[..],
-        @mutable out.darwin_clock_rows[..]
-    );
-    out.status = header.status;
-    out.mechanism_count = header.mechanism_count;
-    out.darwin_clock_count = header.darwin_clock_count;
-    out
 }

@@ -39,7 +39,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
     satisfies InstalledInterruptHelpersTests::run
     crashes? Trap
     reaches none {
-    mutable ops: [|iih|::ModuleOperation; 16];
+    mutable ops: [|iih|::ModuleOperation; 2];
     ops[0] = |iih|::ModuleOperation {
         machine_id: 1,
         op_id: 10,
@@ -59,10 +59,10 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         structural_args_hash: 777
     };
 
-    mutable regs: [|iih|::InterruptRegistration; 8];
+    mutable regs: [|iih|::InterruptRegistration; 1];
     regs[0] = |iih|::InterruptRegistration { machine_id: 1, op_id: 20, installer_boundary: 60 };
 
-    mutable cbs: [|iih|::InterruptCallback; 8];
+    mutable cbs: [|iih|::InterruptCallback; 1];
     cbs[0] = |iih|::InterruptCallback {
         machine_id: 1,
         op_id: 20,
@@ -75,7 +75,7 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         contract_commitment: 12345
     };
 
-    mutable helpers: [|iih|::CohortHelper; 8];
+    mutable helpers: [|iih|::CohortHelper; 1];
     helpers[0] = |iih|::CohortHelper {
         site_machine: 1,
         site_op: 10,
@@ -94,48 +94,143 @@ public machine test_prepared_interrupt_helpers_and_refusals()
         has_thunk_placement: 1
     };
 
-    let prep: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @ops[..], 2, @regs[..], 1, @cbs[..], 1);
-    require_true(|iih|::verify_installed_interrupt_helper(@prep, 1, 10, 3) == |iih|::IIH_OK);
-    require_true(|iih|::verify_installed_interrupt_helper(@prep, 1, 10, 4) == |iih|::ERR_ANSWER_KIND_MISMATCH);
-    require_true(|iih|::verify_installed_interrupt_helper(@prep, 9, 9, 3) == |iih|::ERR_ANSWER_NOT_FOUND);
+    mutable op_order: [u64; 2];
+    mutable reg_order: [u64; 1];
+    mutable cb_order: [u64; 1];
+    mutable answers: [|iih|::HelperAnswer; 1];
+    mutable small_answers: [|iih|::HelperAnswer; 0];
+    mutable small_op_order: [u64; 1];
+
+    let prep: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 1, 10, 3) == |iih|::IIH_OK);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 1, 10, 4) == |iih|::ERR_ANSWER_KIND_MISMATCH);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@prep, @answers[..], 9, 9, 3) == |iih|::ERR_ANSWER_NOT_FOUND);
 
     // Artifact mismatch short-circuits preparation and refuses verification.
-    let mismatch: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 100, @helpers[..], 1, @ops[..], 2, @regs[..], 1, @cbs[..], 1);
+    let mismatch: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        100,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
     require_true(mismatch.answer_count == 0);
-    require_true(|iih|::verify_installed_interrupt_helper(@mismatch, 1, 10, 3) == |iih|::ERR_COHORT_PSI_MISMATCH);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@mismatch, @answers[..], 1, 10, 3) == |iih|::ERR_COHORT_PSI_MISMATCH);
 
     // Tampered callback contract fails verification.
     helpers[0].entry_contract = 99999;
-    let bad_cb: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @ops[..], 2, @regs[..], 1, @cbs[..], 1);
-    require_true(|iih|::verify_installed_interrupt_helper(@bad_cb, 1, 10, 3) == |iih|::ERR_CALLBACK_IDENTITY_MISMATCH);
+    let bad_cb: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@bad_cb, @answers[..], 1, 10, 3) == |iih|::ERR_CALLBACK_IDENTITY_MISMATCH);
 
-    // Over-capacity counts must fail closed instead of clamping.
+    // Undersized scratch/output buffers must fail closed instead of clamping.
     helpers[0].entry_contract = 12345;
-    let over_h: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 9, @ops[..], 2, @regs[..], 1, @cbs[..], 1);
+    let over_h: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable small_answers[..]
+    );
     require_true(over_h.status == |iih|::ERR_CAPACITY);
-    require_true(|iih|::verify_installed_interrupt_helper(@over_h, 1, 10, 3) == |iih|::ERR_CAPACITY);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@over_h, @answers[..], 1, 10, 3) == |iih|::ERR_CAPACITY);
 
-    let over_o: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @ops[..], 17, @regs[..], 1, @cbs[..], 1);
+    let over_o: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable small_op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
     require_true(over_o.status == |iih|::ERR_CAPACITY);
 
-    mutable over_ans: |iih|::PreparedHelpers = prep;
-    over_ans.answer_count = 9;
-    require_true(|iih|::verify_installed_interrupt_helper(@over_ans, 1, 10, 3) == |iih|::ERR_CAPACITY);
+    mutable over_ans: |iih|::UnboundedPreparedHelpersResult = prep;
+    over_ans.answer_count = 2;
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@over_ans, @answers[..], 1, 10, 3) == |iih|::ERR_CAPACITY);
 
     // Non-0/1 flags and unknown op kind must fail closed.
-    mutable bad_cbs: [|iih|::InterruptCallback; 8] = cbs;
+    mutable bad_cbs: [|iih|::InterruptCallback; 1] = cbs;
     bad_cbs[0].entry_admitted = 2;
-    let bad_admit: |iih|::PreparedHelpers = |iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @ops[..], 2, @regs[..], 1, @bad_cbs[..], 1);
+    let bad_admit: |iih|::UnboundedPreparedHelpersResult = |iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @ops[..],
+        @regs[..],
+        @bad_cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    );
     require_true(bad_admit.status == |iih|::ERR_INVALID_INPUT);
-    require_true(|iih|::verify_installed_interrupt_helper(@bad_admit, 1, 10, 3) == |iih|::ERR_INVALID_INPUT);
+    require_true(|iih|::verify_installed_interrupt_helper_unbounded(@bad_admit, @answers[..], 1, 10, 3) == |iih|::ERR_INVALID_INPUT);
 
-    mutable bad_helpers: [|iih|::CohortHelper; 8] = helpers;
+    mutable bad_helpers: [|iih|::CohortHelper; 1] = helpers;
     bad_helpers[0].has_thunk_placement = 2;
-    require_true(|iih|::prepare_installed_interrupt_helpers(99, 99, @bad_helpers[..], 1, @ops[..], 2, @regs[..], 1, @cbs[..], 1).status == |iih|::ERR_INVALID_INPUT);
+    require_true(|iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @bad_helpers[..],
+        @ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    ).status == |iih|::ERR_INVALID_INPUT);
 
-    mutable bad_ops: [|iih|::ModuleOperation; 16] = ops;
+    mutable bad_ops: [|iih|::ModuleOperation; 2] = ops;
     bad_ops[0].kind = 2;
-    require_true(|iih|::prepare_installed_interrupt_helpers(99, 99, @helpers[..], 1, @bad_ops[..], 2, @regs[..], 1, @cbs[..], 1).status == |iih|::ERR_INVALID_INPUT);
+    require_true(|iih|::prepare_installed_interrupt_helpers_unbounded(
+        99,
+        99,
+        @helpers[..],
+        @bad_ops[..],
+        @regs[..],
+        @cbs[..],
+        @mutable op_order[..],
+        @mutable reg_order[..],
+        @mutable cb_order[..],
+        @mutable answers[..]
+    ).status == |iih|::ERR_INVALID_INPUT);
 }
 
 public machine test_sync_provider_adapters()
