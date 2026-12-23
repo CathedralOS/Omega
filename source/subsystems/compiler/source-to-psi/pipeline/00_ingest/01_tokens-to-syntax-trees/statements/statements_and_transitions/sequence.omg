@@ -277,14 +277,34 @@ machine at_member(
     first: u32,
     statements: @|flow|::StatementTable
 ) -> bool8 {
-    transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    let may_start_member: bool8 = match {
+        code == |input|::PUNCT_RIGHT_BRACE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC || code == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE ->
+            true,
+        code == |tokens|::KIND_IDENTIFIER -> {
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let start_offset: u64 = token_span.start as u64;
+            let end_offset: u64 = token_span.end as u64;
+            match end_offset > start_offset && end_offset <= source.length {
+                false -> false,
+                true -> {
+                    let byte_length: u64 = end_offset - start_offset;
+                    let first_byte: u8 = source[start_offset];
+                    (byte_length == 3u64 && first_byte == 97u8) || (byte_length == 5u64 && first_byte == 101u8) || (byte_length == 8u64 && first_byte == 98u8)
+                        || (byte_length == 9u64 && first_byte == 105u8)
+                }
+            }
+        },
+        _ -> false
+    };
+    transition may_start_member && stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true -> {
             let member: u8 = |bodies|::classify_machine_body_member_start(source, stream, cursor.pos, cursor.end);
             let end: u64 = statements.count as u64;
             transition {
                 member == |bodies|::BODY_MEMBER_STATEMENT -> false,
-                !stack.requires_result || |input|::cursor_code(stream, cursor) != |tokens|::KIND_IDENTIFIER -> true,
+                !stack.requires_result || code != |tokens|::KIND_IDENTIFIER -> true,
                 |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> true,
                 statements.handle_count > first && end > 0 && end <= statements.statements.length -> {
                     let previous: |flow|::StatementNode = statements.statements[end - 1];
@@ -340,6 +360,7 @@ machine read_operand(
                                 |input|::cursor_advance(stream, after),
                                 generation,
                                 table,
+                                @mutable stack.pending,
                                 @mutable stack.parser,
                                 frame,
                                 |flow|::TransitionTargetNode::Terminal
@@ -436,7 +457,17 @@ machine continue_operand(
                             )),
                         Assignment::Target { frame } -> {
                             let node: |flow|::TransitionTargetNode = |construction|::target_node(source, stream, operand.site, @table.expressions, handle);
-                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.parser, frame, node))
+                            dispatch_step(|blocks|::resume_target(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                @mutable stack.parser,
+                                frame,
+                                node
+                            ))
                         },
                         Assignment::Statement -> expression_statement(source, stream, operand.site, generation, table, handle, rest),
                         _ -> assignment(stream, operand.site, generation, table, operand.target, operand.form, handle, rest)
@@ -600,7 +631,17 @@ machine close_scope(
                     transition frame.resume {
                         Continuation::Target { frame as enclosing } -> {
                             let node: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
-                            dispatch_step(|blocks|::resume_target(source, stream, rest, generation, table, @mutable stack.parser, enclosing, node))
+                            dispatch_step(|blocks|::resume_target(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                table,
+                                @mutable stack.pending,
+                                @mutable stack.parser,
+                                enclosing,
+                                node
+                            ))
                         },
                         Continuation::Match { operand, root } -> {
                             let goal: |expressions|::Goal = stack.parser.expressions.goal;
@@ -686,47 +727,76 @@ machine statement(
         cursor.pos == cursor.end -> refused(Issue::Expression { error: |expressions|::ExpressionError::ExpectedExpression }, cursor),
         !in_block && code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> refused(Issue::BareArrow, cursor),
         cursor.pos >= cursor.end || cursor.end > stream.kinds.length -> ExpressionStep::Stop { result: Result::Incomplete },
+        // 1-byte keyword dispatch: skips spelling slice and word classification on the most common statements.
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRANSITION ->
+            dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
+        code == |locals|::KW_LET -> local_or_expression(source, stream, cursor, generation, table, ref_stack),
+        code == |tokens|::KEYWORD_BASE + |keywords|::KW_IF -> refused(Issue::RetiredIf, cursor),
+        code != |tokens|::KIND_IDENTIFIER -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-            let word: @[u8] = |text|::spelling(source, span);
-            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
-            transition kind {
-                |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> refused(Issue::RetiredTrap, cursor),
-                |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
-                |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
-                |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
-                |dispatch|::STATEMENT_WORD_ASM ->
-                    match in_block {
-                        true -> refused(Issue::BlockStatement, cursor),
-                        false -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor)
-                    },
-                |dispatch|::STATEMENT_WORD_CRASH -> {
-                    transition parse_crash(source, stream, cursor, generation) {
-                        CrashStep::Invalid { issue, site } -> refused(issue, site),
-                        CrashStep::Parsed { cause, rest } -> {
-                            transition append_transition(
-                                    @mutable table.statements,
-                                    generation,
-                                    keyword_site(cursor, span),
-                                    |flow|::TransitionTargetNode::Terminal,
-                                    |flow|::TransitionExit::Crash { cause: cause }
-                                ) {
-                                true -> ExpressionStep::Parsed { rest: rest },
-                                false -> ExpressionStep::Stop { result: Result::Incomplete }
+            let start_offset: u64 = span.start as u64;
+            let end_offset: u64 = span.end as u64;
+            let byte_length: u64 = match end_offset >= start_offset {
+                true -> end_offset - start_offset,
+                false -> 0u64
+            };
+            let first_byte: u8 = match start_offset < source.length {
+                true -> source[start_offset],
+                false -> 0u8
+            };
+            let needs_word_check: bool8 = (byte_length == 1u64 && first_byte == 95u8) || (byte_length == 3u64 && first_byte == 97u8) || (byte_length == 4u64
+                && first_byte == 116u8) || (byte_length == 5u64 && (first_byte == 99u8 || first_byte == 114u8 || first_byte == 115u8)) || (byte_length == 7u64
+                && first_byte == 109u8);
+            transition !needs_word_check {
+                true -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
+                false -> {
+                    let word: @[u8] = |text|::spelling(source, span);
+                    transition byte_length == 7u64 {
+                        true ->
+                            match |keywords|::lexeme_equals(word, "mutable") {
+                                true -> local_or_expression(source, stream, cursor, generation, table, ref_stack),
+                                false -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement)
+                            },
+                        false -> {
+                            let kind: u8 = |dispatch|::classify_statement_word(word, @stream.kinds[cursor.pos + 1..cursor.end]);
+                            transition kind {
+                                |dispatch|::STATEMENT_WORD_RETIRED_TRAP -> refused(Issue::RetiredTrap, cursor),
+                                |dispatch|::STATEMENT_WORD_RETIRED_RELAX -> refused(Issue::RetiredRelax, cursor),
+                                |dispatch|::STATEMENT_WORD_RETIRED_SPAWN -> refused(Issue::RetiredSpawn, cursor),
+                                |dispatch|::STATEMENT_WORD_RETIRED_IF -> refused(Issue::RetiredIf, cursor),
+                                |dispatch|::STATEMENT_WORD_ASM ->
+                                    match in_block {
+                                        true -> refused(Issue::BlockStatement, cursor),
+                                        false -> refused(Issue::Assembly { issue: |assembly|::Issue::RetiredStatement }, cursor)
+                                    },
+                                |dispatch|::STATEMENT_WORD_CRASH -> {
+                                    transition parse_crash(source, stream, cursor, generation) {
+                                        CrashStep::Invalid { issue, site } -> refused(issue, site),
+                                        CrashStep::Parsed { cause, rest } -> {
+                                            transition append_transition(
+                                                    @mutable table.statements,
+                                                    generation,
+                                                    keyword_site(cursor, span),
+                                                    |flow|::TransitionTargetNode::Terminal,
+                                                    |flow|::TransitionExit::Crash { cause: cause }
+                                                ) {
+                                                true -> ExpressionStep::Parsed { rest: rest },
+                                                false -> ExpressionStep::Stop { result: Result::Incomplete }
+                                            }
+                                        }
+                                    }
+                                },
+                                |dispatch|::STATEMENT_WORD_TRANSITION ->
+                                    dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
+                                |dispatch|::STATEMENT_WORD_EXPRESSION -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement),
+                                |dispatch|::STATEMENT_WORD_DISCARD_UNDERSCORE ->
+                                    need(|input|::cursor_advance(stream, cursor), |spans|::PageHandle { .. }, Assignment::Discard),
+                                _ -> ExpressionStep::Stop { result: Result::Incomplete }
                             }
                         }
                     }
-                },
-                |dispatch|::STATEMENT_WORD_TRANSITION ->
-                    dispatch_step(|blocks|::parse_transition_block(source, stream, cursor, generation, table, pending, parser)),
-                |dispatch|::STATEMENT_WORD_EXPRESSION -> {
-                    transition code == |locals|::KW_LET || |keywords|::lexeme_equals(word, "mutable") {
-                        true -> local_or_expression(source, stream, cursor, generation, table, ref_stack),
-                        false -> need(cursor, |spans|::PageHandle { .. }, Assignment::Statement)
-                    }
-                },
-                |dispatch|::STATEMENT_WORD_DISCARD_UNDERSCORE -> need(|input|::cursor_advance(stream, cursor), |spans|::PageHandle { .. }, Assignment::Discard),
-                _ -> ExpressionStep::Stop { result: Result::Incomplete }
+                }
             }
         }
     }
@@ -945,8 +1015,10 @@ machine expression_statement(
                 }
             },
         false -> {
-            transition |dispatch|::classify_statement_tail(code, starts_machine(source, stream, rest)) {
-                |dispatch|::StatementTail::BareValue -> {
+            transition {
+                code == |input|::PUNCT_SEMICOLON -> expression_or_call(stream, rest, table, handle, cursor, false),
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> need(rest, handle, Assignment::Direct),
+                code == |input|::PUNCT_RIGHT_BRACE -> {
                     transition id > 0 && id <= table.expressions.spans.length {
                         false -> ExpressionStep::Stop { result: Result::Incomplete },
                         true -> {
@@ -959,15 +1031,33 @@ machine expression_statement(
                         }
                     }
                 },
-                |dispatch|::StatementTail::Assign -> need(rest, handle, Assignment::Direct),
-                |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, handle, cursor, false),
-                |dispatch|::StatementTail::Compound { infix } -> {
-                    transition |compound|::copy_target(@mutable table.expressions, handle) {
-                        |compound|::CopyResult::Full -> ExpressionStep::Stop { result: Result::Incomplete },
-                        |compound|::CopyResult::NotPlace -> ExpressionStep::Stop {
-                                result: Result::Refused { issue: Issue::InvalidCompoundTarget, site: rest }
-                            },
-                        |compound|::CopyResult::Copied { read } -> need(rest, handle, Assignment::Compound { left: read, infix: infix })
+                _ -> {
+                    transition |dispatch|::classify_statement_tail(code, starts_machine(source, stream, rest)) {
+                        |dispatch|::StatementTail::BareValue -> {
+                            transition id > 0 && id <= table.expressions.spans.length {
+                                false -> ExpressionStep::Stop { result: Result::Incomplete },
+                                true -> {
+                                    let span: |spans|::SyntaxSourceSpan = table.expressions.spans[id - 1];
+                                    let target: |flow|::TransitionTargetNode = |flow|::TransitionTargetNode::Value { expression: handle };
+                                    transition append_transition(@mutable table.statements, generation, span, target, |flow|::TransitionExit::Ordinary) {
+                                        true -> ExpressionStep::Parsed { rest: rest },
+                                        false -> ExpressionStep::Stop { result: Result::Incomplete }
+                                    }
+                                }
+                            }
+                        },
+                        |dispatch|::StatementTail::Assign -> need(rest, handle, Assignment::Direct),
+                        |dispatch|::StatementTail::Semicolon -> expression_or_call(stream, rest, table, handle, cursor, false),
+                        |dispatch|::StatementTail::Compound { infix } -> {
+                            transition |compound|::copy_target(@mutable table.expressions, handle) {
+                                |compound|::CopyResult::Full -> ExpressionStep::Stop { result: Result::Incomplete },
+                                |compound|::CopyResult::NotPlace ->
+                                    ExpressionStep::Stop {
+                                        result: Result::Refused { issue: Issue::InvalidCompoundTarget, site: rest }
+                                    },
+                                |compound|::CopyResult::Copied { read } -> need(rest, handle, Assignment::Compound { left: read, infix: infix })
+                            }
+                        }
                     }
                 }
             }

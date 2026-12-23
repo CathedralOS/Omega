@@ -7,16 +7,814 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 
-const LOGICAL_OR: u8 = 1;
-const LOGICAL_AND: u8 = 2;
-const EQUALITY: u8 = 3;
-const ORDERING: u8 = 4;
-const BITWISE_OR: u8 = 5;
-const BITWISE_XOR: u8 = 6;
-const BITWISE_AND: u8 = 7;
-const SHIFT: u8 = 8;
-const ADDITIVE: u8 = 9;
-const MULTIPLICATIVE: u8 = 10;
+const LOGICAL_OR: u8 = 1u8;
+const LOGICAL_AND: u8 = 2u8;
+const EQUALITY: u8 = 3u8;
+const ORDERING: u8 = 4u8;
+const BITWISE_OR: u8 = 5u8;
+const BITWISE_XOR: u8 = 6u8;
+const BITWISE_AND: u8 = 7u8;
+const SHIFT: u8 = 8u8;
+const ADDITIVE: u8 = 9u8;
+const MULTIPLICATIVE: u8 = 10u8;
+
+// 256-entry O(1) infix precedence table indexed directly by compact token code.
+// Matches `PUNCT_BASE` (33) + `punctuation.omg` (`PUNCT_PLUS_WRAPPING = 0` .. `PUNCT_TILDE = 62`).
+public const INFIX_PRECEDENCE_BY_CODE: [u8; 256] = [
+    // 0..32: identifiers, literals, trivia, keywords
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    // 33..47: +% +| +! += + | -% -| -! -> -= - | *% *| *! *=
+    9u8,
+    9u8,
+    9u8,
+    0u8,
+    9u8,
+    9u8,
+    9u8,
+    9u8,
+    0u8,
+    0u8,
+    9u8,
+    10u8,
+    10u8,
+    10u8,
+    0u8,
+    // 48..63: * | /% /| /! /= / | %% %| %! %= % | <<% <<| <<! << <=
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    0u8,
+    10u8,
+    10u8,
+    10u8,
+    10u8,
+    0u8,
+    10u8,
+    8u8,
+    8u8,
+    8u8,
+    8u8,
+    4u8,
+    // 64..79: < :: : ..= .. . == = != ! >= > \ $ @ &&
+    4u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    3u8,
+    0u8,
+    3u8,
+    0u8,
+    4u8,
+    4u8,
+    0u8,
+    0u8,
+    0u8,
+    2u8,
+    // 80..95: & || | ' ^ , # { [ ( } ] ) ; ? ~
+    7u8,
+    1u8,
+    5u8,
+    0u8,
+    6u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    // 96..255: numeric literals and invalid sentinel
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8
+];
+
+// 256-entry O(1) expression delimiter table: 1u8 for compound assignments,
+// `)`, `]`, `}`, `;`, `,`, `=`, `:`, `..`, `..=`, and `TAG_INVALID`.
+public const DELIMITER_BY_CODE: [u8; 256] = [
+    // 0..32
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    // 33..47: += (36), -= (42), *= (47)
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    // 48..63: /= (52), %= (57)
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    // 64..79: : (66), ..= (67), .. (68), = (71)
+    0u8,
+    0u8,
+    1u8,
+    1u8,
+    1u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    // 80..95: , (85), } (90), ] (91), ) (92), ; (93)
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8,
+    1u8,
+    1u8,
+    1u8,
+    0u8,
+    0u8,
+    // 96..255: only TAG_INVALID (255)
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    1u8
+];
+
+// Direct 52-entry punctuation infix table indexed by `code - PUNCT_BASE` (`0..52`).
+const INFIX_BY_PUNCT: [Infix; 52] = [
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Subtract,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Subtract,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Subtract,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Subtract,
+        precedence: ADDITIVE,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Multiply,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Multiply,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Multiply,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Multiply,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Divide,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Divide,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Divide,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Divide,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Modulo,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Modulo,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Modulo,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Modulo,
+        precedence: MULTIPLICATIVE,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::ShiftLeft,
+        precedence: SHIFT,
+        policy: |domain|::ARITH_WRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::ShiftLeft,
+        precedence: SHIFT,
+        policy: |domain|::ARITH_SATURATING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::ShiftLeft,
+        precedence: SHIFT,
+        policy: |domain|::ARITH_TRAPPING
+    },
+    Infix {
+        operator: |values|::BinaryOperator::ShiftLeft,
+        precedence: SHIFT,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::LessOrEqual,
+        precedence: ORDERING,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Less,
+        precedence: ORDERING,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Equal,
+        precedence: EQUALITY,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::NotEqual,
+        precedence: EQUALITY,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::GreaterOrEqual,
+        precedence: ORDERING,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Greater,
+        precedence: ORDERING,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::And,
+        precedence: LOGICAL_AND,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::BitwiseAnd,
+        precedence: BITWISE_AND,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Or,
+        precedence: LOGICAL_OR,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::BitwiseOr,
+        precedence: BITWISE_OR,
+        policy: |domain|::ARITH_EXACT
+    },
+    Infix {
+        operator: |values|::BinaryOperator::Add,
+        precedence: 0u8,
+        policy: 0u8
+    },
+    Infix {
+        operator: |values|::BinaryOperator::BitwiseXor,
+        precedence: BITWISE_XOR,
+        policy: |domain|::ARITH_EXACT
+    }
+];
 
 public data Infix [copy] {
     operator: |values|::BinaryOperator;
@@ -37,21 +835,25 @@ public machine is_arithmetic(
     infix.precedence >= BITWISE_OR
 }
 
+public machine is_expression_delimiter(
+    code: u8
+) -> bool8 {
+    DELIMITER_BY_CODE[code as u64] != 0u8
+}
+
 // A static argument ends at the first closing angle. Check just the
 // current token so two nested closers cannot form a right shift.
 public machine is_arithmetic_punctuation(
     code: u8
 ) -> bool8 {
-    is_arithmetic(infix_for_code(code))
+    INFIX_PRECEDENCE_BY_CODE[code as u64] >= BITWISE_OR
 }
 
-machine infix_for_code(
+public machine infix_for_code(
     code: u8
 ) -> Infix {
-    // The punctuation suffix starting at comma contains only delimiters,
-    // brackets and non-infix markers. Skip the operator dispatch for it.
     match code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA {
-        true -> lookup(code - |tokens|::PUNCT_BASE),
+        true -> INFIX_BY_PUNCT[(code - |tokens|::PUNCT_BASE) as u64],
         false -> Infix { .. }
     }
 }
@@ -70,60 +872,17 @@ machine infix(
     Infix { operator: operator, precedence: precedence, policy: policy }
 }
 
-machine lookup(
-    punctuation: u8
-) -> Infix {
-    match punctuation {
-        |punct|::PUNCT_PIPE_PIPE -> infix(|values|::BinaryOperator::Or, LOGICAL_OR, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_AND_AND -> infix(|values|::BinaryOperator::And, LOGICAL_AND, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_EQUAL_EQUAL -> infix(|values|::BinaryOperator::Equal, EQUALITY, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_EXCLAMATION_EQUAL -> infix(|values|::BinaryOperator::NotEqual, EQUALITY, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_LESS_EQUAL -> infix(|values|::BinaryOperator::LessOrEqual, ORDERING, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_GREATER_EQUAL -> infix(|values|::BinaryOperator::GreaterOrEqual, ORDERING, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_LESS -> infix(|values|::BinaryOperator::Less, ORDERING, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_GREATER -> infix(|values|::BinaryOperator::Greater, ORDERING, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_PIPE -> infix(|values|::BinaryOperator::BitwiseOr, BITWISE_OR, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_CARET -> infix(|values|::BinaryOperator::BitwiseXor, BITWISE_XOR, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_AMPERSAND -> infix(|values|::BinaryOperator::BitwiseAnd, BITWISE_AND, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_LESS_LESS -> infix(|values|::BinaryOperator::ShiftLeft, SHIFT, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_LESS_LESS_WRAPPING -> infix(|values|::BinaryOperator::ShiftLeft, SHIFT, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_LESS_LESS_SATURATING -> infix(|values|::BinaryOperator::ShiftLeft, SHIFT, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_LESS_LESS_TRAPPING -> infix(|values|::BinaryOperator::ShiftLeft, SHIFT, |domain|::ARITH_TRAPPING),
-        |punct|::PUNCT_PLUS -> infix(|values|::BinaryOperator::Add, ADDITIVE, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_PLUS_WRAPPING -> infix(|values|::BinaryOperator::Add, ADDITIVE, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_PLUS_SATURATING -> infix(|values|::BinaryOperator::Add, ADDITIVE, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_PLUS_TRAPPING -> infix(|values|::BinaryOperator::Add, ADDITIVE, |domain|::ARITH_TRAPPING),
-        |punct|::PUNCT_MINUS -> infix(|values|::BinaryOperator::Subtract, ADDITIVE, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_MINUS_WRAPPING -> infix(|values|::BinaryOperator::Subtract, ADDITIVE, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_MINUS_SATURATING -> infix(|values|::BinaryOperator::Subtract, ADDITIVE, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_MINUS_TRAPPING -> infix(|values|::BinaryOperator::Subtract, ADDITIVE, |domain|::ARITH_TRAPPING),
-        |punct|::PUNCT_ASTERISK -> infix(|values|::BinaryOperator::Multiply, MULTIPLICATIVE, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_ASTERISK_WRAPPING -> infix(|values|::BinaryOperator::Multiply, MULTIPLICATIVE, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_ASTERISK_SATURATING -> infix(|values|::BinaryOperator::Multiply, MULTIPLICATIVE, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_ASTERISK_TRAPPING -> infix(|values|::BinaryOperator::Multiply, MULTIPLICATIVE, |domain|::ARITH_TRAPPING),
-        |punct|::PUNCT_SLASH -> infix(|values|::BinaryOperator::Divide, MULTIPLICATIVE, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_SLASH_WRAPPING -> infix(|values|::BinaryOperator::Divide, MULTIPLICATIVE, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_SLASH_SATURATING -> infix(|values|::BinaryOperator::Divide, MULTIPLICATIVE, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_SLASH_TRAPPING -> infix(|values|::BinaryOperator::Divide, MULTIPLICATIVE, |domain|::ARITH_TRAPPING),
-        |punct|::PUNCT_PERCENT -> infix(|values|::BinaryOperator::Modulo, MULTIPLICATIVE, |domain|::ARITH_EXACT),
-        |punct|::PUNCT_PERCENT_WRAPPING -> infix(|values|::BinaryOperator::Modulo, MULTIPLICATIVE, |domain|::ARITH_WRAPPING),
-        |punct|::PUNCT_PERCENT_SATURATING -> infix(|values|::BinaryOperator::Modulo, MULTIPLICATIVE, |domain|::ARITH_SATURATING),
-        |punct|::PUNCT_PERCENT_TRAPPING -> infix(|values|::BinaryOperator::Modulo, MULTIPLICATIVE, |domain|::ARITH_TRAPPING),
-        _ -> Infix { .. }
-    }
-}
-
 // A compound assignment ends the left expression. Its operation uses
 // exactly the same policy and node as the corresponding bare operator.
 public machine compound_operator(
     code: u8
 ) -> Infix {
-    match {
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PLUS_EQUAL -> lookup(|punct|::PUNCT_PLUS),
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS_EQUAL -> lookup(|punct|::PUNCT_MINUS),
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK_EQUAL -> lookup(|punct|::PUNCT_ASTERISK),
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_SLASH_EQUAL -> lookup(|punct|::PUNCT_SLASH),
-        code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT_EQUAL -> lookup(|punct|::PUNCT_PERCENT),
+    match code {
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_PLUS_EQUAL -> INFIX_BY_PUNCT[|punct|::PUNCT_PLUS as u64],
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS_EQUAL -> INFIX_BY_PUNCT[|punct|::PUNCT_MINUS as u64],
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK_EQUAL -> INFIX_BY_PUNCT[|punct|::PUNCT_ASTERISK as u64],
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_SLASH_EQUAL -> INFIX_BY_PUNCT[|punct|::PUNCT_SLASH as u64],
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT_EQUAL -> INFIX_BY_PUNCT[|punct|::PUNCT_PERCENT as u64],
         _ -> Infix { .. }
     }
 }
@@ -157,23 +916,20 @@ public machine next_operator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> Operator {
-    let kinds: @[u8] = |input|::compact_kinds(stream, cursor);
-    let code: u8 = match kinds.length > 0 {
-        true -> kinds[0],
-        false -> |tokens|::TAG_INVALID
-    };
-    let candidate: Infix = infix_for_code(code);
-    transition candidate.precedence == 0 {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition INFIX_PRECEDENCE_BY_CODE[code as u64] == 0u8 || code < |tokens|::PUNCT_BASE || code >= |input|::PUNCT_COMMA {
         true -> Operator { rest: cursor, .. },
         false -> {
+            let candidate: Infix = INFIX_BY_PUNCT[(code - |tokens|::PUNCT_BASE) as u64];
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
             let span: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: cursor.source_id as u64,
                 span: |rel|::SyntaxSpan { start: first.start as u64, end: first.end as u64 }
             };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
-            transition code == greater && kinds.length >= 2 && kinds[1] == greater && cursor.pos < |tokens|::COMPACT_MAX_TOKENS {
-                true -> take_right_shift(stream, cursor, span, kinds),
+            transition code == greater && cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 && cursor.pos + 1u64 < cursor.end && cursor.pos + 1u64 < stream.token_len
+                    && stream.kinds[cursor.pos + 1u64] == greater {
+                true -> take_right_shift(stream, cursor, span),
                 false -> Operator {
                         infix: candidate,
                         span: span,
@@ -190,23 +946,26 @@ public machine next_operator(
 machine take_right_shift(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    first: |rel|::SyntaxSourceSpan,
-    kinds: @[u8]
+    first: |rel|::SyntaxSourceSpan
 ) -> Operator
-    requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS {
-    let policy: u8 = match {
-        kinds.length < 3 -> |domain|::ARITH_EXACT,
-        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
-        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
-        kinds[2] == |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
+    requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 {
+    let suffix_pos: u64 = cursor.pos + 2u64;
+    let suffix_code: u8 = match suffix_pos < cursor.end && suffix_pos < stream.token_len && suffix_pos < |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream.kinds[suffix_pos],
+        false -> |tokens|::TAG_INVALID
+    };
+    let policy: u8 = match suffix_code {
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> |domain|::ARITH_WRAPPING,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE -> |domain|::ARITH_SATURATING,
+        |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION -> |domain|::ARITH_TRAPPING,
         _ -> |domain|::ARITH_EXACT
     };
     mutable span: |rel|::SyntaxSourceSpan = first;
-    span.span.end = |tokens|::stream_span(stream, cursor.pos + 1).end as u64;
+    span.span.end = |tokens|::stream_span(stream, cursor.pos + 1u64).end as u64;
     mutable last: |input|::ParserCursor = cursor;
     last.pos = match policy == |domain|::ARITH_EXACT {
-        true -> cursor.pos + 1,
-        false -> cursor.pos + 2
+        true -> cursor.pos + 1u64,
+        false -> suffix_pos
     };
     Operator {
         infix: infix(|values|::BinaryOperator::ShiftRight, SHIFT, policy),

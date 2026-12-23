@@ -127,7 +127,7 @@ public machine intern(
     text: @[u8]
 ) -> bool8 {
     let slot: u64 = pool.count;
-    let bucket: u64 = hash(text, 0, 14695981039346656037u64) % BUCKETS;
+    let bucket: u64 = hash(text, 0, 14695981039346656037u64) & (BUCKETS - 1u64);
     let base: u64 = pool.used;
     transition {
         pool.epoch > MAX_BUCKET_EPOCH -> false,

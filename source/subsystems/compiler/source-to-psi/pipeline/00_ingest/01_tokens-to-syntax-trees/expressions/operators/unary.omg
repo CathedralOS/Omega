@@ -2,6 +2,7 @@
 // The expression stack owns precedence. Each prefix keeps its operator site.
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/punctuation.omg as punct;
 use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as classifier;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg;
@@ -61,13 +62,48 @@ public machine starts_named_transition_target(
     )
 }
 
+const UNARY_AT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
+const UNARY_EXCLAMATION: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EXCLAMATION;
+const UNARY_TILDE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_TILDE;
+const UNARY_DOLLAR: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_DOLLAR;
+const UNARY_MINUS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_MINUS;
+
+// Single-byte pre-filter matching Rust `may_start_unary_prefix`: skips the
+// full unary classifier for ~95% of operands (plain identifiers, literals,
+// delimiters, and non-prefix punctuation).
+public machine may_start_unary_prefix(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool8 {
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    match code == |tokens|::KIND_IDENTIFIER {
+        true -> {
+            let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let start_offset: u64 = token_span.start as u64;
+            let end_offset: u64 = token_span.end as u64;
+            match end_offset > start_offset && end_offset <= source.length {
+                false -> false,
+                true -> {
+                    let byte_length: u64 = end_offset - start_offset;
+                    let first_byte: u8 = source[start_offset];
+                    (byte_length == 4u64 && first_byte == 109u8) || ((byte_length == 5u64 || byte_length == 6u64) && first_byte == 98u8) || ((byte_length == 7u64
+                        || byte_length == 8u64) && first_byte == 115u8)
+                }
+            }
+        },
+        false -> code == UNARY_AT || code == UNARY_EXCLAMATION || code == UNARY_TILDE || code == UNARY_DOLLAR || code == UNARY_MINUS
+    }
+}
+
 public machine take_unary_prefix(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     allows_type_expression: bool8
 ) -> Take {
-    transition stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    transition may_start_unary_prefix(source, stream, cursor) && stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len
+            && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Take::Absent,
         true -> {
             let found: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, cursor.pos, cursor.end, allows_type_expression);
@@ -90,14 +126,14 @@ machine take(
     rest: |input|::ParserCursor,
     found: |classifier|::UnaryPrefixResult
 ) -> Take {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-        source_id: cursor.source_id as u64,
-        span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
-    };
     transition found.prefix_kind {
         |classifier|::PREFIX_NONE -> Take::Absent,
         _ -> {
+            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: cursor.source_id as u64,
+                span: |spans|::SyntaxSpan { start: span.start as u64, end: span.end as u64 }
+            };
             let prefix: Prefix = match found.prefix_kind {
                 |classifier|::PREFIX_MOVE -> Prefix::Move,
                 |classifier|::PREFIX_BORROW_MUTABLE -> Prefix::Borrow { access: |semantics|::REF_MUTABLE },
